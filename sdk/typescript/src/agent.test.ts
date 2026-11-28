@@ -1327,6 +1327,84 @@ test("Conversation status and stop use a short-lived ACP process without a runne
   assert.equal(closed, 4, "each call closes its ACP process, including on RPC error");
 });
 
+test("Conversation search and get use a short-lived ACP process without a runner", async () => {
+  const requests: Array<{ method: string; params: unknown }> = [];
+  let closed = 0;
+  const searchResult = {
+    conversations: [{
+      id: "conv-9",
+      title: "Search design",
+      cwd: "/srv/project",
+      runnerId: "runner-a",
+      createdAt: "2026-09-29T18:23:12Z",
+      updatedAt: "2026-09-29T18:23:12Z",
+      messageCount: 4,
+      matchCount: 2,
+      matches: [{ entryIndex: 1, role: "user", kind: "text", snippet: "add a **search** tool" }],
+    }],
+    total: 7,
+    searchPending: 1,
+  };
+  const client = new Client({ server: "http://daemon", runner: "runner-one", spawn: (_command, flags) => {
+    assert.deepEqual(flags, ["acp", "--server", "http://daemon"]);
+    const child = new FakeACPProcess({
+      conversationsVersion: 1,
+      onRequest({ method, params, id }, fake) {
+        if (method === "_conversation/search") {
+          requests.push({ method, params });
+          fake.respond(id, searchResult);
+          return true;
+        }
+        if (method === "_conversation/get") {
+          requests.push({ method, params });
+          const { conversationId, format } = params as { conversationId: string; format: string };
+          if (conversationId !== "conv-9") fake.respondError(id, "conversation not found", -32002);
+          else if (format === "messages") fake.respond(id, { id: conversationId, title: "Search design", messages: [{ role: "user", content: "hello" }] });
+          else fake.respond(id, { id: conversationId, title: "Search design", markdown: "# Conversation\n" });
+          return true;
+        }
+        assert.equal(method, "initialize", "conversation methods must not open a session");
+        return false;
+      },
+    });
+    child.once("close", () => closed++);
+    return child;
+  } });
+
+  assert.deepEqual(await client.searchConversations(" search tool ", { cwd: " /srv/project ", runnerId: "runner-a", limit: 5, offset: 10, matches: 2 }), searchResult);
+  await client.searchConversations("fts5");
+  const markdown = await client.getConversation(" conv-9 ", { truncateToolResults: true });
+  assert.equal(markdown.markdown, "# Conversation\n");
+  const messages = await client.getConversation("conv-9", { format: "messages" });
+  assert.deepEqual(messages.messages, [{ role: "user", content: "hello" }]);
+  await assert.rejects(() => client.getConversation("gone"), (error: unknown) => error instanceof ConversationNotFoundError && error.conversationId === "gone");
+  assert.deepEqual(requests, [
+    { method: "_conversation/search", params: { query: "search tool", cwd: "/srv/project", runnerId: "runner-a", limit: 5, offset: 10, matches: 2 } },
+    { method: "_conversation/search", params: { query: "fts5" } },
+    { method: "_conversation/get", params: { conversationId: "conv-9", format: "markdown", truncateToolResults: true } },
+    { method: "_conversation/get", params: { conversationId: "conv-9", format: "messages" } },
+    { method: "_conversation/get", params: { conversationId: "gone", format: "markdown" } },
+  ]);
+  assert.equal(closed, 5, "each call closes its ACP process, including on RPC error");
+
+  await assert.rejects(() => client.searchConversations(" "), /non-empty search query/);
+  await assert.rejects(() => client.getConversation(" "), /non-empty conversation ID/);
+  await assert.rejects(() => client.getConversation("conv-9", { format: "html" as "markdown" }), /markdown or messages/);
+  assert.equal(closed, 5, "invalid arguments never start kodelet acp");
+});
+
+test("Conversation get rejects a response without the requested transcript", async () => {
+  const client = new Client({ spawn: () => new FakeACPProcess({
+    conversationsVersion: 1,
+    onRequest({ method, id }, fake) {
+      if (method !== "_conversation/get") return false;
+      fake.respond(id, { id: "conv-9", title: "Search design", markdown: "# Conversation\n" });
+      return true;
+    },
+  }) });
+  await assert.rejects(() => client.getConversation("conv-9", { format: "messages" }), /Invalid _conversation\/get response/);
+});
+
 test("Conversation methods require the conversations capability", async () => {
   const client = new Client({ spawn: () => new FakeACPProcess() });
   await assert.rejects(() => client.stopConversation("conv-1"), /conversations version 1/);

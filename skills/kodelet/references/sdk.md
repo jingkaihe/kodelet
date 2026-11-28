@@ -92,6 +92,21 @@ if (status.latestTurn && ["accepted", "running"].includes(status.latestTurn.stat
 
 Each call runs a short-lived `kodelet acp` that never selects a runner. `latestTurn.status` is `accepted`, `running`, `succeeded`, `failed`, `cancelled`, or `interrupted`, and `latestTurn.result` holds a succeeded turn's reply. `stopConversation()` resolves once the stop is accepted, and a `turnId` also prevents an accepted turn from starting. Both reject when `kodelet acp` does not advertise `_meta.conversations.version` 1.
 
+### Searching and reading conversations
+
+`client.searchConversations(query, options)` searches saved conversations, most relevant first, and `client.getConversation(conversationId, options)` reads one's transcript, without a session or shelling out to `kodelet conversation`:
+
+```typescript
+const { conversations, total, searchPending } = await client.searchConversations('"search index" sqlite', { cwd: "/srv/project", limit: 5 });
+for (const found of conversations) {
+  console.log(found.id, found.title, found.matches.map((match) => match.snippet));
+}
+const conversation = await client.getConversation(conversations[0].id); // ConversationNotFoundError if unknown
+console.log(conversation.markdown);
+```
+
+Search follows `kodelet conversation search`: bare words match as prefixes, `"quoted text"` matches an exact phrase, and all terms must appear in the same message. `cwd` and `runnerId` filter results; `limit` (1-100, default 10) and `offset` page through them; and `matches` (1-10, default 3) sets the highlighted excerpts per conversation, with matched terms wrapped in `**`. `total` counts every match, and a nonzero `searchPending` means the index is still catching up. `getConversation()` returns `markdown` by default, the transcript with tool calls and results after a metadata header, as `kodelet conversation show --format markdown` prints it; `{ format: "messages" }` returns role and content `messages` instead, and `truncateToolResults: true` shortens verbose tool results in Markdown. Both run a short-lived `kodelet acp` that never selects a runner and share the `_meta.conversations.version` 1 requirement.
+
 ## Extension definitions
 
 ```typescript

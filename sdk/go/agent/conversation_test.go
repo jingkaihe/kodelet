@@ -1,7 +1,9 @@
 package agent
 
 import (
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/jingkaihe/kodelet/sdk/go/internal/jsonrpc"
 	"github.com/stretchr/testify/assert"
@@ -13,7 +15,7 @@ func conversationFake(t *testing.T, respond func(f *fakeACP, message jsonrpc.Mes
 	fake := newFakeACP(t)
 	fake.meta["conversations"] = map[string]any{"version": 1}
 	fake.handle = func(f *fakeACP, message jsonrpc.Message) bool {
-		if message.Method != conversationStatusMethod && message.Method != conversationStopMethod {
+		if !strings.HasPrefix(message.Method, "_conversation/") {
 			return false
 		}
 		respond(f, message)
@@ -81,4 +83,118 @@ func TestStopConversationSendsTheTurn(t *testing.T) {
 	var rpcErr *RPCError
 	require.ErrorAs(t, err, &rpcErr)
 	assert.Equal(t, "server unreachable", rpcErr.Message)
+}
+
+func TestSearchConversationsSendsOptionsAndDecodesResults(t *testing.T) {
+	fake := conversationFake(t, func(f *fakeACP, message jsonrpc.Message) {
+		f.respond(message.ID, map[string]any{
+			"conversations": []map[string]any{{
+				"id":           "conv-1",
+				"title":        "Search design",
+				"cwd":          "/srv/project",
+				"runnerId":     "runner-a",
+				"createdAt":    "2026-09-29T18:23:12Z",
+				"updatedAt":    "2026-09-29T18:23:12Z",
+				"messageCount": 4,
+				"matchCount":   2,
+				"matches": []map[string]any{
+					{"entryIndex": 1, "role": "user", "kind": "text", "snippet": "add a **search** tool"},
+				},
+			}},
+			"total":         7,
+			"searchPending": 1,
+		})
+	})
+	client := fake.client(ClientOptions{Server: "http://daemon", Runner: "workstation"})
+	results, err := client.SearchConversations(t.Context(), " search tool ", SearchConversationsOptions{
+		CWD:      " /srv/project ",
+		RunnerID: "runner-a",
+		Limit:    5,
+		Offset:   10,
+		Matches:  2,
+	})
+	require.NoError(t, err)
+
+	assert.Equal(t, []string{"acp", "--server", "http://daemon"}, fake.args, "search does not select a runner")
+	request := fake.nextRequest(conversationSearchMethod)
+	assert.JSONEq(t, `{"query":"search tool","cwd":"/srv/project","runnerId":"runner-a","limit":5,"offset":10,"matches":2}`, string(request.Params))
+	assert.Equal(t, 7, results.Total)
+	assert.Equal(t, 1, results.SearchPending)
+	require.Len(t, results.Conversations, 1)
+	found := results.Conversations[0]
+	assert.Equal(t, "Search design", found.Title)
+	assert.Equal(t, "runner-a", found.RunnerID)
+	assert.Equal(t, time.Date(2026, 9, 29, 18, 23, 12, 0, time.UTC), found.UpdatedAt.UTC())
+	assert.Equal(t, []ConversationSearchMatch{{EntryIndex: 1, Role: "user", Kind: "text", Snippet: "add a **search** tool"}}, found.Matches)
+
+	_, err = client.SearchConversations(t.Context(), " ", SearchConversationsOptions{})
+	require.EqualError(t, err, "search query is required")
+}
+
+func TestSearchConversationsSendsOnlyTheQueryByDefault(t *testing.T) {
+	fake := conversationFake(t, func(f *fakeACP, message jsonrpc.Message) {
+		f.respond(message.ID, map[string]any{"conversations": []any{}, "total": 0, "searchPending": 0})
+	})
+	results, err := fake.client(ClientOptions{}).SearchConversations(t.Context(), "fts5", SearchConversationsOptions{})
+	require.NoError(t, err)
+	assert.Empty(t, results.Conversations)
+	assert.JSONEq(t, `{"query":"fts5"}`, string(fake.nextRequest(conversationSearchMethod).Params))
+
+	malformed := conversationFake(t, func(f *fakeACP, message jsonrpc.Message) {
+		f.respond(message.ID, map[string]any{"total": 0})
+	})
+	_, err = malformed.client(ClientOptions{}).SearchConversations(t.Context(), "fts5", SearchConversationsOptions{})
+	require.EqualError(t, err, "invalid _conversation/search response from kodelet acp")
+}
+
+func TestGetConversationReturnsTheRequestedFormat(t *testing.T) {
+	markdown := conversationFake(t, func(f *fakeACP, message jsonrpc.Message) {
+		f.respond(message.ID, map[string]any{
+			"id":        "conv-1",
+			"title":     "Markdown export",
+			"createdAt": "2026-01-23T10:00:00Z",
+			"updatedAt": "2026-01-23T10:30:00Z",
+			"markdown":  "# Conversation\n",
+		})
+	})
+	conversation, err := markdown.client(ClientOptions{Server: "http://daemon", Runner: "workstation"}).
+		GetConversation(t.Context(), " conv-1 ", GetConversationOptions{TruncateToolResults: true})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"acp", "--server", "http://daemon"}, markdown.args)
+	assert.JSONEq(t, `{"conversationId":"conv-1","format":"markdown","truncateToolResults":true}`, string(markdown.nextRequest(conversationGetMethod).Params))
+	assert.Equal(t, "Markdown export", conversation.Title)
+	assert.Equal(t, "# Conversation\n", conversation.Markdown)
+	assert.Nil(t, conversation.Messages)
+
+	messages := conversationFake(t, func(f *fakeACP, message jsonrpc.Message) {
+		f.respond(message.ID, map[string]any{
+			"id":       "conv-1",
+			"title":    "Markdown export",
+			"messages": []map[string]any{{"role": "user", "content": "hello"}},
+		})
+	})
+	conversation, err = messages.client(ClientOptions{}).GetConversation(t.Context(), "conv-1", GetConversationOptions{Format: ConversationMessages})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"conversationId":"conv-1","format":"messages"}`, string(messages.nextRequest(conversationGetMethod).Params))
+	assert.Equal(t, []ConversationMessage{{Role: "user", Content: "hello"}}, conversation.Messages)
+
+	_, err = NewClient(ClientOptions{}).GetConversation(t.Context(), "conv-1", GetConversationOptions{Format: "html"})
+	require.EqualError(t, err, "conversation format must be markdown or messages")
+	_, err = NewClient(ClientOptions{}).GetConversation(t.Context(), " ", GetConversationOptions{})
+	require.EqualError(t, err, "conversation ID is required")
+}
+
+func TestGetConversationRejectsMissingConversationsAndTranscripts(t *testing.T) {
+	missing := conversationFake(t, func(f *fakeACP, message jsonrpc.Message) {
+		f.respondError(message.ID, codeResourceNotFound, "conversation not found")
+	})
+	_, err := missing.client(ClientOptions{}).GetConversation(t.Context(), "gone", GetConversationOptions{})
+	require.ErrorIs(t, err, ErrConversationNotFound)
+	assert.Contains(t, err.Error(), "gone")
+
+	noTranscript := conversationFake(t, func(f *fakeACP, message jsonrpc.Message) {
+		f.respond(message.ID, map[string]any{"id": "conv-1", "markdown": "# Conversation\n"})
+	})
+	_, err = noTranscript.client(ClientOptions{}).GetConversation(t.Context(), "conv-1", GetConversationOptions{Format: ConversationMessages})
+	require.EqualError(t, err, "invalid _conversation/get response from kodelet acp")
 }

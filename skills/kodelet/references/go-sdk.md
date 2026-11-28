@@ -123,6 +123,19 @@ if status.LatestTurn != nil && !status.LatestTurn.Terminal() {
 
 Each call runs a short-lived `kodelet acp` that never selects a runner. `LatestTurn.Status` is `accepted`, `running`, `succeeded`, `failed`, `cancelled`, or `interrupted`; `Result` holds a succeeded turn's reply. `StopConversation` returns once the stop is accepted, and a `TurnID` also prevents an accepted turn from starting. Older Kodelet versions return `agent.ErrConversationsUnsupported`.
 
+Search saved conversations and read a transcript the same way, without shelling out to `kodelet conversation`:
+
+```go
+results, err := client.SearchConversations(ctx, `"search index" sqlite`, agent.SearchConversationsOptions{CWD: "/srv/project", Limit: 5})
+for _, found := range results.Conversations {
+	fmt.Println(found.ID, found.Title, found.Matches)
+}
+conversation, err := client.GetConversation(ctx, conversationID, agent.GetConversationOptions{}) // errors.Is(err, agent.ErrConversationNotFound)
+fmt.Println(conversation.Markdown)
+```
+
+Search follows `kodelet conversation search`, most relevant first: bare words match as prefixes, `"quoted text"` matches an exact phrase, and all terms must appear in the same message. `CWD` and `RunnerID` filter results; `Limit` (1-100, default 10) and `Offset` page through them; and `Matches` (1-10, default 3) sets the highlighted excerpts per conversation, with matched terms wrapped in `**`. `Total` counts every match, and a nonzero `SearchPending` means the index is still catching up. `GetConversation` returns `Markdown` by default, the transcript with tool calls and results after a metadata header, as `kodelet conversation show --format markdown` prints it; `Format: agent.ConversationMessages` returns role and content `Messages` instead, and `TruncateToolResults` shortens verbose tool results in Markdown.
+
 ## Task progress
 
 ```go

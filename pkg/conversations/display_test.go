@@ -3,6 +3,7 @@ package conversations
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	llmtypes "github.com/jingkaihe/kodelet/pkg/types/llm"
@@ -16,6 +17,16 @@ func TestConversationNameMetadata(t *testing.T) {
 	assert.Equal(t, "Authentication cleanup", ExplicitConversationName(metadata))
 	assert.Equal(t, "Authentication cleanup", ResolveConversationName(metadata, "fallback"))
 	assert.Equal(t, "fallback", ResolveConversationName(nil, "fallback"))
+}
+
+func TestConversationTitle(t *testing.T) {
+	assert.Equal(t, "Named", ConversationTitle(SetConversationName(nil, "Named"), "summary"))
+	assert.Equal(t, "first message", ConversationTitle(nil, " \n", "first\n message"))
+	assert.Empty(t, ConversationTitle(nil))
+
+	long := ConversationTitle(nil, strings.Repeat("long ", 40))
+	assert.Len(t, []rune(long), ConversationTitleLimit)
+	assert.True(t, strings.HasSuffix(long, "…"))
 }
 
 func TestEnsureConversationNamePersistsAutomaticFallback(t *testing.T) {

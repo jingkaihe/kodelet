@@ -44,7 +44,7 @@ func TestConversationSearchOutputRendersMatches(t *testing.T) {
 	})
 	require.Len(t, output.Conversations, 2)
 	assert.Equal(t, "Search design", output.Conversations[0].Title)
-	assert.Len(t, []rune(output.Conversations[1].Title), conversationSearchTitleLimit)
+	assert.Len(t, []rune(output.Conversations[1].Title), conversations.ConversationTitleLimit)
 	assert.True(t, strings.HasSuffix(output.Conversations[1].Title, "…"))
 
 	var rendered bytes.Buffer

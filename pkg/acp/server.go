@@ -359,6 +359,10 @@ func (s *Server) handleRequest(data []byte) error {
 		return s.handleConversationStatus(&req)
 	case acptypes.ConversationStopMethod:
 		return s.handleConversationStop(&req)
+	case acptypes.ConversationSearchMethod:
+		return s.handleConversationSearch(&req)
+	case acptypes.ConversationGetMethod:
+		return s.handleConversationGet(&req)
 	default:
 		return s.sendError(req.ID, acptypes.ErrCodeMethodNotFound, "Method not found", nil)
 	}

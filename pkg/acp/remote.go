@@ -8,6 +8,7 @@ import (
 
 	"github.com/jingkaihe/kodelet/pkg/acp/acptypes"
 	"github.com/jingkaihe/kodelet/pkg/chat"
+	"github.com/jingkaihe/kodelet/pkg/conversations"
 	"github.com/jingkaihe/kodelet/pkg/runner/protocol"
 	"github.com/jingkaihe/kodelet/pkg/slashcommands"
 	convtypes "github.com/jingkaihe/kodelet/pkg/types/conversations"
@@ -23,6 +24,8 @@ type RemoteChatClient interface {
 	ChatSettingsBootstrap(context.Context) (chat.ControlPlaneChatSettings, error)
 	DiscoverWorkspace(context.Context, chat.WorkspaceTarget) (protocol.WorkspaceDiscoverResult, error)
 	GetConversationStatus(ctx context.Context, conversationID string) (chat.ConversationStatus, error)
+	QueryConversations(ctx context.Context, options conversations.ListConversationsRequest) (conversations.ListConversationsResponse, error)
+	LoadConversationRecord(ctx context.Context, conversationID string) (convtypes.ConversationRecord, error)
 	SteerConversation(ctx context.Context, conversationID, message string, images []string) (bool, error)
 	StopConversation(ctx context.Context, conversationID string) error
 	StopConversationTurn(ctx context.Context, conversationID, turnID string) error

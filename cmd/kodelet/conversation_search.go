@@ -13,8 +13,6 @@ import (
 	convtypes "github.com/jingkaihe/kodelet/pkg/types/conversations"
 )
 
-const conversationSearchTitleLimit = 100
-
 type ConversationSearchOutput struct {
 	Conversations []ConversationSearchResultOutput `json:"conversations"`
 	Total         int                              `json:"total"`
@@ -49,7 +47,7 @@ func NewConversationSearchOutput(response conversations.ListConversationsRespons
 	for _, summary := range response.Conversations {
 		result := ConversationSearchResultOutput{
 			ID:           summary.ID,
-			Title:        conversationSearchTitle(summary),
+			Title:        conversations.ConversationTitle(summary.Metadata, summary.Summary, summary.FirstMessage),
 			CWD:          summary.CWD,
 			CreatedAt:    summary.CreatedAt,
 			UpdatedAt:    summary.UpdatedAt,
@@ -65,18 +63,6 @@ func NewConversationSearchOutput(response conversations.ListConversationsRespons
 		output.Conversations = append(output.Conversations, result)
 	}
 	return output
-}
-
-func conversationSearchTitle(summary convtypes.ConversationSummary) string {
-	fallback := summary.Summary
-	if strings.TrimSpace(fallback) == "" {
-		fallback = summary.FirstMessage
-	}
-	title := []rune(conversations.ResolveConversationName(summary.Metadata, fallback))
-	if len(title) > conversationSearchTitleLimit {
-		return strings.TrimSpace(string(title[:conversationSearchTitleLimit-1])) + "…"
-	}
-	return string(title)
 }
 
 func (o ConversationSearchOutput) Render(w io.Writer, format OutputFormat) error {

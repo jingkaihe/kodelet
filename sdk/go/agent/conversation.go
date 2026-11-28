@@ -12,6 +12,8 @@ import (
 const (
 	conversationStatusMethod = "_conversation/status"
 	conversationStopMethod   = "_conversation/stop"
+	conversationSearchMethod = "_conversation/search"
+	conversationGetMethod    = "_conversation/get"
 	// codeResourceNotFound is ACP's error code for a missing resource.
 	codeResourceNotFound = -32002
 )
@@ -20,9 +22,9 @@ var (
 	// ErrConversationNotFound reports that the daemon has neither the
 	// conversation nor any turn submitted to it.
 	ErrConversationNotFound = errors.New("conversation not found")
-	// ErrConversationsUnsupported reports that kodelet acp predates
-	// conversation status and stop (conversations version 1).
-	ErrConversationsUnsupported = errors.New("kodelet acp does not support conversation status and stop (conversations version 1); update Kodelet and the daemon")
+	// ErrConversationsUnsupported reports that kodelet acp predates the
+	// conversation methods (conversations version 1).
+	ErrConversationsUnsupported = errors.New("kodelet acp does not support conversation methods (conversations version 1); update Kodelet and the daemon")
 )
 
 // Turn statuses reported by ConversationTurn.Status.
@@ -93,6 +95,161 @@ type StopConversationOptions struct {
 	// TurnID stops only that turn, including one the daemon has accepted
 	// but not started. Empty stops whatever turn is running.
 	TurnID string
+}
+
+// SearchConversationsOptions configures SearchConversations.
+type SearchConversationsOptions struct {
+	// CWD keeps only conversations saved with this exact absolute directory.
+	CWD string
+	// RunnerID keeps only conversations on this runner.
+	RunnerID string
+	// Limit is the maximum number of conversations, 1-100; 0 uses 10.
+	Limit int
+	// Offset skips that many of the most relevant conversations.
+	Offset int
+	// Matches is the number of highlighted excerpts per conversation, 1-10;
+	// 0 uses 3.
+	Matches int
+}
+
+// ConversationSearchResults is one page of matching conversations, most
+// relevant first.
+type ConversationSearchResults struct {
+	Conversations []ConversationSearchResult `json:"conversations"`
+	// Total counts every matching conversation, not only this page.
+	Total int `json:"total"`
+	// SearchPending counts conversations not yet indexed; results may be
+	// incomplete while it is nonzero.
+	SearchPending int `json:"searchPending"`
+}
+
+// ConversationSearchResult is one matching conversation.
+type ConversationSearchResult struct {
+	ID           string                    `json:"id"`
+	Title        string                    `json:"title"`
+	CWD          string                    `json:"cwd,omitempty"`
+	RunnerID     string                    `json:"runnerId,omitempty"`
+	CreatedAt    time.Time                 `json:"createdAt"`
+	UpdatedAt    time.Time                 `json:"updatedAt"`
+	MessageCount int                       `json:"messageCount"`
+	MatchCount   int                       `json:"matchCount"`
+	Matches      []ConversationSearchMatch `json:"matches"`
+}
+
+// ConversationSearchMatch is a highlighted excerpt; matched terms are wrapped
+// in "**".
+type ConversationSearchMatch struct {
+	// EntryIndex is the entry's position in the transcript; the title uses -1.
+	EntryIndex int    `json:"entryIndex"`
+	Role       string `json:"role,omitempty"`
+	// Kind is title, text, tool-use, or compaction.
+	Kind    string `json:"kind"`
+	Snippet string `json:"snippet"`
+}
+
+// ConversationFormat selects the transcript GetConversation returns.
+type ConversationFormat string
+
+const (
+	// ConversationMarkdown renders the transcript, including tool calls and
+	// results, after a metadata header, like kodelet conversation show
+	// --format markdown.
+	ConversationMarkdown ConversationFormat = "markdown"
+	// ConversationMessages lists display messages as role and content.
+	ConversationMessages ConversationFormat = "messages"
+)
+
+// GetConversationOptions configures GetConversation.
+type GetConversationOptions struct {
+	// Format defaults to ConversationMarkdown.
+	Format ConversationFormat
+	// TruncateToolResults shortens verbose tool results in Markdown.
+	TruncateToolResults bool
+}
+
+// Conversation is a saved conversation's metadata and transcript. Markdown is
+// set for ConversationMarkdown and Messages for ConversationMessages.
+type Conversation struct {
+	ID        string                `json:"id"`
+	Title     string                `json:"title"`
+	CWD       string                `json:"cwd,omitempty"`
+	RunnerID  string                `json:"runnerId,omitempty"`
+	CreatedAt time.Time             `json:"createdAt"`
+	UpdatedAt time.Time             `json:"updatedAt"`
+	Markdown  string                `json:"markdown,omitempty"`
+	Messages  []ConversationMessage `json:"messages,omitempty"`
+}
+
+// ConversationMessage is one display message of a saved conversation.
+type ConversationMessage struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
+}
+
+// SearchConversations searches saved conversations by full text, most
+// relevant first, through a short-lived kodelet acp process. Bare words match
+// as prefixes and "quoted text" as an exact phrase; all terms must appear in
+// the same message.
+func (c *Client) SearchConversations(ctx context.Context, query string, opts SearchConversationsOptions) (ConversationSearchResults, error) {
+	query = strings.TrimSpace(query)
+	if query == "" {
+		return ConversationSearchResults{}, errors.New("search query is required")
+	}
+	params := map[string]any{"query": query}
+	for key, value := range map[string]string{"cwd": opts.CWD, "runnerId": opts.RunnerID} {
+		if value = strings.TrimSpace(value); value != "" {
+			params[key] = value
+		}
+	}
+	for key, value := range map[string]int{"limit": opts.Limit, "offset": opts.Offset, "matches": opts.Matches} {
+		if value != 0 {
+			params[key] = value
+		}
+	}
+	raw, err := c.conversationRequest(ctx, conversationSearchMethod, params)
+	if err != nil {
+		return ConversationSearchResults{}, err
+	}
+	var results ConversationSearchResults
+	if err := json.Unmarshal(raw, &results); err != nil || results.Conversations == nil {
+		return ConversationSearchResults{}, errors.New("invalid _conversation/search response from kodelet acp")
+	}
+	return results, nil
+}
+
+// GetConversation reads a saved conversation's transcript through a
+// short-lived kodelet acp process. It returns an error wrapping
+// ErrConversationNotFound for an unknown conversation.
+func (c *Client) GetConversation(ctx context.Context, conversationID string, opts GetConversationOptions) (Conversation, error) {
+	conversationID = strings.TrimSpace(conversationID)
+	if conversationID == "" {
+		return Conversation{}, errors.New("conversation ID is required")
+	}
+	format := opts.Format
+	if format == "" {
+		format = ConversationMarkdown
+	}
+	if format != ConversationMarkdown && format != ConversationMessages {
+		return Conversation{}, fmt.Errorf("conversation format must be %s or %s", ConversationMarkdown, ConversationMessages)
+	}
+	params := map[string]any{"conversationId": conversationID, "format": string(format)}
+	if opts.TruncateToolResults {
+		params["truncateToolResults"] = true
+	}
+	raw, err := c.conversationRequest(ctx, conversationGetMethod, params)
+	if err != nil {
+		return Conversation{}, conversationError(conversationID, err)
+	}
+	var conversation Conversation
+	err = json.Unmarshal(raw, &conversation)
+	hasTranscript := conversation.Markdown != ""
+	if format == ConversationMessages {
+		hasTranscript = conversation.Messages != nil
+	}
+	if err != nil || conversation.ID != conversationID || !hasTranscript {
+		return Conversation{}, errors.New("invalid _conversation/get response from kodelet acp")
+	}
+	return conversation, nil
 }
 
 // GetConversationStatus reads a conversation's status from the daemon

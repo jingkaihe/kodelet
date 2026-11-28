@@ -209,6 +209,26 @@ func ResolveConversationName(metadata map[string]any, fallback string) string {
 	return NormalizeConversationName(fallback)
 }
 
+// ConversationTitleLimit bounds the titles returned by ConversationTitle, in characters.
+const ConversationTitleLimit = 100
+
+// ConversationTitle resolves a conversation's name for listings, falling back to
+// the first nonblank fallback, and truncates it to ConversationTitleLimit characters.
+func ConversationTitle(metadata map[string]any, fallbacks ...string) string {
+	var fallback string
+	for _, candidate := range fallbacks {
+		if strings.TrimSpace(candidate) != "" {
+			fallback = candidate
+			break
+		}
+	}
+	title := []rune(ResolveConversationName(metadata, fallback))
+	if len(title) > ConversationTitleLimit {
+		return strings.TrimSpace(string(title[:ConversationTitleLimit-1])) + "…"
+	}
+	return string(title)
+}
+
 // EnsureConversationName persists the deterministic fallback the first time it is available.
 func EnsureConversationName(metadata map[string]any, fallback string) (map[string]any, string) {
 	if ExplicitConversationName(metadata) == "" && AutomaticConversationName(metadata) == "" {

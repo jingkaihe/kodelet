@@ -158,6 +158,88 @@ export interface StopConversationOptions {
   turnId?: string;
 }
 
+export interface SearchConversationsOptions {
+  /** Keep only conversations saved with this exact absolute directory. */
+  cwd?: string;
+  /** Keep only conversations on this runner. */
+  runnerId?: string;
+  /** Maximum number of conversations, 1-100; defaults to 10. */
+  limit?: number;
+  /** Skip this many of the most relevant conversations. */
+  offset?: number;
+  /** Highlighted excerpts per conversation, 1-10; defaults to 3. */
+  matches?: number;
+}
+
+/** Where a search match was found. */
+export type ConversationSearchMatchKind = "title" | "text" | "tool-use" | "compaction";
+
+/** A highlighted excerpt; matched terms are wrapped in `**`. */
+export interface ConversationSearchMatch {
+  /** The entry's position in the transcript; the title uses -1. */
+  entryIndex: number;
+  role?: string;
+  kind: ConversationSearchMatchKind;
+  snippet: string;
+}
+
+/** One matching conversation. */
+export interface ConversationSearchResult {
+  id: string;
+  title: string;
+  cwd?: string;
+  runnerId?: string;
+  createdAt: string;
+  updatedAt: string;
+  messageCount: number;
+  matchCount: number;
+  matches: ConversationSearchMatch[];
+}
+
+/** One page of matching conversations, most relevant first. */
+export interface ConversationSearchResults {
+  conversations: ConversationSearchResult[];
+  /** Every matching conversation, not only this page. */
+  total: number;
+  /** Conversations not yet indexed; results may be incomplete while nonzero. */
+  searchPending: number;
+}
+
+/**
+ * `markdown` renders the transcript, including tool calls and results, after a
+ * metadata header, like `kodelet conversation show --format markdown`.
+ * `messages` lists display messages as role and content.
+ */
+export type ConversationFormat = "markdown" | "messages";
+
+export interface GetConversationOptions {
+  /** Defaults to `markdown`. */
+  format?: ConversationFormat;
+  /** Shorten verbose tool results in Markdown. */
+  truncateToolResults?: boolean;
+}
+
+/** One display message of a saved conversation. */
+export interface ConversationMessage {
+  role: string;
+  content: string;
+}
+
+/**
+ * A saved conversation's metadata and transcript: `markdown` for the
+ * `markdown` format and `messages` for the `messages` format.
+ */
+export interface Conversation {
+  id: string;
+  title: string;
+  cwd?: string;
+  runnerId?: string;
+  createdAt: string;
+  updatedAt: string;
+  markdown?: string;
+  messages?: ConversationMessage[];
+}
+
 export interface AgentStreamEvent<T = unknown> {
   type: string;
   data: T;
@@ -448,7 +530,61 @@ export class Client {
     await this.conversationRequest("_conversation/stop", { conversationId: id, ...(turnId ? { turnId } : {}) });
   }
 
-  private async conversationRequest(method: string, params: { conversationId: string }): Promise<unknown> {
+  /**
+   * Searches saved conversations by full text, most relevant first, through a
+   * kodelet acp process that lives only for the call. Bare words match as
+   * prefixes and "quoted text" as an exact phrase; all terms must appear in
+   * the same message.
+   */
+  async searchConversations(query: string, options: SearchConversationsOptions = {}): Promise<ConversationSearchResults> {
+    const trimmed = typeof query === "string" ? query.trim() : "";
+    if (!trimmed) {
+      throw new Error("query must be a non-empty search query");
+    }
+    const params: Record<string, unknown> = { query: trimmed };
+    for (const key of ["cwd", "runnerId"] as const) {
+      const value = options[key]?.trim();
+      if (value) {
+        params[key] = value;
+      }
+    }
+    for (const key of ["limit", "offset", "matches"] as const) {
+      if (options[key] !== undefined) {
+        params[key] = options[key];
+      }
+    }
+    const result = await this.conversationRequest("_conversation/search", params);
+    if (!isRecord(result) || !Array.isArray(result.conversations) || typeof result.total !== "number") {
+      throw new Error("Invalid _conversation/search response from kodelet acp");
+    }
+    return result as unknown as ConversationSearchResults;
+  }
+
+  /**
+   * Reads a saved conversation's transcript through a kodelet acp process
+   * that lives only for the call. Rejects with ConversationNotFoundError for
+   * an unknown conversation.
+   */
+  async getConversation(conversationId: string, options: GetConversationOptions = {}): Promise<Conversation> {
+    const id = requireConversationId(conversationId);
+    const format = options.format ?? "markdown";
+    if (format !== "markdown" && format !== "messages") {
+      throw new Error("format must be markdown or messages");
+    }
+    const result = await this.conversationRequest("_conversation/get", {
+      conversationId: id,
+      format,
+      ...(options.truncateToolResults ? { truncateToolResults: true } : {}),
+    });
+    const hasTranscript = isRecord(result)
+      && (format === "markdown" ? typeof result.markdown === "string" && result.markdown !== "" : Array.isArray(result.messages));
+    if (!isRecord(result) || result.id !== id || !hasTranscript) {
+      throw new Error("Invalid _conversation/get response from kodelet acp");
+    }
+    return result as unknown as Conversation;
+  }
+
+  private async conversationRequest(method: string, params: ConversationRequestParams): Promise<unknown> {
     const rpc = new ACPRPCClient(this._spawn(["acp", ...this.serverArgs], { cwd: process.cwd(), env: cleanEnv(this._baseEnv()), stdio: ["pipe", "pipe", "pipe"] }));
     try {
       await rpc.initialize();
@@ -766,6 +902,9 @@ interface InlineExtensionRuntime {
   closed: boolean;
 }
 
+/** Params of a _conversation/* request; a conversationId maps not-found errors. */
+type ConversationRequestParams = Record<string, unknown> & { conversationId?: string };
+
 class ACPRPCClient {
   private nextId = 0;
   private pending = new Map<number, PendingRPCRequest>();
@@ -912,14 +1051,14 @@ class ACPRPCClient {
     return reason === undefined ? { outcome: result.outcome } : { outcome: result.outcome, reason };
   }
 
-  async conversationRequest(method: string, params: { conversationId: string }): Promise<unknown> {
+  async conversationRequest(method: string, params: ConversationRequestParams): Promise<unknown> {
     if (!this.conversationsSupported) {
-      throw new Error("kodelet acp does not support conversation status and stop (conversations version 1); update Kodelet and the daemon");
+      throw new Error("kodelet acp does not support conversation methods (conversations version 1); update Kodelet and the daemon");
     }
     try {
       return await this.request(method, params);
     } catch (error) {
-      if (error instanceof RPCError && error.code === RESOURCE_NOT_FOUND) {
+      if (error instanceof RPCError && error.code === RESOURCE_NOT_FOUND && typeof params.conversationId === "string") {
         throw new ConversationNotFoundError(params.conversationId);
       }
       throw error;

@@ -76,6 +76,8 @@ type fakeRemoteChatClient struct {
 	stopTurn func(string, string)
 	stopErr  error
 	status   func(string) (chat.ConversationStatus, error)
+	query    func(conversations.ListConversationsRequest) (conversations.ListConversationsResponse, error)
+	record   func(string) (convtypes.ConversationRecord, error)
 	requests []chat.ChatRequest
 	stopped  []string
 	steered  []string
@@ -133,6 +135,20 @@ func (c *fakeRemoteChatClient) GetConversationStatus(_ context.Context, conversa
 		return chat.ConversationStatus{}, convtypes.ErrConversationNotFound
 	}
 	return c.status(conversationID)
+}
+
+func (c *fakeRemoteChatClient) QueryConversations(_ context.Context, options conversations.ListConversationsRequest) (conversations.ListConversationsResponse, error) {
+	if c.query == nil {
+		return conversations.ListConversationsResponse{}, nil
+	}
+	return c.query(options)
+}
+
+func (c *fakeRemoteChatClient) LoadConversationRecord(_ context.Context, conversationID string) (convtypes.ConversationRecord, error) {
+	if c.record == nil {
+		return convtypes.ConversationRecord{}, convtypes.ErrConversationNotFound
+	}
+	return c.record(conversationID)
 }
 
 func (c *fakeRemoteChatClient) ListConversations(context.Context, int) ([]convtypes.ConversationSummary, error) {

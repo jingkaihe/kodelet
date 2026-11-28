@@ -6,6 +6,7 @@ package acptypes
 import (
 	"encoding/json"
 	"strings"
+	"time"
 
 	"github.com/pkg/errors"
 )
@@ -223,12 +224,101 @@ type PromptResponse struct {
 	Meta       map[string]any `json:"_meta,omitempty"`
 }
 
-// Conversation extension methods read and stop server conversations without
-// opening a session. Agents advertise them with _meta.conversations.version.
+// Conversation extension methods search, read, and stop server conversations
+// without opening a session. Agents advertise them with _meta.conversations.version.
 const (
 	ConversationStatusMethod = "_conversation/status"
 	ConversationStopMethod   = "_conversation/stop"
+	ConversationSearchMethod = "_conversation/search"
+	ConversationGetMethod    = "_conversation/get"
 )
+
+// ConversationSearchRequest searches saved conversations by full text, most
+// relevant first. Bare words match as prefixes and "quoted text" as an exact
+// phrase; all terms must appear in the same message.
+type ConversationSearchRequest struct {
+	Query string `json:"query"`
+	// CWD keeps only conversations saved with this exact absolute directory.
+	CWD string `json:"cwd,omitempty"`
+	// RunnerID keeps only conversations on this runner.
+	RunnerID string `json:"runnerId,omitempty"`
+	// Limit is 1-100 conversations; 0 uses 10.
+	Limit  int `json:"limit,omitempty"`
+	Offset int `json:"offset,omitempty"`
+	// Matches is 1-10 highlighted excerpts per conversation; 0 uses 3.
+	Matches int `json:"matches,omitempty"`
+}
+
+// ConversationSearchResponse lists one page of matching conversations.
+type ConversationSearchResponse struct {
+	Conversations []ConversationSearchResult `json:"conversations"`
+	// Total counts every matching conversation, not only this page.
+	Total int `json:"total"`
+	// SearchPending counts conversations not yet indexed; results may be
+	// incomplete while it is nonzero.
+	SearchPending int `json:"searchPending"`
+}
+
+// ConversationSearchResult is one matching conversation.
+type ConversationSearchResult struct {
+	ID           string                    `json:"id"`
+	Title        string                    `json:"title"`
+	CWD          string                    `json:"cwd,omitempty"`
+	RunnerID     string                    `json:"runnerId,omitempty"`
+	CreatedAt    time.Time                 `json:"createdAt"`
+	UpdatedAt    time.Time                 `json:"updatedAt"`
+	MessageCount int                       `json:"messageCount"`
+	MatchCount   int                       `json:"matchCount"`
+	Matches      []ConversationSearchMatch `json:"matches"`
+}
+
+// ConversationSearchMatch is a highlighted excerpt; matched terms are wrapped in "**".
+type ConversationSearchMatch struct {
+	// EntryIndex is the entry's position in the transcript; the title uses -1.
+	EntryIndex int    `json:"entryIndex"`
+	Role       string `json:"role,omitempty"`
+	// Kind is title, text, tool-use, or compaction.
+	Kind    string `json:"kind"`
+	Snippet string `json:"snippet"`
+}
+
+// Conversation transcript formats returned by _conversation/get.
+const (
+	// ConversationFormatMarkdown renders the transcript, including tool calls
+	// and results, after a metadata header, like `kodelet conversation show
+	// --format markdown`.
+	ConversationFormatMarkdown = "markdown"
+	// ConversationFormatMessages lists display messages as role and content.
+	ConversationFormatMessages = "messages"
+)
+
+// ConversationGetRequest reads one saved conversation's transcript.
+type ConversationGetRequest struct {
+	ConversationID string `json:"conversationId"`
+	// Format is markdown (the default) or messages.
+	Format string `json:"format,omitempty"`
+	// TruncateToolResults shortens verbose tool results in markdown.
+	TruncateToolResults bool `json:"truncateToolResults,omitempty"`
+}
+
+// ConversationGetResponse is a saved conversation's metadata and transcript in
+// the requested format: Markdown for markdown, Messages for messages.
+type ConversationGetResponse struct {
+	ID        string                `json:"id"`
+	Title     string                `json:"title"`
+	CWD       string                `json:"cwd,omitempty"`
+	RunnerID  string                `json:"runnerId,omitempty"`
+	CreatedAt time.Time             `json:"createdAt"`
+	UpdatedAt time.Time             `json:"updatedAt"`
+	Markdown  string                `json:"markdown,omitempty"`
+	Messages  []ConversationMessage `json:"messages,omitzero"`
+}
+
+// ConversationMessage is one display message of a saved conversation.
+type ConversationMessage struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
+}
 
 // ConversationStatusRequest asks for one conversation's status.
 type ConversationStatusRequest struct {
