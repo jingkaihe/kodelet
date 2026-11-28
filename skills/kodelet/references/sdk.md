@@ -164,6 +164,8 @@ ext.onInitialize(async ({ extension }) => {
 
 In tests, `await harness.initialize({ extension: { id: "weather", config: { model: "gpt-5" } } })` from `createTestHarness()` runs the handlers with that config.
 
+For settings that only change what a handler does, not what it registers, read `ctx.config`. Tool, command, shortcut, and event contexts carry a deeply frozen copy of the same entry, or `{}` when it is unset.
+
 ## Extension tools
 
 Register tools with `ext.registerTool(...)`, provide a Zod `inputSchema`, and return either a string or an object like:

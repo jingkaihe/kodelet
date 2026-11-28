@@ -851,6 +851,40 @@ test("command context includes workspace, storage, env and process helpers", asy
   assert.deepEqual(result, { action: "respond", response: "true:README.md:ok" });
 });
 
+test("call contexts expose the initialized extension config read-only", async () => {
+  const seen: Array<Readonly<Record<string, unknown>>> = [];
+  const extension = defineExtension((ext) => {
+    ext.registerTool({
+      name: "read_config",
+      description: "Read config",
+      inputSchema: z.object({}),
+      execute(_, ctx) {
+        seen.push(ctx.config);
+        assert.throws(() => { (ctx.config as Record<string, unknown>).region = "us"; }, TypeError);
+        assert.throws(() => { (ctx.config.limits as Record<string, unknown>).max = 1; }, TypeError);
+        return String(ctx.config.region);
+      },
+    });
+    ext.on("user.message", (_event, ctx) => {
+      seen.push(ctx.config);
+    });
+  });
+
+  const config = { region: "eu", limits: { max: 3 } };
+  const harness = await createTestHarness(extension);
+  await harness.initialize({ extension: { id: "configured", config } });
+  assert.deepEqual(await harness.executeTool({ name: "read_config", input: {} }), { content: "eu" });
+  await harness.handleEvent({ id: "evt_config", event: "user.message", payload: { message: "hello" } });
+  assert.deepEqual(seen, [config, config]);
+  assert.equal(seen[0], seen[1], "contexts from one initialization share a snapshot");
+  config.region = "us";
+  assert.equal(seen[0].region, "eu", "the snapshot is isolated from the initialize params");
+
+  const uninitialized = createToolContext(undefined).config;
+  assert.deepEqual(uninitialized, {});
+  assert.ok(Object.isFrozen(uninitialized));
+});
+
 test("tool context can request host UI interactions", async () => {
   const extension = defineExtension((ext) => {
     ext.registerTool({
@@ -2000,7 +2034,7 @@ test("runtime registers from extension config during initialization", async (t) 
             name: "greet",
             description: "Reply with " + greeting,
             inputSchema: z.object({}),
-            execute: () => greeting,
+            execute: (_input, ctx) => String(ctx.config.greeting),
           });
         });
       }));

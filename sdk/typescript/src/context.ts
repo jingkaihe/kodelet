@@ -215,6 +215,32 @@ export function createShortcutContext(
   return createSharedContext(init, context, signal, currentHostRPCClient());
 }
 
+const emptyConfig: Readonly<Record<string, unknown>> = Object.freeze({});
+const configSnapshots = new WeakMap<InitializeParams, Readonly<Record<string, unknown>>>();
+
+/** Returns a deeply frozen copy of the initialize config, shared by every context of that initialization. */
+function extensionConfig(init: InitializeParams | undefined): Readonly<Record<string, unknown>> {
+  if (!init?.extension.config) {
+    return emptyConfig;
+  }
+  let snapshot = configSnapshots.get(init);
+  if (!snapshot) {
+    snapshot = deepFreeze(structuredClone(init.extension.config));
+    configSnapshots.set(init, snapshot);
+  }
+  return snapshot;
+}
+
+function deepFreeze<T>(value: T): T {
+  if (value !== null && typeof value === "object" && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const child of Object.values(value)) {
+      deepFreeze(child);
+    }
+  }
+  return value;
+}
+
 function createSharedContext(
   init: InitializeParams | undefined,
   context: BaseCallContext,
@@ -271,6 +297,7 @@ function createSharedContext(
 
   return {
     signal,
+    config: extensionConfig(init),
     sessionId: context.sessionId,
     runnerId: init?.extension.runnerId,
     conversationId: context.conversationId,

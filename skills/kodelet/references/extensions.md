@@ -234,7 +234,7 @@ Config semantics:
 - `max_output_size`: maximum assistant-facing extension tool output.
 - `allow` / `deny`: extension allow/deny lists; deny wins when both match.
 - `tools`: per-tool enablement.
-- `config`: YAML settings keyed by discovered extension ID (full `org@repo/name` for plugins). Each extension's mapping is sent as `extension.config` in the JSON-RPC initialization request (default `{}`). Strings, booleans, numbers, lists and nested mappings are supported; keys follow Viper's case-insensitive, lowercase convention. Extensions validate their own settings, and can register tools and profiles from them with `onInitialize` (TypeScript) or `OnInitialize` (Go). Resource reload rereads workspace YAML and trusted top-level resource sections, not pinned profile or explicit runner settings.
+- `config`: YAML settings keyed by discovered extension ID (full `org@repo/name` for plugins). Each extension's mapping is sent as `extension.config` in the JSON-RPC initialization request (default `{}`). Strings, booleans, numbers, lists and nested mappings are supported; keys follow Viper's case-insensitive, lowercase convention. Extensions validate their own settings, can register tools and profiles from them with `onInitialize` (TypeScript) or `OnInitialize` (Go), and can read them in handlers as `ctx.config` (TypeScript) or `Config()` (Go). Resource reload rereads workspace YAML and trusted top-level resource sections, not pinned profile or explicit runner settings.
 
 Disable for one run:
 

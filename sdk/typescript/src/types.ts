@@ -337,6 +337,8 @@ export interface BrowserConnection {
 
 export interface SharedContext extends Required<Pick<BaseCallContext, "cwd">>, Omit<BaseCallContext, "cwd"> {
   signal: AbortSignal;
+  /** This extension's `extensions.config` entry from initialization, deeply frozen; `{}` when unset. */
+  config: Readonly<Record<string, unknown>>;
   storage: StorageContext;
   path: PathContext;
   fs: FileSystemContext;
