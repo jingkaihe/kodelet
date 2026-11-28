@@ -863,7 +863,7 @@ test("Registered profile names reach ACP without expanding model options", async
       hidden: true,
     });
   }));
-  const manifest = harness.initialize({ capabilities: { profiles: { remote: true } } });
+  const manifest = await harness.initialize({ capabilities: { profiles: { remote: true } } });
   assert.equal(profile, "code-search");
   assert.equal(manifest.profiles?.[0].name, profile);
   const calls: string[][] = [];

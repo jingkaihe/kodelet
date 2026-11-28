@@ -20,6 +20,7 @@ import type {
   ExtensionMetadata,
   ExtensionProfileRegistration,
   HandleEventParams,
+  InitializeHandler,
   InitializeParams,
   InitializeResult,
   ShortcutOptions,
@@ -63,9 +64,18 @@ export class ExtensionHost implements ExtensionAPI {
   private handlers: RegisteredEventHandler[] = [];
   private order = 0;
   private initParams?: InitializeParams;
+  private initializeHandlers: InitializeHandler[] = [];
+  private initializing?: Promise<void>;
 
   setMetadata(metadata: ExtensionMetadata): void {
     this.metadata = { ...this.metadata, ...metadata };
+  }
+
+  onInitialize(handler: InitializeHandler): void {
+    if (typeof handler !== "function") {
+      throw new TypeError("onInitialize requires a function");
+    }
+    this.initializeHandlers.push(handler);
   }
 
   registerProfile(registration: ExtensionProfileRegistration): string {
@@ -143,7 +153,13 @@ export class ExtensionHost implements ExtensionAPI {
     });
   }
 
-  initialize(params: InitializeParams): InitializeResult {
+  /**
+   * Runs initialize handlers on the first call, then declares the registrations.
+   * Later calls reuse the first outcome, including its failure.
+   */
+  async initialize(params: InitializeParams, signal: AbortSignal = new AbortController().signal): Promise<InitializeResult> {
+    this.initializing ??= this.runInitializeHandlers(params, signal);
+    await this.initializing;
     const profilesCapability = params.capabilities?.profiles;
     if (this.profiles.size && (!isRecord(profilesCapability) || profilesCapability.remote !== true)) {
       throw new Error("Remote extension profiles are not supported by this host; update the Kodelet daemon and runner (capabilities.profiles.remote is required)");
@@ -284,6 +300,12 @@ export class ExtensionHost implements ExtensionAPI {
     }
 
     return aggregate;
+  }
+
+  private async runInitializeHandlers(params: InitializeParams, signal: AbortSignal): Promise<void> {
+    for (const handler of [...this.initializeHandlers]) {
+      await handler(params, { signal });
+    }
   }
 
   private subscriptions(): InitializeResult["subscriptions"] {

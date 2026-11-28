@@ -16,7 +16,8 @@ import type {
 } from "./types.js";
 
 export interface ExtensionTestHarness {
-  initialize(params?: Partial<InitializeParams>): InitializeResult;
+  /** Initializes the extension, running its initialize handlers on the first call. */
+  initialize(params?: Partial<InitializeParams>): Promise<InitializeResult>;
   executeTool(params: ExecuteToolParams): Promise<ToolExecutionResult>;
   executeCommand(params: ExecuteCommandParams): Promise<CommandResult>;
   executeShortcut(params: ExecuteShortcutParams): Promise<ShortcutResult | void>;
@@ -28,7 +29,9 @@ export async function createTestHarness(
   hostRPCClient?: HostRPCClient,
 ): Promise<ExtensionTestHarness> {
   const host = await createExtensionHost(entrypoint);
-  let initialized = false;
+  // Calls wait for the latest initialization, so an unawaited initialize()
+  // still completes before the extension handles them.
+  let initialization: Promise<InitializeResult> | undefined;
   const defaultInit: InitializeParams = {
     protocolVersion: "2026-05-30",
     kodelet: { version: "test" },
@@ -41,17 +44,14 @@ export async function createTestHarness(
     capabilities: { toolUpdates: true, shortcuts: { submit: true } },
   };
 
-  const ensureInitialized = () => {
-    if (!initialized) {
-      host.initialize(defaultInit);
-      initialized = true;
-    }
+  const ensureInitialized = async () => {
+    initialization ??= host.initialize(defaultInit);
+    await initialization;
   };
 
   return {
     initialize(params) {
-      initialized = true;
-      return host.initialize({
+      initialization = host.initialize({
         ...defaultInit,
         ...params,
         extension: {
@@ -59,21 +59,22 @@ export async function createTestHarness(
           ...params?.extension,
         },
       });
+      return initialization;
     },
     async executeTool(params) {
-      ensureInitialized();
+      await ensureInitialized();
       return await runWithHostRPCClient(hostRPCClient, () => host.executeTool(params));
     },
     async executeCommand(params) {
-      ensureInitialized();
+      await ensureInitialized();
       return await runWithHostRPCClient(hostRPCClient, () => host.executeCommand(params));
     },
     async executeShortcut(params) {
-      ensureInitialized();
+      await ensureInitialized();
       return await runWithHostRPCClient(hostRPCClient, () => host.executeShortcut(params));
     },
     async handleEvent(params) {
-      ensureInitialized();
+      await ensureInitialized();
       return await runWithHostRPCClient(hostRPCClient, () => host.handleEvent(params));
     },
   };

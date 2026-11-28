@@ -63,14 +63,14 @@ test("machine result schemas are isolated and structured content stays separate 
     });
   }));
   outputSchema.properties.value.type.push("mutated-input");
-  const initialized = harness.initialize();
+  const initialized = await harness.initialize();
   assert.deepEqual(initialized.tools[0]?.outputSchema, expectedSchema);
   assert.equal(initialized.tools[0]?.group, "mcp/server_with_underscores");
   assert.equal(initialized.tools[0]?.short, "Return a structured value.");
   const snapshot = initialized.tools[0]?.outputSchema;
   assert.ok(snapshot);
   (snapshot.properties as Record<string, unknown>).value = "mutated-output";
-  assert.deepEqual(harness.initialize().tools[0]?.outputSchema, expectedSchema);
+  assert.deepEqual((await harness.initialize()).tools[0]?.outputSchema, expectedSchema);
   assert.deepEqual(await harness.executeTool({ name: "structured", input: {} }), {
     content: "Human readable summary",
     data: { presentation: { summary: "Summary" } },
@@ -88,8 +88,8 @@ test("machine result payloads preserve falsy and non-object JSON values", async 
     }));
     const result = await harness.executeTool({ name: "value", input: {} });
     assert.deepEqual(result.structuredContent, structuredContent);
-    assert.equal(harness.initialize().tools[0]?.outputSchema, undefined);
-    assert.equal("short" in (harness.initialize().tools[0] ?? {}), false, "short is omitted unless set");
+    assert.equal((await harness.initialize()).tools[0]?.outputSchema, undefined);
+    assert.equal("short" in ((await harness.initialize()).tools[0] ?? {}), false, "short is omitted unless set");
   }
 });
 
@@ -141,7 +141,7 @@ test("observational output hooks preserve machine data for later observers", asy
   assert.equal(observed, 2);
 });
 
-test("remote profiles preserve ordinary configuration JSON and isolate input and manifest snapshots", () => {
+test("remote profiles preserve ordinary configuration JSON and isolate input and manifest snapshots", async () => {
   const params: InitializeParams = {
     protocolVersion: "test",
     extension: { id: "installed-id" },
@@ -184,7 +184,7 @@ test("remote profiles preserve ordinary configuration JSON and isolate input and
     registration.model = "mutated-input";
     registration.hidden = !hidden;
     settings.future_setting.values.push("mutated-input");
-    const manifest = ext.initialize(params);
+    const manifest = await ext.initialize(params);
     assert.deepEqual(JSON.parse(JSON.stringify(manifest)).profiles, expected);
     assert.ok(manifest.profiles);
     const snapshot = manifest.profiles[0];
@@ -192,18 +192,18 @@ test("remote profiles preserve ordinary configuration JSON and isolate input and
     snapshot.hidden = !hidden;
     (snapshot.options[provider] as typeof settings).future_setting.values.push("mutated-output");
     manifest.profiles.pop();
-    assert.deepEqual(ext.initialize(params).profiles, expected);
+    assert.deepEqual((await ext.initialize(params)).profiles, expected);
     const empty = {
       provider,
       model: "custom-model",
       [provider]: {},
     };
     ext.registerProfile({ name: "empty", ...empty, hidden: false });
-    assert.deepEqual(ext.initialize(params).profiles, [...expected, { name: "empty", options: empty, hidden: false }]);
+    assert.deepEqual((await ext.initialize(params)).profiles, [...expected, { name: "empty", options: empty, hidden: false }]);
   }
 });
 
-test("remote profiles reject invalid required fields, metadata and non-JSON configuration", () => {
+test("remote profiles reject invalid required fields, metadata and non-JSON configuration", async () => {
   const nonJSON = [undefined, () => {}, Symbol("setting"), 1n, NaN, Infinity, new Date()];
   for (const [index, options] of [
     { provider: undefined }, { model: undefined }, { provider: "unknown" }, { provider: null },
@@ -219,14 +219,14 @@ test("remote profiles reject invalid required fields, metadata and non-JSON conf
       model: "test-model",
       ...options,
     } as unknown as ExtensionProfileRegistration), `invalid configuration case ${index}`);
-    assert.equal("profiles" in ext.initialize({
+    assert.equal("profiles" in await ext.initialize({
       protocolVersion: "test",
       extension: { id: "test" },
     }), false);
   }
 });
 
-test("remote profiles validate names independently of extension metadata", () => {
+test("remote profiles validate names independently of extension metadata", async () => {
   const registration = {
     name: "search",
     provider: "openai",
@@ -246,22 +246,22 @@ test("remote profiles validate names independently of extension metadata", () =>
     extension: { id: "installed-id" },
     capabilities: { profiles: { remote: true } },
   };
-  const manifest = ext.initialize(params);
+  const manifest = await ext.initialize(params);
   for (const name of ["code-search", "default", "renamed extension", undefined]) {
     ext.setMetadata({ name });
-    const updated = ext.initialize(params);
+    const updated = await ext.initialize(params);
     assert.equal(updated.name, name ?? "installed-id");
     assert.deepEqual(updated.profiles, manifest.profiles);
     assert.ok(updated.profiles?.some((entry) => entry.name === profile));
   }
   assert.throws(() => ext.registerProfile({ ...registration, model: "different" }), /Duplicate/);
-  assert.deepEqual(ext.initialize(params).profiles, manifest.profiles);
+  assert.deepEqual((await ext.initialize(params)).profiles, manifest.profiles);
   for (const name of ["A", "A" + "a".repeat(127), "0" + "._-".repeat(42) + "z"]) {
     assert.equal(ext.registerProfile({ ...registration, name }), name);
   }
 });
 
-test("remote profiles require explicit host support without affecting ordinary extensions", () => {
+test("remote profiles require explicit host support without affecting ordinary extensions", async () => {
   for (const capabilities of [
     undefined, {}, { profiles: null }, { profiles: {} }, { profiles: [] },
     { profiles: { remote: false } }, { profiles: { remote: "true" } }, { profiles: { remote: 1 } },
@@ -273,9 +273,104 @@ test("remote profiles require explicit host support without affecting ordinary e
       provider: "openai",
       model: "gpt-5.6-luna",
     });
-    assert.throws(() => ext.initialize(params), /update the Kodelet daemon and runner/);
-    assert.equal("profiles" in new ExtensionHost().initialize(params), false);
+    await assert.rejects(ext.initialize(params), /update the Kodelet daemon and runner/);
+    assert.equal("profiles" in await new ExtensionHost().initialize(params), false);
   }
+});
+
+test("initialize handlers register tools and profiles from extension config", async () => {
+  const extension = defineExtension((ext) => {
+    ext.registerTool({ name: "status", description: "Status", inputSchema: z.object({}), execute: () => "ok" });
+    ext.onInitialize(async ({ extension: { config = {} } }) => {
+      await Promise.resolve();
+      if (config.allow_writes === true) {
+        const environments = Array.isArray(config.environments) ? config.environments.map(String) : [];
+        ext.registerTool({
+          name: "deploy",
+          description: "Deploy to one of: " + environments.join(", "),
+          inputSchema: z.object({ environment: z.string() }),
+          execute: (input) => "deployed " + input.environment,
+        });
+      }
+      if (typeof config.model === "string") {
+        ext.registerProfile({ name: "review", provider: "anthropic", model: config.model, hidden: true });
+      }
+    });
+  });
+
+  const configured = await createTestHarness(extension);
+  const init = await configured.initialize({
+    extension: {
+      id: "deploy",
+      config: { allow_writes: true, environments: ["staging", "production"], model: "claude-opus-4-8" },
+    },
+    capabilities: { profiles: { remote: true } },
+  });
+  assert.deepEqual(init.tools.map((tool) => [tool.name, tool.description]), [
+    ["status", "Status"],
+    ["deploy", "Deploy to one of: staging, production"],
+  ]);
+  assert.deepEqual(init.profiles, [
+    { name: "review", options: { provider: "anthropic", model: "claude-opus-4-8" }, hidden: true },
+  ]);
+  assert.deepEqual(await configured.executeTool({ name: "deploy", input: { environment: "staging" } }), {
+    content: "deployed staging",
+  });
+
+  const unconfigured = await createTestHarness(extension);
+  const plain = await unconfigured.initialize();
+  assert.deepEqual(plain.tools.map((tool) => tool.name), ["status"]);
+  assert.equal("profiles" in plain, false);
+});
+
+test("initialize handlers run once in registration order before declarations", async () => {
+  const calls: string[] = [];
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const ext = new ExtensionHost();
+  ext.onInitialize(async (params, ctx) => {
+    calls.push("first:" + params.extension.id + ":" + ctx.signal.aborted);
+    await gate;
+    ext.registerTool({ name: "late", description: "Late", inputSchema: z.object({}), execute: () => "late" });
+  });
+  ext.onInitialize(() => {
+    calls.push("second");
+    ext.onInitialize(() => { calls.push("added during initialization"); });
+  });
+  const params: InitializeParams = { protocolVersion: "test", extension: { id: "ordered" } };
+  const pending = [ext.initialize(params), ext.initialize({ ...params, extension: { id: "concurrent" } })];
+  await Promise.resolve();
+  assert.deepEqual(calls, ["first:ordered:false"]);
+  release();
+  const results = await Promise.all(pending);
+  assert.deepEqual(results.map((result) => result.tools.map((tool) => tool.name)), [["late"], ["late"]]);
+  assert.deepEqual((await ext.initialize(params)).tools.map((tool) => tool.name), ["late"]);
+  assert.deepEqual(calls, ["first:ordered:false", "second"]);
+  assert.throws(() => ext.onInitialize(undefined as never), /onInitialize requires a function/);
+});
+
+test("initialize handler failures fail every initialization", async () => {
+  let calls = 0;
+  const harness = await createTestHarness(defineExtension((ext) => {
+    ext.registerTool({ name: "noop", description: "Noop", inputSchema: z.object({}), execute: () => "noop" });
+    ext.onInitialize(() => {
+      calls++;
+      throw new Error("invalid config");
+    });
+  }));
+  await assert.rejects(harness.initialize(), /invalid config/);
+  await assert.rejects(harness.initialize(), /invalid config/);
+  await assert.rejects(harness.executeTool({ name: "noop", input: {} }), /invalid config/);
+  assert.equal(calls, 1);
+
+  const ext = new ExtensionHost();
+  ext.onInitialize(() => {
+    ext.registerProfile({ name: "review", provider: "openai", model: "gpt-5.6-luna" });
+  });
+  await assert.rejects(
+    ext.initialize({ protocolVersion: "test", extension: { id: "test" } }),
+    /update the Kodelet daemon and runner/,
+  );
 });
 
 test("registers tools, commands, events and executes handlers", async () => {
@@ -331,7 +426,7 @@ test("registers tools, commands, events and executes handlers", async () => {
   });
 
   const harness = await createTestHarness(extension);
-  const init = harness.initialize({ extension: { id: "weather", cwd: process.cwd() } });
+  const init = await harness.initialize({ extension: { id: "weather", cwd: process.cwd() } });
   assert.equal(init.name, "weather");
   assert.equal(init.version, "0.1.0");
   assert.equal(init.tools[0]?.name, "get_weather");
@@ -399,7 +494,7 @@ test("agent.finished subscriptions receive typed termination outcomes and call c
       assert.equal(ctx.conversationId, "conv-finished");
     });
   }));
-  assert.deepEqual(harness.initialize().subscriptions, [
+  assert.deepEqual((await harness.initialize()).subscriptions, [
     { event: "agent.finished", priority: 0 },
   ]);
 
@@ -492,7 +587,7 @@ test("normalizes the supported shortcut forms", async () => {
         ext.registerShortcut(input, { handler() {} });
       }),
     );
-    assert.deepEqual(harness.initialize({ extension: { id: "shortcut", cwd: process.cwd() } }).shortcuts, [
+    assert.deepEqual((await harness.initialize({ extension: { id: "shortcut", cwd: process.cwd() } })).shortcuts, [
       { key: expected },
     ]);
   }
@@ -551,7 +646,7 @@ test("rejects shortcut submit results when the host does not advertise support",
       });
     }),
   );
-  harness.initialize({ capabilities: {} });
+  await harness.initialize({ capabilities: {} });
 
   await assert.rejects(
     harness.executeShortcut({ key: "ctrl+alt+r" }),
@@ -597,7 +692,7 @@ test("registerTool preserves raw JSON Schema and passes input through", async ()
   });
 
   const harness = await createTestHarness(extension);
-  const init = harness.initialize({ extension: { id: "raw-schema", cwd: process.cwd() } });
+  const init = await harness.initialize({ extension: { id: "raw-schema", cwd: process.cwd() } });
   assert.deepEqual(init.tools[0]?.inputSchema, inputSchema);
 
   const valid = { mode: "fast", query: "code", limit: 3 };
@@ -671,7 +766,7 @@ test("preserves explicit zero timeout and merges event timeout options", async (
   });
 
   const harness = await createTestHarness(extension);
-  const init = harness.initialize({ extension: { id: "timeouts", cwd: process.cwd() } });
+  const init = await harness.initialize({ extension: { id: "timeouts", cwd: process.cwd() } });
 
   assert.equal(init.tools[0]?.timeoutInSec, 0);
   assert.equal(init.commands[0]?.timeoutInSec, 0);
@@ -746,7 +841,7 @@ test("command context includes workspace, storage, env and process helpers", asy
   });
 
   const harness = await createTestHarness(extension);
-  harness.initialize({ extension: { id: "ctx", cwd: workspace, dataDir } });
+  await harness.initialize({ extension: { id: "ctx", cwd: workspace, dataDir } });
   const result = await harness.executeCommand({
     name: "open",
     input: { path: "README.md" },
@@ -831,7 +926,7 @@ test("tool updates are ignored when the host does not advertise support", async 
     },
   });
 
-  harness.initialize({ capabilities: {} });
+  await harness.initialize({ capabilities: {} });
   assert.deepEqual(await harness.executeTool({ name: "stream", input: {} }), { content: "done" });
   assert.deepEqual(requests, []);
 });
@@ -859,7 +954,7 @@ test("tool context preserves ordinary and explicit child fork requests", async (
           return { conversationId: " forked-conversation " };
         },
       });
-      harness.initialize({ capabilities: { conversations: { fork: true, ...(hierarchy ? { hierarchy } : {}) } } });
+      await harness.initialize({ capabilities: { conversations: { fork: true, ...(hierarchy ? { hierarchy } : {}) } } });
 
       assert.deepEqual(await harness.executeTool({ name: "fork", input: {} }), { content: "forked-conversation" });
       assert.deepEqual(requests, [{ method: "kodelet.conversation.fork", params }]);
@@ -885,7 +980,7 @@ test("tool context does not silently downgrade a child fork on older hosts", asy
       assert.fail("unsupported child fork must not be sent");
     },
   });
-  harness.initialize({ capabilities: { conversations: { fork: true } } });
+  await harness.initialize({ capabilities: { conversations: { fork: true } } });
   assert.deepEqual(await harness.executeTool({ name: "fork", input: {} }), { content: "unsupported" });
 });
 
@@ -905,7 +1000,7 @@ test("tool context rejects unavailable live conversation forks", async () => {
     });
   });
   const harness = await createTestHarness(extension);
-  harness.initialize({ capabilities: {} });
+  await harness.initialize({ capabilities: {} });
 
   assert.deepEqual(await harness.executeTool({ name: "fork", input: {} }), { content: "unsupported" });
 });
@@ -930,7 +1025,7 @@ test("tool context translates fork unavailable host errors", async () => {
       throw new HostRPCError({ code: -32004, message: "fork unavailable" });
     },
   });
-  harness.initialize({ capabilities: { conversations: { fork: true } } });
+  await harness.initialize({ capabilities: { conversations: { fork: true } } });
 
   assert.deepEqual(await harness.executeTool({ name: "fork", input: {} }), { content: "unavailable" });
 });
@@ -974,7 +1069,7 @@ test("browser acquisition preserves connection details and shares concurrent rel
       assert.fail("browser leases must use the active tool request, not persistent RPC");
     },
   });
-  harness.initialize(browserInit);
+  await harness.initialize(browserInit);
   assert.deepEqual(await harness.executeTool({ name: "browse", input: {} }), { content: "detached" });
   assert.deepEqual(requests, [
     { method: "kodelet.browser.acquire", params: {} },
@@ -1093,7 +1188,7 @@ test("background task leases use persistent host RPC and retry failed release", 
     });
   });
   const harness = await createTestHarness(extension, host);
-  harness.initialize({ capabilities: { runtime: { backgroundTasks: true } } });
+  await harness.initialize({ capabilities: { runtime: { backgroundTasks: true } } });
 
   assert.deepEqual(await harness.executeTool({ name: "background", input: {} }), { content: "lease-1" });
   assert.ok(lease);
@@ -1139,7 +1234,7 @@ test("background task capability returns a local no-op lease and rejects unavail
       return {};
     },
   });
-  harness.initialize({ capabilities: { runtime: { backgroundTasks: true } } });
+  await harness.initialize({ capabilities: { runtime: { backgroundTasks: true } } });
   assert.deepEqual(await harness.executeTool({ name: "background", input: {} }), { content: "local" });
   assert.ok(localLease);
   await localLease.close();
@@ -1151,7 +1246,7 @@ test("background task capability returns a local no-op lease and rejects unavail
       throw new HostRPCError({ code: -32601, message: "host request method not found" });
     },
   });
-  legacyHarness.initialize({ capabilities: { runtime: { backgroundTasks: true } } });
+  await legacyHarness.initialize({ capabilities: { runtime: { backgroundTasks: true } } });
   assert.deepEqual(await legacyHarness.executeTool({ name: "background", input: {} }), { content: "local" });
   assert.ok(localLease);
   await localLease.close();
@@ -1169,7 +1264,7 @@ test("background task capability returns a local no-op lease and rejects unavail
       });
     }),
   );
-  unavailableHarness.initialize({ capabilities: {} });
+  await unavailableHarness.initialize({ capabilities: {} });
   assert.deepEqual(await unavailableHarness.executeTool({ name: "background", input: {} }), {
     content: "unavailable",
   });
@@ -1358,7 +1453,7 @@ test("widgets use sequences and surfaces route host events", async () => {
   });
 
   const harness = await createTestHarness(extension, host);
-  harness.initialize({ capabilities: { ui: { widgets: true, surfaces: true, transcript: true } } });
+  await harness.initialize({ capabilities: { ui: { widgets: true, surfaces: true, transcript: true } } });
   await harness.executeCommand({
     name: "ui",
     context: { uiScopeId: "conversation-a" },
@@ -1440,7 +1535,7 @@ test("same surface ID is isolated by UI scope and routes scoped events", async (
     });
   });
   const harness = await createTestHarness(extension, host);
-  harness.initialize({ capabilities: { ui: { surfaces: true } } });
+  await harness.initialize({ capabilities: { ui: { surfaces: true } } });
 
   for (const scopeId of ["conversation-a", "conversation-b"]) {
     await harness.executeCommand({
@@ -1525,7 +1620,7 @@ test("surface IDs reject overlapping ownership until the active handle closes", 
   });
 
   const harness = await createTestHarness(extension, host);
-  harness.initialize({ capabilities: { ui: { surfaces: true } } });
+  await harness.initialize({ capabilities: { ui: { surfaces: true } } });
   await harness.executeCommand({
     name: "exclusive-surface",
     invocation: { raw: "/exclusive-surface", commandName: "exclusive-surface", args: [], flags: {} },
@@ -1589,7 +1684,7 @@ test("failed surface close keeps ownership and can be retried", async () => {
     });
   });
   const harness = await createTestHarness(extension, host);
-  harness.initialize({ capabilities: { ui: { surfaces: true } } });
+  await harness.initialize({ capabilities: { ui: { surfaces: true } } });
   await harness.executeCommand({
     name: "retry-close",
     invocation: { raw: "/retry-close", commandName: "retry-close", args: [], flags: {} },
@@ -1639,7 +1734,7 @@ test("surface presentation keeps at most one frame in flight and one latest pend
   });
 
   const harness = await createTestHarness(extension, host);
-  harness.initialize({ capabilities: { ui: { surfaces: true } } });
+  await harness.initialize({ capabilities: { ui: { surfaces: true } } });
   await harness.executeCommand({
     name: "bounded-ui",
     invocation: { raw: "/bounded-ui", commandName: "bounded-ui", args: [], flags: {} },
@@ -1715,7 +1810,7 @@ test("surface routing retains initial events until open listeners attach", async
   });
 
   const harness = await createTestHarness(extension, host);
-  harness.initialize({ capabilities: { ui: { surfaces: true } } });
+  await harness.initialize({ capabilities: { ui: { surfaces: true } } });
   await harness.executeCommand({
     name: "early-resize",
     invocation: { raw: "/early-resize", commandName: "early-resize", args: [], flags: {} },
@@ -1762,7 +1857,7 @@ test("UI object IDs reject surrounding whitespace before routing or sequencing",
       return { accepted: true };
     },
   });
-  harness.initialize({ capabilities: { ui: { widgets: true, surfaces: true } } });
+  await harness.initialize({ capabilities: { ui: { widgets: true, surfaces: true } } });
 
   await harness.executeCommand({
     name: "validated-ui",
@@ -1802,7 +1897,7 @@ test("persistent UI APIs are capability gated", async () => {
       return {};
     },
   });
-  harness.initialize({ capabilities: {} });
+  await harness.initialize({ capabilities: {} });
 
   await harness.executeCommand({
     name: "ui",
@@ -1888,6 +1983,52 @@ test("runtime serves JSON-RPC over stdio", async (t) => {
     context: { conversationId: "conv-rpc", cwd: process.cwd() },
   });
   assert.equal(emptyShortcutResult, null);
+});
+
+test("runtime registers from extension config during initialization", async (t) => {
+  const extensionFile = path.join(await mkdtemp(path.join(os.tmpdir(), "kodelet-sdk-rpc-")), "extension.ts");
+  await writeFile(
+    extensionFile,
+    `
+      import { defineExtension, runExtension, z } from ${JSON.stringify(path.resolve("src/index.ts"))};
+
+      runExtension(defineExtension((ext) => {
+        ext.onInitialize(({ extension }, { signal }) => {
+          if (!(signal instanceof AbortSignal)) throw new Error("missing initialize signal");
+          const greeting = String(extension.config?.greeting ?? "hello");
+          ext.registerTool({
+            name: "greet",
+            description: "Reply with " + greeting,
+            inputSchema: z.object({}),
+            execute: () => greeting,
+          });
+        });
+      }));
+    `,
+    "utf8",
+  );
+
+  const child = spawn(process.execPath, ["--import", "tsx", extensionFile], {
+    cwd: process.cwd(),
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  t.after(() => child.kill());
+
+  const client = new RpcTestClient(child.stdout, child.stdin);
+  const init = await client.call("extension.initialize", {
+    protocolVersion: "2026-05-30",
+    kodelet: { version: "test" },
+    extension: { id: "configured", cwd: process.cwd(), dataDir: "", config: { greeting: "bonjour" } },
+    capabilities: {},
+  });
+  assert.deepEqual(init.tools.map((tool: { name: string; description: string }) => [tool.name, tool.description]), [
+    ["greet", "Reply with bonjour"],
+  ]);
+  assert.deepEqual(await client.call("extension.tool.execute", {
+    name: "greet",
+    input: {},
+    context: { conversationId: "conv-rpc", cwd: process.cwd() },
+  }), { content: "bonjour" });
 });
 
 test("runtime runs bounded session cleanup and exits when the host disconnects", async (t) => {

@@ -570,8 +570,23 @@ export type ExtensionProfileRegistration = ExtensionProfileOptions & {
   hidden?: boolean;
 };
 
+/** Context passed to initialize handlers. */
+export interface InitializeContext {
+  /** Aborted when the host cancels initialization or disconnects. */
+  signal: AbortSignal;
+}
+
+/** Registers tools, profiles, commands, shortcuts, or event handlers from initialize parameters such as `params.extension.config`. */
+export type InitializeHandler = (params: InitializeParams, ctx: InitializeContext) => Awaitable<void>;
+
 export interface ExtensionAPI {
   setMetadata(metadata: ExtensionMetadata): void;
+  /**
+   * Run handler once, at the first initialization and before registrations are
+   * declared, so it can register from `params.extension.config`. Handlers run in
+   * registration order; a throw or rejection fails every initialization.
+   */
+  onInitialize(handler: InitializeHandler): void;
   /** Declare a self-contained profile with native snake_case configuration and return its name unchanged. */
   registerProfile(registration: ExtensionProfileRegistration): string;
   registerTool<Schema extends ToolInputSchema>(registration: ToolRegistration<Schema>): void;

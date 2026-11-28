@@ -151,6 +151,19 @@ exec kodelet-extension-node ./dist/index.js
 
 During local development, a wrapper can also run `tsx` against `src/index.ts` as shown in `examples/extensions/workspace/kodelet-extension-workspace`.
 
+To register from the extension's `extensions.config` entry, use `ext.onInitialize(...)`. Its handlers run once, at the first initialization and in registration order, before the extension declares its registrations; a throw or rejection fails initialization, and `ctx.signal` aborts if the host cancels it:
+
+```typescript
+ext.onInitialize(async ({ extension }) => {
+  const model = extension.config?.model;
+  if (typeof model === "string") {
+    ext.registerProfile({ name: "weather-fast", provider: "openai", model, hidden: true });
+  }
+});
+```
+
+In tests, `await harness.initialize({ extension: { id: "weather", config: { model: "gpt-5" } } })` from `createTestHarness()` runs the handlers with that config.
+
 ## Extension tools
 
 Register tools with `ext.registerTool(...)`, provide a Zod `inputSchema`, and return either a string or an object like:

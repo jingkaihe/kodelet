@@ -98,6 +98,8 @@ export type {
   ExtensionToolData,
   FileInfo,
   FileSystemContext,
+  InitializeContext,
+  InitializeHandler,
   InitializeParams,
   InitializeResult,
   JSONSchema,

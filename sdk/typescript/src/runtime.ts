@@ -360,7 +360,7 @@ async function dispatch(
 ): Promise<unknown> {
   switch (request.method) {
     case "extension.initialize":
-      return host.initialize(request.params as never);
+      return await host.initialize(request.params as never, signal);
     case "extension.tool.execute":
       return await host.executeTool(request.params as never, signal);
     case "extension.command.execute":
