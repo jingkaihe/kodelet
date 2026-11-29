@@ -352,6 +352,34 @@ func TestForegroundServerLogsPointToServeOutput(t *testing.T) {
 	assert.ErrorContains(t, err, fmt.Sprintf("runs in the foreground ('kodelet serve', PID %d) and prints its logs there", os.Getpid()))
 }
 
+func TestAuthDisabledForegroundServerIsUsedWithoutCredential(t *testing.T) {
+	directory := localServerTestState(t)
+	forbidLocalServerSpawn(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Empty(t, r.Header.Get("Authorization"))
+		_ = json.NewEncoder(w).Encode(localServerStatus{APIReady: true, InstanceID: "same", EmbeddedRunner: controlplane.EmbeddedRunnerStatus{Enabled: true, Ready: true}})
+	}))
+	defer server.Close()
+	lock, err := tryLocalServerLock(directory, "server.lock")
+	require.NoError(t, err)
+	defer lock.Close()
+	require.NoError(t, publishLocalServer(directory, server.URL, "", "same", false, ""))
+	assert.NoFileExists(t, filepath.Join(directory, "client-token"))
+
+	connection, err := ensureLocalServer(t.Context(), io.Discard)
+	require.NoError(t, err)
+	assert.True(t, connection.AuthDisabled)
+	cmd := &cobra.Command{Use: "run"}
+	addRemoteRunFlags(cmd)
+	token, source, err := resolveControlPlaneAuthToken(cmd, server.URL)
+	require.NoError(t, err)
+	assert.Equal(t, "local-server", source)
+	assert.Empty(t, token)
+	command, stdout, _ := localServerURLTestCommand()
+	require.NoError(t, command.ExecuteContext(t.Context()))
+	assert.Equal(t, server.URL+"\n", stdout.String(), "no token to append")
+}
+
 func TestEnsureLocalServerRejectsUnownedEndpointAndConfigurationMismatch(t *testing.T) {
 	for _, reason := range []string{"unowned endpoint", "configuration file", "configuration mode", "version", "foreground version"} {
 		t.Run(reason, func(t *testing.T) {

@@ -763,15 +763,19 @@ func runServeCommand(ctx context.Context, config *ServeConfig) error {
 		redirect, _ := url.Parse(serverConfig.OIDC.RedirectURL)
 		browserURL = redirect.Scheme + "://" + redirect.Host
 	}
-	// Foreground authenticated servers reachable on loopback are discoverable
-	// too, but local lifecycle commands may not stop/restart them.
+	// Foreground servers reachable on loopback are discoverable too, even
+	// with authentication disabled, but local lifecycle commands may not
+	// stop/restart them.
 	localHost := localServerHost(serverConfig.Host)
-	discoverable := localHost != "" && serverConfig.WebAuthMode != controlplane.WebAuthModeNone
+	discoverable := localHost != ""
 	if discoverable {
 		token, webURL := serverConfig.AuthToken, ""
-		if serverConfig.WebAuthMode == controlplane.WebAuthModeOIDC {
+		switch serverConfig.WebAuthMode {
+		case controlplane.WebAuthModeOIDC:
 			token = serverConfig.LocalAuthToken
 			webURL = browserURL
+		case controlplane.WebAuthModeNone:
+			token = ""
 		}
 		endpoint := serveBaseURL(localServerEndpointHost(localHost, listener.Addr()), listener.Addr().(*net.TCPAddr).Port)
 		if err := publishLocalServer(directory, endpoint, token, serverConfig.InstanceID, config.Managed, webURL); err != nil {

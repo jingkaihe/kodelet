@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
 	"syscall"
 	"time"
 
@@ -85,11 +84,11 @@ func localServerStatusCommand(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	token, err := os.ReadFile(filepath.Join(directory, "client-token"))
+	token, err := readLocalServerToken(directory, connection)
 	if err != nil {
 		return err
 	}
-	status, err := probeLocalServer(cmd.Context(), connection, string(token))
+	status, err := probeLocalServer(cmd.Context(), connection, token)
 	if err != nil {
 		return err
 	}
@@ -97,7 +96,12 @@ func localServerStatusCommand(cmd *cobra.Command, _ []string) error {
 	if !connection.Managed {
 		log = "printed by 'kodelet serve', not saved to a file"
 	}
-	fmt.Fprintf(cmd.OutOrStdout(), "Server: %s\nPID: %d\nVersion: %s\nManaged: %t\nAPI ready: %t\nRunner ready: %t\nActive runs: %d\nLog: %s\n", connection.URL, connection.PID, status.Version, connection.Managed, status.APIReady, status.EmbeddedRunner.Ready, status.ActiveRuns, log)
+	output := cmd.OutOrStdout()
+	fmt.Fprintf(output, "Server: %s\nPID: %d\nVersion: %s\nManaged: %t\n", connection.URL, connection.PID, status.Version, connection.Managed)
+	if connection.AuthDisabled {
+		fmt.Fprintln(output, "Authentication: off")
+	}
+	fmt.Fprintf(output, "API ready: %t\nRunner ready: %t\nActive runs: %d\nLog: %s\n", status.APIReady, status.EmbeddedRunner.Ready, status.ActiveRuns, log)
 	if status.EmbeddedRunner.Error != "" {
 		fmt.Fprintf(cmd.OutOrStdout(), "Runner error: %s\n", status.EmbeddedRunner.Error)
 	}
@@ -149,10 +153,10 @@ func discoverLocalServer(ctx context.Context, output io.Writer) (localServerConn
 		return localServerConnection{}, "", err
 	}
 	if connection, err := readLocalServerConnection(directory); err == nil {
-		if token, err := os.ReadFile(filepath.Join(directory, "client-token")); err == nil {
-			status, probeErr := probeLocalServer(ctx, connection, string(token))
+		if token, err := readLocalServerToken(directory, connection); err == nil {
+			status, probeErr := probeLocalServer(ctx, connection, token)
 			if probeErr == nil && status.APIReady {
-				return connection, strings.TrimSpace(string(token)), nil
+				return connection, token, nil
 			}
 		}
 	}
@@ -160,11 +164,11 @@ func discoverLocalServer(ctx context.Context, output io.Writer) (localServerConn
 	if err != nil {
 		return localServerConnection{}, "", err
 	}
-	token, err := os.ReadFile(filepath.Join(directory, "client-token"))
+	token, err := readLocalServerToken(directory, connection)
 	if err != nil {
 		return connection, "", errors.Wrap(err, "failed to read the local server access token")
 	}
-	return connection, strings.TrimSpace(string(token)), nil
+	return connection, token, nil
 }
 
 func localServerURLCommand(cmd *cobra.Command, _ []string) error {
@@ -179,7 +183,7 @@ func localServerURLCommand(cmd *cobra.Command, _ []string) error {
 		displayURL = connection.WebURL
 	}
 	target := displayURL
-	if connection.WebURL == "" && !noToken {
+	if connection.WebURL == "" && !noToken && token != "" {
 		target = serveURLWithToken(connection.URL, token)
 	}
 	if !open {
@@ -283,18 +287,18 @@ func stopLocalServer(ctx context.Context, output io.Writer, force bool) error {
 	if !connection.Managed {
 		return errors.Errorf("'kodelet server' commands do not stop a server started with 'kodelet serve'; %s", localServerStopAdvice(connection))
 	}
-	token, err := os.ReadFile(filepath.Join(directory, "client-token"))
+	token, err := readLocalServerToken(directory, connection)
 	if err != nil {
 		return err
 	}
-	if _, err := probeLocalServer(ctx, connection, string(token)); err != nil {
+	if _, err := probeLocalServer(ctx, connection, token); err != nil {
 		return err
 	}
 	body, err := json.Marshal(map[string]any{"instanceId": connection.InstanceID, "force": force})
 	if err != nil {
 		return err
 	}
-	response, err := localServerRequest(ctx, connection, string(token), http.MethodPost, "/api/server/stop", bytes.NewReader(body))
+	response, err := localServerRequest(ctx, connection, token, http.MethodPost, "/api/server/stop", bytes.NewReader(body))
 	if err != nil {
 		return err
 	}

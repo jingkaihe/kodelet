@@ -6,7 +6,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -314,8 +313,8 @@ func resolveControlPlaneAuthToken(cmd *cobra.Command, server string) (token stri
 			}
 			connection, readErr := readLocalServerConnection(directory)
 			if readErr == nil && connection.URL == server {
-				value, tokenErr := os.ReadFile(filepath.Join(directory, "client-token"))
-				return strings.TrimSpace(string(value)), "local-server", tokenErr
+				token, tokenErr := readLocalServerToken(directory, connection)
+				return token, "local-server", tokenErr
 			}
 		}
 	}

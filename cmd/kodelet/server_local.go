@@ -36,6 +36,8 @@ type localServerConnection struct {
 	ConfigFile    string `json:"configFile,omitempty"`
 	ConfigMode    string `json:"configMode"`
 	Managed       bool   `json:"managed"`
+	// AuthDisabled servers publish no client-token; clients send no credential.
+	AuthDisabled bool `json:"authDisabled,omitempty"`
 }
 
 type localServerStatus struct {
@@ -161,15 +163,27 @@ func publishLocalServer(directory, endpoint, token, instanceID string, managed b
 	connection := localServerConnection{
 		SchemaVersion: 1, URL: endpoint, WebURL: webURL, PID: os.Getpid(), InstanceID: instanceID,
 		Version: version.Version, ConfigFile: configFile, ConfigMode: configMode, Managed: managed,
+		AuthDisabled: token == "",
 	}
 	data, err := json.MarshalIndent(connection, "", "  ")
 	if err != nil {
 		return err
 	}
-	if err := writeLocalServerFile(directory, "client-token", []byte(token)); err != nil {
-		return err
+	if token != "" {
+		if err := writeLocalServerFile(directory, "client-token", []byte(token)); err != nil {
+			return err
+		}
 	}
 	return writeLocalServerFile(directory, "connection.json", append(data, '\n'))
+}
+
+// readLocalServerToken returns no token for a server with authentication disabled.
+func readLocalServerToken(directory string, connection localServerConnection) (string, error) {
+	if connection.AuthDisabled {
+		return "", nil
+	}
+	token, err := os.ReadFile(filepath.Join(directory, "client-token"))
+	return strings.TrimSpace(string(token)), err
 }
 
 func localServerRequest(ctx context.Context, connection localServerConnection, token, method, path string, body io.Reader) (*http.Response, error) {
@@ -177,7 +191,9 @@ func localServerRequest(ctx context.Context, connection localServerConnection, t
 	if err != nil {
 		return nil, err
 	}
-	request.Header.Set("Authorization", "Bearer "+token)
+	if token != "" {
+		request.Header.Set("Authorization", "Bearer "+token)
+	}
 	request.Header.Set("Content-Type", "application/json")
 	client := &http.Client{
 		Timeout:       2 * time.Second,
@@ -371,12 +387,12 @@ func ensureLocalServer(ctx context.Context, output io.Writer) (localServerConnec
 		// is confirmed absent; a reachable but unhealthy server is not missing.
 		connection, readErr := readLocalServerConnection(directory)
 		if readErr == nil {
-			token, tokenErr := os.ReadFile(filepath.Join(directory, "client-token"))
+			token, tokenErr := readLocalServerToken(directory, connection)
 			if tokenErr != nil {
 				_ = lock.Close()
 				return connection, tokenErr
 			}
-			_, probeErr := probeLocalServer(ctx, connection, string(token))
+			_, probeErr := probeLocalServer(ctx, connection, token)
 			if !errors.Is(probeErr, syscall.ECONNREFUSED) {
 				_ = lock.Close()
 				return connection, errors.New("local server state has no process lock but its endpoint is not confirmed stopped; refusing to start a competing server")
@@ -441,11 +457,11 @@ func ensureLocalServer(ctx context.Context, output io.Writer) (localServerConnec
 			if connection.Version != version.Version {
 				return connection, errors.Errorf("the local server runs Kodelet %s, but this command is %s; %s", connection.Version, version.Version, localServerRestartAdvice(connection))
 			}
-			token, err := os.ReadFile(filepath.Join(directory, "client-token"))
+			token, err := readLocalServerToken(directory, connection)
 			if err != nil {
 				return connection, err
 			}
-			status, err := probeLocalServer(ctx, connection, string(token))
+			status, err := probeLocalServer(ctx, connection, token)
 			if err != nil && !errors.Is(err, syscall.ECONNREFUSED) {
 				return connection, err
 			}

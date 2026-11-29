@@ -460,7 +460,11 @@ serve:
 					return status.APIReady && !status.EmbeddedRunner.Enabled
 				}, 10*time.Second, 20*time.Millisecond, "foreground server must accept unauthenticated requests on the inherited port")
 				assert.Equal(t, discoveries, discoveryCalls.Load(), "--skip-auth must not initialize OIDC")
-				assert.NoFileExists(t, filepath.Join(directory, "connection.json"))
+				// Clients use it without a credential, so none is published.
+				published, err := readLocalServerConnection(directory)
+				require.NoError(t, err)
+				assert.True(t, published.AuthDisabled)
+				assert.False(t, published.Managed)
 				assert.NoFileExists(t, filepath.Join(directory, "client-token"))
 				require.NoError(t, process.Process.Signal(os.Interrupt))
 				select {
