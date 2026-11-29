@@ -309,7 +309,7 @@ case ":$PATH:" in
   *":$dir:"*) ;;
   *) echo "Warning: $dir is not on PATH; Kodelet discovers the extension only from directories on the runner's PATH." ;;
 esac
-echo "Use /reload in running conversations, and restart the schedule daemon if it is running."
+echo 'Use /reload in running conversations, and run "kodelet-extension-schedule daemon restart" if the schedule daemon is running.'
 ''']
 
 [tasks.schedule-test]

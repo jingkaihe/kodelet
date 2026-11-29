@@ -1,14 +1,16 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -39,7 +41,8 @@ const rootLong = `Run agent instructions on recurring schedules.
 
 Without a command, serve the Kodelet extension protocol on stdin and stdout.
 Kodelet starts the executable this way to give agents tools that manage the
-schedules of their workspace. Run "daemon" separately to start due runs.
+schedules of their workspace. Run "daemon install" to start due runs in the
+background.
 
 Settings come from flags, KODELET_SCHEDULE_* environment variables (for
 example KODELET_SCHEDULE_DB or KODELET_SCHEDULE_POLL_INTERVAL), and the config
@@ -53,6 +56,8 @@ type cli struct {
 	v            *viper.Viper
 	runExtension func(ctx context.Context, settings extensionSettings) error
 	runDaemon    func(ctx context.Context, settings daemonSettings, logger *slog.Logger) error
+	services     func() (serviceManager, error)
+	resolveEnv   func(ctx context.Context, settings environmentSettings, kodelet string) runEnvironment
 }
 
 func newCLI() *cli {
@@ -63,7 +68,16 @@ func newCLI() *cli {
 	// these tools keep that work visible and bounded, so they do not ask by
 	// default.
 	v.SetDefault(keyAutoApprove, true)
-	return &cli{v: v, runExtension: runExtension, runDaemon: runDaemon}
+	v.SetDefault(keyLoginShellEnv, true)
+	return &cli{
+		v:            v,
+		runExtension: runExtension,
+		runDaemon:    runDaemon,
+		services:     newServiceManager,
+		resolveEnv: func(ctx context.Context, settings environmentSettings, kodelet string) runEnvironment {
+			return resolveRunEnvironment(ctx, settings, kodelet, readUserLoginEnvironment)
+		},
+	}
 }
 
 func newRootCommand() *cobra.Command {
@@ -101,42 +115,290 @@ func (c *cli) rootCommand() *cobra.Command {
 	return root
 }
 
+const daemonLong = `Run and manage the schedule daemon, which starts due runs.
+
+"daemon install" runs it as a launchd agent on macOS or a systemd user service
+on Linux, which start it at login. Each run starts a new conversation through
+"kodelet acp" on the schedule's runner, directory, and model profile, with the
+environment of the user's login shell. Runs keep going on the server when the
+daemon stops, and the daemon records their outcomes when it starts again. Only
+one daemon can use a database at a time.`
+
 func (c *cli) daemonCommand() *cobra.Command {
-	v := c.v
 	cmd := &cobra.Command{
 		Use:   "daemon",
-		Short: "Start due scheduled runs until interrupted",
-		Long: `Start due scheduled runs until interrupted.
-
-Each run starts a new conversation through "kodelet acp" on the schedule's
-runner, directory, and model profile. Runs keep going on the server when the
-daemon stops, and the daemon records their outcomes when it starts again.
-Supervise the daemon with launchd or systemd; only one daemon can use a
-database at a time.`,
-		Args: cobra.NoArgs,
+		Short: "Run and manage the schedule daemon that starts due runs",
+		Long:  daemonLong,
+		Args:  cobra.NoArgs,
+		// Service definitions written before "daemon run" existed run this.
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			settings, err := daemonSettingsFrom(v)
-			if err != nil {
-				return err
-			}
-			logger := slog.New(slog.NewTextHandler(cmd.ErrOrStderr(), nil))
-			return c.runDaemon(cmd.Context(), settings, logger)
+			fmt.Fprintln(cmd.ErrOrStderr(), `"daemon" without a command is deprecated; use "daemon run", or "daemon install" to run it as a service`)
+			return c.runForeground(cmd)
 		},
 	}
+	addRunFlags(cmd.Flags())
+	cmd.Flags().VisitAll(func(flag *pflag.Flag) { flag.Hidden = true })
+	run := &cobra.Command{
+		Use:   "run",
+		Short: "Start due scheduled runs in the foreground until interrupted",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return c.runForeground(cmd)
+		},
+	}
+	addRunFlags(run.Flags())
+	cmd.AddCommand(
+		run,
+		c.installCommand(),
+		c.serviceCommand("uninstall", "Stop the schedule daemon service and remove it", "Uninstalled", serviceManager.Uninstall),
+		c.serviceCommand("start", "Start the schedule daemon service", "Started", serviceManager.Start),
+		c.serviceCommand("stop", "Stop the schedule daemon service until the next login or start", "Stopped", serviceManager.Stop),
+		c.serviceCommand("restart", "Restart the schedule daemon service, reading the login shell again", "Restarted", serviceManager.Restart),
+		c.statusCommand(),
+		c.logsCommand(),
+		c.envCommand(),
+		dumpEnvCommand(),
+	)
+	return cmd
+}
+
+var runFlagKeys = map[string]string{
+	"server":        keyServer,
+	"kodelet":       keyKodelet,
+	"poll-interval": keyPollInterval,
+	"concurrency":   keyConcurrency,
+	"run-timeout":   keyRunTimeout,
+	"misfire-grace": keyMisfireGrace,
+}
+
+func addRunFlags(flags *pflag.FlagSet) {
 	defaults := defaultDaemonConfig()
-	flags := cmd.Flags()
 	flags.String("server", "", "Kodelet server URL (default: the kodelet CLI's configured or local server)")
-	flags.String("kodelet", "kodelet", "kodelet executable that runs scheduled instructions")
+	flags.String("kodelet", "kodelet", "kodelet executable that runs scheduled instructions, looked up on the login shell's PATH")
 	flags.Duration("poll-interval", defaults.PollInterval, "how often to check for due schedules")
 	flags.Int("concurrency", defaults.Concurrency, "maximum number of runs at once")
 	flags.Duration("run-timeout", defaults.RunTimeout, "stop runs that take longer than this (0 disables)")
 	flags.Duration("misfire-grace", defaults.MisfireGrace, "skip runs missed by more than this, for example while the host slept")
-	mustBind(v, keyServer, flags.Lookup("server"))
-	mustBind(v, keyKodelet, flags.Lookup("kodelet"))
-	mustBind(v, keyPollInterval, flags.Lookup("poll-interval"))
-	mustBind(v, keyConcurrency, flags.Lookup("concurrency"))
-	mustBind(v, keyRunTimeout, flags.Lookup("run-timeout"))
-	mustBind(v, keyMisfireGrace, flags.Lookup("misfire-grace"))
+}
+
+// runForeground binds the flags of whichever command runs the daemon.
+func (c *cli) runForeground(cmd *cobra.Command) error {
+	for name, key := range runFlagKeys {
+		mustBind(c.v, key, cmd.Flags().Lookup(name))
+	}
+	settings, err := daemonSettingsFrom(c.v)
+	if err != nil {
+		return err
+	}
+	logger := slog.New(slog.NewTextHandler(cmd.ErrOrStderr(), nil))
+	return c.runDaemon(cmd.Context(), settings, logger)
+}
+
+func (c *cli) installCommand() *cobra.Command {
+	return &cobra.Command{
+		Use:   "install",
+		Short: "Run the schedule daemon as a launchd agent or systemd user service",
+		Long: `Run the schedule daemon as a launchd agent on macOS or a systemd user service
+on Linux, which starts it at login and restarts it if it fails. Installing
+again updates the service and restarts it.
+
+The service runs "daemon run" with only KODELET_BASE_PATH, KODELET_CONFIG_FILE,
+KODELET_CONFIG_FILE_MODE, KODELET_SCHEDULE_CONFIG, and KODELET_SCHEDULE_DB from
+this environment, or from --config and --db. The daemon reads PATH and
+everything else from your login shell when it starts.`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			manager, err := c.services()
+			if err != nil {
+				return err
+			}
+			if status, err := manager.Status(cmd.Context()); err == nil && !status.Running {
+				path, err := dbPathFrom(c.v)
+				if err != nil {
+					return err
+				}
+				if daemonLockHeld(path) {
+					return errors.Errorf("another schedule daemon is already running for %s; stop it before installing the service", path)
+				}
+			}
+			executable, err := stableExecutable()
+			if err != nil {
+				return err
+			}
+			env, err := serviceSettingsEnv(cmd)
+			if err != nil {
+				return err
+			}
+			spec := serviceSpec{Executable: executable, Args: []string{"daemon", "run"}, Env: env}
+			advice, err := manager.Install(cmd.Context(), spec)
+			if err != nil {
+				return err
+			}
+			out := cmd.OutOrStdout()
+			fmt.Fprintf(out, "Installed and started the %s.\nDefinition: %s\n", manager.Describe(), manager.DefinitionPath())
+			for _, line := range advice {
+				fmt.Fprintln(out, line)
+			}
+			fmt.Fprintln(out, `Check it with "kodelet-extension-schedule daemon status".`)
+			return nil
+		},
+	}
+}
+
+func (c *cli) serviceCommand(use, short, done string, action func(serviceManager, context.Context) error) *cobra.Command {
+	return &cobra.Command{
+		Use:   use,
+		Short: short,
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			manager, err := c.services()
+			if err != nil {
+				return err
+			}
+			if err := action(manager, cmd.Context()); err != nil {
+				return err
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "%s the %s.\n", done, manager.Describe())
+			return nil
+		},
+	}
+}
+
+func (c *cli) statusCommand() *cobra.Command {
+	return &cobra.Command{
+		Use:   "status",
+		Short: "Show the schedule daemon service, heartbeat, and environment",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			out := cmd.OutOrStdout()
+			var service serviceStatus
+			manager, err := c.services()
+			if err != nil {
+				fmt.Fprintf(out, "Service:     %v\n", err)
+			} else {
+				if service, err = manager.Status(cmd.Context()); err != nil {
+					return err
+				}
+				state := service.State
+				if service.PID > 0 {
+					state += fmt.Sprintf(", PID %d", service.PID)
+				}
+				fmt.Fprintf(out, "Service:     %s\nDefinition:  %s\nState:       %s\n", manager.Describe(), manager.DefinitionPath(), state)
+			}
+			path, err := dbPathFrom(c.v)
+			if err != nil {
+				return err
+			}
+			store, err := openStore(cmd.Context(), path)
+			if err != nil {
+				return err
+			}
+			defer store.Close()
+			daemonStatus, found, err := store.Daemon(cmd.Context())
+			if err != nil {
+				return err
+			}
+			health := assessDaemon(daemonStatus, found, time.Now())
+			heartbeat := health.State
+			switch {
+			case service.Running && daemonStatus.PID != service.PID:
+				// The heartbeat is the previous daemon's, so it would mislead.
+				heartbeat = fmt.Sprintf("starting, PID %d has not reported yet", service.PID)
+				health = daemonHealth{}
+			case health.HeartbeatAt != nil:
+				heartbeat += fmt.Sprintf(", PID %d, last heartbeat %s", daemonStatus.PID, formatTime(*health.HeartbeatAt))
+			}
+			fmt.Fprintf(out, "Database:    %s\nDaemon:      %s\n", path, heartbeat)
+			if health.Environment != "" {
+				fmt.Fprintf(out, "Environment: %s\n", health.Environment)
+			}
+			if health.Warning != "" {
+				fmt.Fprintf(out, "Warning:     %s\n", health.Warning)
+			}
+			return nil
+		},
+	}
+}
+
+func (c *cli) logsCommand() *cobra.Command {
+	return &cobra.Command{
+		Use:   "logs",
+		Short: "Show recent schedule daemon service logs",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			manager, err := c.services()
+			if err != nil {
+				return err
+			}
+			return manager.Logs(cmd.Context(), cmd.OutOrStdout())
+		},
+	}
+}
+
+func (c *cli) envCommand() *cobra.Command {
+	var jsonOutput bool
+	cmd := &cobra.Command{
+		Use:   "env",
+		Short: "Show the environment the schedule daemon gives kodelet processes",
+		Long: `Read the login shell as the schedule daemon does, and show where the
+environment of kodelet processes comes from, the kodelet executable, PATH, and
+the names of the other variables. Other values are hidden, since they may be
+secrets.`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			settings, err := environmentSettingsFrom(c.v)
+			if err != nil {
+				return err
+			}
+			env := c.resolveEnv(cmd.Context(), settings, c.v.GetString(keyKodelet))
+			path, ok := env.Vars["PATH"]
+			if !ok {
+				path = os.Getenv("PATH")
+			}
+			names := slices.Sorted(maps.Keys(env.Vars))
+			out := cmd.OutOrStdout()
+			if jsonOutput {
+				encoder := json.NewEncoder(out)
+				encoder.SetIndent("", "  ")
+				return encoder.Encode(map[string]any{
+					"source":    env.Source,
+					"shell":     env.Shell,
+					"elapsedMs": env.Elapsed.Milliseconds(),
+					"kodelet":   env.Kodelet,
+					"path":      path,
+					"variables": names,
+					"warning":   env.Warning,
+				})
+			}
+			fmt.Fprintf(out, "Source:  %s (read in %s)\n", env.Source, env.Elapsed.Round(time.Millisecond))
+			fmt.Fprintf(out, "kodelet: %s\nPATH:    %s\n", cmp.Or(env.Kodelet, "not found"), path)
+			fmt.Fprintf(out, "Variables set for kodelet processes (values hidden):\n")
+			for _, name := range names {
+				fmt.Fprintf(out, "  %s\n", name)
+			}
+			if env.Warning != "" {
+				fmt.Fprintf(out, "Warning: %s\n", env.Warning)
+			}
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&jsonOutput, "json", false, "print JSON")
+	return cmd
+}
+
+func dumpEnvCommand() *cobra.Command {
+	var marker string
+	cmd := &cobra.Command{
+		Use:    "dump-env",
+		Hidden: true,
+		Args:   cobra.NoArgs,
+		// Skip the config file, which a login shell must not depend on.
+		PersistentPreRunE: func(*cobra.Command, []string) error { return nil },
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return dumpEnvironment(cmd.OutOrStdout(), marker)
+		},
+	}
+	cmd.Flags().StringVar(&marker, "marker", "", "marker around the printed environment")
 	return cmd
 }
 
@@ -268,10 +530,11 @@ func extensionSettingsFrom(v *viper.Viper) (extensionSettings, error) {
 
 // daemonSettings are the resolved daemon options.
 type daemonSettings struct {
-	DBPath  string
-	Server  string
-	Kodelet string
-	Config  daemonConfig
+	DBPath      string
+	Server      string
+	Kodelet     string
+	Config      daemonConfig
+	Environment environmentSettings
 }
 
 func daemonSettingsFrom(v *viper.Viper) (daemonSettings, error) {
@@ -298,6 +561,9 @@ func daemonSettingsFrom(v *viper.Viper) (daemonSettings, error) {
 	if settings.Config.Concurrency, err = cast.ToIntE(v.Get(keyConcurrency)); err != nil {
 		return settings, errors.Errorf("invalid %s: %v", keyConcurrency, v.Get(keyConcurrency))
 	}
+	if settings.Environment, err = environmentSettingsFrom(v); err != nil {
+		return settings, err
+	}
 	if err := settings.Config.validate(); err != nil {
 		return settings, err
 	}
@@ -320,10 +586,6 @@ func runExtension(ctx context.Context, settings extensionSettings) error {
 }
 
 func runDaemon(ctx context.Context, settings daemonSettings, logger *slog.Logger) error {
-	command, err := exec.LookPath(settings.Kodelet)
-	if err != nil {
-		return errors.Wrapf(err, "kodelet executable %q not found; set --kodelet", settings.Kodelet)
-	}
 	store, err := openStore(ctx, settings.DBPath)
 	if err != nil {
 		return err
@@ -334,9 +596,13 @@ func runDaemon(ctx context.Context, settings daemonSettings, logger *slog.Logger
 		return err
 	}
 	defer lock.Close()
-	logger.Info("using schedule database", "path", settings.DBPath, "kodelet", command)
-	runs := agentExecutor{server: settings.Server, command: command}
+	logger.Info("using schedule database", "path", settings.DBPath)
+	env := newEnvironmentState(func(ctx context.Context) runEnvironment {
+		return resolveRunEnvironment(ctx, settings.Environment, settings.Kodelet, readUserLoginEnvironment)
+	}, logger)
+	runs := agentExecutor{server: settings.Server, env: env.Current}
 	d := newDaemon(store, runs, runs, settings.Config, logger)
+	d.environment = env
 	return d.run(ctx)
 }
 

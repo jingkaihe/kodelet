@@ -27,9 +27,9 @@ const (
 )
 
 const (
-	notStartedMessage   = "the schedule daemon stopped before the run started"
-	neverStartedMessage = "the run never started: the schedule daemon stopped before submitting its instruction, or its conversation was deleted"
-	unsupportedMessage  = "the schedule daemon lost track of the run, and this Kodelet version cannot report its outcome; update Kodelet"
+	notStartedMessage   = "the task scheduler stopped before the run started"
+	neverStartedMessage = "the run never started: the task scheduler stopped before submitting its instruction, or its conversation was deleted"
+	unsupportedMessage  = "the task scheduler lost track of the run, and this Kodelet version cannot report its outcome; update Kodelet"
 )
 
 // daemonConfig tunes the scheduler loop.
@@ -89,6 +89,9 @@ type daemon struct {
 	now    func() time.Time
 	log    *slog.Logger
 	status DaemonStatus
+	// environment is nil when kodelet processes need nothing beyond the
+	// daemon's own environment, as in tests.
+	environment *environmentState
 
 	mu     sync.Mutex
 	active map[int64]bool
@@ -165,6 +168,11 @@ type occupancy struct {
 // schedule.
 func (d *daemon) tick(ctx, jobs context.Context) {
 	now := d.now()
+	if d.environment != nil {
+		d.environment.Refresh(ctx, now)
+		env := d.environment.Current()
+		d.status.Environment, d.status.EnvironmentWarning = env.Source, env.Warning
+	}
 	d.status.HeartbeatAt = now
 	if err := d.store.SaveHeartbeat(ctx, d.status); err != nil {
 		d.log.Warn("failed to record heartbeat", "error", err)
@@ -220,7 +228,7 @@ func (d *daemon) dispatch(ctx, jobs context.Context, schedule Schedule, now time
 	next := spec.Next(now)
 	switch {
 	case now.Sub(due) > d.config.MisfireGrace:
-		reason := fmt.Sprintf("missed by %s, longer than the misfire grace of %s; the daemon was not running or the host was asleep",
+		reason := fmt.Sprintf("missed by %s, longer than the misfire grace of %s; the task scheduler was not running or the host was asleep",
 			now.Sub(due).Round(time.Minute), d.config.MisfireGrace)
 		d.skip(ctx, log, schedule.ID, due, next, now, reason)
 	case occupied.schedules[schedule.ID]:
@@ -507,6 +515,15 @@ func acquireDaemonLock(dbPath string) (*os.File, error) {
 	return file, nil
 }
 
+func daemonLockHeld(dbPath string) bool {
+	file, err := os.OpenFile(dbPath+".lock", os.O_RDWR, 0)
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	return errors.Is(syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB), syscall.EWOULDBLOCK)
+}
+
 // Daemon states reported to listings.
 const (
 	daemonRunning      = "running"
@@ -518,26 +535,29 @@ const (
 
 // daemonHealth summarises the daemon heartbeat for listings.
 type daemonHealth struct {
-	State       string     `json:"state" jsonschema:"Daemon state; schedules fire only while it is running"`
-	HeartbeatAt *time.Time `json:"heartbeatAt,omitempty" jsonschema:"Latest daemon heartbeat (RFC 3339)"`
-	Warning     string     `json:"warning,omitempty" jsonschema:"What to tell the user when schedules may not fire"`
+	State       string     `json:"state" jsonschema:"Task scheduler state; schedules fire only while it is running"`
+	HeartbeatAt *time.Time `json:"heartbeatAt,omitempty" jsonschema:"Latest task scheduler heartbeat (RFC 3339)"`
+	Environment string     `json:"environment,omitempty" jsonschema:"Where scheduled runs get their environment, such as the user's login shell"`
+	Warning     string     `json:"warning,omitempty" jsonschema:"What to tell the user when schedules may not fire or may lack the user's environment"`
 }
 
 func assessDaemon(status DaemonStatus, found bool, now time.Time) daemonHealth {
 	if !found {
 		return daemonHealth{
 			State:   daemonNotStarted,
-			Warning: "the schedule daemon has never run on this host, so schedules will not fire; start it with `kodelet-extension-schedule daemon`",
+			Warning: "the task scheduler has never run on this host, so schedules will not fire; install it with `kodelet-extension-schedule daemon install`",
 		}
 	}
-	health := daemonHealth{State: daemonRunning, HeartbeatAt: &status.HeartbeatAt}
+	health := daemonHealth{State: daemonRunning, HeartbeatAt: &status.HeartbeatAt, Environment: status.Environment}
 	switch {
 	case status.StoppedAt != nil:
 		health.State = daemonStopped
-		health.Warning = fmt.Sprintf("the schedule daemon stopped at %s, so schedules will not fire until it is restarted with `kodelet-extension-schedule daemon`", formatTime(*status.StoppedAt))
+		health.Warning = fmt.Sprintf("the task scheduler stopped at %s, so schedules will not fire until it is started with `kodelet-extension-schedule daemon start`", formatTime(*status.StoppedAt))
 	case now.Sub(status.HeartbeatAt) > 2*status.PollInterval+30*time.Second:
 		health.State = daemonUnresponsive
-		health.Warning = fmt.Sprintf("the schedule daemon last reported at %s and may not be running; check it or restart it with `kodelet-extension-schedule daemon`", formatTime(status.HeartbeatAt))
+		health.Warning = fmt.Sprintf("the task scheduler last reported at %s and may not be running; check it with `kodelet-extension-schedule daemon status`", formatTime(status.HeartbeatAt))
+	case status.EnvironmentWarning != "":
+		health.Warning = "the task scheduler is running, but " + status.EnvironmentWarning + "; check it with `kodelet-extension-schedule daemon env`"
 	}
 	return health
 }

@@ -134,8 +134,8 @@ func registerTools(ext *extension.Extension, stores *storeOpener, now func() tim
 	t := &toolset{stores: stores, now: now, autoApprove: autoApprove, profiles: profiles}
 	extension.RegisterTool(ext, extension.Tool[listInput]{
 		Name:         "schedule_list",
-		Description:  "List scheduled instructions with their next and most recent runs. Each run is a new agent conversation started by the kodelet-extension-schedule daemon, which must be running for schedules to fire.",
-		Short:        "List scheduled instructions with their next and latest runs and whether the daemon is running.",
+		Description:  "List scheduled instructions with their next and most recent runs. Each run is a new agent conversation started by the task scheduler, which must be running for schedules to fire.",
+		Short:        "List scheduled instructions with their next and latest runs and whether the task scheduler is running.",
 		OutputSchema: outputSchema[listOutput](),
 		Execute:      t.list,
 	})
@@ -490,7 +490,7 @@ func upcomingRunsOf(schedule Schedule) []time.Time {
 func (t *toolset) daemonHealth(ctx context.Context, store *Store) daemonHealth {
 	status, found, err := store.Daemon(ctx)
 	if err != nil {
-		return daemonHealth{State: daemonUnknown, Warning: "Could not read the schedule daemon status: " + err.Error()}
+		return daemonHealth{State: daemonUnknown, Warning: "Could not read the task scheduler status: " + err.Error()}
 	}
 	return assessDaemon(status, found, t.now())
 }

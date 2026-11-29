@@ -18,8 +18,27 @@ var errRunCancelled = errors.New("the run was cancelled")
 // kodelet acp, on the schedule's runner, directory, and profile. It also reads
 // and stops those conversations on the server.
 type agentExecutor struct {
-	server  string
-	command string
+	server string
+	env    func() runEnvironment
+}
+
+// client starts kodelet acp with the run environment. Without it, a local
+// Kodelet server that kodelet acp starts would inherit the service manager's
+// minimal environment, and so would every conversation it hosts.
+func (e agentExecutor) client(runner string) (*agent.Client, error) {
+	env := e.env()
+	if env.Kodelet == "" {
+		if env.KodeletError == "" {
+			return nil, errors.New("the environment of kodelet processes is not resolved yet")
+		}
+		return nil, errors.New(env.KodeletError)
+	}
+	return agent.NewClient(agent.ClientOptions{
+		Server:  e.server,
+		Runner:  runner,
+		Command: env.Kodelet,
+		Env:     env.Vars,
+	}), nil
 }
 
 // Execute runs the instruction and reports the agent's final output and run
@@ -28,11 +47,10 @@ type agentExecutor struct {
 // detach abandons the run: kodelet acp exits, and the conversation keeps
 // running on the server.
 func (e agentExecutor) Execute(ctx context.Context, schedule Schedule, started func(conversationID string) error, detach <-chan struct{}) (runResult, error) {
-	client := agent.NewClient(agent.ClientOptions{
-		Server:  e.server,
-		Runner:  schedule.Workspace,
-		Command: e.command,
-	})
+	client, err := e.client(schedule.Workspace)
+	if err != nil {
+		return runResult{}, err
+	}
 	defer client.Close()
 	// Cancelling a run's context cancels its turn, so detaching closes the
 	// client instead. Only opening the session, before any turn exists,
@@ -79,16 +97,20 @@ func (e agentExecutor) Execute(ctx context.Context, schedule Schedule, started f
 
 // Status reads a conversation's status from the server.
 func (e agentExecutor) Status(ctx context.Context, conversationID string) (agent.ConversationStatus, error) {
-	return e.conversationClient().GetConversationStatus(ctx, conversationID)
+	client, err := e.client("")
+	if err != nil {
+		return agent.ConversationStatus{}, err
+	}
+	return client.GetConversationStatus(ctx, conversationID)
 }
 
 // Stop stops a conversation's turn on the server.
 func (e agentExecutor) Stop(ctx context.Context, conversationID, turnID string) error {
-	return e.conversationClient().StopConversation(ctx, conversationID, agent.StopConversationOptions{TurnID: turnID})
-}
-
-func (e agentExecutor) conversationClient() *agent.Client {
-	return agent.NewClient(agent.ClientOptions{Server: e.server, Command: e.command})
+	client, err := e.client("")
+	if err != nil {
+		return err
+	}
+	return client.StopConversation(ctx, conversationID, agent.StopConversationOptions{TurnID: turnID})
 }
 
 // describeAgentError adds the last stderr line of an exited kodelet acp

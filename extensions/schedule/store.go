@@ -84,13 +84,15 @@ type Run struct {
 
 // DaemonStatus is the daemon's latest heartbeat.
 type DaemonStatus struct {
-	PID          int
-	Hostname     string
-	Version      string
-	StartedAt    time.Time
-	HeartbeatAt  time.Time
-	PollInterval time.Duration
-	StoppedAt    *time.Time
+	PID                int
+	Hostname           string
+	Version            string
+	StartedAt          time.Time
+	HeartbeatAt        time.Time
+	PollInterval       time.Duration
+	StoppedAt          *time.Time
+	Environment        string
+	EnvironmentWarning string
 }
 
 // Store persists schedules, run history, and daemon heartbeats in SQLite. The
@@ -455,14 +457,16 @@ func (s *Store) SetRunConversation(ctx context.Context, runID int64, conversatio
 // SaveHeartbeat records that the daemon is alive.
 func (s *Store) SaveHeartbeat(ctx context.Context, status DaemonStatus) error {
 	_, err := s.db.ExecContext(ctx, `
-INSERT INTO daemon (id, pid, hostname, version, started_at, heartbeat_at, poll_interval_ms, stopped_at)
-VALUES (1, ?, ?, ?, ?, ?, ?, NULL)
+INSERT INTO daemon (id, pid, hostname, version, started_at, heartbeat_at, poll_interval_ms, stopped_at, environment, environment_warning)
+VALUES (1, ?, ?, ?, ?, ?, ?, NULL, ?, ?)
 ON CONFLICT (id) DO UPDATE SET
 	pid = excluded.pid, hostname = excluded.hostname, version = excluded.version,
 	started_at = excluded.started_at, heartbeat_at = excluded.heartbeat_at,
-	poll_interval_ms = excluded.poll_interval_ms, stopped_at = NULL`,
+	poll_interval_ms = excluded.poll_interval_ms, stopped_at = NULL,
+	environment = excluded.environment, environment_warning = excluded.environment_warning`,
 		status.PID, status.Hostname, status.Version, status.StartedAt.UnixMilli(),
 		status.HeartbeatAt.UnixMilli(), status.PollInterval.Milliseconds(),
+		status.Environment, status.EnvironmentWarning,
 	)
 	return errors.Wrap(err, "failed to record daemon heartbeat")
 }
@@ -478,8 +482,12 @@ func (s *Store) Daemon(ctx context.Context) (status DaemonStatus, found bool, er
 	var startedAt, heartbeatAt, pollInterval int64
 	var stoppedAt sql.NullInt64
 	err = s.db.QueryRowContext(ctx, `
-SELECT pid, hostname, version, started_at, heartbeat_at, poll_interval_ms, stopped_at FROM daemon WHERE id = 1`,
-	).Scan(&status.PID, &status.Hostname, &status.Version, &startedAt, &heartbeatAt, &pollInterval, &stoppedAt)
+SELECT pid, hostname, version, started_at, heartbeat_at, poll_interval_ms, stopped_at, environment, environment_warning
+FROM daemon WHERE id = 1`,
+	).Scan(
+		&status.PID, &status.Hostname, &status.Version, &startedAt, &heartbeatAt, &pollInterval, &stoppedAt,
+		&status.Environment, &status.EnvironmentWarning,
+	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return DaemonStatus{}, false, nil
 	}

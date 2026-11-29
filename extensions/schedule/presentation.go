@@ -129,7 +129,7 @@ func writeScheduleMarkdown(b *strings.Builder, schedule Schedule, runs []time.Ti
 	b.WriteString("\n\n")
 }
 
-// writeWarningMarkdown writes the daemon warning, which this extension
+// writeWarningMarkdown writes the task scheduler warning, which this extension
 // authors and may format as Markdown.
 func writeWarningMarkdown(b *strings.Builder, health daemonHealth) {
 	if health.Warning != "" {
@@ -143,7 +143,7 @@ func summaryWithHealth(summary string, health daemonHealth) string {
 	if health.State == daemonRunning {
 		return summary
 	}
-	return summary + " · daemon " + health.State
+	return summary + " · task scheduler " + health.State
 }
 
 func listPresentation(schedules []Schedule, health daemonHealth) map[string]any {

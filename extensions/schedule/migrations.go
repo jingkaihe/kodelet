@@ -76,6 +76,14 @@ CREATE TABLE daemon (
 );
 `),
 		},
+		{
+			Version:     20261129120000,
+			Description: "Record the environment of kodelet processes in the daemon heartbeat",
+			Up: execMigration(`
+ALTER TABLE daemon ADD COLUMN environment TEXT NOT NULL DEFAULT '';
+ALTER TABLE daemon ADD COLUMN environment_warning TEXT NOT NULL DEFAULT '';
+`),
+		},
 	}
 }
 

@@ -491,6 +491,26 @@ func TestAssessDaemon(t *testing.T) {
 	assert.Equal(t, daemonUnresponsive, assessDaemon(status, true, later).State)
 	status.StoppedAt = &daemonDue
 	assert.Equal(t, daemonStopped, assessDaemon(status, true, later).State, "a clean stop is not a stale heartbeat")
+	assert.Contains(t, assessDaemon(status, true, later).Warning, "kodelet-extension-schedule daemon start")
+	assert.Contains(t, assessDaemon(DaemonStatus{}, false, later).Warning, "kodelet-extension-schedule daemon install")
+}
+
+func TestDaemonRecordsItsEnvironmentInTheHeartbeat(t *testing.T) {
+	store, _ := newTestStore(t)
+	d, _, _ := newTestDaemon(store, &fakeExecutor{}, nil)
+	d.environment = newEnvironmentState(func(context.Context) runEnvironment {
+		return runEnvironment{Source: "task scheduler environment", Warning: "could not read the login shell environment (/bin/zsh timed out after 10s)"}
+	}, slog.New(slog.DiscardHandler))
+
+	tickAndWait(t, d)
+	status, found, err := store.Daemon(t.Context())
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, "task scheduler environment", status.Environment)
+	health := assessDaemon(status, true, daemonDue)
+	assert.Equal(t, daemonRunning, health.State)
+	assert.Equal(t, "task scheduler environment", health.Environment)
+	assert.Equal(t, "the task scheduler is running, but could not read the login shell environment (/bin/zsh timed out after 10s); check it with `kodelet-extension-schedule daemon env`", health.Warning)
 }
 
 func TestDescribeAgentErrorAddsStderr(t *testing.T) {

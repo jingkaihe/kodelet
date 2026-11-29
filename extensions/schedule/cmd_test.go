@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"io"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -19,12 +19,15 @@ type testCLI struct {
 	extension *extensionSettings
 	daemon    *daemonSettings
 	out       bytes.Buffer
+	errOut    bytes.Buffer
+	services  *fakeServices
+	env       runEnvironment
 }
 
 func newTestCLI(t *testing.T) *testCLI {
 	t.Helper()
 	t.Setenv("KODELET_BASE_PATH", t.TempDir())
-	for _, key := range []string{"CONFIG", "DB", "AUTO_APPROVE", "SERVER", "KODELET", "POLL_INTERVAL", "CONCURRENCY", "RUN_TIMEOUT", "MISFIRE_GRACE"} {
+	for _, key := range []string{"CONFIG", "DB", "AUTO_APPROVE", "SERVER", "KODELET", "POLL_INTERVAL", "CONCURRENCY", "RUN_TIMEOUT", "MISFIRE_GRACE", "LOGIN_SHELL_ENV", "LOGIN_SHELL_ENV_VARS", "ENV"} {
 		t.Setenv("KODELET_SCHEDULE_"+key, "")
 	}
 	return &testCLI{}
@@ -33,8 +36,17 @@ func newTestCLI(t *testing.T) *testCLI {
 // Build a fresh command each time, as if invoked from a new process.
 func (tc *testCLI) execute(t *testing.T, args ...string) error {
 	t.Helper()
-	*tc = testCLI{}
+	*tc = testCLI{services: tc.services, env: tc.env}
 	c := newCLI()
+	c.services = func() (serviceManager, error) {
+		if tc.services == nil {
+			return nil, errors.New("no services in this test")
+		}
+		return tc.services, nil
+	}
+	c.resolveEnv = func(context.Context, environmentSettings, string) runEnvironment {
+		return tc.env
+	}
 	c.runExtension = func(_ context.Context, settings extensionSettings) error {
 		tc.extension = &settings
 		return nil
@@ -46,7 +58,7 @@ func (tc *testCLI) execute(t *testing.T, args ...string) error {
 	root := c.rootCommand()
 	root.SetArgs(append([]string{}, args...))
 	root.SetOut(&tc.out)
-	root.SetErr(io.Discard)
+	root.SetErr(&tc.errOut)
 	return root.ExecuteContext(t.Context())
 }
 

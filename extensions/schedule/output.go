@@ -33,7 +33,7 @@ type scheduleView struct {
 type runView struct {
 	ID             int64      `json:"id" jsonschema:"Run ID for schedule_run_details"`
 	ScheduledFor   time.Time  `json:"scheduledFor" jsonschema:"Time the run was due (RFC 3339)"`
-	StartedAt      time.Time  `json:"startedAt" jsonschema:"Time the daemon started handling the run (RFC 3339)"`
+	StartedAt      time.Time  `json:"startedAt" jsonschema:"Time the task scheduler started handling the run (RFC 3339)"`
 	FinishedAt     *time.Time `json:"finishedAt,omitempty" jsonschema:"Time the run ended (RFC 3339); omitted while running"`
 	Status         RunStatus  `json:"status" jsonschema:"Run outcome"`
 	ConversationID string     `json:"conversationId,omitempty" jsonschema:"Conversation the run created"`
@@ -43,7 +43,7 @@ type runView struct {
 // listOutput is the structured result of schedule_list.
 type listOutput struct {
 	Schedules []scheduleView `json:"schedules" jsonschema:"Schedules ordered by name"`
-	Daemon    daemonHealth   `json:"daemon" jsonschema:"Whether the daemon that starts runs is alive"`
+	Daemon    daemonHealth   `json:"daemon" jsonschema:"Whether the task scheduler that starts runs is running"`
 }
 
 // scheduleOutput is the structured result of schedule_create and
@@ -51,7 +51,7 @@ type listOutput struct {
 type scheduleOutput struct {
 	Schedule     scheduleView `json:"schedule" jsonschema:"The saved schedule"`
 	UpcomingRuns []time.Time  `json:"upcomingRuns" jsonschema:"Next run times (RFC 3339); empty when paused"`
-	Daemon       daemonHealth `json:"daemon" jsonschema:"Whether the daemon that starts runs is alive"`
+	Daemon       daemonHealth `json:"daemon" jsonschema:"Whether the task scheduler that starts runs is running"`
 }
 
 // runSummaryView is a run in schedule_history.
@@ -60,7 +60,7 @@ type runSummaryView struct {
 	ScheduleID      string     `json:"scheduleId" jsonschema:"ID of the schedule the run belongs to"`
 	ScheduleName    string     `json:"scheduleName" jsonschema:"Name of the schedule the run belongs to"`
 	ScheduledFor    time.Time  `json:"scheduledFor" jsonschema:"Time the run was due (RFC 3339)"`
-	StartedAt       time.Time  `json:"startedAt" jsonschema:"Time the daemon started handling the run (RFC 3339)"`
+	StartedAt       time.Time  `json:"startedAt" jsonschema:"Time the task scheduler started handling the run (RFC 3339)"`
 	FinishedAt      *time.Time `json:"finishedAt,omitempty" jsonschema:"Time the run ended (RFC 3339); omitted while running"`
 	DurationSeconds *float64   `json:"durationSeconds,omitempty" jsonschema:"Seconds from start to finish; omitted while running"`
 	Status          RunStatus  `json:"status" jsonschema:"Run outcome"`
@@ -75,7 +75,7 @@ type runDetailView struct {
 	ScheduleID      string     `json:"scheduleId" jsonschema:"ID of the schedule the run belongs to"`
 	ScheduleName    string     `json:"scheduleName" jsonschema:"Name of the schedule the run belongs to"`
 	ScheduledFor    time.Time  `json:"scheduledFor" jsonschema:"Time the run was due (RFC 3339)"`
-	StartedAt       time.Time  `json:"startedAt" jsonschema:"Time the daemon started handling the run (RFC 3339)"`
+	StartedAt       time.Time  `json:"startedAt" jsonschema:"Time the task scheduler started handling the run (RFC 3339)"`
 	FinishedAt      *time.Time `json:"finishedAt,omitempty" jsonschema:"Time the run ended (RFC 3339); omitted while running"`
 	DurationSeconds *float64   `json:"durationSeconds,omitempty" jsonschema:"Seconds from start to finish; omitted while running"`
 	Status          RunStatus  `json:"status" jsonschema:"Run outcome"`

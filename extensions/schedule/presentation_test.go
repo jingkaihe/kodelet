@@ -20,7 +20,7 @@ func TestScheduleReports(t *testing.T) {
 	th := newToolHarness(t, "runner-a", true)
 	empty := th.success(t, "schedule_list", map[string]any{})
 	assert.Contains(t, empty.Content, "has never run on this host")
-	assert.Contains(t, presentationOf(t, empty).Summary, "daemon not started")
+	assert.Contains(t, presentationOf(t, empty).Summary, "task scheduler not started")
 
 	created := th.success(t, "schedule_create", map[string]any{
 		"name": "nightly *review*", "schedule": "CRON_TZ=UTC 0 9 * * *",
