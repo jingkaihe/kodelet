@@ -216,6 +216,33 @@ func localServerLogs(connection localServerConnection) string {
 	return fmt.Sprintf("the output of 'kodelet serve' (PID %d)", connection.PID)
 }
 
+// localServerStopAdvice and localServerRestartAdvice name what works for this
+// server: 'kodelet server' commands do not stop a foreground 'kodelet serve'.
+func localServerStopAdvice(connection localServerConnection) string {
+	if connection.Managed {
+		return "stop it with 'kodelet server stop'"
+	}
+	return fmt.Sprintf("stop 'kodelet serve' (PID %d) with Ctrl+C or its supervisor", connection.PID)
+}
+
+func localServerRestartAdvice(connection localServerConnection) string {
+	if connection.Managed {
+		return "run 'kodelet server restart'"
+	}
+	return fmt.Sprintf("restart 'kodelet serve' (PID %d)", connection.PID)
+}
+
+func describeConfigFile(file, mode string) string {
+	description := "the default configuration"
+	if file != "" {
+		description = file
+	}
+	if mode == configFileModeIsolate {
+		description += " (isolated)"
+	}
+	return description
+}
+
 // localServerHost returns the loopback address reachable through this binding.
 // Wildcard listeners retain their configured exposure, but local credentials
 // and lifecycle requests always travel over loopback.
@@ -409,10 +436,10 @@ func ensureLocalServer(ctx context.Context, output io.Writer) (localServerConnec
 				return connection, err
 			}
 			if configFile != connection.ConfigFile || configMode != connection.ConfigMode {
-				return connection, errors.New("the local server uses a different configuration file; stop it with 'kodelet server stop' before starting with this configuration")
+				return connection, errors.Errorf("the local server uses %s, but this command uses %s; %s, then retry", describeConfigFile(connection.ConfigFile, connection.ConfigMode), describeConfigFile(configFile, configMode), localServerStopAdvice(connection))
 			}
 			if connection.Version != version.Version {
-				return connection, errors.New("the local server uses a different Kodelet version; run 'kodelet server restart'")
+				return connection, errors.Errorf("the local server runs Kodelet %s, but this command is %s; %s", connection.Version, version.Version, localServerRestartAdvice(connection))
 			}
 			token, err := os.ReadFile(filepath.Join(directory, "client-token"))
 			if err != nil {

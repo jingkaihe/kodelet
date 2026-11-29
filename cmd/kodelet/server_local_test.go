@@ -20,6 +20,7 @@ import (
 	"github.com/jingkaihe/kodelet/pkg/controlplane/userauth"
 	"github.com/jingkaihe/kodelet/pkg/runner/protocol"
 	"github.com/jingkaihe/kodelet/pkg/tui"
+	"github.com/jingkaihe/kodelet/pkg/version"
 	"github.com/pkg/errors"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -352,7 +353,7 @@ func TestForegroundServerLogsPointToServeOutput(t *testing.T) {
 }
 
 func TestEnsureLocalServerRejectsUnownedEndpointAndConfigurationMismatch(t *testing.T) {
-	for _, reason := range []string{"unowned endpoint", "configuration file", "configuration mode", "version"} {
+	for _, reason := range []string{"unowned endpoint", "configuration file", "configuration mode", "version", "foreground version"} {
 		t.Run(reason, func(t *testing.T) {
 			directory := localServerTestState(t)
 			forbidLocalServerSpawn(t)
@@ -367,7 +368,7 @@ func TestEnsureLocalServerRejectsUnownedEndpointAndConfigurationMismatch(t *test
 			require.NoError(t, publishLocalServer(directory, server.URL, "private", "same", true, ""))
 			connection, err := readLocalServerConnection(directory)
 			require.NoError(t, err)
-			expected := "different configuration file"
+			expected := "but this command uses the default configuration; stop it with 'kodelet server stop', then retry"
 			switch reason {
 			case "unowned endpoint":
 				require.NoError(t, lock.Close())
@@ -378,7 +379,10 @@ func TestEnsureLocalServerRejectsUnownedEndpointAndConfigurationMismatch(t *test
 				connection.ConfigMode = configFileModeIsolate
 			case "version":
 				connection.Version = "different-version"
-				expected = "different Kodelet version"
+				expected = "runs Kodelet different-version, but this command is " + version.Version + "; run 'kodelet server restart'"
+			case "foreground version":
+				connection.Version, connection.Managed = "different-version", false
+				expected = fmt.Sprintf("; restart 'kodelet serve' (PID %d)", os.Getpid())
 			}
 			data, err := json.Marshal(connection)
 			require.NoError(t, err)

@@ -281,7 +281,7 @@ func stopLocalServer(ctx context.Context, output io.Writer, force bool) error {
 		return errors.Wrap(err, "server connection is unavailable; stop the foreground server with its process supervisor or Ctrl+C")
 	}
 	if !connection.Managed {
-		return errors.New("the local server is foreground/operator-managed; stop it with its process supervisor or Ctrl+C")
+		return errors.Errorf("'kodelet server' commands do not stop a server started with 'kodelet serve'; %s", localServerStopAdvice(connection))
 	}
 	token, err := os.ReadFile(filepath.Join(directory, "client-token"))
 	if err != nil {
