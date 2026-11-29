@@ -94,7 +94,7 @@ func localServerStatusCommand(cmd *cobra.Command, _ []string) error {
 	}
 	log := filepath.Join(directory, "server.log")
 	if !connection.Managed {
-		log = "printed by 'kodelet serve', not saved to a file"
+		log = "output of 'kodelet serve'"
 	}
 	output := cmd.OutOrStdout()
 	fmt.Fprintf(output, "Server: %s\nPID: %d\nVersion: %s\nManaged: %t\n", connection.URL, connection.PID, status.Version, connection.Managed)
