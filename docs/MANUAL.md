@@ -109,12 +109,16 @@ kodelet server logs             # show recent logs
 kodelet server stop             # refuse if agent runs are active
 kodelet server restart          # apply configuration changes or a new version
 kodelet server stop --force     # cancel active runs and stop
+kodelet server install          # start the server at login and restart it after a crash
+kodelet server uninstall        # stop the server and remove its service
 kodelet serve                   # foreground operation for debugging/supervision
 ```
 
-The server keeps running after clients exit, but does not start at login or reboot. Stop and restart require `--force` while agent runs are active; stopping preserves conversation history. Stop a foreground `kodelet serve` with Ctrl+C or its supervisor instead.
+The server keeps running after clients exit, but does not start at login or reboot unless you run `kodelet server install`. Stop and restart require `--force` while agent runs are active; stopping preserves conversation history. Stop a foreground `kodelet serve` with Ctrl+C or its supervisor instead.
 
-Configure `serve` in `~/.kodelet/config.yaml`, then run `kodelet server restart` to apply changes. The server uses the environment it started with, not later shell changes. Stop it before switching `KODELET_CONFIG_FILE` or configuration mode. Independent deployments need separate `KODELET_BASE_PATH` directories.
+`kodelet server install` runs the server as a launchd agent (`~/Library/LaunchAgents/dev.kodelet.server.plist`) on macOS or a systemd user service (`~/.config/systemd/user/kodelet-server.service`) on Linux. The service starts the server at login and restarts it after a crash, but not after `kodelet server stop`; the next client or `kodelet server start` starts it again through the service. A service manager's environment lacks most `PATH` entries and credentials, so the server runs with the environment your login shell (`$SHELL -l -i`) sets, read each time it starts; restart the server to pick up shell changes. On Linux, run `sudo loginctl enable-linger $USER` to start it at boot rather than at login. Rerun install after moving the `kodelet` executable or changing `KODELET_BASE_PATH` or `KODELET_CONFIG_FILE`; a separate `KODELET_BASE_PATH` gets its own service.
+
+Configure `serve` in `~/.kodelet/config.yaml`, then run `kodelet server restart` to apply changes. The server uses the environment it started with, not later shell changes: that of the client that started it, or of your login shell when installed as a service. Stop it before switching `KODELET_CONFIG_FILE` or configuration mode. Independent deployments need separate `KODELET_BASE_PATH` directories.
 
 Automatic startup requires loopback binding, token authentication, and an enabled built-in runner. The server listens on port 1428 by default, so the Web UI stays at `http://127.0.0.1:1428` across restarts; set `serve.port` to use another port, or `0` for any available port. Startup fails if the port is in use, so give each additional server on the machine, such as another user's or a separate `KODELET_BASE_PATH` instance, its own `serve.port`. For public/OIDC or external-runner-only deployments, start `kodelet serve` explicitly and connect with `--server`. Saved OIDC sign-ins and OIDC-configured servers remain connect-only.
 

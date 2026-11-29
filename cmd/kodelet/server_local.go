@@ -46,8 +46,7 @@ type localServerStatus struct {
 	EmbeddedRunner controlplane.EmbeddedRunnerStatus `json:"embeddedRunner"`
 }
 
-// localServerDirectory does not create state during explicit remote connections.
-func localServerDirectory() (string, error) {
+func kodeletBasePath() (string, error) {
 	base := os.Getenv("KODELET_BASE_PATH")
 	if base == "" {
 		home, err := os.UserHomeDir()
@@ -56,7 +55,13 @@ func localServerDirectory() (string, error) {
 		}
 		base = filepath.Join(home, ".kodelet")
 	}
-	return filepath.Abs(filepath.Join(base, "server"))
+	return filepath.Abs(base)
+}
+
+// localServerDirectory does not create state during explicit remote connections.
+func localServerDirectory() (string, error) {
+	base, err := kodeletBasePath()
+	return filepath.Join(base, "server"), err
 }
 
 // tryLocalServerLock returns a nil file when another process owns the lock.
@@ -322,7 +327,9 @@ func ensureLocalServer(ctx context.Context, output io.Writer) (localServerConnec
 		return localServerConnection{}, err
 	}
 	var childDone <-chan error
+	var service localServerService
 	var logOffset int64
+	log := filepath.Join(directory, "server.log")
 	if lock != nil {
 		// No owning daemon. Leave stale credentials alone until the old endpoint
 		// is confirmed absent; a reachable but unhealthy server is not missing.
@@ -357,20 +364,31 @@ func ensureLocalServer(ctx context.Context, output io.Writer) (localServerConnec
 		}
 		_ = lock.Close()
 		fmt.Fprintln(output, "Starting local Kodelet server…")
-		childDone, logOffset, err = spawnLocalServer(directory)
-		if err != nil {
+		if service = installedLocalServerService(); service != nil {
+			if info, err := os.Stat(log); err == nil {
+				logOffset = info.Size()
+			}
+			if err := service.Start(ctx); err != nil {
+				return connection, errors.Wrapf(err, "failed to start the %s", service.Describe())
+			}
+		} else if childDone, logOffset, err = spawnLocalServer(directory); err != nil {
 			return connection, err
 		}
 	}
 	for {
 		select {
 		case childErr := <-childDone:
-			log := filepath.Join(directory, "server.log")
 			if failure := localServerStartupError(log, logOffset); failure != "" {
 				return localServerConnection{}, errors.Errorf("local server exited during startup: %s; see %s", failure, log)
 			}
 			return localServerConnection{}, errors.Errorf("local server exited during startup (%v); check %s", childErr, log)
 		default:
+		}
+		// The service manager retries a failed server; report its first error.
+		if service != nil {
+			if failure := localServerStartupError(log, logOffset); failure != "" {
+				return localServerConnection{}, errors.Errorf("the %s failed to start: %s; see %s", service.Describe(), failure, log)
+			}
 		}
 		connection, readErr := readLocalServerConnection(directory)
 		if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {

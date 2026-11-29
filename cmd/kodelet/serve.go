@@ -128,6 +128,9 @@ A built-in runner provides file access and tools on this machine. Its default wo
 
 Separate client and runner tokens are generated unless authentication is configured.`,
 	RunE: func(cmd *cobra.Command, _ []string) error {
+		if service, _ := cmd.Flags().GetBool("service"); service {
+			return execLocalServerService(cmd.Context())
+		}
 		return runServeCommand(cmd.Context(), getServeConfigFromFlags(cmd))
 	},
 }
@@ -139,6 +142,8 @@ func init() {
 func addServeFlags(cmd *cobra.Command, defaults *ServeConfig) {
 	cmd.Flags().Bool("managed", false, "Internal: run the managed local server")
 	_ = cmd.Flags().MarkHidden("managed")
+	cmd.Flags().Bool("service", false, "Internal: run the managed local server under the user's service manager")
+	_ = cmd.Flags().MarkHidden("service")
 	cmd.Flags().String("host", defaults.Host, "Host to bind the web server to")
 	cmd.Flags().Int("port", defaults.Port, "Port to bind the web server to; 0 picks an available port")
 	cmd.Flags().String(
@@ -686,6 +691,12 @@ func runServeCommand(ctx context.Context, config *ServeConfig) error {
 		return err
 	}
 	lock, err := tryLocalServerLock(directory, "server.lock")
+	// Clients hold the lock briefly while checking for a server, which a
+	// service manager may start at the same time.
+	for deadline := time.Now().Add(5 * time.Second); err == nil && lock == nil && config.Managed && time.Now().Before(deadline); {
+		time.Sleep(100 * time.Millisecond)
+		lock, err = tryLocalServerLock(directory, "server.lock")
+	}
 	if err != nil {
 		return err
 	}

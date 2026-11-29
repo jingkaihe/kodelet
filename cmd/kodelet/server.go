@@ -43,6 +43,17 @@ func init() {
 	for _, command := range []*cobra.Command{stop, restart} {
 		command.Flags().Bool("force", false, "Cancel active work before stopping the server")
 	}
+	install := &cobra.Command{
+		Use:   "install",
+		Short: "Run the local server as a launchd or systemd user service",
+		Long:  "Run the local server as a launchd agent (macOS) or systemd user service (Linux), which starts it at login and restarts it after a crash. The server runs with your login shell's environment. Rerun to update the service after moving the kodelet executable or changing KODELET_BASE_PATH or KODELET_CONFIG_FILE.",
+		Args:  cobra.NoArgs,
+		RunE:  installLocalServerCommand,
+	}
+	uninstall := &cobra.Command{Use: "uninstall", Short: "Stop the local server and remove its service", Args: cobra.NoArgs, RunE: uninstallLocalServerCommand}
+	for _, command := range []*cobra.Command{install, uninstall} {
+		command.Flags().Bool("force", false, "Cancel active work before stopping the server")
+	}
 	logs := &cobra.Command{Use: "logs", Short: "Show recent background server logs", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		directory, err := localServerDirectory()
 		if err != nil {
@@ -65,7 +76,7 @@ func init() {
 		_, err = io.Copy(cmd.OutOrStdout(), file)
 		return err
 	}}
-	server.AddCommand(start, status, urlCommand, stop, restart, logs)
+	server.AddCommand(start, status, urlCommand, stop, restart, install, uninstall, logs)
 	rootCmd.AddCommand(server)
 }
 
@@ -82,6 +93,9 @@ func localServerStatusCommand(cmd *cobra.Command, _ []string) error {
 	directory, err := localServerDirectory()
 	if err != nil {
 		return err
+	}
+	if service := installedLocalServerService(); service != nil {
+		fmt.Fprintf(cmd.OutOrStdout(), "Service: %s (%s)\n", service.Describe(), service.DefinitionPath())
 	}
 	connection, err := readLocalServerConnection(directory)
 	if errors.Is(err, os.ErrNotExist) {
@@ -170,7 +184,64 @@ func localServerURLCommand(cmd *cobra.Command, _ []string) error {
 }
 
 func stopLocalServerCommand(cmd *cobra.Command, _ []string) error {
-	ctx, cancel := context.WithTimeout(cmd.Context(), localServerTimeout)
+	force, _ := cmd.Flags().GetBool("force")
+	return stopLocalServer(cmd.Context(), cmd.OutOrStdout(), force)
+}
+
+func installLocalServerCommand(cmd *cobra.Command, _ []string) error {
+	service, err := newLocalServerService()
+	if err != nil {
+		return err
+	}
+	directory, err := localServerDirectory()
+	if err != nil {
+		return err
+	}
+	spec, err := localServerServiceSpecFor(directory)
+	if err != nil {
+		return err
+	}
+	// The service's server cannot start while another one owns the state.
+	force, _ := cmd.Flags().GetBool("force")
+	if err := stopLocalServer(cmd.Context(), cmd.OutOrStdout(), force); err != nil {
+		return err
+	}
+	if err := osutil.EnsurePrivateDir(directory); err != nil {
+		return err
+	}
+	advice, err := service.Install(cmd.Context(), spec)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(cmd.OutOrStdout(), "Installed %s at %s\n", service.Describe(), service.DefinitionPath())
+	if err := startLocalServerCommand(cmd, nil); err != nil {
+		return err
+	}
+	for _, line := range advice {
+		fmt.Fprintln(cmd.OutOrStdout(), line)
+	}
+	return nil
+}
+
+func uninstallLocalServerCommand(cmd *cobra.Command, _ []string) error {
+	service := installedLocalServerService()
+	if service == nil {
+		fmt.Fprintln(cmd.OutOrStdout(), "The local server service is not installed.")
+		return nil
+	}
+	force, _ := cmd.Flags().GetBool("force")
+	if err := stopLocalServer(cmd.Context(), cmd.OutOrStdout(), force); err != nil {
+		return err
+	}
+	if err := service.Uninstall(cmd.Context()); err != nil {
+		return err
+	}
+	fmt.Fprintf(cmd.OutOrStdout(), "Removed %s\n", service.Describe())
+	return nil
+}
+
+func stopLocalServer(ctx context.Context, output io.Writer, force bool) error {
+	ctx, cancel := context.WithTimeout(ctx, localServerTimeout)
 	defer cancel()
 	directory, err := localServerDirectory()
 	if err != nil {
@@ -187,7 +258,7 @@ func stopLocalServerCommand(cmd *cobra.Command, _ []string) error {
 	}
 	if lock != nil {
 		_ = lock.Close()
-		fmt.Fprintln(cmd.OutOrStdout(), "Local server is not running.")
+		fmt.Fprintln(output, "Local server is not running.")
 		return nil
 	}
 	connection, err := readLocalServerConnection(directory)
@@ -204,7 +275,6 @@ func stopLocalServerCommand(cmd *cobra.Command, _ []string) error {
 	if _, err := probeLocalServer(ctx, connection, string(token)); err != nil {
 		return err
 	}
-	force, _ := cmd.Flags().GetBool("force")
 	body, err := json.Marshal(map[string]any{"instanceId": connection.InstanceID, "force": force})
 	if err != nil {
 		return err
@@ -225,7 +295,7 @@ func stopLocalServerCommand(cmd *cobra.Command, _ []string) error {
 		}
 		if lock != nil {
 			_ = lock.Close()
-			fmt.Fprintln(cmd.OutOrStdout(), "Local server stopped.")
+			fmt.Fprintln(output, "Local server stopped.")
 			return nil
 		}
 		if err := waitLocalServerPoll(ctx); err != nil {
