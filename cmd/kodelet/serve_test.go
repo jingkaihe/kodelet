@@ -263,10 +263,7 @@ func TestListenServeExplainsOccupiedPort(t *testing.T) {
 }
 
 func TestLocalServerEndpointHostNamesBoundLoopback(t *testing.T) {
-	listener, err := net.Listen("tcp", "localhost:0")
-	require.NoError(t, err)
-	defer listener.Close()
-	assert.Equal(t, listener.Addr().(*net.TCPAddr).IP.String(), localServerEndpointHost("localhost", listener.Addr()))
+	assert.Equal(t, "::1", localServerEndpointHost("localhost", &net.TCPAddr{IP: net.IPv6loopback}))
 	assert.Equal(t, "127.0.0.1", localServerEndpointHost("127.0.0.1", &net.TCPAddr{IP: net.IPv4zero}), "wildcard listeners keep the loopback host")
 }
 

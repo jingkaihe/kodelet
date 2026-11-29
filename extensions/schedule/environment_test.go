@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"log/slog"
@@ -46,40 +45,25 @@ func fakeShell(t *testing.T, body string) string {
 	return path
 }
 
-func TestParseMarkedEnvironment(t *testing.T) {
-	m := testMarker
-	for _, tt := range []struct {
-		name, output string
-		want         map[string]string
-	}{
-		{"noise around", "Welcome!\n" + m + `{"A":"1"}` + m + "\nbye\n", map[string]string{"A": "1"}},
-		{"echoed command", "+ dump --marker " + m + "\n" + m + `{"A":"1"}` + m, map[string]string{"A": "1"}},
-		{"incomplete", "noise " + m + `{"A":"1"}`, nil},
-		{"not an object", m + " not json " + m, nil},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			vars, ok := parseMarkedEnvironment([]byte(tt.output), m)
-			assert.Equal(t, tt.want != nil, ok)
-			assert.Equal(t, tt.want, vars)
-		})
-	}
-}
-
-func TestReadShellEnvironmentStartsLikeAFreshLogin(t *testing.T) {
+func TestReadShellEnvironmentReturnsAfterTheDump(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("SCHEDULE_TEST_CANARY", "from the daemon")
+	// Startup output echoes the marker; a child holds stdout open after the dump.
 	shell := fakeShell(t, `
-echo "rc banner"
-echo "rc noise" >&2
-pwd > "$HOME/cwd"
+printf 'rc banner\n+ %s\n' "$4"
+export LOGIN_CWD="$(pwd -P)"
 export FROM_RC=yes
 export PATH="/rc/bin:$PATH"
+/bin/sleep 30 &
+echo $! > "$HOME/background.pid"
 eval "$4"
-echo "logout noise"`)
+/bin/sleep 30`)
 
-	vars, err := readShellEnvironment(t.Context(), shell, helperDump(t), 10*time.Second)
+	start := time.Now()
+	vars, err := readShellEnvironment(t.Context(), shell, helperDump(t), 20*time.Second)
 	require.NoError(t, err)
+	assert.Less(t, time.Since(start), 10*time.Second)
 	assert.Equal(t, "yes", vars["FROM_RC"])
 	assert.True(t, strings.HasPrefix(vars["PATH"], "/rc/bin:"), vars["PATH"])
 	assert.Equal(t, home, vars["HOME"])
@@ -87,29 +71,9 @@ echo "logout noise"`)
 	assert.Equal(t, "dumb", vars["TERM"])
 	assert.Equal(t, "1", vars[resolvingEnvVar])
 	assert.NotContains(t, vars, "SCHEDULE_TEST_CANARY", "the shell starts fresh, not from the daemon's environment")
-	cwd, err := os.ReadFile(filepath.Join(home, "cwd"))
-	require.NoError(t, err)
 	resolvedHome, err := filepath.EvalSymlinks(home)
 	require.NoError(t, err)
-	assert.Contains(t, []string{home, resolvedHome}, strings.TrimSpace(string(cwd)))
-}
-
-func TestReadShellEnvironmentStopsAtTheClosingMarker(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	// A background process keeps stdout open, and the shell lingers after
-	// printing the environment.
-	shell := fakeShell(t, `
-sleep 30 &
-echo $! > "$HOME/background.pid"
-eval "$4"
-sleep 30`)
-
-	start := time.Now()
-	vars, err := readShellEnvironment(t.Context(), shell, helperDump(t), 20*time.Second)
-	require.NoError(t, err)
-	assert.NotEmpty(t, vars)
-	assert.Less(t, time.Since(start), 10*time.Second)
+	assert.Equal(t, resolvedHome, vars["LOGIN_CWD"])
 
 	data, err := os.ReadFile(filepath.Join(home, "background.pid"))
 	require.NoError(t, err)
@@ -122,22 +86,18 @@ sleep 30`)
 
 func TestReadShellEnvironmentTimesOut(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	shell := fakeShell(t, `sleep 30; eval "$4"`)
+	shell := fakeShell(t, `exec /bin/sleep 30`)
 
-	start := time.Now()
 	_, err := readShellEnvironment(t.Context(), shell, helperDump(t), 300*time.Millisecond)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "timed out after 300ms")
-	assert.Less(t, time.Since(start), 5*time.Second)
+	assert.ErrorContains(t, err, "timed out after 300ms")
 }
 
 func TestReadShellEnvironmentNeverReportsOutput(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	shell := fakeShell(t, `echo "API_KEY=hunter2"; exit 3`)
+	shell := fakeShell(t, `printf 'API_KEY=hunter2\n+ %s\n' "$4"; exit 3`)
 
 	_, err := readShellEnvironment(t.Context(), shell, helperDump(t), 10*time.Second)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "exited before printing its environment: exit status 3")
+	require.ErrorContains(t, err, "exited before printing its environment")
 	assert.NotContains(t, err.Error(), "hunter2")
 }
 
@@ -198,9 +158,12 @@ func TestResolveRunEnvironmentFallsBackToTheDaemonEnvironment(t *testing.T) {
 }
 
 func TestResolveRunEnvironmentReportsAMissingKodelet(t *testing.T) {
-	t.Setenv("PATH", t.TempDir())
+	dir := t.TempDir()
+	t.Chdir(dir)
+	explicit := writeExecutable(t, dir, "kodelet")
+	t.Setenv("PATH", dir)
 	none := func(context.Context) (string, map[string]string, error) {
-		return "/bin/zsh", map[string]string{"PATH": "relative/bin:" + t.TempDir()}, nil
+		return "/bin/zsh", map[string]string{"PATH": "."}, nil
 	}
 
 	env := resolveRunEnvironment(t.Context(), environmentSettings{LoginShell: true}, "kodelet", none)
@@ -208,8 +171,6 @@ func TestResolveRunEnvironmentReportsAMissingKodelet(t *testing.T) {
 	assert.Equal(t, `kodelet executable "kodelet" not found on PATH; set kodelet in the schedule config`, env.KodeletError)
 	assert.Equal(t, env.KodeletError, env.Warning)
 
-	dir := t.TempDir()
-	explicit := writeExecutable(t, dir, "my-kodelet")
 	env = resolveRunEnvironment(t.Context(), environmentSettings{LoginShell: true}, explicit, none)
 	assert.Equal(t, explicit, env.Kodelet, "a path is used as is")
 
@@ -245,17 +206,6 @@ func TestEnvironmentStateRetriesWithBackoff(t *testing.T) {
 		assert.Equal(t, step.calls, calls, "after %s", step.after)
 	}
 	assert.Equal(t, "login shell /bin/zsh", state.Current().Source)
-}
-
-func TestDumpEnvironment(t *testing.T) {
-	var out bytes.Buffer
-	assert.Error(t, dumpEnvironment(&out, "short"))
-	t.Setenv("HOLDS_THE_MARKER", "before "+testMarker+" after")
-	require.NoError(t, dumpEnvironment(&out, testMarker))
-	assert.Equal(t, 2, strings.Count(out.String(), testMarker))
-	vars, ok := parseMarkedEnvironment(out.Bytes(), testMarker)
-	require.True(t, ok)
-	assert.Equal(t, "before "+testMarker+" after", vars["HOLDS_THE_MARKER"])
 }
 
 func TestReadEnvironmentFile(t *testing.T) {

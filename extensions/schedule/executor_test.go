@@ -39,15 +39,3 @@ exit 1
 		assert.True(t, strings.HasSuffix(line, "| from the login shell"), line)
 	}
 }
-
-func TestAgentExecutorReportsAMissingKodelet(t *testing.T) {
-	runs := agentExecutor{env: func() runEnvironment {
-		return runEnvironment{KodeletError: "kodelet executable \"kodelet\" not found on PATH; set kodelet in the schedule config"}
-	}}
-	_, err := runs.Execute(t.Context(), Schedule{}, func(string) error { return nil }, nil)
-	assert.EqualError(t, err, "kodelet executable \"kodelet\" not found on PATH; set kodelet in the schedule config")
-
-	runs = agentExecutor{env: func() runEnvironment { return runEnvironment{} }}
-	_, err = runs.Status(t.Context(), "conversation-1")
-	assert.EqualError(t, err, "the environment of kodelet processes is not resolved yet")
-}

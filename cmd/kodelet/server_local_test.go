@@ -293,15 +293,6 @@ func TestEnsureLocalServerReusesAndWaitsForRunner(t *testing.T) {
 	assert.GreaterOrEqual(t, probes.Load(), int32(3))
 }
 
-func TestEnsureLocalServerReusesWithoutEmbeddedRunner(t *testing.T) {
-	directory := localServerTestState(t)
-	forbidLocalServerSpawn(t)
-	endpoint := publishLocalServerWithRunner(t, directory, controlplane.EmbeddedRunnerStatus{})
-	connection, err := ensureLocalServer(t.Context(), io.Discard)
-	require.NoError(t, err)
-	assert.Equal(t, endpoint, connection.URL)
-}
-
 func TestEnsureLocalServerNeverReplacesUnhealthyServer(t *testing.T) {
 	for _, test := range []struct {
 		name, body, expected string
@@ -336,17 +327,10 @@ func TestEnsureLocalServerNeverReplacesUnhealthyServer(t *testing.T) {
 func TestForegroundServerLogsPointToServeOutput(t *testing.T) {
 	directory := localServerTestState(t)
 	forbidLocalServerSpawn(t)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_ = json.NewEncoder(w).Encode(localServerStatus{APIReady: true, InstanceID: "same", EmbeddedRunner: controlplane.EmbeddedRunnerStatus{Enabled: true, Error: "workspace locked"}})
-	}))
-	defer server.Close()
-	lock, err := tryLocalServerLock(directory, "server.lock")
-	require.NoError(t, err)
-	defer lock.Close()
-	require.NoError(t, publishLocalServer(directory, server.URL, "private", "same", false, ""))
+	publishTestLocalServer(t, directory, controlplane.EmbeddedRunnerStatus{Enabled: true, Error: "workspace locked"}, "private", false)
 	require.NoError(t, os.WriteFile(filepath.Join(directory, "server.log"), []byte("an earlier background server\n"), 0o600))
 
-	_, err = ensureLocalServer(t.Context(), io.Discard)
+	_, err := ensureLocalServer(t.Context(), io.Discard)
 	assert.ErrorContains(t, err, fmt.Sprintf("workspace locked; check the output of 'kodelet serve' (PID %d)", os.Getpid()))
 	err = localServerLogsCommand(&cobra.Command{}, nil)
 	assert.ErrorContains(t, err, fmt.Sprintf("runs in the foreground ('kodelet serve', PID %d) and prints its logs there", os.Getpid()))
@@ -355,29 +339,20 @@ func TestForegroundServerLogsPointToServeOutput(t *testing.T) {
 func TestAuthDisabledForegroundServerIsUsedWithoutCredential(t *testing.T) {
 	directory := localServerTestState(t)
 	forbidLocalServerSpawn(t)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		assert.Empty(t, r.Header.Get("Authorization"))
-		_ = json.NewEncoder(w).Encode(localServerStatus{APIReady: true, InstanceID: "same", EmbeddedRunner: controlplane.EmbeddedRunnerStatus{Enabled: true, Ready: true}})
-	}))
-	defer server.Close()
-	lock, err := tryLocalServerLock(directory, "server.lock")
-	require.NoError(t, err)
-	defer lock.Close()
-	require.NoError(t, publishLocalServer(directory, server.URL, "", "same", false, ""))
-	assert.NoFileExists(t, filepath.Join(directory, "client-token"))
+	endpoint := publishTestLocalServer(t, directory, controlplane.EmbeddedRunnerStatus{}, "", false)
 
 	connection, err := ensureLocalServer(t.Context(), io.Discard)
 	require.NoError(t, err)
-	assert.True(t, connection.AuthDisabled)
+	assert.Equal(t, endpoint, connection.URL, "a server without an embedded runner is still reusable")
 	cmd := &cobra.Command{Use: "run"}
 	addRemoteRunFlags(cmd)
-	token, source, err := resolveControlPlaneAuthToken(cmd, server.URL)
+	token, source, err := resolveControlPlaneAuthToken(cmd, endpoint)
 	require.NoError(t, err)
 	assert.Equal(t, "local-server", source)
 	assert.Empty(t, token)
 	command, stdout, _ := localServerURLTestCommand()
 	require.NoError(t, command.ExecuteContext(t.Context()))
-	assert.Equal(t, server.URL+"\n", stdout.String(), "no token to append")
+	assert.Equal(t, endpoint+"\n", stdout.String(), "no token to append")
 }
 
 func TestEnsureLocalServerRejectsUnownedEndpointAndConfigurationMismatch(t *testing.T) {

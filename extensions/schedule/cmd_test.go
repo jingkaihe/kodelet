@@ -20,7 +20,7 @@ type testCLI struct {
 	daemon    *daemonSettings
 	out       bytes.Buffer
 	errOut    bytes.Buffer
-	services  *fakeServices
+	services  serviceManager
 	env       runEnvironment
 }
 
@@ -95,9 +95,12 @@ auto_approve: false
 
 func TestDaemonSettingsPrecedence(t *testing.T) {
 	tc := newTestCLI(t)
-	require.NoError(t, tc.execute(t, "daemon"))
+	require.NoError(t, tc.execute(t, "daemon", "--kodelet", "/opt/kodelet"))
 	require.NotNil(t, tc.daemon)
 	assert.Equal(t, 10, tc.daemon.Config.Concurrency, "default")
+	assert.Equal(t, "/opt/kodelet", tc.daemon.Kodelet, "the legacy command still accepts daemon flags")
+	assert.True(t, tc.daemon.Environment.LoginShell, "default")
+	assert.Contains(t, tc.errOut.String(), `use "daemon run"`)
 
 	config := filepath.Join(t.TempDir(), "config.yaml")
 	require.NoError(t, os.WriteFile(config, []byte(`
@@ -105,17 +108,27 @@ db: from-config.db
 server: https://config.example
 poll_interval: 10s
 concurrency: 3
+login_shell_env: false
+login_shell_env_vars: [PATH, GOPATH]
+env:
+  - PATH=/opt/bin:/usr/bin
+  - GREETING=a=b
 `), 0o600))
 	t.Setenv("KODELET_SCHEDULE_POLL_INTERVAL", "20s")
 	t.Setenv("KODELET_SCHEDULE_CONCURRENCY", "4")
 	t.Chdir(t.TempDir())
-	require.NoError(t, tc.execute(t, "daemon", "--config", config, "--concurrency", "5"))
+	require.NoError(t, tc.execute(t, "daemon", "run", "--config", config, "--concurrency", "5"))
 
 	require.NotNil(t, tc.daemon)
 	assert.Equal(t, filepath.Join(os.Getenv("KODELET_BASE_PATH"), "schedule", "from-config.db"), tc.daemon.DBPath)
 	assert.Equal(t, "https://config.example", tc.daemon.Server)
 	assert.Equal(t, 20*time.Second, tc.daemon.Config.PollInterval, "environment overrides config")
 	assert.Equal(t, 5, tc.daemon.Config.Concurrency, "flag overrides environment")
+	assert.Equal(t, environmentSettings{
+		Vars: []string{"PATH", "GOPATH"},
+		Env:  map[string]string{"PATH": "/opt/bin:/usr/bin", "GREETING": "a=b"},
+	}, tc.daemon.Environment)
+	assert.Empty(t, tc.errOut.String())
 }
 
 func TestDaemonRejectsInvalidSettings(t *testing.T) {
@@ -126,6 +139,9 @@ func TestDaemonRejectsInvalidSettings(t *testing.T) {
 		{args: []string{"--config", filepath.Join(t.TempDir(), "missing.yaml")}, want: "failed to read config file"},
 		{env: "POLL_INTERVAL", value: "soon", want: "invalid poll_interval"},
 		{env: "CONCURRENCY", value: "many", want: "invalid concurrency"},
+		{env: "LOGIN_SHELL_ENV", value: "sometimes", want: "invalid login_shell_env"},
+		{env: "LOGIN_SHELL_ENV_VARS", value: "1BAD", want: `"1BAD" is not a variable name`},
+		{env: "ENV", value: "MISSING_VALUE", want: `invalid env entry "MISSING_VALUE"`},
 		{args: []string{"--concurrency", "0"}, want: "concurrency must be at least 1"},
 		{args: []string{"--misfire-grace", "1s"}, want: "misfire grace"},
 	} {
@@ -134,7 +150,7 @@ func TestDaemonRejectsInvalidSettings(t *testing.T) {
 			if tt.env != "" {
 				t.Setenv("KODELET_SCHEDULE_"+tt.env, tt.value)
 			}
-			assert.ErrorContains(t, tc.execute(t, append([]string{"daemon"}, tt.args...)...), tt.want)
+			assert.ErrorContains(t, tc.execute(t, append([]string{"daemon", "run"}, tt.args...)...), tt.want)
 			assert.Nil(t, tc.daemon)
 		})
 	}

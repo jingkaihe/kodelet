@@ -31,8 +31,17 @@ func publishHealthyLocalServer(t *testing.T, directory string) string {
 
 func publishLocalServerWithRunner(t *testing.T, directory string, runner controlplane.EmbeddedRunnerStatus) string {
 	t.Helper()
+	return publishTestLocalServer(t, directory, runner, "private-token", true)
+}
+
+func publishTestLocalServer(t *testing.T, directory string, runner controlplane.EmbeddedRunnerStatus, token string, managed bool) string {
+	t.Helper()
+	authorization := ""
+	if token != "" {
+		authorization = "Bearer " + token
+	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		assert.Equal(t, "Bearer private-token", r.Header.Get("Authorization"))
+		assert.Equal(t, authorization, r.Header.Get("Authorization"))
 		_ = json.NewEncoder(w).Encode(localServerStatus{
 			APIReady:       true,
 			InstanceID:     "same",
@@ -44,7 +53,7 @@ func publishLocalServerWithRunner(t *testing.T, directory string, runner control
 	require.NoError(t, err)
 	require.NotNil(t, lock)
 	t.Cleanup(func() { _ = lock.Close() })
-	require.NoError(t, publishLocalServer(directory, server.URL, "private-token", "same", true, ""))
+	require.NoError(t, publishLocalServer(directory, server.URL, token, "same", managed, ""))
 	return server.URL
 }
 
