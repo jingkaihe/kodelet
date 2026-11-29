@@ -1,5 +1,15 @@
 # Kodelet
 
+## 0.8.38-beta
+
+Added [`kodelet server install`](docs/MANUAL.md#local-background-server) to run the local server as a launchd agent on macOS or a systemd user service on Linux. The service starts at login, restarts after failures, and reads your login shell environment. Remove it with `kodelet server uninstall`.
+
+The local server now defaults to `http://127.0.0.1:1428`. If that port is taken, set `serve.port` to another port, or to `0` to keep the previous behavior of picking a free port. Local clients can also reuse a foreground `kodelet serve --skip-auth` without a token.
+
+Added [`kodelet-extension-schedule daemon install`](extensions/schedule/README.md#run-the-daemon) to install the scheduler as a user service on macOS or Linux. Scheduled runs use your login shell's environment by default; use `daemon env` to inspect it without exposing credential values. If you manage the daemon yourself, switch to `daemon run`; the bare `daemon` command still works but is deprecated.
+
+Fixed the `kodelet chat` composer moving up and leaving blank rows below it after running `/stop` or `/sessions`.
+
 ## 0.8.37-beta
 
 Added the [schedule extension](extensions/schedule/README.md) for running agent instructions on a recurring schedule. Ask an agent to set up, change, or remove schedules, and keep `kodelet-extension-schedule daemon` running to start them on time; each run appears as a new conversation. It is included in the standalone installer and Linux packages.
