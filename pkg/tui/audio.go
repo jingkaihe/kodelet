@@ -62,8 +62,7 @@ func (m *model) handleAudioCommand(command, args string) tea.Cmd {
 		return m.audioNotice("Usage: /voice or /talk [stop|mute]")
 	}
 	// A slash command is not part of the draft; keyboard shortcuts preserve it.
-	m.textarea.Reset()
-	m.dismissSlashCommandSuggestions()
+	m.clearLocalSlashCommand()
 	if command == "talk" && args == "stop" {
 		m.cancelAudio()
 		return nil

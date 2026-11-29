@@ -202,6 +202,48 @@ func TestStopSlashCommandStopsActiveRemoteTurn(t *testing.T) {
 	assert.Empty(t, m.textarea.Value())
 }
 
+func TestLocalSlashCommandKeepsComposerAnchoredToBottom(t *testing.T) {
+	tests := []struct {
+		name    string
+		draft   string
+		running bool
+	}{
+		{name: "stop active turn", draft: "/stop", running: true},
+		{name: "stop without active turn", draft: "/stop"},
+		{name: "sessions", draft: "/sessions"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m := newModel(context.Background(), Config{})
+			t.Cleanup(m.cancel)
+			m.slashCommands = withTUIBuiltInSlashCommands(nil)
+			m.width = 80
+			m.height = 24
+			m.resize()
+			baseHeight := m.viewport.Height()
+			m.running = tt.running
+			if tt.running {
+				m.cancelRun = func() {}
+			}
+			for _, r := range tt.draft {
+				updated, _ := m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+				m = updated.(model)
+			}
+			require.Equal(t, tt.draft, m.textarea.Value())
+			require.Less(t, m.viewport.Height(), baseHeight, "typing the command opens suggestions above the composer")
+
+			updated, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+			m = updated.(model)
+
+			assert.Empty(t, m.textarea.Value())
+			assert.Equal(t, baseHeight, m.viewport.Height())
+			lines := strings.Split(xansi.Strip(m.View().Content), "\n")
+			require.Len(t, lines, m.height)
+			assert.Contains(t, lines[len(lines)-1], "╰", "the composer stays on the last row")
+		})
+	}
+}
+
 func TestRemoteCtrlCDetachesWithoutStoppingActiveTurn(t *testing.T) {
 	runner := &remoteControlRecordingRunner{}
 	m := newModel(context.Background(), Config{Runner: runner, Remote: true})

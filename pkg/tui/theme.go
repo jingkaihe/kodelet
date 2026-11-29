@@ -159,6 +159,19 @@ func withTUIBuiltInSlashCommands(commands []slashcommands.Command) []slashcomman
 	return mergeSlashCommands(builtIns, commands)
 }
 
+// clearLocalSlashCommand removes a handled command from the composer. Its
+// suggestions no longer sit above the composer, so the transcript reclaims those
+// rows; otherwise the composer floats above blank rows at the bottom.
+func (m *model) clearLocalSlashCommand() {
+	suggestionsHeight := m.slashCommandSuggestionsHeight()
+	m.textarea.Reset()
+	m.dismissSlashCommandSuggestions()
+	if m.slashCommandSuggestionsHeight() != suggestionsHeight {
+		m.resize()
+		m.refreshViewport(false)
+	}
+}
+
 func (m *model) handleLocalSlashCommand(message string) (tea.Cmd, bool) {
 	command, args, found := slashcommands.Parse(message)
 	if !found {
@@ -169,12 +182,10 @@ func (m *model) handleLocalSlashCommand(message string) (tea.Cmd, bool) {
 	case "voice", "talk":
 		return m.handleAudioCommand(command, args), true
 	case "model":
-		m.textarea.Reset()
-		m.dismissSlashCommandSuggestions()
+		m.clearLocalSlashCommand()
 		return m.handleModelCommand(args), true
 	case "stop":
-		m.textarea.Reset()
-		m.dismissSlashCommandSuggestions()
+		m.clearLocalSlashCommand()
 		if strings.TrimSpace(args) != "" {
 			return m.addUINotification(uiNotification{
 				level:   uiNotificationError,
@@ -191,8 +202,7 @@ func (m *model) handleLocalSlashCommand(message string) (tea.Cmd, bool) {
 		}
 		return m.cancelActiveRun(), true
 	case "theme":
-		m.textarea.Reset()
-		m.dismissSlashCommandSuggestions()
+		m.clearLocalSlashCommand()
 		if name := strings.TrimSpace(args); name != "" {
 			cmd, err := m.setThemeSelection(name)
 			if err != nil {
@@ -206,16 +216,13 @@ func (m *model) handleLocalSlashCommand(message string) (tea.Cmd, bool) {
 		}
 		return m.openThemePicker(), true
 	case "sessions":
-		m.textarea.Reset()
-		m.dismissSlashCommandSuggestions()
+		m.clearLocalSlashCommand()
 		return m.openConversationPicker(args), true
 	case "new":
-		m.textarea.Reset()
-		m.dismissSlashCommandSuggestions()
+		m.clearLocalSlashCommand()
 		return m.openNewConversationPrompt(args), true
 	case "about":
-		m.textarea.Reset()
-		m.dismissSlashCommandSuggestions()
+		m.clearLocalSlashCommand()
 		if strings.TrimSpace(args) != "" {
 			return m.addUINotification(uiNotification{
 				level:   uiNotificationError,
