@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -33,6 +34,9 @@ import (
 )
 
 const (
+	// defaultServePort is the conventional port for this user's Kodelet server,
+	// so the Web UI and long-lived clients keep the same address across restarts.
+	defaultServePort              = 1428
 	defaultOIDCSessionDuration    = 12 * time.Hour
 	defaultOIDCCLISessionDuration = 14 * 24 * time.Hour
 )
@@ -101,7 +105,7 @@ type trustedServeOIDCConfig struct {
 func NewServeConfig() *ServeConfig {
 	return &ServeConfig{
 		Host:           "localhost",
-		Port:           0,
+		Port:           defaultServePort,
 		CWD:            "",
 		CompactRatio:   llmtypes.DefaultCompactRatio,
 		EmbeddedRunner: true,
@@ -118,7 +122,7 @@ var serveCmd = &cobra.Command{
 	Short: "Start the Kodelet server",
 	Long: `Start the Kodelet server and Web UI on a loopback address. CLI commands and editor integrations connect to this server.
 
-The server binds an available port by default; pass --port to pin one. Run 'kodelet server url' to print (or open) the Web UI address for the local server.
+The server listens on port 1428 by default; set serve.port in the configuration or pass --port to change it (0 picks an available port). Startup fails if the port is in use. Run 'kodelet server url' to print (or open) the Web UI address for the local server.
 
 A built-in runner provides file access and tools on this machine. Its default workspace is the startup directory; use --runner-workspace to choose another directory. Use --embedded-runner=false if you manage runners separately.
 
@@ -136,7 +140,7 @@ func addServeFlags(cmd *cobra.Command, defaults *ServeConfig) {
 	cmd.Flags().Bool("managed", false, "Internal: run the managed local server")
 	_ = cmd.Flags().MarkHidden("managed")
 	cmd.Flags().String("host", defaults.Host, "Host to bind the web server to")
-	cmd.Flags().Int("port", defaults.Port, "Port to bind the web server to (default: 0, an available port)")
+	cmd.Flags().Int("port", defaults.Port, "Port to bind the web server to; 0 picks an available port")
 	cmd.Flags().String(
 		"public-base-url",
 		defaults.PublicBaseURL,
@@ -696,9 +700,9 @@ func runServeCommand(ctx context.Context, config *ServeConfig) error {
 			return errors.Wrap(err, "failed to clear stale local server state")
 		}
 	}
-	listener, err := net.Listen("tcp", net.JoinHostPort(serverConfig.Host, fmt.Sprint(serverConfig.Port)))
+	listener, err := listenServe(serverConfig.Host, serverConfig.Port, config.Managed)
 	if err != nil {
-		return errors.Wrap(err, "could not listen on the configured server address; check --host and --port")
+		return err
 	}
 	defer listener.Close()
 	// Start before migrations so slow startup can be profiled.
@@ -758,7 +762,7 @@ func runServeCommand(ctx context.Context, config *ServeConfig) error {
 			token = serverConfig.LocalAuthToken
 			webURL = browserURL
 		}
-		endpoint := serveBaseURL(localHost, listener.Addr().(*net.TCPAddr).Port)
+		endpoint := serveBaseURL(localServerEndpointHost(localHost, listener.Addr()), listener.Addr().(*net.TCPAddr).Port)
 		if err := publishLocalServer(directory, endpoint, token, serverConfig.InstanceID, config.Managed, webURL); err != nil {
 			return errors.Wrap(err, "failed to publish local server connection")
 		}
@@ -830,6 +834,33 @@ func runServeCommand(ctx context.Context, config *ServeConfig) error {
 
 	presenter.Info("Kodelet server stopped")
 	return nil
+}
+
+// listenServe explains how to choose another port when the configured one,
+// usually the conventional default, is taken.
+func listenServe(host string, port int, managed bool) (net.Listener, error) {
+	listener, err := net.Listen("tcp", net.JoinHostPort(host, strconv.Itoa(port)))
+	if err == nil {
+		return listener, nil
+	}
+	if errors.Is(err, syscall.EADDRINUSE) {
+		remedy := "set serve.port in the configuration or pass --port"
+		if managed {
+			remedy = "set serve.port in the configuration and retry"
+		}
+		return nil, errors.Errorf("port %d on %s is already in use; %s (0 picks an available port)", port, host, remedy)
+	}
+	return nil, errors.Wrap(err, "could not listen on the configured server address; check --host and --port")
+}
+
+// localServerEndpointHost advertises the loopback address the listener
+// actually bound. Resolving "localhost" can prefer [::1], where another local
+// user could listen on the same well-known port and receive client credentials.
+func localServerEndpointHost(host string, address net.Addr) string {
+	if tcp, ok := address.(*net.TCPAddr); ok && tcp.IP.IsLoopback() {
+		return tcp.IP.String()
+	}
+	return host
 }
 
 func serveBaseURL(host string, port int) string {

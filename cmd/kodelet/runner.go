@@ -32,7 +32,10 @@ import (
 	"github.com/spf13/viper"
 )
 
-const defaultRunnerServer = "http://localhost:8080"
+// defaultRunnerServer is the local server at its conventional port
+// (defaultServePort). It names IPv4 loopback, the address the default
+// "localhost" binding listens on.
+const defaultRunnerServer = "http://127.0.0.1:1428"
 
 type runnerStartConfig struct {
 	Server              string

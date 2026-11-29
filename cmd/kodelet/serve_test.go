@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -243,11 +245,29 @@ func TestValidateServeConfig(t *testing.T) {
 	}
 }
 
-func TestNewServeConfigBindsEphemeralPort(t *testing.T) {
+func TestNewServeConfigUsesConventionalPort(t *testing.T) {
 	config := NewServeConfig()
 	assert.Equal(t, "localhost", config.Host)
-	assert.Equal(t, 0, config.Port)
+	assert.Equal(t, 1428, config.Port)
 	assert.NoError(t, validateServeConfig(config))
+	assert.Equal(t, serveBaseURL("127.0.0.1", defaultServePort), defaultRunnerServer, "runner commands default to the conventional local server")
+}
+
+func TestListenServeExplainsOccupiedPort(t *testing.T) {
+	occupied, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer occupied.Close()
+	port := occupied.Addr().(*net.TCPAddr).Port
+	_, err = listenServe("127.0.0.1", port, false)
+	assert.EqualError(t, err, fmt.Sprintf("port %d on 127.0.0.1 is already in use; set serve.port in the configuration or pass --port (0 picks an available port)", port))
+}
+
+func TestLocalServerEndpointHostNamesBoundLoopback(t *testing.T) {
+	listener, err := net.Listen("tcp", "localhost:0")
+	require.NoError(t, err)
+	defer listener.Close()
+	assert.Equal(t, listener.Addr().(*net.TCPAddr).IP.String(), localServerEndpointHost("localhost", listener.Addr()))
+	assert.Equal(t, "127.0.0.1", localServerEndpointHost("127.0.0.1", &net.TCPAddr{IP: net.IPv4zero}), "wildcard listeners keep the loopback host")
 }
 
 func TestServeBaseURL(t *testing.T) {
@@ -956,7 +976,7 @@ func TestGetServeConfigFromFlags_SkipAuthOverridesTrustedConfig(t *testing.T) {
 		{"inherited tokens and explicit port", "token", "token", 8443, []string{"--skip-auth=true", "--port=9090"}, "127.0.0.1", 9090},
 		{"OIDC host override retains configured port", "oidc", "enrollment", 8443, []string{"--skip-auth", "--host=0.0.0.0"}, "0.0.0.0", 8443},
 		{"OIDC host and port overrides", "oidc", "enrollment", 8443, []string{"--skip-auth", "--host=0.0.0.0", "--port=9090"}, "0.0.0.0", 9090},
-		{"OIDC host override retains default port", "oidc", "enrollment", 0, []string{"--skip-auth", "--host=0.0.0.0"}, "0.0.0.0", 0},
+		{"OIDC host override retains default port", "oidc", "enrollment", 0, []string{"--skip-auth", "--host=0.0.0.0"}, "0.0.0.0", defaultServePort},
 		{"compatible explicit auth flags", "token", "token", 8443, []string{"--skip-auth", "--web-auth-mode=none", "--runner-auth-mode=none", "--auth-token=", "--runner-auth-token="}, "127.0.0.1", 8443},
 	} {
 		t.Run(test.name, func(t *testing.T) {

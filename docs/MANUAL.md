@@ -116,7 +116,7 @@ The server keeps running after clients exit, but does not start at login or rebo
 
 Configure `serve` in `~/.kodelet/config.yaml`, then run `kodelet server restart` to apply changes. The server uses the environment it started with, not later shell changes. Stop it before switching `KODELET_CONFIG_FILE` or configuration mode. Independent deployments need separate `KODELET_BASE_PATH` directories.
 
-Automatic startup requires loopback binding, token authentication, and an enabled built-in runner. The server binds an available port by default; set `serve.port` to pin one. For public/OIDC or external-runner-only deployments, start `kodelet serve` explicitly and connect with `--server`. Saved OIDC sign-ins and OIDC-configured servers remain connect-only.
+Automatic startup requires loopback binding, token authentication, and an enabled built-in runner. The server listens on port 1428 by default, so the Web UI stays at `http://127.0.0.1:1428` across restarts; set `serve.port` to use another port, or `0` for any available port. Startup fails if the port is in use, so give each additional server on the machine, such as another user's or a separate `KODELET_BASE_PATH` instance, its own `serve.port`. For public/OIDC or external-runner-only deployments, start `kodelet serve` explicitly and connect with `--server`. Saved OIDC sign-ins and OIDC-configured servers remain connect-only.
 
 ### One-shot Mode
 
@@ -517,7 +517,7 @@ kodelet runner start \
   --name kodelet-gpu
 ```
 
-Runner commands use `--server`, `KODELET_SERVER`, or the user-level `server` setting, then the discovered local endpoint or `http://localhost:8080`. They do not automatically start a server.
+Runner commands use `--server`, `KODELET_SERVER`, or the user-level `server` setting, then the discovered local endpoint or `http://127.0.0.1:1428`. They do not automatically start a server.
 
 `--name` is optional mutable display metadata. The control plane assigns the stable opaque runner ID. Reconnecting from the same authenticated owner, stable local host instance, and canonical workspace path reuses that ID even if the local ID cache was removed. Hostname, process ID, workspace basename, and display name are diagnostic metadata rather than identity.
 

@@ -372,16 +372,16 @@ func TestEnsureLocalServerRejectsUnownedEndpointAndConfigurationMismatch(t *test
 func TestEnsureLocalServerReportsEarlyExitAndTimeout(t *testing.T) {
 	t.Run("early exit", func(t *testing.T) {
 		directory := localServerTestState(t)
+		require.NoError(t, os.MkdirAll(directory, 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(directory, "server.log"), []byte("Error: an earlier failure\n"), 0o600))
 		previous := detachedServerCommand
 		detachedServerCommand = func() (*exec.Cmd, error) {
-			return exec.Command("/bin/sh", "-c", "echo startup-failure >&2; exit 2"), nil
+			return exec.Command("/bin/sh", "-c", "echo 'Error: startup-failure' >&2; exit 2"), nil
 		}
 		t.Cleanup(func() { detachedServerCommand = previous })
 		_, err := ensureLocalServer(t.Context(), io.Discard)
-		require.ErrorContains(t, err, "exited during startup")
-		data, err := os.ReadFile(filepath.Join(directory, "server.log"))
-		require.NoError(t, err)
-		assert.Contains(t, string(data), "startup-failure")
+		require.ErrorContains(t, err, "exited during startup: startup-failure; see "+filepath.Join(directory, "server.log"))
+		assert.NotContains(t, err.Error(), "earlier failure", "only this startup's output is reported")
 	})
 	t.Run("startup timeout", func(t *testing.T) {
 		directory := localServerTestState(t)

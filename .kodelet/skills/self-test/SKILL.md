@@ -44,7 +44,7 @@ serve:
   runner_workspace: /absolute/trial/workspace
 ```
 
-Omit OIDC, public URLs, existing server tokens, and browser settings. Disable extensions, skills, and tracing; use `serve.runner_settings` to override inherited runner integrations. Enable extras only when required by the test.
+Keep `port: 0`: the live server may own the default port 1428. Omit OIDC, public URLs, existing server tokens, and browser settings. Disable extensions, skills, and tracing; use `serve.runner_settings` to override inherited runner integrations. Enable extras only when required by the test.
 
 Copy only required provider credentials and referenced files (especially custom `sysprompt`) into the temporary home with private permissions. Rewrite absolute paths if necessary; never symlink mutable state to the live home. Existing managed rg/fd binaries may be copied to avoid downloads.
 

@@ -12,7 +12,7 @@ Configure a default `kodelet serve` control plane once for terminal chat, ACP, a
 server: https://kodelet.example
 ```
 
-All ordinary commands use the daemon, including `run`, chat, and ACP. Endpoint precedence is `--server`, then `KODELET_SERVER`, trusted client configuration, then `http://localhost:8080`. An unavailable daemon fails explicitly without local execution fallback. Repository settings cannot redirect clients.
+All ordinary commands use the daemon, including `run`, chat, and ACP. Endpoint precedence is `--server`, then `KODELET_SERVER`, trusted client configuration, then `http://127.0.0.1:1428`. An unavailable daemon fails explicitly without local execution fallback. Repository settings cannot redirect clients.
 
 The listener and authentication policy of the control plane can be configured either with explicit `kodelet serve` flags or with a top-level `serve` block in `~/.kodelet/config.yaml` or an explicitly selected `KODELET_CONFIG_FILE`. Repository-level `kodelet-config.yaml` cannot set `serve`, preventing a checked-out project from changing listener addresses, tokens, OIDC issuer/client settings, role allowlists, or runner enrollment policy. Explicit CLI flags override the corresponding trusted YAML values; serve and OIDC policy is not read from `KODELET_SERVE_*` environment variables. Web modes are `token`, `oidc`, and `none`; runner modes are `token`, `enrollment`, and `none`.
 

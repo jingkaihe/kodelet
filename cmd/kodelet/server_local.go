@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -251,29 +252,54 @@ var detachedServerCommand = func() (*exec.Cmd, error) {
 	return exec.Command(executable, "serve", "--managed"), nil
 }
 
-func spawnLocalServer(directory string) (<-chan error, error) {
+// spawnLocalServer also returns the log offset where the child's output begins.
+func spawnLocalServer(directory string) (<-chan error, int64, error) {
 	command, err := detachedServerCommand()
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	log, err := os.OpenFile(filepath.Join(directory, "server.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer log.Close()
 	if err := log.Chmod(0o600); err != nil {
-		return nil, err
+		return nil, 0, err
+	}
+	info, err := log.Stat()
+	if err != nil {
+		return nil, 0, err
 	}
 	// No CommandContext: a client cancellation must not kill the shared daemon.
 	// Nil stdin becomes /dev/null; neither output stream retains the client pipe.
 	command.Stdout, command.Stderr = log, log
 	command.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := command.Start(); err != nil {
-		return nil, errors.Wrap(err, "failed to start detached Kodelet server")
+		return nil, 0, errors.Wrap(err, "failed to start detached Kodelet server")
 	}
 	done := make(chan error, 1)
 	go func() { done <- command.Wait() }()
-	return done, nil
+	return done, info.Size(), nil
+}
+
+// localServerStartupError returns the error a server printed to its log after
+// offset, such as an occupied port, so clients need not inspect the log.
+func localServerStartupError(path string, offset int64) string {
+	file, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.NewSectionReader(file, offset, 1<<20))
+	if err != nil {
+		return ""
+	}
+	for line := range strings.Lines(string(data)) {
+		if failure, ok := strings.CutPrefix(strings.TrimSpace(line), "Error: "); ok {
+			return failure
+		}
+	}
+	return ""
 }
 
 func ensureLocalServer(ctx context.Context, output io.Writer) (localServerConnection, error) {
@@ -296,6 +322,7 @@ func ensureLocalServer(ctx context.Context, output io.Writer) (localServerConnec
 		return localServerConnection{}, err
 	}
 	var childDone <-chan error
+	var logOffset int64
 	if lock != nil {
 		// No owning daemon. Leave stale credentials alone until the old endpoint
 		// is confirmed absent; a reachable but unhealthy server is not missing.
@@ -330,7 +357,7 @@ func ensureLocalServer(ctx context.Context, output io.Writer) (localServerConnec
 		}
 		_ = lock.Close()
 		fmt.Fprintln(output, "Starting local Kodelet server…")
-		childDone, err = spawnLocalServer(directory)
+		childDone, logOffset, err = spawnLocalServer(directory)
 		if err != nil {
 			return connection, err
 		}
@@ -338,7 +365,11 @@ func ensureLocalServer(ctx context.Context, output io.Writer) (localServerConnec
 	for {
 		select {
 		case childErr := <-childDone:
-			return localServerConnection{}, errors.Errorf("local server exited during startup (%v); check %s", childErr, filepath.Join(directory, "server.log"))
+			log := filepath.Join(directory, "server.log")
+			if failure := localServerStartupError(log, logOffset); failure != "" {
+				return localServerConnection{}, errors.Errorf("local server exited during startup: %s; see %s", failure, log)
+			}
+			return localServerConnection{}, errors.Errorf("local server exited during startup (%v); check %s", childErr, log)
 		default:
 		}
 		connection, readErr := readLocalServerConnection(directory)
