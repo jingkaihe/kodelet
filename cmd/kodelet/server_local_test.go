@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -329,6 +330,25 @@ func TestEnsureLocalServerNeverReplacesUnhealthyServer(t *testing.T) {
 			assert.ErrorContains(t, err, test.expected)
 		})
 	}
+}
+
+func TestForegroundServerLogsPointToServeOutput(t *testing.T) {
+	directory := localServerTestState(t)
+	forbidLocalServerSpawn(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(localServerStatus{APIReady: true, InstanceID: "same", EmbeddedRunner: controlplane.EmbeddedRunnerStatus{Enabled: true, Error: "workspace locked"}})
+	}))
+	defer server.Close()
+	lock, err := tryLocalServerLock(directory, "server.lock")
+	require.NoError(t, err)
+	defer lock.Close()
+	require.NoError(t, publishLocalServer(directory, server.URL, "private", "same", false, ""))
+	require.NoError(t, os.WriteFile(filepath.Join(directory, "server.log"), []byte("an earlier background server\n"), 0o600))
+
+	_, err = ensureLocalServer(t.Context(), io.Discard)
+	assert.ErrorContains(t, err, fmt.Sprintf("workspace locked; check the output of 'kodelet serve' (PID %d)", os.Getpid()))
+	err = localServerLogsCommand(&cobra.Command{}, nil)
+	assert.ErrorContains(t, err, fmt.Sprintf("runs in the foreground ('kodelet serve', PID %d) and prints its logs there", os.Getpid()))
 }
 
 func TestEnsureLocalServerRejectsUnownedEndpointAndConfigurationMismatch(t *testing.T) {

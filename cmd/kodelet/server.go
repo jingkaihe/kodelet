@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/jingkaihe/kodelet/pkg/osutil"
@@ -54,28 +55,7 @@ func init() {
 	for _, command := range []*cobra.Command{install, uninstall} {
 		command.Flags().Bool("force", false, "Cancel active work before stopping the server")
 	}
-	logs := &cobra.Command{Use: "logs", Short: "Show recent background server logs", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
-		directory, err := localServerDirectory()
-		if err != nil {
-			return err
-		}
-		file, err := os.Open(filepath.Join(directory, "server.log"))
-		if err != nil {
-			return errors.Wrap(err, "no background server log is available")
-		}
-		defer file.Close()
-		info, err := file.Stat()
-		if err != nil {
-			return err
-		}
-		if info.Size() > 64*1024 {
-			if _, err := file.Seek(-64*1024, io.SeekEnd); err != nil {
-				return err
-			}
-		}
-		_, err = io.Copy(cmd.OutOrStdout(), file)
-		return err
-	}}
+	logs := &cobra.Command{Use: "logs", Short: "Show recent background server logs", Args: cobra.NoArgs, RunE: localServerLogsCommand}
 	server.AddCommand(start, status, urlCommand, stop, restart, install, uninstall, logs)
 	rootCmd.AddCommand(server)
 }
@@ -113,11 +93,46 @@ func localServerStatusCommand(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(cmd.OutOrStdout(), "Server: %s\nPID: %d\nVersion: %s\nManaged: %t\nAPI ready: %t\nRunner ready: %t\nActive runs: %d\nLog: %s\n", connection.URL, connection.PID, status.Version, connection.Managed, status.APIReady, status.EmbeddedRunner.Ready, status.ActiveRuns, filepath.Join(directory, "server.log"))
+	log := filepath.Join(directory, "server.log")
+	if !connection.Managed {
+		log = "printed by 'kodelet serve', not saved to a file"
+	}
+	fmt.Fprintf(cmd.OutOrStdout(), "Server: %s\nPID: %d\nVersion: %s\nManaged: %t\nAPI ready: %t\nRunner ready: %t\nActive runs: %d\nLog: %s\n", connection.URL, connection.PID, status.Version, connection.Managed, status.APIReady, status.EmbeddedRunner.Ready, status.ActiveRuns, log)
 	if status.EmbeddedRunner.Error != "" {
 		fmt.Fprintf(cmd.OutOrStdout(), "Runner error: %s\n", status.EmbeddedRunner.Error)
 	}
 	return nil
+}
+
+func localServerLogsCommand(cmd *cobra.Command, _ []string) error {
+	directory, err := localServerDirectory()
+	if err != nil {
+		return err
+	}
+	path := filepath.Join(directory, "server.log")
+	// Any server.log here is from an earlier background server.
+	if connection, err := readLocalServerConnection(directory); err == nil && !connection.Managed && syscall.Kill(connection.PID, 0) == nil {
+		return errors.Errorf("the local server runs in the foreground ('kodelet serve', PID %d) and prints its logs there instead of saving them to %s", connection.PID, path)
+	}
+	file, err := os.Open(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return errors.Errorf("no server log yet; the background server writes %s once it starts", path)
+	}
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return err
+	}
+	if info.Size() > 64*1024 {
+		if _, err := file.Seek(-64*1024, io.SeekEnd); err != nil {
+			return err
+		}
+	}
+	_, err = io.Copy(cmd.OutOrStdout(), file)
+	return err
 }
 
 var localServerOpenBrowser = func(url string) (bool, error) {

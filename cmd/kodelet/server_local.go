@@ -196,7 +196,7 @@ func probeLocalServer(ctx context.Context, connection localServerConnection, tok
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return status, errors.Errorf("local server status returned HTTP %d; check authentication and 'kodelet server logs'", response.StatusCode)
+		return status, errors.Errorf("local server status returned HTTP %d; check authentication and %s", response.StatusCode, localServerLogs(connection))
 	}
 	if err := json.NewDecoder(io.LimitReader(response.Body, 64*1024)).Decode(&status); err != nil {
 		return status, errors.Wrap(err, "invalid local server status response")
@@ -205,6 +205,15 @@ func probeLocalServer(ctx context.Context, connection localServerConnection, tok
 		return status, errors.New("local server instance does not match connection state; refusing to use a different server")
 	}
 	return status, nil
+}
+
+// localServerLogs says where a server's logs are: a foreground 'kodelet serve'
+// prints them instead of writing server.log.
+func localServerLogs(connection localServerConnection) string {
+	if connection.Managed {
+		return "'kodelet server logs'"
+	}
+	return fmt.Sprintf("the output of 'kodelet serve' (PID %d)", connection.PID)
 }
 
 // localServerHost returns the loopback address reachable through this binding.
@@ -415,7 +424,7 @@ func ensureLocalServer(ctx context.Context, output io.Writer) (localServerConnec
 			}
 			if err == nil {
 				if status.EmbeddedRunner.Error != "" {
-					return connection, errors.Errorf("local server's embedded runner is unavailable: %s; check 'kodelet server logs'", status.EmbeddedRunner.Error)
+					return connection, errors.Errorf("local server's embedded runner is unavailable: %s; check %s", status.EmbeddedRunner.Error, localServerLogs(connection))
 				}
 				if status.APIReady && (!status.EmbeddedRunner.Enabled || status.EmbeddedRunner.Ready) {
 					return connection, nil
