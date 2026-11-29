@@ -50,6 +50,8 @@ func TestLoginShellEnvironment(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(home, ".profile"), []byte(profile), 0o600))
 	t.Setenv("HOME", home)
 	t.Setenv("SHELL", "/bin/sh")
+	// dash keeps an inherited $_ exported and sets it to each command's last argument.
+	t.Setenv("_", "/usr/bin/go")
 
 	shell, login, err := readLoginShellEnvironment(t.Context())
 	require.NoError(t, err)

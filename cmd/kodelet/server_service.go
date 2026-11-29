@@ -424,8 +424,11 @@ func mergeLoginShellEnvironment(environment []string, login map[string]string) [
 
 // readLoginShellEnvironment runs the user's shell as a terminal login would
 // and reads the environment it prints between random markers, so rc file
-// output cannot corrupt it. It stops at the closing marker, because processes
-// the rc files start may hold stdout open, then kills the shell's process group.
+// output cannot corrupt it. Each marker is printed from two halves because
+// shells such as dash export $_, the previous command's last argument, so a
+// whole marker argument would appear in the printed environment. It stops at
+// the closing marker, because processes the rc files start may hold stdout
+// open, then kills the shell's process group.
 func readLoginShellEnvironment(ctx context.Context) (string, map[string]string, error) {
 	shell, err := loginShell()
 	if err != nil {
@@ -436,7 +439,9 @@ func readLoginShellEnvironment(ctx context.Context) (string, map[string]string, 
 		return shell, nil, errors.Wrap(err, "failed to generate a marker")
 	}
 	marker := hex.EncodeToString(random[:])
-	command := exec.Command(shell, "-l", "-i", "-c", fmt.Sprintf("printf '%%s' %[1]s; /usr/bin/env -0; printf '%%s' %[1]s", marker))
+	half := len(marker) / 2
+	printMarker := fmt.Sprintf("printf '%%s%%s' %s %s", marker[:half], marker[half:])
+	command := exec.Command(shell, "-l", "-i", "-c", printMarker+"; /usr/bin/env -0; "+printMarker)
 	command.Dir, _ = os.UserHomeDir()
 	command.Env = append(os.Environ(), "TERM=dumb")
 	// With stdin on /dev/null and no controlling terminal, nothing can prompt.
