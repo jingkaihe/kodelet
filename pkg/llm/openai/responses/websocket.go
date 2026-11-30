@@ -20,10 +20,7 @@ import (
 	"github.com/pkg/errors"
 )
 
-const (
-	responsesWebSocketIdleTimeout     = 10 * time.Minute
-	responsesWebSocketBetaHeaderValue = "responses_websockets=2026-02-06"
-)
+const responsesWebSocketBetaHeaderValue = "responses_websockets=2026-02-06"
 
 type responsesWebSocketStreamer interface {
 	Stream(context.Context, responsesWebSocketParamsFactory, []string, auth.HTTPAuthorizer) (*ssestream.Stream[responses.ResponseStreamEventUnion], uint64, error)
@@ -35,6 +32,7 @@ type responsesWebSocketParamsFactory func(connectionGeneration uint64) responses
 
 type responsesWebSocketTransport struct {
 	baseURL        string
+	idleTimeout    time.Duration
 	mu             sync.Mutex
 	conn           *responsesWebSocketConnection
 	nextGeneration uint64
@@ -107,11 +105,12 @@ func (r responseCreateWebSocketRequest) MarshalJSON() ([]byte, error) {
 	return json.Marshal(payload)
 }
 
-func newResponsesWebSocketTransport(baseURL string) *responsesWebSocketTransport {
+func newResponsesWebSocketTransport(baseURL string, idleTimeout time.Duration) *responsesWebSocketTransport {
 	requestPermit := make(chan struct{}, 1)
 	requestPermit <- struct{}{}
 	return &responsesWebSocketTransport{
 		baseURL:       baseURL,
+		idleTimeout:   idleTimeout,
 		requestPermit: requestPermit,
 	}
 }
@@ -151,13 +150,13 @@ func (t *responsesWebSocketTransport) Stream(
 
 	request := responseCreateWebSocketRequest{Params: paramsFactory(conn.generation)}
 
-	if err := writeWebSocketJSON(ctx, conn, request); err != nil {
+	if err := writeWebSocketJSON(ctx, conn, request, t.idleTimeout); err != nil {
 		t.invalidateConnection(conn)
 		return nil, 0, err
 	}
 
 	releaseRequest = false
-	decoder := newWebSocketStreamDecoder(ctx, conn, t, responsesWebSocketIdleTimeout)
+	decoder := newWebSocketStreamDecoder(ctx, conn, t, t.idleTimeout)
 	return ssestream.NewStream[responses.ResponseStreamEventUnion](decoder, nil), conn.generation, nil
 }
 
@@ -253,9 +252,16 @@ func (t *responsesWebSocketTransport) connectionLocked(ctx context.Context, requ
 	}
 	headers.Set("OpenAI-Beta", responsesWebSocketBetaHeaderValue)
 
-	dialer := websocket.Dialer{HandshakeTimeout: 30 * time.Second}
+	dialer := websocket.Dialer{HandshakeTimeout: responsesWebSocketConnectTimeout}
 	socket, resp, err := dialer.DialContext(ctx, wsURL, headers)
 	if err != nil {
+		if resp == nil && isLocalTimeout(ctx, err) {
+			return nil, &responsesTransportTimeoutError{
+				operation: "connect Responses API websocket",
+				timeout:   responsesWebSocketConnectTimeout,
+				cause:     err.Error(),
+			}
+		}
 		return nil, websocketHandshakeError(err, resp)
 	}
 
@@ -373,7 +379,7 @@ func websocketHandshakeError(err error, resp *http.Response) error {
 	return &websocketHandshakeStatusError{message: message, statusCode: resp.StatusCode, body: body, err: err}
 }
 
-func writeWebSocketJSON(ctx context.Context, conn *responsesWebSocketConnection, payload any) error {
+func writeWebSocketJSON(ctx context.Context, conn *responsesWebSocketConnection, payload any, idleTimeout time.Duration) error {
 	data, err := json.Marshal(payload)
 	if err != nil {
 		return errors.Wrap(err, "failed to encode Responses API websocket request")
@@ -382,13 +388,26 @@ func writeWebSocketJSON(ctx context.Context, conn *responsesWebSocketConnection,
 	conn.writeMu.Lock()
 	defer conn.writeMu.Unlock()
 
-	if deadline, ok := ctx.Deadline(); ok {
+	// Codex bounds the send by the same idle timeout as the response stream.
+	deadline, hasDeadline := ctx.Deadline()
+	if idleTimeout > 0 {
+		idleDeadline := time.Now().Add(idleTimeout)
+		if !hasDeadline || idleDeadline.Before(deadline) {
+			deadline, hasDeadline = idleDeadline, true
+		}
+	}
+	if hasDeadline {
 		_ = conn.conn.SetWriteDeadline(deadline)
-	} else {
-		_ = conn.conn.SetWriteDeadline(time.Now().Add(responsesWebSocketIdleTimeout))
 	}
 	if err := conn.conn.WriteMessage(websocket.TextMessage, data); err != nil {
 		_ = conn.conn.SetWriteDeadline(time.Time{})
+		if isLocalTimeout(ctx, err) {
+			return &responsesTransportTimeoutError{
+				operation: "send Responses API websocket request",
+				timeout:   idleTimeout,
+				cause:     err.Error(),
+			}
+		}
 		return errors.Wrap(err, "failed to send Responses API websocket request")
 	}
 	_ = conn.conn.SetWriteDeadline(time.Time{})
@@ -497,7 +516,7 @@ func (d *webSocketStreamDecoder) nextMessage() (responsesWebSocketMessage, bool)
 			}
 			return message, ok
 		case <-timeout:
-			d.err = errors.New("idle timeout waiting for Responses API websocket event")
+			d.err = &responsesStreamIdleTimeoutError{transport: "websocket", timeout: d.idleTimeout}
 			d.finish(true)
 			return responsesWebSocketMessage{}, false
 		}
@@ -519,7 +538,7 @@ func (d *webSocketStreamDecoder) nextMessage() (responsesWebSocketMessage, bool)
 		d.finish(true)
 		return responsesWebSocketMessage{}, false
 	case <-timeout:
-		d.err = errors.New("idle timeout waiting for Responses API websocket event")
+		d.err = &responsesStreamIdleTimeoutError{transport: "websocket", timeout: d.idleTimeout}
 		d.finish(true)
 		return responsesWebSocketMessage{}, false
 	}

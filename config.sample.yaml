@@ -243,6 +243,8 @@ profiles:
       # enable_search: true
       # Persistent Responses WebSocket transport; false forces HTTP streaming.
       # websocket_mode: true
+      # Retry a Responses stream after this long without events (default: 5m, as in Codex).
+      # stream_idle_timeout: 5m
       # Chat Completions prompt-cache affinity (only when caching is requested).
       # manual_cache: true
 

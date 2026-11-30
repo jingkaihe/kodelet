@@ -266,6 +266,8 @@ func TestModelProfileValidation(t *testing.T) {
 		{key: "openai.text_verbosity", value: "invalid", wantErr: "invalid openai.text_verbosity"},
 		{key: "openai.pricing", value: map[string]any{"invalid-entry": "not-a-map"}, wantErr: "failed to unmarshal"},
 		{key: "bash.timeout", value: "5s", wantErr: "bash.timeout must be at least"},
+		{key: "openai.stream_idle_timeout", value: 300, wantErr: "openai.stream_idle_timeout must be at least 1s"},
+		{key: "openai.stream_idle_timeout", value: "-1m", wantErr: "openai.stream_idle_timeout must be at least 1s"},
 		{key: "compact_ratio", value: 0, wantErr: "compact_ratio must be greater than"},
 		{key: "compact_ratio", value: 1.1, wantErr: "compact_ratio must be greater than"},
 	} {
@@ -280,6 +282,20 @@ func TestModelProfileValidation(t *testing.T) {
 			require.ErrorContains(t, err, test.wantErr, "extension profiles share validation")
 		})
 	}
+}
+
+func TestOpenAIStreamIdleTimeoutConfiguration(t *testing.T) {
+	config, err := GetConfigFromProfile(llmtypes.ProfileConfig{
+		"provider": "openai",
+		"model":    "test-model",
+		"openai":   map[string]any{"stream_idle_timeout": "90s"},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 90*time.Second, config.OpenAIStreamIdleTimeout())
+
+	config, err = GetConfigFromProfile(llmtypes.ProfileConfig{"provider": "openai", "model": "test-model"})
+	require.NoError(t, err)
+	assert.Equal(t, llmtypes.DefaultOpenAIStreamIdleTimeout, config.OpenAIStreamIdleTimeout())
 }
 
 func TestCodeModeConfiguration(t *testing.T) {

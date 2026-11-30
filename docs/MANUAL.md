@@ -1290,6 +1290,8 @@ local input context. Only one response is in flight on each socket. If WebSocket
 setup or streaming fails while this is enabled, the request fails after the
 configured retries instead of silently switching to HTTP.
 
+`openai.stream_idle_timeout` sets how long a Responses API stream may go without an event before Kodelet abandons it and retries the request, over both WebSocket and HTTP. It defaults to `5m`, matching Codex, and accepts durations such as `90s`; values below `1s` are rejected. Opening a WebSocket connection times out after 15 seconds.
+
 You can force HTTP streaming inside the profile:
 
 ```yaml

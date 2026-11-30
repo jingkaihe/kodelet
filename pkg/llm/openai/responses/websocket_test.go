@@ -207,7 +207,7 @@ func TestResponsesWebSocketTransportSetsBetaHeader(t *testing.T) {
 			}))
 			defer server.Close()
 
-			transport := newResponsesWebSocketTransport("http" + strings.TrimPrefix(server.URL, "http") + "/v1")
+			transport := newResponsesWebSocketTransport("http"+strings.TrimPrefix(server.URL, "http")+"/v1", llmtypes.DefaultOpenAIStreamIdleTimeout)
 			_, err := transport.connectionLocked(context.Background(), nil, tt.authorizer)
 			require.Error(t, err)
 			assert.Equal(t, responsesWebSocketBetaHeaderValue, headerSeen)
@@ -241,7 +241,7 @@ func TestResponsesWebSocketTransportReusesConnectionWithStableCodexHeaders(t *te
 	}))
 	defer server.Close()
 
-	transport := newResponsesWebSocketTransport("http" + strings.TrimPrefix(server.URL, "http") + "/v1")
+	transport := newResponsesWebSocketTransport("http"+strings.TrimPrefix(server.URL, "http")+"/v1", llmtypes.DefaultOpenAIStreamIdleTimeout)
 	defer func() { require.NoError(t, transport.Close()) }()
 	headers := []string{
 		auth.CodexBetaFeaturesHeader + ": " + auth.CodexBetaFeatures,
@@ -327,7 +327,7 @@ func TestWebSocketStreamDecoderKeepsTransportAfterCompletedEvent(t *testing.T) {
 	}))
 	defer server.Close()
 
-	transport := newResponsesWebSocketTransport("http" + strings.TrimPrefix(server.URL, "http") + "/v1")
+	transport := newResponsesWebSocketTransport("http"+strings.TrimPrefix(server.URL, "http")+"/v1", llmtypes.DefaultOpenAIStreamIdleTimeout)
 	defer func() { require.NoError(t, transport.Close()) }()
 	stream, _, err := transport.Stream(
 		context.Background(),
@@ -392,7 +392,7 @@ func TestResponsesWebSocketTransportReusesConnectionAndHandlesIdlePing(t *testin
 	}))
 	defer server.Close()
 
-	transport := newResponsesWebSocketTransport("http" + strings.TrimPrefix(server.URL, "http") + "/v1")
+	transport := newResponsesWebSocketTransport("http"+strings.TrimPrefix(server.URL, "http")+"/v1", llmtypes.DefaultOpenAIStreamIdleTimeout)
 	defer func() { require.NoError(t, transport.Close()) }()
 	paramsFactory := func(uint64) openairesponses.ResponseNewParams {
 		return openairesponses.ResponseNewParams{Model: "gpt-5.5"}
@@ -473,7 +473,7 @@ func TestResponsesThreadReusesConnectionWithIncrementalToolOutput(t *testing.T) 
 		Retry:    llmtypes.RetryConfig{Attempts: 1},
 		OpenAI:   &llmtypes.OpenAIConfig{Platform: "openai"},
 	}
-	transport := newResponsesWebSocketTransport("http" + strings.TrimPrefix(server.URL, "http") + "/v1")
+	transport := newResponsesWebSocketTransport("http"+strings.TrimPrefix(server.URL, "http")+"/v1", llmtypes.DefaultOpenAIStreamIdleTimeout)
 	thread := &Thread{
 		Thread:       base.NewThread(config, "conv-test"),
 		useWebSocket: true,
@@ -544,7 +544,7 @@ func TestResponsesWebSocketTransportSerializesInFlightResponses(t *testing.T) {
 	}))
 	defer server.Close()
 
-	transport := newResponsesWebSocketTransport("http" + strings.TrimPrefix(server.URL, "http") + "/v1")
+	transport := newResponsesWebSocketTransport("http"+strings.TrimPrefix(server.URL, "http")+"/v1", llmtypes.DefaultOpenAIStreamIdleTimeout)
 	defer func() { require.NoError(t, transport.Close()) }()
 	paramsFactory := func(uint64) openairesponses.ResponseNewParams {
 		return openairesponses.ResponseNewParams{Model: "gpt-5.5"}
@@ -616,7 +616,7 @@ func TestResponsesWebSocketTransportReconnectsAfterConnectionLimit(t *testing.T)
 	}))
 	defer server.Close()
 
-	transport := newResponsesWebSocketTransport("http" + strings.TrimPrefix(server.URL, "http") + "/v1")
+	transport := newResponsesWebSocketTransport("http"+strings.TrimPrefix(server.URL, "http")+"/v1", llmtypes.DefaultOpenAIStreamIdleTimeout)
 	defer func() { require.NoError(t, transport.Close()) }()
 	paramsFactory := func(uint64) openairesponses.ResponseNewParams {
 		return openairesponses.ResponseNewParams{Model: "gpt-5.5"}
@@ -669,7 +669,7 @@ func TestResponsesWebSocketTransportReconnectsAfterCancellation(t *testing.T) {
 	}))
 	defer server.Close()
 
-	transport := newResponsesWebSocketTransport("http" + strings.TrimPrefix(server.URL, "http") + "/v1")
+	transport := newResponsesWebSocketTransport("http"+strings.TrimPrefix(server.URL, "http")+"/v1", llmtypes.DefaultOpenAIStreamIdleTimeout)
 	defer func() { require.NoError(t, transport.Close()) }()
 	paramsFactory := func(uint64) openairesponses.ResponseNewParams {
 		return openairesponses.ResponseNewParams{Model: "gpt-5.5"}

@@ -582,7 +582,10 @@ func (t *Thread) runRemoteCompactionV2(
 	}
 
 	requestOpts := append(t.requestOptions(llmtypes.MessageOpt{Initiator: llmtypes.InitiatorAgent}),
-		option.WithMaxRetries(0), disableSDKServerOverloadRetries())
+		option.WithMaxRetries(0),
+		disableSDKServerOverloadRetries(),
+		responsesStreamIdleTimeoutOption(t.Config.OpenAIStreamIdleTimeout()),
+	)
 	requestOpts = append(requestOpts, t.codexResponsesRequestOptions(requestMetadata)...)
 	newStreaming := t.newStreamingFunc
 	if newStreaming == nil {

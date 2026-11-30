@@ -41,6 +41,13 @@ const (
 	// DefaultBashTimeout is the default maximum timeout for bash tool calls.
 	DefaultBashTimeout = 120 * time.Second
 
+	// DefaultOpenAIStreamIdleTimeout matches Codex's default idle timeout for
+	// Responses API streams.
+	DefaultOpenAIStreamIdleTimeout = 5 * time.Minute
+	// MinOpenAIStreamIdleTimeout rejects unit mistakes such as a bare 300,
+	// which YAML decodes as 300 nanoseconds.
+	MinOpenAIStreamIdleTimeout = time.Second
+
 	// AnthropicAPIAccessAuto uses subscription auth if available, then falls back to API key
 	AnthropicAPIAccessAuto AnthropicAPIAccess = "auto"
 	// AnthropicAPIAccessSubscription forces use of subscription-based OAuth auth only
@@ -240,6 +247,30 @@ func (c Config) BashTimeout() time.Duration {
 	return c.Bash.Timeout
 }
 
+// OpenAIStreamIdleTimeout returns the configured Responses stream idle timeout,
+// or Codex's default when unset.
+func (c Config) OpenAIStreamIdleTimeout() time.Duration {
+	if c.OpenAI == nil || c.OpenAI.StreamIdleTimeout <= 0 {
+		return DefaultOpenAIStreamIdleTimeout
+	}
+	return c.OpenAI.StreamIdleTimeout
+}
+
+// ValidateOpenAIStreamSettings rejects Responses stream settings that cannot be
+// applied. A zero idle timeout selects the default.
+func ValidateOpenAIStreamSettings(config *OpenAIConfig) error {
+	if config == nil {
+		return nil
+	}
+	if config.StreamIdleTimeout != 0 && config.StreamIdleTimeout < MinOpenAIStreamIdleTimeout {
+		return errors.Errorf(
+			"openai.stream_idle_timeout must be at least %s; use a duration such as 5m",
+			MinOpenAIStreamIdleTimeout,
+		)
+	}
+	return nil
+}
+
 // OpenAIAPIMode defines which OpenAI-compatible API surface to use.
 type OpenAIAPIMode string
 
@@ -375,6 +406,8 @@ type OpenAIConfig struct {
 	ManualCache   bool                    `mapstructure:"manual_cache" json:"manual_cache" yaml:"manual_cache"`                           // Enables manual cache affinity headers for Chat Completions when prompt caching is requested
 	Models        *CustomModels           `mapstructure:"models" json:"models,omitempty" yaml:"models,omitempty"`                         // Custom model configuration
 	Pricing       map[string]ModelPricing `mapstructure:"pricing" json:"pricing,omitempty" yaml:"pricing,omitempty"`                      // Custom pricing configuration
+	// StreamIdleTimeout is the longest gap between Responses stream events before the request is retried (defaults to 5m).
+	StreamIdleTimeout time.Duration `mapstructure:"stream_idle_timeout" json:"stream_idle_timeout,omitempty" yaml:"stream_idle_timeout,omitempty"`
 }
 
 // AnthropicConfig holds Anthropic-specific configuration including compatible platforms.

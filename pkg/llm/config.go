@@ -346,6 +346,9 @@ func loadConfigFromSettings(settings map[string]any) (llmtypes.Config, error) {
 		if err := llmtypes.NormalizeOpenAITextVerbosity(&config); err != nil {
 			return config, err
 		}
+		if err := llmtypes.ValidateOpenAIStreamSettings(config.OpenAI); err != nil {
+			return config, err
+		}
 	}
 
 	if config.Bash == nil {

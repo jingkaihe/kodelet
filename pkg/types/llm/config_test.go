@@ -25,6 +25,16 @@ func TestBashConfigMarshalYAMLUsesDurationString(t *testing.T) {
 	assert.Equal(t, "timeout: 5m0s\n", string(data))
 }
 
+func TestConfigOpenAIStreamIdleTimeout(t *testing.T) {
+	assert.Equal(t, 5*time.Minute, Config{}.OpenAIStreamIdleTimeout(), "matches Codex's default")
+	assert.Equal(t, 5*time.Minute, Config{OpenAI: &OpenAIConfig{}}.OpenAIStreamIdleTimeout())
+	assert.Equal(t, 90*time.Second, Config{OpenAI: &OpenAIConfig{StreamIdleTimeout: 90 * time.Second}}.OpenAIStreamIdleTimeout())
+
+	require.NoError(t, ValidateOpenAIStreamSettings(nil))
+	require.NoError(t, ValidateOpenAIStreamSettings(&OpenAIConfig{StreamIdleTimeout: time.Second}))
+	require.ErrorContains(t, ValidateOpenAIStreamSettings(&OpenAIConfig{StreamIdleTimeout: 300}), "must be at least 1s")
+}
+
 func TestToolModeIsPatchMode(t *testing.T) {
 	assert.True(t, ToolModePatch.IsPatchMode())
 	assert.False(t, ToolModeFull.IsPatchMode())

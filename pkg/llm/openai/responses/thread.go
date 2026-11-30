@@ -188,7 +188,7 @@ func NewThread(config llmtypes.Config) (*Thread, error) {
 		authorizer:          authInfo.authorizer,
 	}
 	if thread.useWebSocket && supportsResponsesWebSocket(config) {
-		thread.webSocket = newResponsesWebSocketTransport(authInfo.baseURL)
+		thread.webSocket = newResponsesWebSocketTransport(authInfo.baseURL, config.OpenAIStreamIdleTimeout())
 	}
 	thread.processMessageExchangeFunc = thread.processMessageExchange
 	thread.newStreamingFunc = thread.client.Responses.NewStreaming
@@ -809,7 +809,10 @@ func (t *Thread) processMessageExchange(
 	useWebSocket := t.useWebSocket && t.webSocket != nil
 	var newStreaming func(context.Context, responses.ResponseNewParams, ...option.RequestOption) *ssestream.Stream[responses.ResponseStreamEventUnion]
 	if !useWebSocket {
-		requestOpts = append(requestOpts, disableSDKServerOverloadRetries())
+		requestOpts = append(requestOpts,
+			disableSDKServerOverloadRetries(),
+			responsesStreamIdleTimeoutOption(t.Config.OpenAIStreamIdleTimeout()),
+		)
 		newStreaming = t.newStreamingFunc
 		if newStreaming == nil {
 			newStreaming = t.client.Responses.NewStreaming
