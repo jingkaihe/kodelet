@@ -38,6 +38,7 @@ func (t *Thread) readStream(
 	log := logger.G(ctx)
 	log.Debug("starting stream processing")
 	apiStartTime := time.Now()
+	stats := newResponsesStreamStats(apiStartTime)
 
 	// Track current state
 	var currentText strings.Builder
@@ -83,6 +84,7 @@ func (t *Thread) readStream(
 			responseID:        responseID,
 			serverKnownItems:  cloneResponsesInputItems(serverKnownItems),
 			response:          finalResponse,
+			stats:             stats,
 		}
 	}
 
@@ -127,6 +129,7 @@ func (t *Thread) readStream(
 streamLoop:
 	for stream.Next() {
 		event := stream.Current()
+		stats.observe(event, time.Now())
 
 		switch event.Type {
 		case "response.created":
@@ -496,6 +499,7 @@ type processStreamResult struct {
 	responseID        string
 	serverKnownItems  []responses.ResponseInputItemUnionParam
 	response          *responses.Response
+	stats             responsesStreamStats
 	// complete returns only tool/context errors; readStream owns stream errors.
 	complete func(context.Context) (processStreamResult, error)
 }

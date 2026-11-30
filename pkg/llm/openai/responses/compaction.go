@@ -172,6 +172,7 @@ func (t *Thread) compactContext(ctx context.Context, systemPrompt string, compac
 type remoteCompactionV2Result struct {
 	output       responses.ResponseOutputItemUnion
 	usageRecords []remoteCompactionV2UsageRecord
+	stats        responsesStreamStats
 }
 
 type remoteCompactionV2UsageRecord struct {
@@ -609,6 +610,11 @@ func (t *Thread) runRemoteCompactionV2WithRetries(
 		if closeErr := stream.Close(); err == nil && closeErr != nil {
 			err = errors.Wrap(closeErr, "failed to close remote compaction v2 stream")
 		}
+		transportName := "https"
+		if useWebSocket {
+			transportName = "websocket"
+		}
+		logResponsesStreamOutcome(ctx, responsesCompactionRequest, transportName, 0, result.stats, err)
 		if err != nil {
 			return err
 		}
@@ -656,6 +662,17 @@ func collectRemoteCompactionV2Stream(
 	ctx context.Context,
 	stream *ssestream.Stream[responses.ResponseStreamEventUnion],
 ) (remoteCompactionV2Result, error) {
+	stats := newResponsesStreamStats(time.Now())
+	result, err := collectRemoteCompactionV2Events(ctx, stream, &stats)
+	result.stats = stats
+	return result, err
+}
+
+func collectRemoteCompactionV2Events(
+	ctx context.Context,
+	stream *ssestream.Stream[responses.ResponseStreamEventUnion],
+	stats *responsesStreamStats,
+) (remoteCompactionV2Result, error) {
 	if stream == nil {
 		return remoteCompactionV2Result{}, retry.Unrecoverable(errors.New("remote compaction v2 stream is nil"))
 	}
@@ -670,6 +687,7 @@ func collectRemoteCompactionV2Stream(
 streamLoop:
 	for stream.Next() {
 		event := stream.Current()
+		stats.observe(event, time.Now())
 		switch event.Type {
 		case "response.output_item.done":
 			outputItemCount++

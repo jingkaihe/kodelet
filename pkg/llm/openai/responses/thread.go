@@ -964,6 +964,7 @@ func (t *Thread) processMessageExchangeWithStreamRetries(
 		if err == nil {
 			err = ctx.Err()
 		}
+		logResponsesStreamOutcome(ctx, responsesSamplingRequest, transportName, attempt.webSocketGeneration, streamResult.stats, err)
 		if err == nil {
 			// End the model span before any tool work, keeping tool failures
 			// separate from a successfully completed model generation.
@@ -1191,11 +1192,15 @@ func responsesAPIErrorCodeFromBody(body string) string {
 }
 
 func logResponsesAPIRequestFailure(log *logrus.Entry, err error, model string, toolCount int, inputItemCount int) {
-	log.WithError(err).
+	entry := log.WithError(err).
 		WithField("model", model).
 		WithField("tool_count", toolCount).
-		WithField("input_items", inputItemCount).
-		Error("API request failed")
+		WithField("input_items", inputItemCount)
+	if errors.Is(err, context.Canceled) {
+		entry.Info("API request cancelled")
+		return
+	}
+	entry.Error("API request failed")
 }
 
 func (t *Thread) processPendingSteer(ctx context.Context, handler llmtypes.MessageHandler) error {
