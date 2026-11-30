@@ -262,6 +262,7 @@ func TestWorkspaceCommitRejectsStaleApprovalAndPreservesLocks(t *testing.T) {
 }
 
 func TestWorkspaceCommitCancellationReleasesIndexAndStopsHook(t *testing.T) {
+	t.Parallel()
 	root, git := commitRepository(t)
 	marker := filepath.Join(root, "started")
 	require.NoError(t, os.WriteFile(filepath.Join(root, ".git", "hooks", "pre-commit"), []byte("#!/bin/sh\ntouch started\nsleep 60\ntouch should-not-exist\n"), 0o700))

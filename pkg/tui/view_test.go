@@ -213,6 +213,22 @@ func TestShortcutsDialogRendersWithThemeColors(t *testing.T) {
 	}
 }
 
+func TestNotificationLeavesTranscriptVisibleOutsideItsBox(t *testing.T) {
+	m := newModel(t.Context(), Config{})
+	t.Cleanup(m.cancel)
+	m.width = 80
+	m.uiNotifications = []uiNotification{{title: "Warning", message: "Check config"}}
+	width := m.contentWidth()
+	leftWidth := width - m.uiNotificationWidth()
+	// A wide character straddles the edge of the box; it must not shift the border.
+	prefix := strings.Repeat("x", leftWidth-1)
+	lines := m.overlayUINotifications([]string{"Reply", prefix + "界hidden text"})
+	assert.True(t, strings.HasPrefix(xansi.Strip(lines[0]), padVisible("Reply", leftWidth)+"╭"))
+	assert.True(t, strings.HasPrefix(xansi.Strip(lines[1]), prefix+" │ Warning"))
+	assert.NotContains(t, lines[1], "hidden text")
+	assert.Equal(t, width, lipgloss.Width(lines[1]))
+}
+
 func TestNotificationSeverityUsesThemeColors(t *testing.T) {
 	for _, themeName := range []string{DefaultThemeName, LightThemeName, "tokyo-night"} {
 		t.Run(themeName, func(t *testing.T) {

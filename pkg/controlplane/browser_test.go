@@ -762,6 +762,7 @@ func TestBrowserOIDCLogoutClosesOnlyOriginatingSession(t *testing.T) {
 }
 
 func TestBrowserOIDCExpiryClosesActiveWebsocket(t *testing.T) {
+	t.Parallel()
 	f := newBrowserAuthTestFixture(t)
 	headers, _ := f.session(t, time.Second)
 	handle := f.open(t, headers)
@@ -777,6 +778,7 @@ func TestBrowserOIDCExpiryClosesActiveWebsocket(t *testing.T) {
 }
 
 func TestBrowserOIDCExpiryCannotBeExtendedByRevalidation(t *testing.T) {
+	t.Parallel()
 	f := newBrowserAuthTestFixture(t)
 	headers, token := f.session(t, browserAuthCheckInterval+time.Second)
 	handle := f.open(t, headers)
@@ -790,6 +792,7 @@ func TestBrowserOIDCExpiryCannotBeExtendedByRevalidation(t *testing.T) {
 }
 
 func TestBrowserOIDCExpiryClosesSocketDuringBlockedAuthCheck(t *testing.T) {
+	t.Parallel()
 	f := newBrowserAuthTestFixture(t)
 	headers, _ := f.session(t, browserAuthCheckInterval+time.Second)
 	handle := f.open(t, headers)
@@ -806,8 +809,10 @@ func TestBrowserOIDCExpiryClosesSocketDuringBlockedAuthCheck(t *testing.T) {
 }
 
 func TestBrowserOIDCRevocationAndRoleChangesCloseWebsocket(t *testing.T) {
+	t.Parallel()
 	for _, change := range []string{"revoked", "role removed", "store unavailable"} {
 		t.Run(change, func(t *testing.T) {
+			t.Parallel()
 			f := newBrowserAuthTestFixture(t)
 			headers, token := f.session(t, time.Hour)
 			handle := f.open(t, headers)
@@ -828,8 +833,10 @@ func TestBrowserOIDCRevocationAndRoleChangesCloseWebsocket(t *testing.T) {
 }
 
 func TestBrowserDeviceCredentialExpiryAndRevocation(t *testing.T) {
+	t.Parallel()
 	for _, change := range []string{"expired", "revoked"} {
 		t.Run(change, func(t *testing.T) {
+			t.Parallel()
 			f := newBrowserAuthTestFixture(t)
 			webAuth, webToken := f.session(t, time.Hour)
 			session, found, err := f.server.authStore.LoadWebSession(t.Context(), webToken)

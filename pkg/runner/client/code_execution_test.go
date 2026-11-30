@@ -509,6 +509,7 @@ func TestBuildWireManifestAddsCodeModeNotesOnlyWithCodeMode(t *testing.T) {
 }
 
 func TestRunnerCodeBashReturnsExecutionResults(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name     string
 		command  string
@@ -520,6 +521,7 @@ func TestRunnerCodeBashReturnsExecutionResults(t *testing.T) {
 		{name: "text-only timeout", command: "sleep 5", textOnly: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
 			bash := tools.NewBashTool(false)
 			cwd := t.TempDir()
 			state := tools.NewBasicState(t.Context(), tools.WithWorkingDirectory(cwd))

@@ -62,6 +62,14 @@ preexec_functions=()
 				output.Write(result.Data)
 				return result
 			}
+			freshRead := func() protocol.WorkspaceTerminalReadResult {
+				// Expire the cached observation so each transition gets a real OS
+				// probe. The background-job check below waits for natural expiry.
+				session.statusMu.Lock()
+				session.statusChecked = time.Time{}
+				session.statusMu.Unlock()
+				return read()
+			}
 			write := func(input string) {
 				require.NoError(t, manager.Write(t.Context(), protocol.WorkspaceTerminalInputParams{
 					SessionID: opened.SessionID, Data: []byte(input),
@@ -75,25 +83,28 @@ preexec_functions=()
 			assert.Equal(t, resolvedHome, read().Status.HomeDir, "home comes from the runner environment")
 			write("cd " + strconv.Quote(nextCWD) + "\n")
 			require.Eventually(t, func() bool {
-				return read().Status.CWD == nextCWD
+				return freshRead().Status.CWD == nextCWD
 			}, 5*time.Second, 10*time.Millisecond)
 			assert.Equal(t, cwd, session.cwd, "observed cwd must not change session identity")
 			assert.Equal(t, cwd, session.openResult().CWD)
 
 			write("/bin/sleep 30\n")
 			require.Eventually(t, func() bool {
-				return read().Status.ForegroundCommand == "sleep 30"
+				return freshRead().Status.ForegroundCommand == "sleep 30"
 			}, 5*time.Second, 10*time.Millisecond)
 			write("\x03")
 			require.Eventually(t, func() bool {
-				return read().Status.ForegroundCommand == ""
+				return freshRead().Status.ForegroundCommand == ""
 			}, 5*time.Second, 10*time.Millisecond)
-			write("/bin/sleep 2\n")
+			// EOF makes cat exit normally once we have observed it, even on a
+			// busy host where a fixed-duration command could exit before the probe.
+			write("/bin/cat -u\n")
 			require.Eventually(t, func() bool {
-				return read().Status.ForegroundCommand == "sleep 2"
+				return freshRead().Status.ForegroundCommand == "cat -u"
 			}, 5*time.Second, 10*time.Millisecond)
+			write("\x04")
 			require.Eventually(t, func() bool {
-				return read().Status.ForegroundCommand == ""
+				return freshRead().Status.ForegroundCommand == ""
 			}, 5*time.Second, 10*time.Millisecond, "normal command exit restores idle status")
 			assert.NotContains(t, output.String(), "\x1b]", "directory and command changes need no OSC output")
 
@@ -115,7 +126,7 @@ preexec_functions=()
 			assert.NotContains(t, output.String(), "\x1b]")
 			write("/bin/sleep 30\n")
 			require.Eventually(t, func() bool {
-				return read().Status.ForegroundCommand == "sleep 30"
+				return freshRead().Status.ForegroundCommand == "sleep 30"
 			}, 5*time.Second, 10*time.Millisecond)
 			foreground, err := session.foregroundProcessGroup()
 			require.NoError(t, err)
@@ -176,6 +187,7 @@ func TestWorkspaceTerminalStatusCache(t *testing.T) {
 }
 
 func TestWorkspaceTerminalStatusReadWait(t *testing.T) {
+	t.Parallel()
 	session := &workspaceTerminalSession{
 		id: "test-session", cwd: "/initial", updated: make(chan struct{}),
 	}

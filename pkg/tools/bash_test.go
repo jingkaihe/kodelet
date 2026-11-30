@@ -117,6 +117,7 @@ func TestBashTool_Execute_Success(t *testing.T) {
 }
 
 func TestBashTool_Execute_Timeout(t *testing.T) {
+	t.Parallel()
 	tool := NewBashTool(false)
 	input := BashInput{
 		Description: "Sleep test",
@@ -185,6 +186,7 @@ func TestBashTool_Execute_InvalidJSON(t *testing.T) {
 }
 
 func TestBashTool_Execute_CodeMode(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name     string
 		command  string
@@ -202,6 +204,7 @@ func TestBashTool_Execute_CodeMode(t *testing.T) {
 		{name: "cancelled", command: "exit 0", wantErr: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
 			ctx := ContextWithCodeExecution(t.Context(), CodeExecutionContext{})
 			cwd := t.TempDir()
 			switch test.name {
@@ -241,6 +244,7 @@ func TestBashTool_Execute_CodeMode(t *testing.T) {
 }
 
 func TestBashTool_CodeModeTimeoutNoticeSurvivesTruncation(t *testing.T) {
+	t.Parallel()
 	ctx := ContextWithCodeExecution(t.Context(), CodeExecutionContext{})
 	params, err := json.Marshal(BashInput{
 		Command:     "printf '%080000d' 0; sleep 5",
@@ -263,6 +267,7 @@ func TestBashTool_CodeModeTimeoutNoticeSurvivesTruncation(t *testing.T) {
 }
 
 func TestBashTool_Execute_ContextCancellation(t *testing.T) {
+	t.Parallel()
 	tool := NewBashTool(false)
 	input := BashInput{
 		Description: "Long running command",
@@ -391,6 +396,7 @@ func TestBashTool_ExecuteStreamingSlowUpdateDoesNotRelabelFailureAsTimeout(t *te
 }
 
 func TestBashTool_ExecuteStreamingPreservesOutputOnTimeout(t *testing.T) {
+	t.Parallel()
 	tool := NewBashTool(false)
 	input := BashInput{
 		Description: "Capture output before timeout",
@@ -688,6 +694,7 @@ func TestBashTool_ValidateInput_CustomTimeout(t *testing.T) {
 }
 
 func TestBashToolResult_StructuredDataFields(t *testing.T) {
+	t.Parallel()
 	tool := NewBashTool(false)
 	state := NewBasicState(context.TODO())
 

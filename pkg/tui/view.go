@@ -386,7 +386,9 @@ func (m model) overlayUINotifications(lines []string) []string {
 			break
 		}
 		startX := max(0, width-lipgloss.Width(line))
-		lines[i] = padVisible(strings.Repeat(" ", startX)+line, width)
+		// Only cover the cells occupied by the notification, not the transcript to its left.
+		left := padVisible(xansi.Cut(lines[i], 0, startX), startX)
+		lines[i] = left + line
 	}
 	return lines
 }
