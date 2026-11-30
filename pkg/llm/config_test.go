@@ -268,6 +268,7 @@ func TestModelProfileValidation(t *testing.T) {
 		{key: "bash.timeout", value: "5s", wantErr: "bash.timeout must be at least"},
 		{key: "openai.stream_idle_timeout", value: 300, wantErr: "openai.stream_idle_timeout must be at least 1s"},
 		{key: "openai.stream_idle_timeout", value: "-1m", wantErr: "openai.stream_idle_timeout must be at least 1s"},
+		{key: "openai.stream_max_retries", value: -1, wantErr: "openai.stream_max_retries must not be negative"},
 		{key: "compact_ratio", value: 0, wantErr: "compact_ratio must be greater than"},
 		{key: "compact_ratio", value: 1.1, wantErr: "compact_ratio must be greater than"},
 	} {
@@ -284,18 +285,20 @@ func TestModelProfileValidation(t *testing.T) {
 	}
 }
 
-func TestOpenAIStreamIdleTimeoutConfiguration(t *testing.T) {
+func TestOpenAIStreamConfiguration(t *testing.T) {
 	config, err := GetConfigFromProfile(llmtypes.ProfileConfig{
 		"provider": "openai",
 		"model":    "test-model",
-		"openai":   map[string]any{"stream_idle_timeout": "90s"},
+		"openai":   map[string]any{"stream_idle_timeout": "90s", "stream_max_retries": 2},
 	})
 	require.NoError(t, err)
 	assert.Equal(t, 90*time.Second, config.OpenAIStreamIdleTimeout())
+	assert.Equal(t, 2, config.OpenAIStreamMaxRetries())
 
 	config, err = GetConfigFromProfile(llmtypes.ProfileConfig{"provider": "openai", "model": "test-model"})
 	require.NoError(t, err)
 	assert.Equal(t, llmtypes.DefaultOpenAIStreamIdleTimeout, config.OpenAIStreamIdleTimeout())
+	assert.Equal(t, llmtypes.DefaultOpenAIStreamMaxRetries, config.OpenAIStreamMaxRetries())
 }
 
 func TestCodeModeConfiguration(t *testing.T) {

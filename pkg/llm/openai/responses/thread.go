@@ -9,8 +9,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
-	"math/rand/v2"
-	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -38,14 +36,6 @@ import (
 	"github.com/openai/openai-go/v3/packages/ssestream"
 	"github.com/openai/openai-go/v3/responses"
 	"github.com/openai/openai-go/v3/shared"
-)
-
-// Keep structured overload retries aligned with openai/codex's retry_on_overload helper.
-const (
-	responsesServerOverloadInitialDelay = 250 * time.Millisecond
-	responsesServerOverloadMaxDelay     = 2 * time.Second
-	responsesServerOverloadJitterRatio  = 0.2
-	responsesServerOverloadHeader       = "X-Kodelet-Server-Overloaded"
 )
 
 // Thread represents a conversation thread using the OpenAI Responses API.
@@ -112,6 +102,8 @@ type Thread struct {
 	authorizer            auth.HTTPAuthorizer
 	webSocket             responsesWebSocketStreamer
 	webSocketContinuation responsesWebSocketContinuation
+	// retrySleep overrides the wait between retries in tests.
+	retrySleep func(context.Context, time.Duration) error
 
 	processMessageExchangeFunc func(
 		ctx context.Context,
@@ -806,18 +798,11 @@ func (t *Thread) processMessageExchange(
 		WithField("is_codex", t.isCodex).
 		Debug("sending request to Responses API")
 
-	useWebSocket := t.useWebSocket && t.webSocket != nil
-	var newStreaming func(context.Context, responses.ResponseNewParams, ...option.RequestOption) *ssestream.Stream[responses.ResponseStreamEventUnion]
-	if !useWebSocket {
-		requestOpts = append(requestOpts,
-			disableSDKServerOverloadRetries(),
-			responsesStreamIdleTimeoutOption(t.Config.OpenAIStreamIdleTimeout()),
-		)
-		newStreaming = t.newStreamingFunc
-		if newStreaming == nil {
-			newStreaming = t.client.Responses.NewStreaming
-		}
+	newStreaming := t.newStreamingFunc
+	if newStreaming == nil && t.client != nil {
+		newStreaming = t.client.Responses.NewStreaming
 	}
+	requestOpts = append(requestOpts, t.responsesHTTPSStreamOptions()...)
 	processStream := t.processStreamFunc
 	processStreamHandlesNilStream := processStream != nil
 	if processStream == nil {
@@ -829,11 +814,27 @@ func (t *Thread) processMessageExchange(
 		}
 	}
 
-	var newResponsesStream responsesStreamFactory
-	transportName := "https"
-	if useWebSocket {
-		transportName = "websocket"
-		newResponsesStream = func(ctx context.Context, params responses.ResponseNewParams) (*responsesStreamAttempt, error) {
+	// Both transports stay available: after exhausted WebSocket retries the
+	// thread falls back to HTTPS.
+	transports := responsesStreamTransports{
+		https: func(ctx context.Context, params responses.ResponseNewParams) (*responsesStreamAttempt, error) {
+			if newStreaming == nil {
+				return nil, retry.Unrecoverable(errors.New("openai client is not initialized"))
+			}
+			stream := newStreaming(ctx, params, requestOpts...)
+			if stream == nil && !processStreamHandlesNilStream {
+				return nil, errors.New("failed to create Responses API stream")
+			}
+			if stream != nil {
+				if err := stream.Err(); err != nil {
+					return nil, err
+				}
+			}
+			return &responsesStreamAttempt{stream: stream}, nil
+		},
+	}
+	if t.webSocket != nil {
+		transports.webSocket = func(ctx context.Context, params responses.ResponseNewParams) (*responsesStreamAttempt, error) {
 			stream, generation, err := t.webSocket.Stream(
 				ctx,
 				func(connectionGeneration uint64) responses.ResponseNewParams {
@@ -852,22 +853,9 @@ func (t *Thread) processMessageExchange(
 				fullWebSocketRequestParams: params,
 			}, nil
 		}
-	} else {
-		newResponsesStream = func(ctx context.Context, params responses.ResponseNewParams) (*responsesStreamAttempt, error) {
-			stream := newStreaming(ctx, params, requestOpts...)
-			if stream == nil && !processStreamHandlesNilStream {
-				return nil, errors.New("failed to create Responses API stream")
-			}
-			if stream != nil {
-				if err := stream.Err(); err != nil {
-					return nil, err
-				}
-			}
-			return &responsesStreamAttempt{stream: stream}, nil
-		}
 	}
 
-	return t.processMessageExchangeWithStreamRetries(ctx, handler, model, params, systemPrompt, tools, newResponsesStream, processStream, opt, saveConversation, transportName)
+	return t.processMessageExchangeWithStreamRetries(ctx, handler, model, params, systemPrompt, tools, transports, processStream, opt, saveConversation)
 }
 
 type responsesStreamAttempt struct {
@@ -878,6 +866,21 @@ type responsesStreamAttempt struct {
 
 type responsesStreamFactory func(context.Context, responses.ResponseNewParams) (*responsesStreamAttempt, error)
 
+// responsesStreamTransports holds the stream factories for one model request.
+// webSocket is nil when the endpoint has no WebSocket transport.
+type responsesStreamTransports struct {
+	webSocket responsesStreamFactory
+	https     responsesStreamFactory
+}
+
+// selectResponsesTransport picks WebSocket until the thread falls back to HTTPS.
+func (t *Thread) selectResponsesTransport(transports responsesStreamTransports) (responsesStreamFactory, string) {
+	if transports.webSocket != nil && t.useWebSocket {
+		return transports.webSocket, "websocket"
+	}
+	return transports.https, "https"
+}
+
 func (t *Thread) processMessageExchangeWithStreamRetries(
 	ctx context.Context,
 	handler llmtypes.MessageHandler,
@@ -885,11 +888,10 @@ func (t *Thread) processMessageExchangeWithStreamRetries(
 	params responses.ResponseNewParams,
 	systemPrompt string,
 	tools []responses.ToolUnionParam,
-	newResponsesStream responsesStreamFactory,
+	transports responsesStreamTransports,
 	processStream func(context.Context, *ssestream.Stream[responses.ResponseStreamEventUnion], llmtypes.MessageHandler, string, llmtypes.MessageOpt) (processStreamResult, error),
 	opt llmtypes.MessageOpt,
 	saveConversation func(),
-	transportName string,
 ) (output string, toolsUsed bool, completed bool, resultErr error) {
 	invocationCtx := ctx
 	ctx, span := t.StartModelSpan(ctx, "openai", model,
@@ -909,111 +911,112 @@ func (t *Thread) processMessageExchangeWithStreamRetries(
 		finish(spanErr)
 	}()
 	log := logger.G(ctx)
-	retryConfig := responsesStreamRetryConfig(t.Config)
+	maxRetries := t.Config.OpenAIStreamMaxRetries()
+	retryState := newResponsesStreamRetryState()
 	var finalOutput string
 	var finalStreamResult processStreamResult
 	pendingReasoningBeforeAttempt := t.pendingReasoning.String()
 
-	err := retry.Do(
-		func() error {
-			t.pendingReasoning.Reset()
-			t.pendingReasoning.WriteString(pendingReasoningBeforeAttempt)
-			attemptParams := params
-			inputItems, windowGeneration := t.inputItemsAndWindowSnapshot()
-			attemptParams.Input = responses.ResponseNewParamsInputUnion{
-				OfInputItemList: inputItems,
+	attemptRequest := func(newResponsesStream responsesStreamFactory, transportName string) error {
+		t.pendingReasoning.Reset()
+		t.pendingReasoning.WriteString(pendingReasoningBeforeAttempt)
+		attemptParams := params
+		inputItems, windowGeneration := t.inputItemsAndWindowSnapshot()
+		attemptParams.Input = responses.ResponseNewParamsInputUnion{
+			OfInputItemList: inputItems,
+		}
+		t.applyRequestInstructions(&attemptParams, systemPrompt)
+		prefixCount := len(attemptParams.Input.OfInputItemList) - len(inputItems)
+		var response *responses.Response
+		t.refreshContextBreakdown(attemptParams, prefixCount, windowGeneration, nil)
+		defer func() {
+			// Include all model output and local tool results, even if this is
+			// the final turn or the stream/tool execution fails partway through.
+			t.refreshContextBreakdown(attemptParams, prefixCount, windowGeneration, response)
+			if usageHandler, ok := handler.(llmtypes.UsageMessageHandler); ok {
+				usageHandler.HandleUsage(t.GetUsage())
 			}
-			t.applyRequestInstructions(&attemptParams, systemPrompt)
-			prefixCount := len(attemptParams.Input.OfInputItemList) - len(inputItems)
-			var response *responses.Response
-			t.refreshContextBreakdown(attemptParams, prefixCount, windowGeneration, nil)
-			defer func() {
-				// Include all model output and local tool results, even if this is
-				// the final turn or the stream/tool execution fails partway through.
-				t.refreshContextBreakdown(attemptParams, prefixCount, windowGeneration, response)
-				if usageHandler, ok := handler.(llmtypes.UsageMessageHandler); ok {
-					usageHandler.HandleUsage(t.GetUsage())
-				}
-			}()
+		}()
 
-			attempt, err := newResponsesStream(ctx, attemptParams)
-			if err != nil {
-				if !isRetryableResponsesStreamError(err) {
-					return retry.Unrecoverable(err)
-				}
-				return err
-			}
-
-			log.WithField("transport", transportName).Debug("stream created, processing events")
-
-			streamResult, err := processStream(ctx, attempt.stream, handler, model, opt)
-			response = streamResult.response
-			if attempt.stream != nil {
-				if closeErr := attempt.stream.Close(); err == nil && closeErr != nil {
-					err = errors.Wrap(closeErr, "failed to close Responses API stream")
-				}
-			}
-			if response := streamResult.response; response != nil {
-				span.SetAttributes(responseSpanAttributes(*response)...)
-				// Capture thinking before tools can fork this context. The deferred
-				// refresh includes tool results without adding this response twice.
-				t.recordContextThinking(response, windowGeneration)
-			}
-			if err == nil && !streamResult.responseCompleted {
-				err = errors.New("response stream ended before response.completed event")
-			}
-			if err == nil {
-				err = ctx.Err()
-			}
-			if err == nil {
-				// End the model span before any tool work, keeping tool failures
-				// separate from a successfully completed model generation.
-				finish(nil)
-			}
-			if complete := streamResult.complete; complete != nil {
-				completedResult, completionErr := complete(invocationCtx)
-				streamResult = completedResult
-				if completionErr != nil {
-					return retry.Unrecoverable(completionErr)
-				}
-			}
-			if err == nil {
-				if attempt.webSocketGeneration != 0 {
-					t.webSocketContinuation.commit(
-						attempt.webSocketGeneration,
-						attempt.fullWebSocketRequestParams,
-						streamResult,
-					)
-				}
-				finalOutput = t.lastAssistantMessageText()
-				finalStreamResult = streamResult
-				return nil
-			}
-
-			if attempt.webSocketGeneration != 0 {
-				t.webSocketContinuation.reset()
-			}
-			if !isRetryableResponsesStreamError(err) {
-				return retry.Unrecoverable(err)
-			}
+		attempt, err := newResponsesStream(ctx, attemptParams)
+		if err != nil {
 			return err
-		},
-		retry.RetryIf(retry.IsRecoverable),
-		retry.Attempts(uint(retryConfig.Attempts)),
-		retry.Delay(time.Duration(retryConfig.InitialDelay)*time.Millisecond),
-		retry.DelayType(responsesStreamRetryDelayType(retryConfig)),
-		retry.Context(ctx),
-		retry.OnRetry(func(n uint, err error) {
-			telemetry.AddEvent(ctx, "kodelet.model.retry",
-				attribute.Int("retry.attempt", int(n)+1), attribute.String("kodelet.model.transport", transportName))
-			log.WithError(err).
-				WithField("attempt", n+1).
-				WithField("max_attempts", retryConfig.Attempts).
-				WithField("transport", transportName).
-				Warn("retrying Responses API stream request")
-		}),
-		retry.LastErrorOnly(true),
-	)
+		}
+
+		log.WithField("transport", transportName).Debug("stream created, processing events")
+
+		streamResult, err := processStream(ctx, attempt.stream, handler, model, opt)
+		response = streamResult.response
+		if attempt.stream != nil {
+			if closeErr := attempt.stream.Close(); err == nil && closeErr != nil {
+				err = errors.Wrap(closeErr, "failed to close Responses API stream")
+			}
+		}
+		if response := streamResult.response; response != nil {
+			span.SetAttributes(responseSpanAttributes(*response)...)
+			// Capture thinking before tools can fork this context. The deferred
+			// refresh includes tool results without adding this response twice.
+			t.recordContextThinking(response, windowGeneration)
+		}
+		if err == nil && !streamResult.responseCompleted {
+			err = errors.New("response stream ended before response.completed event")
+		}
+		if err == nil {
+			err = ctx.Err()
+		}
+		if err == nil {
+			// End the model span before any tool work, keeping tool failures
+			// separate from a successfully completed model generation.
+			finish(nil)
+		}
+		if complete := streamResult.complete; complete != nil {
+			completedResult, completionErr := complete(invocationCtx)
+			streamResult = completedResult
+			if completionErr != nil {
+				return retry.Unrecoverable(completionErr)
+			}
+		}
+		if err == nil {
+			if attempt.webSocketGeneration != 0 {
+				t.webSocketContinuation.commit(
+					attempt.webSocketGeneration,
+					attempt.fullWebSocketRequestParams,
+					streamResult,
+				)
+			}
+			finalOutput = t.lastAssistantMessageText()
+			finalStreamResult = streamResult
+			return nil
+		}
+
+		if attempt.webSocketGeneration != 0 {
+			t.webSocketContinuation.reset()
+		}
+		return err
+	}
+
+	var err error
+	for {
+		newResponsesStream, transportName := t.selectResponsesTransport(transports)
+		err = attemptRequest(newResponsesStream, transportName)
+		if err == nil {
+			break
+		}
+		decision := retryState.next(err, maxRetries, responsesSamplingRequest, transportName == "websocket", time.Now())
+		if !decision.retry {
+			err = unwrapUnrecoverable(err)
+			break
+		}
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			err = ctxErr
+			break
+		}
+		t.prepareResponsesRetry(ctx, responsesSamplingRequest, transportName, decision, maxRetries, err)
+		if sleepErr := t.sleepBeforeResponsesRetry(ctx, decision.delay); sleepErr != nil {
+			err = sleepErr
+			break
+		}
+	}
 	if err != nil {
 		logResponsesAPIRequestFailure(log, err, model, len(tools), len(t.inputItemsSnapshot()))
 		saveConversation()
@@ -1098,185 +1101,72 @@ func (t *Thread) lastAssistantMessageText() string {
 	return ""
 }
 
-func responsesStreamRetryConfig(config llmtypes.Config) llmtypes.RetryConfig {
-	retryConfig := config.Retry
-	if retryConfig.Attempts == 0 {
-		retryConfig = llmtypes.DefaultRetryConfig
-	}
-
-	// Keep Responses stream behavior aligned with the OpenAI Go SDK default:
-	// one initial attempt plus at most two retries.
-	retryConfig.Attempts = min(max(retryConfig.Attempts, 1), 3)
-
-	if retryConfig.InitialDelay <= 0 {
-		retryConfig.InitialDelay = llmtypes.DefaultRetryConfig.InitialDelay
-	}
-	if retryConfig.MaxDelay <= 0 {
-		retryConfig.MaxDelay = llmtypes.DefaultRetryConfig.MaxDelay
-	}
-	if retryConfig.BackoffType == "" {
-		retryConfig.BackoffType = llmtypes.DefaultRetryConfig.BackoffType
-	}
-
-	return retryConfig
+// responsesHTTPSStreamOptions applies request retries and the stream idle
+// timeout to an HTTPS Responses stream.
+func (t *Thread) responsesHTTPSStreamOptions() []option.RequestOption {
+	return append(
+		responsesHTTPRequestRetryOption(t.sleepBeforeResponsesRetry),
+		responsesStreamIdleTimeoutOption(t.Config.OpenAIStreamIdleTimeout()),
+	)
 }
 
-func responsesStreamRetryDelayType(retryConfig llmtypes.RetryConfig) retry.DelayTypeFunc {
-	var regularDelayType retry.DelayTypeFunc
-	if retryConfig.BackoffType == "fixed" {
-		regularDelayType = retry.FixedDelay
-	} else {
-		regularDelayType = retry.BackOffDelay
-	}
-
-	maxDelay := time.Duration(retryConfig.MaxDelay) * time.Millisecond
-	return func(n uint, err error, config *retry.Config) time.Duration {
-		if isResponsesServerOverloadedError(err) {
-			return responsesServerOverloadRetryDelay(n)
-		}
-
-		delay := regularDelayType(n, err, config)
-		if maxDelay > 0 && delay > maxDelay {
-			return maxDelay
-		}
-		return delay
+// prepareResponsesRetry records a retry and, after exhausted WebSocket
+// retries, switches this thread to HTTPS for the rest of its lifetime.
+func (t *Thread) prepareResponsesRetry(
+	ctx context.Context,
+	kind responsesRequestKind,
+	transportName string,
+	decision responsesRetryDecision,
+	maxRetries int,
+	err error,
+) {
+	telemetry.AddEvent(ctx, "kodelet.model.retry",
+		attribute.Int("retry.attempt", decision.attempt),
+		attribute.String("kodelet.model.transport", transportName),
+		attribute.String("kodelet.model.request_kind", string(kind)))
+	entry := logger.G(ctx).WithError(err).
+		WithField("request_kind", string(kind)).
+		WithField("transport", transportName).
+		WithField("delay", decision.delay.String())
+	switch {
+	case decision.connection:
+		entry.WithField("connection_retry", decision.attempt).
+			Warn("Responses API connection failed; waiting to retry")
+	case decision.switchToHTTPS:
+		telemetry.AddEvent(ctx, "kodelet.model.transport_fallback",
+			attribute.String("kodelet.transport.from", "websocket"),
+			attribute.String("kodelet.transport.to", "https"))
+		entry.Warn("falling back from WebSockets to HTTPS transport")
+		t.useWebSocket = false
+		t.resetResponsesWebSocket()
+	default:
+		entry.WithField("attempt", decision.attempt).
+			WithField("max_retries", maxRetries).
+			Warn("retrying Responses API stream request")
 	}
 }
 
-func responsesServerOverloadRetryDelay(attempt uint) time.Duration {
-	delay := responsesServerOverloadInitialDelay
-	for retryNumber := uint(1); retryNumber < max(attempt, 1) && delay < responsesServerOverloadMaxDelay; retryNumber++ {
-		delay = min(delay*2, responsesServerOverloadMaxDelay)
+// sleepBeforeResponsesRetry waits for a retry delay unless ctx ends first.
+func (t *Thread) sleepBeforeResponsesRetry(ctx context.Context, delay time.Duration) error {
+	if t.retrySleep != nil {
+		return t.retrySleep(ctx, delay)
 	}
-
-	jitterMultiplier := 1 + ((rand.Float64()*2)-1)*responsesServerOverloadJitterRatio
-	return time.Duration(float64(delay) * jitterMultiplier)
+	return responsesRetrySleepFunc(ctx, delay)
 }
 
+// responsesRetrySleepFunc is replaced in tests so retries do not wait in real time.
+var responsesRetrySleepFunc = responsesRetrySleep
+
+// isRetryableResponsesStreamError reports whether the retry policy can retry
+// err. Server-directed failures still need Retry-After advice.
 func isRetryableResponsesStreamError(err error) bool {
-	if err == nil {
-		return false
-	}
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		return false
-	}
-
-	if !retry.IsRecoverable(err) {
-		return false
-	}
-
-	var statusErr *websocketHandshakeStatusError
-	if errors.As(err, &statusErr) {
-		return isRetryableResponsesWebSocketHandshakeStatus(statusErr.statusCode, statusErr.body)
-	}
-
-	var streamErr *ssestream.StreamError
-	if errors.As(err, &streamErr) {
-		code := responsesAPIErrorCodeFromBody(string(streamErr.Event.Data))
-		return !isPermanentResponsesErrorCode(code)
-	}
-
-	var eventErr *responsesWebSocketEventError
-	if errors.As(err, &eventErr) {
-		code := strings.ToLower(strings.TrimSpace(eventErr.code))
-		if isPermanentResponsesErrorCode(code) {
-			return false
-		}
-		switch code {
-		case "websocket_connection_limit_reached", "previous_response_not_found", "server_is_overloaded", "slow_down":
-			return true
-		}
-		if eventErr.statusCode != 0 {
-			return isRetryableResponsesHTTPStatus(eventErr.statusCode, code)
-		}
-		return true
-	}
-
-	var apiErr *openai.Error
-	if errors.As(err, &apiErr) {
-		if isResponsesServerOverloadedError(apiErr) {
-			return true
-		}
-		return isRetryableResponsesHTTPStatus(apiErr.StatusCode, apiErr.Code)
-	}
-
-	return true
+	policy, _ := classifyResponsesRetry(err)
+	return policy != responsesRetryNever
 }
 
 func isPermanentResponsesErrorCode(code string) bool {
-	switch strings.ToLower(strings.TrimSpace(code)) {
-	case "invalid_prompt", "context_length_exceeded", "insufficient_quota", "usage_not_included", "cyber_policy":
-		return true
-	default:
-		return false
-	}
-}
-
-func isRetryableResponsesHTTPStatus(statusCode int, errorCode string) bool {
-	if isResponsesServerOverloadedCode(errorCode) {
-		return true
-	}
-
-	switch statusCode {
-	case http.StatusBadRequest, http.StatusTooManyRequests:
-		return false
-	case 0:
-		return true
-	default:
-		return statusCode >= http.StatusInternalServerError || statusCode == http.StatusRequestTimeout || statusCode == http.StatusConflict
-	}
-}
-
-func isRetryableResponsesWebSocketHandshakeStatus(statusCode int, body string) bool {
-	if isResponsesServerOverloadedCode(responsesAPIErrorCodeFromBody(body)) {
-		return true
-	}
-
-	switch statusCode {
-	case http.StatusBadRequest, http.StatusTooManyRequests:
-		return false
-	default:
-		return true
-	}
-}
-
-func isResponsesServerOverloadedError(err error) bool {
-	if err == nil {
-		return false
-	}
-
-	var streamEventErr *responseStreamEventError
-	if errors.As(err, &streamEventErr) && isResponsesServerOverloadedCode(streamEventErr.code) {
-		return true
-	}
-
-	var eventErr *responsesWebSocketEventError
-	if errors.As(err, &eventErr) && isResponsesServerOverloadedCode(eventErr.code) {
-		return true
-	}
-
-	var statusErr *websocketHandshakeStatusError
-	if errors.As(err, &statusErr) && isResponsesServerOverloadedCode(responsesAPIErrorCodeFromBody(statusErr.body)) {
-		return true
-	}
-
-	var apiErr *openai.Error
-	if errors.As(err, &apiErr) {
-		if apiErr.Response != nil && strings.EqualFold(apiErr.Response.Header.Get(responsesServerOverloadHeader), "true") {
-			return true
-		}
-		if isResponsesServerOverloadedCode(apiErr.Code) {
-			return true
-		}
-		return isResponsesServerOverloadedCode(responsesAPIErrorCodeFromBody(apiErr.RawJSON()))
-	}
-
-	return false
-}
-
-func isResponsesServerOverloadedCode(code string) bool {
-	switch strings.ToLower(strings.TrimSpace(code)) {
-	case "server_is_overloaded", "slow_down":
+	switch normalizeResponsesErrorCode(code) {
+	case "invalid_prompt", "context_length_exceeded", "insufficient_quota", "usage_not_included", "usage_limit_reached", "cyber_policy":
 		return true
 	default:
 		return false

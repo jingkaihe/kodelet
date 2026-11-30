@@ -48,10 +48,6 @@ func (t *Thread) processStream(
 	return result, err
 }
 
-type recordingRetryTimer struct {
-	delays []time.Duration
-}
-
 type compactionCaptureHandler struct {
 	llmtypes.StringCollectorHandler
 	onCompaction func(llmtypes.CompactionMarker, bool)
@@ -64,13 +60,6 @@ func (h *compactionCaptureHandler) HandleCompaction(marker llmtypes.CompactionMa
 
 func (h *compactionCaptureHandler) HandleDone() {
 	h.done = true
-}
-
-func (t *recordingRetryTimer) After(delay time.Duration) <-chan time.Time {
-	t.delays = append(t.delays, delay)
-	ready := make(chan time.Time, 1)
-	ready <- time.Now()
-	return ready
 }
 
 func extractInputItemText(item openairesponses.ResponseInputItemUnionParam) string {
@@ -1022,17 +1011,28 @@ func TestProcessMessageExchangeRetriesHTTPSStreamError(t *testing.T) {
 	assert.Equal(t, 3, attempts)
 }
 
-func TestProcessMessageExchangeRetriesServerOverload(t *testing.T) {
+func TestProcessMessageExchangeRetriesServerOverloadOnlyWithRetryAdvice(t *testing.T) {
+	retryNow := time.Now()
+	for _, tt := range []struct {
+		name         string
+		retryAfter   *time.Time
+		wantAttempts int
+		wantErr      bool
+	}{
+		{name: "with retry advice", retryAfter: &retryNow, wantAttempts: 2},
+		{name: "without retry advice", wantAttempts: 1, wantErr: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			testProcessMessageExchangeServerOverload(t, tt.retryAfter, tt.wantAttempts, tt.wantErr)
+		})
+	}
+}
+
+func testProcessMessageExchangeServerOverload(t *testing.T, retryAfter *time.Time, wantAttempts int, wantErr bool) {
 	config := llmtypes.Config{
 		Provider: "openai",
 		Model:    "gpt-5.5",
-		Retry: llmtypes.RetryConfig{
-			Attempts:     2,
-			InitialDelay: 1,
-			MaxDelay:     1,
-			BackoffType:  "fixed",
-		},
-		OpenAI: &llmtypes.OpenAIConfig{Platform: "openai"},
+		OpenAI:   &llmtypes.OpenAIConfig{Platform: "openai"},
 	}
 	thread := &Thread{
 		Thread: base.NewThread(config, "conv-test"),
@@ -1055,7 +1055,7 @@ func TestProcessMessageExchangeRetriesServerOverload(t *testing.T) {
 	}
 	thread.processStreamFunc = func(_ context.Context, _ *ssestream.Stream[openairesponses.ResponseStreamEventUnion], _ llmtypes.MessageHandler, _ string, _ llmtypes.MessageOpt) (processStreamResult, error) {
 		if attempts == 1 {
-			return processStreamResult{}, &responseStreamEventError{code: "server_is_overloaded", message: "server overloaded"}
+			return processStreamResult{}, &responseStreamEventError{code: "server_is_overloaded", message: "server overloaded", retryAfter: retryAfter}
 		}
 		thread.inputItems = append(thread.inputItems, openairesponses.ResponseInputItemUnionParam{
 			OfMessage: &openairesponses.EasyInputMessageParam{
@@ -1068,36 +1068,48 @@ func TestProcessMessageExchangeRetriesServerOverload(t *testing.T) {
 
 	handler := &llmtypes.StringCollectorHandler{Silent: true}
 	output, _, completed, err := thread.processMessageExchange(context.Background(), handler, "gpt-5.5", 256, "system", llmtypes.MessageOpt{NoToolUse: true})
+	assert.Equal(t, wantAttempts, attempts)
+	if wantErr {
+		require.ErrorContains(t, err, "server overloaded")
+		return
+	}
 	require.NoError(t, err)
 	assert.True(t, completed)
 	assert.Equal(t, "done", output)
-	assert.Equal(t, 2, attempts)
 }
 
-func TestProcessMessageExchangeHTTPRetryOwnership(t *testing.T) {
+func TestProcessMessageExchangeHTTPRetryBudgets(t *testing.T) {
 	tests := []struct {
 		name             string
 		statusCode       int
+		retryAfter       string
 		body             string
 		expectedRequests int32
 	}{
 		{
-			name:             "structured overload uses outer three-attempt budget",
+			name:             "overload without retry advice stops after request retries",
 			statusCode:       http.StatusServiceUnavailable,
 			body:             `{"error":{"code":"server_is_overloaded","message":"server overloaded","param":"","type":"server_error"}}`,
-			expectedRequests: 3,
+			expectedRequests: responsesHTTPRequestMaxRetries + 1,
 		},
 		{
-			name:             "ordinary rate limit keeps SDK retry budget",
+			name:             "rate limit without retry advice is not retried",
 			statusCode:       http.StatusTooManyRequests,
+			body:             `{"error":{"code":"rate_limit_exceeded","message":"rate limited","param":"","type":"rate_limit_error"}}`,
+			expectedRequests: 1,
+		},
+		{
+			name:             "rate limit with retry advice uses the stream retry budget",
+			statusCode:       http.StatusTooManyRequests,
+			retryAfter:       "0",
 			body:             `{"error":{"code":"rate_limit_exceeded","message":"rate limited","param":"","type":"rate_limit_error"}}`,
 			expectedRequests: 3,
 		},
 		{
-			name:             "top-level slow down keeps outer overload classification",
+			name:             "top-level slow down without retry advice is not retried",
 			statusCode:       http.StatusTooManyRequests,
 			body:             `{"code":"slow_down","message":"slow down","param":"","type":"server_error"}`,
-			expectedRequests: 3,
+			expectedRequests: 1,
 		},
 	}
 
@@ -1107,6 +1119,9 @@ func TestProcessMessageExchangeHTTPRetryOwnership(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				requests.Add(1)
 				w.Header().Set("Content-Type", "application/json")
+				if tt.retryAfter != "" {
+					w.Header().Set("Retry-After", tt.retryAfter)
+				}
 				w.WriteHeader(tt.statusCode)
 				_, _ = w.Write([]byte(tt.body))
 			}))
@@ -1119,10 +1134,10 @@ func TestProcessMessageExchangeHTTPRetryOwnership(t *testing.T) {
 			config := llmtypes.Config{
 				Provider: "openai",
 				Model:    "gpt-5.5",
-				Retry:    llmtypes.RetryConfig{Attempts: 3},
 				OpenAI: &llmtypes.OpenAIConfig{
-					Platform: "openai",
-					BaseURL:  server.URL + "/v1",
+					Platform:         "openai",
+					BaseURL:          server.URL + "/v1",
+					StreamMaxRetries: new(2),
 				},
 			}
 			thread := &Thread{
@@ -1176,116 +1191,16 @@ func TestProcessMessageExchangeServerOverloadBackoffHonorsCancellation(t *testin
 		attempts++
 		return nil
 	}
+	retryAfter := time.Now().Add(time.Minute)
 	thread.processStreamFunc = func(_ context.Context, _ *ssestream.Stream[openairesponses.ResponseStreamEventUnion], _ llmtypes.MessageHandler, _ string, _ llmtypes.MessageOpt) (processStreamResult, error) {
 		cancel()
-		return processStreamResult{}, &responseStreamEventError{code: "server_is_overloaded", message: "server overloaded"}
+		return processStreamResult{}, &responseStreamEventError{code: "server_is_overloaded", message: "server overloaded", retryAfter: &retryAfter}
 	}
 
 	handler := &llmtypes.StringCollectorHandler{Silent: true}
 	_, _, _, err := thread.processMessageExchange(ctx, handler, "gpt-5.5", 256, "system", llmtypes.MessageOpt{NoToolUse: true})
 	require.ErrorIs(t, err, context.Canceled)
 	assert.Equal(t, 1, attempts)
-}
-
-func TestResponsesServerOverloadRetryDelayMatchesCodex(t *testing.T) {
-	tests := []struct {
-		name      string
-		attempt   uint
-		baseDelay time.Duration
-	}{
-		{name: "first retry", attempt: 1, baseDelay: 250 * time.Millisecond},
-		{name: "second retry", attempt: 2, baseDelay: 500 * time.Millisecond},
-		{name: "delay caps before jitter", attempt: 8, baseDelay: 2 * time.Second},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			lowerBound := time.Duration(float64(tt.baseDelay) * (1 - responsesServerOverloadJitterRatio))
-			upperBound := time.Duration(float64(tt.baseDelay) * (1 + responsesServerOverloadJitterRatio))
-			for range 20 {
-				delay := responsesServerOverloadRetryDelay(tt.attempt)
-				assert.Truef(t, delay >= lowerBound && delay <= upperBound, "delay %s outside [%s, %s]", delay, lowerBound, upperBound)
-			}
-		})
-	}
-}
-
-func TestResponsesStreamRetryDelayTypeUsesCodexOverloadSequence(t *testing.T) {
-	retryConfig := llmtypes.RetryConfig{
-		Attempts:     3,
-		InitialDelay: 1,
-		MaxDelay:     1,
-		BackoffType:  "fixed",
-	}
-	timer := &recordingRetryTimer{}
-	attempts := 0
-
-	err := retry.Do(
-		func() error {
-			attempts++
-			return &responseStreamEventError{code: "server_is_overloaded", message: "server overloaded"}
-		},
-		retry.Attempts(uint(retryConfig.Attempts)),
-		retry.Delay(time.Duration(retryConfig.InitialDelay)*time.Millisecond),
-		retry.DelayType(responsesStreamRetryDelayType(retryConfig)),
-		retry.WithTimer(timer),
-		retry.LastErrorOnly(true),
-	)
-	require.Error(t, err)
-	assert.Equal(t, 3, attempts)
-	require.Len(t, timer.delays, 2)
-	assert.InDelta(t, 250*time.Millisecond, timer.delays[0], float64(50*time.Millisecond))
-	assert.InDelta(t, 500*time.Millisecond, timer.delays[1], float64(100*time.Millisecond))
-}
-
-func TestIsResponsesServerOverloadedError(t *testing.T) {
-	tests := []struct {
-		name       string
-		err        error
-		overloaded bool
-	}{
-		{
-			name:       "SSE response failed event",
-			err:        &responseStreamEventError{code: "server_is_overloaded", message: "overloaded"},
-			overloaded: true,
-		},
-		{
-			name:       "wrapped slow down event",
-			err:        errors.Wrap(&responseStreamEventError{code: "slow_down", message: "slow down"}, "stream error"),
-			overloaded: true,
-		},
-		{
-			name:       "websocket event",
-			err:        &responsesWebSocketEventError{code: "server_is_overloaded", message: "overloaded"},
-			overloaded: true,
-		},
-		{
-			name:       "HTTP API error",
-			err:        &openai.Error{StatusCode: http.StatusServiceUnavailable, Code: "server_is_overloaded"},
-			overloaded: true,
-		},
-		{
-			name:       "websocket handshake body",
-			err:        &websocketHandshakeStatusError{statusCode: http.StatusServiceUnavailable, body: `{"error":{"code":"slow_down"}}`},
-			overloaded: true,
-		},
-		{
-			name:       "generic service unavailable",
-			err:        &websocketHandshakeStatusError{statusCode: http.StatusServiceUnavailable, body: `{"error":{"code":"server_error"}}`},
-			overloaded: false,
-		},
-		{
-			name:       "generic stream failure",
-			err:        &responseStreamEventError{code: "server_error", message: "temporary"},
-			overloaded: false,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.overloaded, isResponsesServerOverloadedError(tt.err))
-		})
-	}
 }
 
 func TestProcessMessageExchangeKeepsDurableStateBeforeHTTPSStreamRetry(t *testing.T) {
@@ -1505,7 +1420,7 @@ func TestProcessMessageExchangeDoesNotRetryHTTPSUnrecoverableStreamError(t *test
 	assert.Equal(t, 1, attempts)
 }
 
-func TestProcessMessageExchangeCodexAddsOverloadRetryOwnershipMiddleware(t *testing.T) {
+func TestProcessMessageExchangeAddsHTTPSStreamOptions(t *testing.T) {
 	config := llmtypes.Config{Provider: "openai", Model: "gpt-5.1-codex", OpenAI: &llmtypes.OpenAIConfig{Platform: "codex"}}
 	thread := &Thread{
 		Thread:  base.NewThread(config, "conv-test"),
@@ -1534,7 +1449,7 @@ func TestProcessMessageExchangeCodexAddsOverloadRetryOwnershipMiddleware(t *test
 	handler := &llmtypes.StringCollectorHandler{Silent: true}
 	_, _, _, err := thread.processMessageExchange(context.Background(), handler, "gpt-5.1-codex", 256, "system", llmtypes.MessageOpt{NoToolUse: true})
 	require.NoError(t, err)
-	assert.GreaterOrEqual(t, streamingOptsCount, 1, "codex streaming should add overload retry ownership middleware")
+	assert.GreaterOrEqual(t, streamingOptsCount, 1, "HTTPS streaming must add request retry and idle timeout options")
 }
 
 func TestSendMessageRequiresResponseCompletedEvent(t *testing.T) {

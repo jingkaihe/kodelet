@@ -13,12 +13,12 @@ import (
 	"github.com/pkg/errors"
 )
 
-// responsesWebSocketConnectTimeout matches Codex's default WebSocket connect timeout.
+// responsesWebSocketConnectTimeout bounds the WebSocket handshake.
 const responsesWebSocketConnectTimeout = 15 * time.Second
 
 // responsesStreamIdleTimeoutError reports a Responses stream that delivered no
-// event within the configured idle timeout. Like Codex's idle-timeout stream
-// error, it is retryable: the connection is discarded and the request resent.
+// event within the configured idle timeout. It is retryable: the connection is
+// discarded and the request resent.
 type responsesStreamIdleTimeoutError struct {
 	transport string
 	timeout   time.Duration
@@ -65,8 +65,7 @@ func isLocalTimeout(ctx context.Context, err error) bool {
 }
 
 // responsesStreamIdleTimeoutOption applies the stream idle timeout to an HTTP
-// Responses stream once its successful response headers arrive, matching
-// Codex's per-event idle timeout for SSE.
+// Responses stream once its successful response headers arrive.
 func responsesStreamIdleTimeoutOption(timeout time.Duration) option.RequestOption {
 	return option.WithMiddleware(func(req *http.Request, next option.MiddlewareNext) (*http.Response, error) {
 		resp, err := next(req)

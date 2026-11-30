@@ -540,32 +540,6 @@ func errorLoggingMiddleware(log *logrus.Entry) option.RequestOption {
 	})
 }
 
-// disableSDKServerOverloadRetries leaves ordinary SDK retries unchanged while
-// reserving structured overload retries for the outer Responses retry loop.
-func disableSDKServerOverloadRetries() option.RequestOption {
-	return option.WithMiddleware(func(req *http.Request, next option.MiddlewareNext) (*http.Response, error) {
-		resp, err := next(req)
-		if err != nil || resp == nil || resp.Body == nil || resp.StatusCode < http.StatusBadRequest {
-			return resp, err
-		}
-
-		body, readErr := io.ReadAll(resp.Body)
-		_ = resp.Body.Close()
-		resp.Body = io.NopCloser(bytes.NewReader(body))
-		if readErr != nil {
-			return resp, err
-		}
-		if isResponsesServerOverloadedCode(responsesAPIErrorCodeFromBody(string(body))) {
-			if resp.Header == nil {
-				resp.Header = make(http.Header)
-			}
-			resp.Header.Set(responsesServerOverloadHeader, "true")
-			resp.Header.Set("x-should-retry", "false")
-		}
-		return resp, err
-	})
-}
-
 func loadPlatformDefaultsForConfig(platformName string, config llmtypes.Config) (map[string]string, map[string]llmtypes.ModelPricing) {
 	return loadPlatformDefaultsForServiceTier(platformName, normalizeServiceTier(config))
 }

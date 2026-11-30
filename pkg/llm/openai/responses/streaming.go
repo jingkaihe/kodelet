@@ -367,11 +367,7 @@ streamLoop:
 
 		case "response.failed", "error":
 			// Handle errors
-			errMsg := responseStreamEventErrorMessage(event)
-			eventErr := &responseStreamEventError{
-				code:    responseStreamEventErrorCode(event),
-				message: errMsg,
-			}
+			eventErr := newResponseStreamEventError(event)
 			if !isRetryableResponseStreamEventError(event) {
 				streamProcessingErr = retry.Unrecoverable(eventErr)
 			} else {
@@ -486,7 +482,7 @@ streamLoop:
 		return streamResult, streamProcessingErr
 	}
 	if responseIncompleteReason != "" {
-		return streamResult, errors.Errorf("response incomplete: %s", responseIncompleteReason)
+		return streamResult, &responseIncompleteError{reason: responseIncompleteReason}
 	}
 	if !responseCompleted {
 		return streamResult, errors.New("response stream ended before response.completed event")
@@ -505,8 +501,19 @@ type processStreamResult struct {
 }
 
 type responseStreamEventError struct {
-	code    string
-	message string
+	code       string
+	message    string
+	retryAfter *time.Time
+}
+
+func newResponseStreamEventError(event responses.ResponseStreamEventUnion) *responseStreamEventError {
+	code := responseStreamEventErrorCode(event)
+	message := responseStreamEventErrorMessage(event)
+	return &responseStreamEventError{
+		code:       code,
+		message:    message,
+		retryAfter: responseStreamEventRetryAfter(event.RawJSON(), code, message, time.Now()),
+	}
 }
 
 func (e *responseStreamEventError) Error() string {
@@ -544,22 +551,7 @@ func responseStreamEventErrorCode(event responses.ResponseStreamEventUnion) stri
 }
 
 func isRetryableResponseStreamEventError(event responses.ResponseStreamEventUnion) bool {
-	code := responseStreamEventErrorCode(event)
-
-	if code == "invalid_prompt" {
-		return false
-	}
-	if code == "context_length_exceeded" {
-		return false
-	}
-	if code == "insufficient_quota" || code == "usage_not_included" {
-		return false
-	}
-	if code == "cyber_policy" {
-		return false
-	}
-
-	return true
+	return !isPermanentResponsesErrorCode(responseStreamEventErrorCode(event))
 }
 
 func firstNonEmpty(values ...string) string {

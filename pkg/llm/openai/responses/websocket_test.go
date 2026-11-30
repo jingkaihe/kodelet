@@ -18,6 +18,7 @@ import (
 	"github.com/jingkaihe/kodelet/pkg/tools"
 	llmtypes "github.com/jingkaihe/kodelet/pkg/types/llm"
 	tooltypes "github.com/jingkaihe/kodelet/pkg/types/tools"
+	"github.com/openai/openai-go/v3/option"
 	"github.com/openai/openai-go/v3/packages/param"
 	"github.com/openai/openai-go/v3/packages/ssestream"
 	openairesponses "github.com/openai/openai-go/v3/responses"
@@ -119,6 +120,7 @@ func TestIsRetryableResponsesWebSocketHandshakeStatus(t *testing.T) {
 		name       string
 		statusCode int
 		body       string
+		retryAfter bool
 		retryable  bool
 	}{
 		{name: "bad request does not retry", statusCode: http.StatusBadRequest, retryable: false},
@@ -126,17 +128,25 @@ func TestIsRetryableResponsesWebSocketHandshakeStatus(t *testing.T) {
 		{name: "upgrade required retries without fallback", statusCode: http.StatusUpgradeRequired, retryable: true},
 		{name: "request timeout retries", statusCode: http.StatusRequestTimeout, retryable: true},
 		{name: "conflict retries", statusCode: http.StatusConflict, retryable: true},
-		{name: "too many requests does not retry", statusCode: http.StatusTooManyRequests, retryable: false},
+		{name: "too many requests without retry advice does not retry", statusCode: http.StatusTooManyRequests, retryable: false},
+		{name: "too many requests with retry advice retries", statusCode: http.StatusTooManyRequests, retryAfter: true, retryable: true},
 		{name: "internal server error retries", statusCode: http.StatusInternalServerError, retryable: true},
 		{name: "generic service unavailable retries", statusCode: http.StatusServiceUnavailable, retryable: true},
-		{name: "overloaded service unavailable retries", statusCode: http.StatusServiceUnavailable, body: `{"error":{"code":"server_is_overloaded"}}`, retryable: true},
+		{name: "overloaded service unavailable waits for retry advice", statusCode: http.StatusServiceUnavailable, body: `{"error":{"code":"server_is_overloaded"}}`, retryable: false},
+		{name: "overloaded service unavailable with retry advice retries", statusCode: http.StatusServiceUnavailable, body: `{"error":{"code":"server_is_overloaded"}}`, retryAfter: true, retryable: true},
 		{name: "slow down service unavailable retries", statusCode: http.StatusServiceUnavailable, body: `{"error":{"code":"slow_down"}}`, retryable: true},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			now := time.Now()
 			err := &websocketHandshakeStatusError{statusCode: tt.statusCode, body: tt.body}
-			assert.Equal(t, tt.retryable, isRetryableResponsesStreamError(err))
+			if tt.retryAfter {
+				err.retryAfter = &now
+			}
+			state := newResponsesStreamRetryState()
+			decision := state.next(err, llmtypes.DefaultOpenAIStreamMaxRetries, responsesSamplingRequest, true, now)
+			assert.Equal(t, tt.retryable, decision.retry)
 		})
 	}
 }
@@ -751,8 +761,20 @@ func TestProcessMessageExchangeDoesNotCloseWebSocketTransportAfterStreamError(t 
 	assert.False(t, fakeStreamer.closed)
 }
 
-func TestProcessMessageExchangeFailsWhenWebSocketCreationFails(t *testing.T) {
-	config := llmtypes.Config{Provider: "openai", Model: "gpt-5.5", Retry: llmtypes.RetryConfig{Attempts: 1}, OpenAI: &llmtypes.OpenAIConfig{Platform: "openai"}}
+func TestProcessMessageExchangeFallsBackToHTTPSAfterWebSocketRetries(t *testing.T) {
+	for _, httpsSucceeds := range []bool{true, false} {
+		name := "https failure"
+		if httpsSucceeds {
+			name = "https success"
+		}
+		t.Run(name, func(t *testing.T) {
+			testProcessMessageExchangeFallsBackToHTTPS(t, httpsSucceeds)
+		})
+	}
+}
+
+func testProcessMessageExchangeFallsBackToHTTPS(t *testing.T, httpsSucceeds bool) {
+	config := llmtypes.Config{Provider: "openai", Model: "gpt-5.5", OpenAI: &llmtypes.OpenAIConfig{Platform: "openai"}}
 	thread := &Thread{
 		Thread:       base.NewThread(config, "conv-test"),
 		useWebSocket: true,
@@ -769,17 +791,40 @@ func TestProcessMessageExchangeFailsWhenWebSocketCreationFails(t *testing.T) {
 		storedItems: []StoredInputItem{{Type: "message", Role: "user", Content: "hello"}},
 	}
 	thread.SetState(tools.NewBasicState(context.Background()))
+	webSocketAttempts := 0
 	fakeStreamer := &fakeResponsesWebSocketStreamer{
 		streamFunc: func(context.Context, openairesponses.ResponseNewParams, []string, auth.HTTPAuthorizer) (*ssestream.Stream[openairesponses.ResponseStreamEventUnion], error) {
+			webSocketAttempts++
 			return nil, assert.AnError
 		},
 	}
 	thread.webSocket = fakeStreamer
+	httpsAttempts := 0
+	thread.newStreamingFunc = func(context.Context, openairesponses.ResponseNewParams, ...option.RequestOption) *ssestream.Stream[openairesponses.ResponseStreamEventUnion] {
+		httpsAttempts++
+		if !httpsSucceeds {
+			return ssestream.NewStream[openairesponses.ResponseStreamEventUnion](nil, assert.AnError)
+		}
+		return ssestream.NewStream[openairesponses.ResponseStreamEventUnion](emptyResponsesStreamDecoder{}, nil)
+	}
+	thread.processStreamFunc = func(context.Context, *ssestream.Stream[openairesponses.ResponseStreamEventUnion], llmtypes.MessageHandler, string, llmtypes.MessageOpt) (processStreamResult, error) {
+		return processStreamResult{responseCompleted: true}, nil
+	}
 
 	handler := &llmtypes.StringCollectorHandler{Silent: true}
-	_, _, _, err := thread.processMessageExchange(context.Background(), handler, "gpt-5.5", 256, "system", llmtypes.MessageOpt{NoToolUse: true})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "failed to create Responses API websocket stream")
+	_, _, completed, err := thread.processMessageExchange(context.Background(), handler, "gpt-5.5", 256, "system", llmtypes.MessageOpt{NoToolUse: true})
+	attemptsPerTransport := llmtypes.DefaultOpenAIStreamMaxRetries + 1
+	assert.Equal(t, attemptsPerTransport, webSocketAttempts, "WebSocket uses its full retry budget first")
+	assert.False(t, thread.useWebSocket, "the HTTPS fallback lasts for the rest of the thread")
+	assert.Equal(t, 1, fakeStreamer.resets)
+	if httpsSucceeds {
+		require.NoError(t, err)
+		assert.True(t, completed)
+		assert.Equal(t, 1, httpsAttempts)
+	} else {
+		require.ErrorIs(t, err, assert.AnError)
+		assert.Equal(t, attemptsPerTransport, httpsAttempts, "HTTPS gets a fresh retry budget")
+	}
 	assert.False(t, fakeStreamer.closed)
 }
 

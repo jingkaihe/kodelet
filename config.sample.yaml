@@ -243,8 +243,10 @@ profiles:
       # enable_search: true
       # Persistent Responses WebSocket transport; false forces HTTP streaming.
       # websocket_mode: true
-      # Retry a Responses stream after this long without events (default: 5m, as in Codex).
+      # Retry a Responses stream after this long without events (default: 5m).
       # stream_idle_timeout: 5m
+      # Retries per transport before WebSocket falls back to HTTP (default: 5, max: 100).
+      # stream_max_retries: 5
       # Chat Completions prompt-cache affinity (only when caching is requested).
       # manual_cache: true
 
@@ -285,7 +287,8 @@ anthropic:
 # API Retry Configuration
 # Controls retry behavior for API calls
 # - Anthropic: Only 'attempts' is used (relies on SDK's built-in retry)
-# - OpenAI: All fields are used (custom retry implementation)
+# - OpenAI Chat Completions: All fields are used (custom retry implementation)
+# - OpenAI Responses API: Not used; see openai.stream_max_retries instead
 retry:
   # Maximum number of retry attempts (default: 3)
   # Used by both Anthropic and OpenAI

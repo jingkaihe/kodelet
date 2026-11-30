@@ -43,12 +43,14 @@ type responsesWebSocketTransport struct {
 type responsesWebSocketConnection struct {
 	generation uint64
 	conn       *websocket.Conn
-	messages   chan responsesWebSocketMessage
-	stop       chan struct{}
-	done       chan struct{}
-	writeMu    sync.Mutex
-	closeOnce  sync.Once
-	closeErr   error
+	// maxMessageBytes is the server-advertised request size limit, or zero.
+	maxMessageBytes int
+	messages        chan responsesWebSocketMessage
+	stop            chan struct{}
+	done            chan struct{}
+	writeMu         sync.Mutex
+	closeOnce       sync.Once
+	closeErr        error
 }
 
 type responsesWebSocketMessage struct {
@@ -62,6 +64,7 @@ type websocketHandshakeStatusError struct {
 	statusCode int
 	body       string
 	err        error
+	retryAfter *time.Time
 }
 
 func (e *websocketHandshakeStatusError) Error() string {
@@ -151,7 +154,11 @@ func (t *responsesWebSocketTransport) Stream(
 	request := responseCreateWebSocketRequest{Params: paramsFactory(conn.generation)}
 
 	if err := writeWebSocketJSON(ctx, conn, request, t.idleTimeout); err != nil {
-		t.invalidateConnection(conn)
+		var tooLarge *responsesWebSocketMessageTooLargeError
+		if !errors.As(err, &tooLarge) {
+			// Nothing was sent for an oversized request, so the socket stays reusable.
+			t.invalidateConnection(conn)
+		}
 		return nil, 0, err
 	}
 
@@ -267,11 +274,12 @@ func (t *responsesWebSocketTransport) connectionLocked(ctx context.Context, requ
 
 	t.nextGeneration++
 	conn := &responsesWebSocketConnection{
-		generation: t.nextGeneration,
-		conn:       socket,
-		messages:   make(chan responsesWebSocketMessage, 1600),
-		stop:       make(chan struct{}),
-		done:       make(chan struct{}),
+		generation:      t.nextGeneration,
+		conn:            socket,
+		maxMessageBytes: parseResponsesWebSocketMaxMessageBytes(resp.Header),
+		messages:        make(chan responsesWebSocketMessage, 1600),
+		stop:            make(chan struct{}),
+		done:            make(chan struct{}),
 	}
 	t.conn = conn
 	t.startReader(conn)
@@ -373,10 +381,13 @@ func websocketHandshakeError(err error, resp *http.Response) error {
 	if statusText := http.StatusText(resp.StatusCode); statusText != "" {
 		message += " " + statusText
 	}
-	if err == nil {
-		return &websocketHandshakeStatusError{message: message, statusCode: resp.StatusCode, body: body}
+	return &websocketHandshakeStatusError{
+		message:    message,
+		statusCode: resp.StatusCode,
+		body:       body,
+		err:        err,
+		retryAfter: retryAfterFromHTTPHeader(resp.Header, time.Now()),
 	}
-	return &websocketHandshakeStatusError{message: message, statusCode: resp.StatusCode, body: body, err: err}
 }
 
 func writeWebSocketJSON(ctx context.Context, conn *responsesWebSocketConnection, payload any, idleTimeout time.Duration) error {
@@ -384,11 +395,14 @@ func writeWebSocketJSON(ctx context.Context, conn *responsesWebSocketConnection,
 	if err != nil {
 		return errors.Wrap(err, "failed to encode Responses API websocket request")
 	}
+	if conn.maxMessageBytes > 0 && len(data) > conn.maxMessageBytes {
+		return &responsesWebSocketMessageTooLargeError{size: len(data), limit: conn.maxMessageBytes}
+	}
 
 	conn.writeMu.Lock()
 	defer conn.writeMu.Unlock()
 
-	// Codex bounds the send by the same idle timeout as the response stream.
+	// Bound the send by the same idle timeout as the response stream.
 	deadline, hasDeadline := ctx.Deadline()
 	if idleTimeout > 0 {
 		idleDeadline := time.Now().Add(idleTimeout)
@@ -574,6 +588,7 @@ type responsesWebSocketEventError struct {
 	code       string
 	message    string
 	body       string
+	retryAfter *time.Time
 }
 
 func (e *responsesWebSocketEventError) Error() string {
@@ -608,11 +623,14 @@ func parseResponsesWebSocketEventError(data []byte) error {
 	if statusCode == 0 {
 		statusCode = payload.StatusCode
 	}
+	code := firstNonEmpty(payload.Code, payload.Error.Code)
+	message := firstNonEmpty(payload.Message, payload.Error.Message)
 	return &responsesWebSocketEventError{
 		statusCode: statusCode,
-		code:       firstNonEmpty(payload.Code, payload.Error.Code),
-		message:    firstNonEmpty(payload.Message, payload.Error.Message),
+		code:       code,
+		message:    message,
 		body:       string(data),
+		retryAfter: responseStreamEventRetryAfter(string(data), code, message, time.Now()),
 	}
 }
 

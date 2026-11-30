@@ -1286,11 +1286,11 @@ previous one.
 Kodelet still sends `store: false` and retains complete local conversation state.
 If the socket closes, reaches its server-enforced lifetime, or its connection-local
 response state is unavailable, Kodelet reconnects and retries with the complete
-local input context. Only one response is in flight on each socket. If WebSocket
-setup or streaming fails while this is enabled, the request fails after the
-configured retries instead of silently switching to HTTP.
+local input context. Only one response is in flight on each socket.
 
-`openai.stream_idle_timeout` sets how long a Responses API stream may go without an event before Kodelet abandons it and retries the request, over both WebSocket and HTTP. It defaults to `5m`, matching Codex, and accepts durations such as `90s`; values below `1s` are rejected. Opening a WebSocket connection times out after 15 seconds.
+`openai.stream_idle_timeout` sets how long a Responses API stream may go without an event before Kodelet abandons it and retries the request, over both WebSocket and HTTP. It defaults to `5m` and accepts durations such as `90s`; values below `1s` are rejected. Opening a WebSocket connection times out after 15 seconds.
+
+Responses API requests are retried up to `openai.stream_max_retries` times (default `5`, at most `100`), waiting 200ms before the first retry and doubling the wait each time, or for as long as the server's `Retry-After` advice says. When a WebSocket request uses up its retries, or is larger than the server accepts over WebSocket, Kodelet switches the conversation to HTTP streaming for the rest of the session and starts a fresh retry budget. Over HTTP, each request is also retried up to four times on 5xx responses and network errors before streaming starts. Overload, capacity, and HTTP 429 errors are retried only when the server says when to try again. Responses that end early (`response.incomplete`) are not retried unless they were interrupted by the content filter. If the server cannot be reached at all, Kodelet keeps retrying the model request every 5 to 60 seconds until the network recovers or you stop the turn; compaction requests use the normal retry budget instead. The top-level `retry` settings do not apply to the Responses API.
 
 You can force HTTP streaming inside the profile:
 

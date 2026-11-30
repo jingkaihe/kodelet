@@ -239,7 +239,8 @@ func remoteCompactionV2TerminalEvent(
 		response["service_tier"] = serviceTier
 	}
 	if status == "incomplete" {
-		response["incomplete_details"] = map[string]any{"reason": "max_output_tokens"}
+		// Content-filter interruptions are the retryable kind of incomplete response.
+		response["incomplete_details"] = map[string]any{"reason": "content_filter"}
 	}
 	return map[string]any{
 		"type":     eventType,
@@ -760,13 +761,13 @@ func TestCompactContextRemoteV2RetriesRetryableStreamTermination(t *testing.T) {
 			}},
 		},
 		{
-			name: "incomplete response",
+			name: "content-filtered response",
 			firstEvents: []map[string]any{{
 				"type": "response.incomplete",
 				"response": map[string]any{
 					"id":                 "resp_incomplete",
 					"status":             "incomplete",
-					"incomplete_details": map[string]any{"reason": "max_output_tokens"},
+					"incomplete_details": map[string]any{"reason": "content_filter"},
 				},
 			}},
 		},
@@ -818,15 +819,10 @@ func TestCompactContextRemoteV2AccumulatesIncompleteRetryUsage(t *testing.T) {
 	config := llmtypes.Config{
 		Provider: "openai",
 		Model:    "gpt-5.6-sol",
-		Retry: llmtypes.RetryConfig{
-			Attempts:     2,
-			InitialDelay: 1,
-			MaxDelay:     1,
-			BackoffType:  "fixed",
-		},
 		OpenAI: &llmtypes.OpenAIConfig{
-			Platform:    "openai",
-			ServiceTier: llmtypes.OpenAIServiceTierDefault,
+			Platform:         "openai",
+			ServiceTier:      llmtypes.OpenAIServiceTierDefault,
+			StreamMaxRetries: new(1),
 		},
 	}
 	_, customPricing := loadCustomConfiguration(config)
@@ -1238,13 +1234,7 @@ func TestCompactContextRemoteV2FallsBackFromWebSocketToHTTPS(t *testing.T) {
 	config := llmtypes.Config{
 		Provider: "openai",
 		Model:    "gpt-5.5",
-		Retry: llmtypes.RetryConfig{
-			Attempts:     1,
-			InitialDelay: 1,
-			MaxDelay:     1,
-			BackoffType:  "fixed",
-		},
-		OpenAI: &llmtypes.OpenAIConfig{Platform: "openai"},
+		OpenAI:   &llmtypes.OpenAIConfig{Platform: "openai", StreamMaxRetries: new(0)},
 	}
 	thread := &Thread{
 		Thread:       base.NewThread(config, "conv-test"),
@@ -1312,15 +1302,10 @@ func TestCompactContextRemoteV2PreservesWebSocketUsageAcrossHTTPSFallback(t *tes
 			config := llmtypes.Config{
 				Provider: "openai",
 				Model:    "gpt-5.6-sol",
-				Retry: llmtypes.RetryConfig{
-					Attempts:     1,
-					InitialDelay: 1,
-					MaxDelay:     1,
-					BackoffType:  "fixed",
-				},
 				OpenAI: &llmtypes.OpenAIConfig{
-					Platform:    "openai",
-					ServiceTier: llmtypes.OpenAIServiceTierAuto,
+					Platform:         "openai",
+					ServiceTier:      llmtypes.OpenAIServiceTierAuto,
+					StreamMaxRetries: new(0),
 				},
 			}
 			_, customPricing := loadCustomConfiguration(config)
@@ -1501,7 +1486,7 @@ func TestCompactContextRemoteV2UsesSDKResponsesEndpoint(t *testing.T) {
 	assert.Equal(t, "sdk-encrypted-summary", thread.inputItems[len(thread.inputItems)-1].OfCompaction.EncryptedContent)
 }
 
-func TestCompactContextRemoteV2HTTPRetryOwnership(t *testing.T) {
+func TestCompactContextRemoteV2HTTPRetryBudgets(t *testing.T) {
 	for _, tt := range []struct {
 		name         string
 		status       int
@@ -1509,13 +1494,13 @@ func TestCompactContextRemoteV2HTTPRetryOwnership(t *testing.T) {
 		wantRequests int32
 	}{
 		{
-			name:         "server errors use outer retry budget only",
+			name:         "server errors use request and stream retries",
 			status:       http.StatusInternalServerError,
 			body:         `{"error":{"code":"server_error","message":"try again","type":"server_error"}}`,
-			wantRequests: 3,
+			wantRequests: 2 * (responsesHTTPRequestMaxRetries + 1),
 		},
 		{
-			name:         "generic rate limit is not retried",
+			name:         "rate limit without retry advice is not retried",
 			status:       http.StatusTooManyRequests,
 			body:         `{"error":{"code":"rate_limit_exceeded","message":"rate limited","type":"rate_limit_error"}}`,
 			wantRequests: 1,
@@ -1535,13 +1520,7 @@ func TestCompactContextRemoteV2HTTPRetryOwnership(t *testing.T) {
 			config := llmtypes.Config{
 				Provider: "openai",
 				Model:    "gpt-5.5",
-				Retry: llmtypes.RetryConfig{
-					Attempts:     3,
-					InitialDelay: 1,
-					MaxDelay:     1,
-					BackoffType:  "fixed",
-				},
-				OpenAI: &llmtypes.OpenAIConfig{Platform: "openai", BaseURL: server.URL},
+				OpenAI:   &llmtypes.OpenAIConfig{Platform: "openai", BaseURL: server.URL, StreamMaxRetries: new(1)},
 			}
 			thread := &Thread{
 				Thread: base.NewThread(config, "conv-test"),

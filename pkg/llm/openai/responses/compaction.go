@@ -17,9 +17,7 @@ import (
 	"github.com/jingkaihe/kodelet/pkg/llm/base"
 	"github.com/jingkaihe/kodelet/pkg/logger"
 	"github.com/jingkaihe/kodelet/pkg/sysprompt"
-	"github.com/jingkaihe/kodelet/pkg/telemetry"
 	llmtypes "github.com/jingkaihe/kodelet/pkg/types/llm"
-	"github.com/openai/openai-go/v3/option"
 	"github.com/openai/openai-go/v3/packages/param"
 	"github.com/openai/openai-go/v3/packages/ssestream"
 	"github.com/openai/openai-go/v3/responses"
@@ -218,8 +216,9 @@ var (
 var errRemoteCompactionHistoryChanged = errors.New("conversation history changed during remote compaction v2")
 
 type remoteCompactionV2StreamFactory func(
-	context.Context,
-	responses.ResponseNewParams,
+	ctx context.Context,
+	params responses.ResponseNewParams,
+	useWebSocket bool,
 ) (*ssestream.Stream[responses.ResponseStreamEventUnion], error)
 
 func (t *Thread) compactContextRemoteV2(
@@ -547,13 +546,22 @@ func (t *Thread) runRemoteCompactionV2(
 		}
 		base.FinishModelSpan(span, spanErr)
 	}()
-	var priorUsage []remoteCompactionV2UsageRecord
-	if t.useWebSocket && t.webSocket != nil {
-		webSocketHeaders := t.codexResponsesWebSocketHeaders(requestMetadata)
-		result, err := t.runRemoteCompactionV2WithRetries(ctx, params, "websocket", func(
-			ctx context.Context,
-			params responses.ResponseNewParams,
-		) (*ssestream.Stream[responses.ResponseStreamEventUnion], error) {
+	webSocketHeaders := t.codexResponsesWebSocketHeaders(requestMetadata)
+	requestOpts := append(t.requestOptions(llmtypes.MessageOpt{Initiator: llmtypes.InitiatorAgent}), t.responsesHTTPSStreamOptions()...)
+	requestOpts = append(requestOpts, t.codexResponsesRequestOptions(requestMetadata)...)
+	newStreaming := t.newStreamingFunc
+	if newStreaming == nil && t.client != nil {
+		newStreaming = t.client.Responses.NewStreaming
+	}
+
+	return t.runRemoteCompactionV2WithRetries(ctx, params, func(
+		ctx context.Context,
+		params responses.ResponseNewParams,
+		useWebSocket bool,
+	) (*ssestream.Stream[responses.ResponseStreamEventUnion], error) {
+		if useWebSocket {
+			// Compaction replaces the context, so no later request can continue it.
+			defer t.webSocketContinuation.reset()
 			stream, _, err := t.webSocket.Stream(
 				ctx,
 				func(uint64) responses.ResponseNewParams { return params },
@@ -564,41 +572,10 @@ func (t *Thread) runRemoteCompactionV2(
 				return nil, errors.Wrap(err, "failed to create remote compaction v2 websocket stream")
 			}
 			return stream, nil
-		})
-		t.webSocketContinuation.reset()
-		if err == nil {
-			return result, nil
 		}
-		if !isRetryableResponsesStreamError(err) {
-			return result, err
+		if newStreaming == nil {
+			return nil, retry.Unrecoverable(errors.New("openai client is not initialized"))
 		}
-		priorUsage = append(priorUsage, result.usageRecords...)
-		telemetry.AddEvent(ctx, "kodelet.model.transport_fallback",
-			attribute.String("kodelet.transport.from", "websocket"),
-			attribute.String("kodelet.transport.to", "https"))
-		t.useWebSocket = false
-		t.resetResponsesWebSocket()
-		logger.G(ctx).WithError(err).Warn("remote compaction v2 websocket failed, falling back to HTTPS")
-	}
-
-	requestOpts := append(t.requestOptions(llmtypes.MessageOpt{Initiator: llmtypes.InitiatorAgent}),
-		option.WithMaxRetries(0),
-		disableSDKServerOverloadRetries(),
-		responsesStreamIdleTimeoutOption(t.Config.OpenAIStreamIdleTimeout()),
-	)
-	requestOpts = append(requestOpts, t.codexResponsesRequestOptions(requestMetadata)...)
-	newStreaming := t.newStreamingFunc
-	if newStreaming == nil {
-		if t.client == nil {
-			return remoteCompactionV2Result{usageRecords: priorUsage}, errors.New("openai client is not initialized")
-		}
-		newStreaming = t.client.Responses.NewStreaming
-	}
-
-	result, err = t.runRemoteCompactionV2WithRetries(ctx, params, "https", func(
-		ctx context.Context,
-		params responses.ResponseNewParams,
-	) (*ssestream.Stream[responses.ResponseStreamEventUnion], error) {
 		stream := newStreaming(ctx, params, requestOpts...)
 		if stream == nil {
 			return nil, errors.New("failed to create remote compaction v2 HTTPS stream")
@@ -608,63 +585,60 @@ func (t *Thread) runRemoteCompactionV2(
 		}
 		return stream, nil
 	})
-	result.usageRecords = append(priorUsage, result.usageRecords...)
-	return result, err
 }
 
+// runRemoteCompactionV2WithRetries retries compaction with the same policy as
+// sampling, except that connection failures use the bounded retry budget.
+// Usage from failed attempts is kept so it can still be billed.
 func (t *Thread) runRemoteCompactionV2WithRetries(
 	ctx context.Context,
 	params responses.ResponseNewParams,
-	transportName string,
 	newStream remoteCompactionV2StreamFactory,
 ) (remoteCompactionV2Result, error) {
-	retryConfig := responsesStreamRetryConfig(t.Config)
 	var aggregateResult remoteCompactionV2Result
-	err := retry.Do(
-		func() error {
-			stream, err := newStream(ctx, params)
-			if err != nil {
-				if !isRetryableResponsesStreamError(err) {
-					return retry.Unrecoverable(err)
-				}
-				return err
-			}
+	maxRetries := t.Config.OpenAIStreamMaxRetries()
+	retryState := newResponsesStreamRetryState()
+	attempt := func(useWebSocket bool) error {
+		stream, err := newStream(ctx, params, useWebSocket)
+		if err != nil {
+			return err
+		}
 
-			result, err := collectRemoteCompactionV2Stream(ctx, stream)
-			aggregateResult.usageRecords = append(aggregateResult.usageRecords, result.usageRecords...)
-			if closeErr := stream.Close(); err == nil && closeErr != nil {
-				err = errors.Wrap(closeErr, "failed to close remote compaction v2 stream")
-			}
-			if err != nil {
-				if !isRetryableResponsesStreamError(err) {
-					return retry.Unrecoverable(err)
-				}
-				return err
-			}
+		result, err := collectRemoteCompactionV2Stream(ctx, stream)
+		aggregateResult.usageRecords = append(aggregateResult.usageRecords, result.usageRecords...)
+		if closeErr := stream.Close(); err == nil && closeErr != nil {
+			err = errors.Wrap(closeErr, "failed to close remote compaction v2 stream")
+		}
+		if err != nil {
+			return err
+		}
 
-			aggregateResult.output = result.output
-			return nil
-		},
-		retry.RetryIf(retry.IsRecoverable),
-		retry.Attempts(uint(retryConfig.Attempts)),
-		retry.Delay(time.Duration(retryConfig.InitialDelay)*time.Millisecond),
-		retry.DelayType(responsesStreamRetryDelayType(retryConfig)),
-		retry.Context(ctx),
-		retry.OnRetry(func(n uint, err error) {
-			telemetry.AddEvent(ctx, "kodelet.model.retry",
-				attribute.Int("retry.attempt", int(n)+1), attribute.String("kodelet.model.transport", transportName))
-			logger.G(ctx).WithError(err).
-				WithField("attempt", n+1).
-				WithField("max_attempts", retryConfig.Attempts).
-				WithField("transport", transportName).
-				Warn("retrying remote compaction v2 request")
-		}),
-		retry.LastErrorOnly(true),
-	)
-	if err != nil {
-		return aggregateResult, err
+		aggregateResult.output = result.output
+		return nil
 	}
-	return aggregateResult, nil
+
+	for {
+		useWebSocket := t.useWebSocket && t.webSocket != nil
+		transportName := "https"
+		if useWebSocket {
+			transportName = "websocket"
+		}
+		err := attempt(useWebSocket)
+		if err == nil {
+			return aggregateResult, nil
+		}
+		decision := retryState.next(err, maxRetries, responsesCompactionRequest, useWebSocket, time.Now())
+		if !decision.retry {
+			return aggregateResult, unwrapUnrecoverable(err)
+		}
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return aggregateResult, ctxErr
+		}
+		t.prepareResponsesRetry(ctx, responsesCompactionRequest, transportName, decision, maxRetries, err)
+		if sleepErr := t.sleepBeforeResponsesRetry(ctx, decision.delay); sleepErr != nil {
+			return aggregateResult, sleepErr
+		}
+	}
 }
 
 func remoteCompactionV2ResultWithUsage(response responses.Response) remoteCompactionV2Result {
@@ -710,19 +684,16 @@ streamLoop:
 			completed = &response
 			break streamLoop
 		case "response.incomplete":
-			return remoteCompactionV2ResultWithUsage(event.Response), errors.Errorf(
-				"remote compaction v2 response incomplete: %s",
-				event.Response.IncompleteDetails.Reason,
-			)
+			return remoteCompactionV2ResultWithUsage(event.Response), &responseIncompleteError{
+				operation: "remote compaction v2",
+				reason:    event.Response.IncompleteDetails.Reason,
+			}
 		case "response.failed", "error":
 			result := remoteCompactionV2Result{}
 			if event.Type == "response.failed" {
 				result = remoteCompactionV2ResultWithUsage(event.Response)
 			}
-			eventErr := &responseStreamEventError{
-				code:    responseStreamEventErrorCode(event),
-				message: responseStreamEventErrorMessage(event),
-			}
+			eventErr := newResponseStreamEventError(event)
 			if !isRetryableResponseStreamEventError(event) {
 				return result, retry.Unrecoverable(eventErr)
 			}

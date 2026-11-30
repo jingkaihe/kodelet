@@ -41,12 +41,15 @@ const (
 	// DefaultBashTimeout is the default maximum timeout for bash tool calls.
 	DefaultBashTimeout = 120 * time.Second
 
-	// DefaultOpenAIStreamIdleTimeout matches Codex's default idle timeout for
-	// Responses API streams.
+	// DefaultOpenAIStreamIdleTimeout is the default idle timeout for Responses API streams.
 	DefaultOpenAIStreamIdleTimeout = 5 * time.Minute
 	// MinOpenAIStreamIdleTimeout rejects unit mistakes such as a bare 300,
 	// which YAML decodes as 300 nanoseconds.
 	MinOpenAIStreamIdleTimeout = time.Second
+	// DefaultOpenAIStreamMaxRetries is the default Responses stream retry budget per transport.
+	DefaultOpenAIStreamMaxRetries = 5
+	// MaxOpenAIStreamMaxRetries caps configured Responses stream retries.
+	MaxOpenAIStreamMaxRetries = 100
 
 	// AnthropicAPIAccessAuto uses subscription auth if available, then falls back to API key
 	AnthropicAPIAccessAuto AnthropicAPIAccess = "auto"
@@ -140,6 +143,7 @@ func (c Config) Clone() Config {
 		openAI := *c.OpenAI
 		openAI.EnableSearch = cloneOption(openAI.EnableSearch)
 		openAI.WebSocketMode = cloneOption(openAI.WebSocketMode)
+		openAI.StreamMaxRetries = cloneOption(openAI.StreamMaxRetries)
 		openAI.Models = cloneCustomModels(openAI.Models)
 		openAI.Pricing = cloneModelPricing(openAI.Pricing)
 		c.OpenAI = &openAI
@@ -248,7 +252,7 @@ func (c Config) BashTimeout() time.Duration {
 }
 
 // OpenAIStreamIdleTimeout returns the configured Responses stream idle timeout,
-// or Codex's default when unset.
+// or the default when unset.
 func (c Config) OpenAIStreamIdleTimeout() time.Duration {
 	if c.OpenAI == nil || c.OpenAI.StreamIdleTimeout <= 0 {
 		return DefaultOpenAIStreamIdleTimeout
@@ -256,11 +260,23 @@ func (c Config) OpenAIStreamIdleTimeout() time.Duration {
 	return c.OpenAI.StreamIdleTimeout
 }
 
+// OpenAIStreamMaxRetries returns the Responses stream retry budget, using the
+// default when unset and capping larger values.
+func (c Config) OpenAIStreamMaxRetries() int {
+	if c.OpenAI == nil || c.OpenAI.StreamMaxRetries == nil {
+		return DefaultOpenAIStreamMaxRetries
+	}
+	return min(max(*c.OpenAI.StreamMaxRetries, 0), MaxOpenAIStreamMaxRetries)
+}
+
 // ValidateOpenAIStreamSettings rejects Responses stream settings that cannot be
 // applied. A zero idle timeout selects the default.
 func ValidateOpenAIStreamSettings(config *OpenAIConfig) error {
 	if config == nil {
 		return nil
+	}
+	if config.StreamMaxRetries != nil && *config.StreamMaxRetries < 0 {
+		return errors.New("openai.stream_max_retries must not be negative")
 	}
 	if config.StreamIdleTimeout != 0 && config.StreamIdleTimeout < MinOpenAIStreamIdleTimeout {
 		return errors.Errorf(
@@ -408,6 +424,8 @@ type OpenAIConfig struct {
 	Pricing       map[string]ModelPricing `mapstructure:"pricing" json:"pricing,omitempty" yaml:"pricing,omitempty"`                      // Custom pricing configuration
 	// StreamIdleTimeout is the longest gap between Responses stream events before the request is retried (defaults to 5m).
 	StreamIdleTimeout time.Duration `mapstructure:"stream_idle_timeout" json:"stream_idle_timeout,omitempty" yaml:"stream_idle_timeout,omitempty"`
+	// StreamMaxRetries is the Responses stream retry budget per transport before WebSocket falls back to HTTPS (defaults to 5, capped at 100).
+	StreamMaxRetries *int `mapstructure:"stream_max_retries" json:"stream_max_retries,omitempty" yaml:"stream_max_retries,omitempty"`
 }
 
 // AnthropicConfig holds Anthropic-specific configuration including compatible platforms.

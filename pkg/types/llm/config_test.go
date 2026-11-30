@@ -26,13 +26,22 @@ func TestBashConfigMarshalYAMLUsesDurationString(t *testing.T) {
 }
 
 func TestConfigOpenAIStreamIdleTimeout(t *testing.T) {
-	assert.Equal(t, 5*time.Minute, Config{}.OpenAIStreamIdleTimeout(), "matches Codex's default")
+	assert.Equal(t, 5*time.Minute, Config{}.OpenAIStreamIdleTimeout(), "unset uses the default")
 	assert.Equal(t, 5*time.Minute, Config{OpenAI: &OpenAIConfig{}}.OpenAIStreamIdleTimeout())
 	assert.Equal(t, 90*time.Second, Config{OpenAI: &OpenAIConfig{StreamIdleTimeout: 90 * time.Second}}.OpenAIStreamIdleTimeout())
 
 	require.NoError(t, ValidateOpenAIStreamSettings(nil))
+	require.NoError(t, ValidateOpenAIStreamSettings(&OpenAIConfig{StreamMaxRetries: new(0)}))
+	require.ErrorContains(t, ValidateOpenAIStreamSettings(&OpenAIConfig{StreamMaxRetries: new(-1)}), "must not be negative")
 	require.NoError(t, ValidateOpenAIStreamSettings(&OpenAIConfig{StreamIdleTimeout: time.Second}))
 	require.ErrorContains(t, ValidateOpenAIStreamSettings(&OpenAIConfig{StreamIdleTimeout: 300}), "must be at least 1s")
+}
+
+func TestConfigOpenAIStreamMaxRetries(t *testing.T) {
+	assert.Equal(t, 5, Config{}.OpenAIStreamMaxRetries(), "unset uses the default")
+	assert.Equal(t, 0, Config{OpenAI: &OpenAIConfig{StreamMaxRetries: new(0)}}.OpenAIStreamMaxRetries())
+	assert.Equal(t, 8, Config{OpenAI: &OpenAIConfig{StreamMaxRetries: new(8)}}.OpenAIStreamMaxRetries())
+	assert.Equal(t, 100, Config{OpenAI: &OpenAIConfig{StreamMaxRetries: new(1000)}}.OpenAIStreamMaxRetries(), "large values are capped")
 }
 
 func TestToolModeIsPatchMode(t *testing.T) {
@@ -94,10 +103,11 @@ func TestConfigClonePinsMutableSettings(t *testing.T) {
 			"workspace": {"extensions": map[string]any{"paths": []string{"original"}}},
 		},
 		OpenAI: &OpenAIConfig{
-			EnableSearch:  new(true),
-			WebSocketMode: new(true),
-			Models:        &CustomModels{Reasoning: []string{"main"}, NonReasoning: []string{"weak"}},
-			Pricing:       map[string]ModelPricing{"main": {Input: 1}},
+			EnableSearch:     new(true),
+			WebSocketMode:    new(true),
+			StreamMaxRetries: new(3),
+			Models:           &CustomModels{Reasoning: []string{"main"}, NonReasoning: []string{"weak"}},
+			Pricing:          map[string]ModelPricing{"main": {Input: 1}},
 		},
 		Anthropic: &AnthropicConfig{Platform: "anthropic"},
 		Bash:      &BashConfig{Timeout: time.Minute},
@@ -136,6 +146,7 @@ func TestConfigClonePinsMutableSettings(t *testing.T) {
 	cloned.EnvironmentProfiles["workspace"]["extensions"].(map[string]any)["paths"].([]string)[0] = "changed"
 	*cloned.OpenAI.EnableSearch = false
 	*cloned.OpenAI.WebSocketMode = false
+	*cloned.OpenAI.StreamMaxRetries = 7
 	cloned.OpenAI.Models.Reasoning[0] = "changed"
 	cloned.OpenAI.Models.NonReasoning[0] = "changed"
 	cloned.OpenAI.Pricing["main"] = ModelPricing{Input: 99}

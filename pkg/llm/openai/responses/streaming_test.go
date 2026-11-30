@@ -330,7 +330,8 @@ func TestRemoteCompactionFallbackSharesModelSpan(t *testing.T) {
 	collectMetrics := telemetrytest.NewMetricsRecorder(t)
 	thread := &Thread{
 		Thread: base.NewThread(llmtypes.Config{
-			Model: "primary", Retry: llmtypes.RetryConfig{Attempts: 1, InitialDelay: 1, MaxDelay: 1},
+			Model:  "primary",
+			OpenAI: &llmtypes.OpenAIConfig{StreamMaxRetries: new(0)},
 		}, "conversation"),
 		useWebSocket: true,
 	}
@@ -339,7 +340,7 @@ func TestRemoteCompactionFallbackSharesModelSpan(t *testing.T) {
 		requests = append(requests, trace.SpanFromContext(ctx).SpanContext())
 		return responseStreamFromMaps(t, []map[string]any{{
 			"type": "response.incomplete", "response": map[string]any{
-				"id": "first", "incomplete_details": map[string]any{"reason": "max_output_tokens"},
+				"id": "first", "incomplete_details": map[string]any{"reason": "content_filter"},
 				"usage": map[string]any{"input_tokens": 10, "output_tokens": 2},
 			},
 		}}), nil
@@ -536,10 +537,10 @@ func TestResponsesToolFailureTakesPrecedenceOverStreamFailure(t *testing.T) {
 			ctx := t.Context()
 			_, _, _, err := thread.processMessageExchangeWithStreamRetries(
 				ctx, &captureStreamHandler{}, "model", responses.ResponseNewParams{Model: "model"}, "system", nil,
-				newStream,
+				responsesStreamTransports{https: newStream},
 				func(ctx context.Context, stream *ssestream.Stream[responses.ResponseStreamEventUnion], handler llmtypes.MessageHandler, model string, opt llmtypes.MessageOpt) (processStreamResult, error) {
 					return thread.readStream(ctx, stream, handler, model, opt, new(false))
-				}, llmtypes.MessageOpt{DisableUsageLog: true}, func() {}, "https",
+				}, llmtypes.MessageOpt{DisableUsageLog: true}, func() {},
 			)
 			if tc.toolErr != nil {
 				assert.ErrorIs(t, err, tc.toolErr)
@@ -1643,25 +1644,30 @@ func TestProcessStreamReturnsErrorOnIncompleteResponse(t *testing.T) {
 	}, handler.events)
 }
 
-func TestProcessStreamReturnsRetryableErrorOnIncompleteResponse(t *testing.T) {
-	stream := responseStreamFromMaps(t, []map[string]any{
-		{
-			"type": "response.incomplete",
-			"response": map[string]any{
-				"id":     "resp_incomplete",
-				"status": "incomplete",
-				"incomplete_details": map[string]any{
-					"reason": "max_output_tokens",
+func TestProcessStreamIncompleteResponseRetriesOnlyContentFilter(t *testing.T) {
+	for reason, retryable := range map[string]bool{"max_output_tokens": false, "content_filter": true} {
+		t.Run(reason, func(t *testing.T) {
+			stream := responseStreamFromMaps(t, []map[string]any{
+				{
+					"type": "response.incomplete",
+					"response": map[string]any{
+						"id":     "resp_incomplete",
+						"status": "incomplete",
+						"incomplete_details": map[string]any{
+							"reason": reason,
+						},
+					},
 				},
-			},
-		},
-	})
-	thread := &Thread{Thread: base.NewThread(llmtypes.Config{Provider: "openai", Model: "gpt-5.5"}, "test")}
-	handler := &captureStreamHandler{}
+			})
+			thread := &Thread{Thread: base.NewThread(llmtypes.Config{Provider: "openai", Model: "gpt-5.5"}, "test")}
+			handler := &captureStreamHandler{}
 
-	_, err := thread.processStream(context.Background(), stream, handler, "gpt-5.5", llmtypes.MessageOpt{})
-	require.Error(t, err)
-	assert.True(t, retry.IsRecoverable(err))
+			_, err := thread.processStream(context.Background(), stream, handler, "gpt-5.5", llmtypes.MessageOpt{})
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "response incomplete: "+reason)
+			assert.Equal(t, retryable, isRetryableResponsesStreamError(err))
+		})
+	}
 }
 
 func TestProcessStreamEndsCommittedMessageBeforeRetryableFailure(t *testing.T) {
