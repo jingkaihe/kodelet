@@ -1,5 +1,15 @@
 # Kodelet
 
+## 0.8.39-beta
+
+OpenAI and Codex turns using the Responses API now recover from stalled streams and dropped connections. A response that sends nothing for 5 minutes is retried, and retries wait as long as the server's `Retry-After` asks. When WebSocket retries run out, the conversation switches to HTTPS instead of failing. Requests larger than the server's WebSocket message limit go over HTTPS directly. If your network drops mid-turn, Kodelet keeps retrying until the connection returns or you stop the turn. Tune this per profile with [`openai.stream_idle_timeout` and `openai.stream_max_retries`](docs/MANUAL.md#configure-codex).
+
+When a Responses stream fails or is stopped, the server log now records its response ID, the last event received, and how long the stream had been silent.
+
+Fixed `kodelet chat` notifications blanking the transcript to their left.
+
+**Upgrade:** The top-level `retry` settings no longer apply to the Responses API, which now retries up to 5 times by default instead of 2. Set `openai.stream_max_retries` in the profile to change this.
+
 ## 0.8.38-beta
 
 Added [`kodelet server install`](docs/MANUAL.md#local-background-server) to run the local server as a launchd agent on macOS or a systemd user service on Linux. The service starts at login, restarts after failures, and reads your login shell environment. Remove it with `kodelet server uninstall`.
