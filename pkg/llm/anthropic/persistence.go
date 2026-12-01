@@ -115,11 +115,17 @@ func (t *Thread) SaveConversation(ctx context.Context) error {
 	if !t.Persisted || t.Store == nil {
 		return nil
 	}
+	changes := t.PendingToolResultChanges() // before the record copies results
 	record, err := t.buildConversationRecord(ctx, cleanedAnthropicMessages(t.messages), true)
 	if err != nil {
 		return err
 	}
-	return t.Store.Save(ctx, record)
+	record.ChangedToolResults = changes.IDs
+	if err := t.Store.Save(ctx, record); err != nil {
+		return err
+	}
+	t.ForgetToolResultChanges(changes)
+	return nil
 }
 
 // SavePendingUserMessage saves an admission checkpoint without changing live history.
@@ -258,7 +264,7 @@ func (t *Thread) loadConversation(ctx context.Context) error {
 	t.Usage = &record.Usage
 	t.SetMetadata(record.Metadata)
 	// Restore structured tool results
-	t.SetStructuredToolResults(record.ToolResults)
+	t.ResetStructuredToolResults(record.ToolResults)
 	return nil
 }
 

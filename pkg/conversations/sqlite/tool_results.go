@@ -24,7 +24,8 @@ func persistedToolResult(result tools.StructuredToolResult) tools.StructuredTool
 	return result
 }
 
-// saveToolResults makes the conversation's rows match record.ToolResults.
+// saveToolResults makes the conversation's rows match record.ToolResults,
+// skipping stored results not in ChangedToolResults when it is set.
 func saveToolResults(ctx context.Context, tx *sqlx.Tx, record conversations.ConversationRecord) error {
 	var stored []string
 	if err := tx.SelectContext(ctx, &stored,
@@ -32,8 +33,10 @@ func saveToolResults(ctx context.Context, tx *sqlx.Tx, record conversations.Conv
 	); err != nil {
 		return errors.Wrap(err, "failed to list saved tool results")
 	}
+	saved := make(map[string]struct{}, len(stored))
 	for _, callID := range stored {
 		if _, ok := record.ToolResults[callID]; ok {
+			saved[callID] = struct{}{}
 			continue
 		}
 		if _, err := tx.ExecContext(ctx,
@@ -44,6 +47,11 @@ func saveToolResults(ctx context.Context, tx *sqlx.Tx, record conversations.Conv
 		}
 	}
 	for callID, result := range record.ToolResults {
+		if _, ok := saved[callID]; ok && record.ChangedToolResults != nil {
+			if _, changed := record.ChangedToolResults[callID]; !changed {
+				continue
+			}
+		}
 		payload, err := json.Marshal(persistedToolResult(result))
 		if err != nil {
 			return errors.Wrapf(err, "failed to encode tool result %s", callID)

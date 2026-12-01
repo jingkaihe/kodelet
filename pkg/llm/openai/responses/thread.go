@@ -452,11 +452,8 @@ func (t *Thread) restoreNoSaveState(snapshot responsesNoSaveSnapshot) {
 	if len(snapshot.operation.externalAppends) > 0 {
 		t.Usage.ContextBreakdown = nil
 	}
-	t.ToolResults = maps.Clone(snapshot.structuredToolResults)
+	t.ReplaceStructuredToolResultsLocked(snapshot.structuredToolResults, false)
 	t.CompactionHistory = snapshot.compactionHistory.Clone()
-	if t.ToolResults == nil {
-		t.ToolResults = make(map[string]tooltypes.StructuredToolResult)
-	}
 	t.Mu.Unlock()
 	t.RestoreMessageMetadata(snapshot.messageMetadata)
 	// External appends survive a no-save operation, but its temporary user
@@ -1378,11 +1375,17 @@ func (t *Thread) SaveConversation(ctx context.Context) error {
 	if !t.Persisted || t.Store == nil {
 		return nil
 	}
-	record, err := t.buildConversationRecord(ctx, t.snapshotConversationState(true), true)
+	snapshot := t.snapshotConversationState(true)
+	record, err := t.buildConversationRecord(ctx, snapshot, true)
 	if err != nil {
 		return err
 	}
-	return t.Store.Save(ctx, record)
+	record.ChangedToolResults = snapshot.toolResultChanges.IDs
+	if err := t.Store.Save(ctx, record); err != nil {
+		return err
+	}
+	t.ForgetToolResultChanges(snapshot.toolResultChanges)
+	return nil
 }
 
 // SnapshotConversationFork captures the safe live fork source without publishing a new ID.
@@ -1410,6 +1413,7 @@ type conversationStateSnapshot struct {
 	windowGeneration  uint64
 	usage             llmtypes.Usage
 	toolResults       map[string]tooltypes.StructuredToolResult
+	toolResultChanges base.ToolResultChanges
 	metadata          map[string]any
 }
 
@@ -1438,6 +1442,7 @@ func (t *Thread) snapshotConversationState(cleanupLive bool) conversationStateSn
 		usage.ContextBreakdown = nil
 	}
 	toolResults := maps.Clone(t.ToolResults)
+	toolResultChanges := t.PendingToolResultChangesLocked()
 	metadata := maps.Clone(t.Metadata)
 	compactionHistory := t.CompactionHistory.Clone()
 	t.Mu.Unlock()
@@ -1448,6 +1453,7 @@ func (t *Thread) snapshotConversationState(cleanupLive bool) conversationStateSn
 		windowGeneration:  windowGeneration,
 		usage:             usage,
 		toolResults:       toolResults,
+		toolResultChanges: toolResultChanges,
 		metadata:          metadata,
 	}
 }
@@ -1580,11 +1586,8 @@ func (t *Thread) loadConversation(ctx context.Context) error {
 	if t.Metadata == nil {
 		t.Metadata = make(map[string]any)
 	}
-	t.ToolResults = maps.Clone(record.ToolResults)
+	t.ReplaceStructuredToolResultsLocked(record.ToolResults, true)
 	t.CompactionHistory = record.CompactionHistory.Clone()
-	if t.ToolResults == nil {
-		t.ToolResults = make(map[string]tooltypes.StructuredToolResult)
-	}
 	t.Mu.Unlock()
 	t.historyMu.Unlock()
 	return nil

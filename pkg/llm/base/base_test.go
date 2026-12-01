@@ -1609,3 +1609,22 @@ func TestEstimateContextWindowFromMessageNilUsage(t *testing.T) {
 	})
 	assert.Nil(t, bt.Usage)
 }
+
+func TestToolResultChangeTracking(t *testing.T) {
+	thread := NewThread(llmtypes.Config{}, "conv")
+	thread.ResetStructuredToolResults(map[string]tooltypes.StructuredToolResult{"stored": {ToolName: "bash"}})
+	assert.Empty(t, thread.PendingToolResultChanges().IDs, "loaded results are already stored")
+
+	thread.SetStructuredToolResult("new", tooltypes.StructuredToolResult{ToolName: "bash"})
+	changes := thread.PendingToolResultChanges()
+	assert.Equal(t, map[string]struct{}{"new": {}}, changes.IDs)
+
+	// Changes made after capture survive the save that captured them.
+	thread.SetStructuredToolResult("new", tooltypes.StructuredToolResult{ToolName: "bash", Error: "again"})
+	thread.SetStructuredToolResult("later", tooltypes.StructuredToolResult{ToolName: "bash"})
+	thread.ForgetToolResultChanges(changes)
+	assert.Equal(t, map[string]struct{}{"new": {}, "later": {}}, thread.PendingToolResultChanges().IDs)
+
+	thread.SetStructuredToolResults(map[string]tooltypes.StructuredToolResult{"restored": {ToolName: "bash"}})
+	assert.Contains(t, thread.PendingToolResultChanges().IDs, "restored")
+}

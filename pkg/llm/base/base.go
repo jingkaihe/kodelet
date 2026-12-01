@@ -72,6 +72,10 @@ type Thread struct {
 	Mu             sync.Mutex // Mutex for thread-safe operations on usage and tool results
 	ConversationMu sync.Mutex // Mutex for conversation-related operations
 
+	// Unsaved tool result changes by version; guarded by Mu.
+	toolResultChanges map[string]uint64
+	toolResultVersion uint64
+
 	conversationForkBlocks atomic.Int32
 	codeModeHiddenWarned   atomic.Bool
 }
@@ -390,6 +394,48 @@ func (t *Thread) SetStructuredToolResult(toolCallID string, result tooltypes.Str
 		t.ToolResults = make(map[string]tooltypes.StructuredToolResult)
 	}
 	t.ToolResults[toolCallID] = result
+	t.markToolResultChangedLocked(toolCallID)
+}
+
+func (t *Thread) markToolResultChangedLocked(toolCallID string) {
+	if t.toolResultChanges == nil {
+		t.toolResultChanges = make(map[string]uint64)
+	}
+	t.toolResultVersion++
+	t.toolResultChanges[toolCallID] = t.toolResultVersion
+}
+
+// ToolResultChanges identifies results changed before a save began.
+type ToolResultChanges struct {
+	IDs     map[string]struct{}
+	version uint64
+}
+
+// PendingToolResultChanges captures unsaved changes; take it before copying results.
+func (t *Thread) PendingToolResultChanges() ToolResultChanges {
+	t.Mu.Lock()
+	defer t.Mu.Unlock()
+	return t.PendingToolResultChangesLocked()
+}
+
+// PendingToolResultChangesLocked is PendingToolResultChanges for callers holding Mu.
+func (t *Thread) PendingToolResultChangesLocked() ToolResultChanges {
+	ids := make(map[string]struct{}, len(t.toolResultChanges))
+	for id := range t.toolResultChanges {
+		ids[id] = struct{}{}
+	}
+	return ToolResultChanges{IDs: ids, version: t.toolResultVersion}
+}
+
+// ForgetToolResultChanges drops the changes a successful save included.
+func (t *Thread) ForgetToolResultChanges(changes ToolResultChanges) {
+	t.Mu.Lock()
+	defer t.Mu.Unlock()
+	for id, version := range t.toolResultChanges {
+		if version <= changes.version {
+			delete(t.toolResultChanges, id)
+		}
+	}
 }
 
 // GetStructuredToolResults returns a copy of all structured tool results.
@@ -409,14 +455,30 @@ func (t *Thread) GetStructuredToolResults() map[string]tooltypes.StructuredToolR
 // SetStructuredToolResults replaces all structured tool results with the provided map.
 // This method is thread-safe and uses mutex locking.
 // A copy of the input map is made to avoid external modifications.
+// All results are marked changed.
 func (t *Thread) SetStructuredToolResults(results map[string]tooltypes.StructuredToolResult) {
 	t.Mu.Lock()
 	defer t.Mu.Unlock()
-	if results == nil {
-		t.ToolResults = make(map[string]tooltypes.StructuredToolResult)
-	} else {
-		t.ToolResults = make(map[string]tooltypes.StructuredToolResult)
-		maps.Copy(t.ToolResults, results)
+	t.ReplaceStructuredToolResultsLocked(results, false)
+}
+
+// ResetStructuredToolResults replaces results with a stored snapshot; nothing is left to save.
+func (t *Thread) ResetStructuredToolResults(results map[string]tooltypes.StructuredToolResult) {
+	t.Mu.Lock()
+	defer t.Mu.Unlock()
+	t.ReplaceStructuredToolResultsLocked(results, true)
+}
+
+// ReplaceStructuredToolResultsLocked replaces results for callers holding Mu; stored skips marking them changed.
+func (t *Thread) ReplaceStructuredToolResultsLocked(results map[string]tooltypes.StructuredToolResult, stored bool) {
+	t.ToolResults = make(map[string]tooltypes.StructuredToolResult, len(results))
+	maps.Copy(t.ToolResults, results)
+	if stored {
+		t.toolResultChanges = nil
+		return
+	}
+	for id := range t.ToolResults {
+		t.markToolResultChangedLocked(id)
 	}
 }
 

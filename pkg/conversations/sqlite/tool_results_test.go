@@ -154,3 +154,35 @@ func TestLoadReturnsEmptyToolResultsWithoutRows(t *testing.T) {
 	require.NotNil(t, loaded.ToolResults)
 	assert.Empty(t, loaded.ToolResults)
 }
+
+func TestIncrementalSaveWritesOnlyChangedResults(t *testing.T) {
+	store := testToolResultStore(t)
+	record := conversations.NewConversationRecord("incremental")
+	record.Provider = "openai"
+	for _, id := range []string{"same", "changed", "dropped"} {
+		record.ToolResults[id] = tools.StructuredToolResult{ToolName: "bash", Success: true}
+	}
+	require.NoError(t, store.Save(t.Context(), record))
+	// A rewrite of "same" would replace this marker.
+	_, err := store.db.Writer.Exec(`UPDATE conversation_tool_results SET result = '{"toolName":"untouched"}' WHERE tool_call_id = 'same'`)
+	require.NoError(t, err)
+
+	record.ToolResults["changed"] = tools.StructuredToolResult{ToolName: "bash", Error: "changed"}
+	record.ToolResults["new"] = tools.StructuredToolResult{ToolName: "bash", Success: true}
+	delete(record.ToolResults, "dropped")
+	record.ChangedToolResults = map[string]struct{}{"changed": {}}
+	require.NoError(t, store.Save(t.Context(), record))
+	loaded, err := store.Load(t.Context(), record.ID)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]tools.StructuredToolResult{
+		"same":    {ToolName: "untouched"},
+		"changed": {ToolName: "bash", Error: "changed"},
+		"new":     {ToolName: "bash", Success: true},
+	}, loaded.ToolResults)
+
+	record.ChangedToolResults = nil
+	require.NoError(t, store.Save(t.Context(), record))
+	loaded, err = store.Load(t.Context(), record.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "bash", loaded.ToolResults["same"].ToolName, "a full save rewrites every result")
+}

@@ -1246,3 +1246,45 @@ func TestRecordUsesResponsesAPI_MetadataDetection(t *testing.T) {
 	assert.False(t, recordUsesResponsesAPI(map[string]any{"api_mode": "chat_completions"}))
 	assert.False(t, recordUsesResponsesAPI(nil))
 }
+
+func TestSaveConversationTracksChangedToolResults(t *testing.T) {
+	config := llmtypes.Config{Provider: "openai", Model: "gpt-4.1", OpenAI: &llmtypes.OpenAIConfig{Platform: "openai"}}
+	thread := &Thread{Thread: base.NewThread(config, "conv-test")}
+	thread.SetState(tools.NewBasicState(context.Background()))
+	store := &mockResponsesConversationStore{loadedRecord: &convtypes.ConversationRecord{
+		ID: "conv-test", Provider: "openai", RawMessages: json.RawMessage(`[]`),
+		Metadata:    map[string]any{"api_mode": "responses"},
+		ToolResults: map[string]tooltypes.StructuredToolResult{"stored": {ToolName: "bash"}},
+	}}
+	thread.Store = store
+	thread.Persisted = true
+	thread.ConversationMu.Lock()
+	require.NoError(t, thread.loadConversation(t.Context()))
+	thread.ConversationMu.Unlock()
+	thread.SetStructuredToolResult("new", tooltypes.StructuredToolResult{ToolName: "bash"})
+
+	store.saveFunc = func(context.Context, convtypes.ConversationRecord) error { return errors.New("disk full") }
+	require.Error(t, thread.SaveConversation(t.Context()))
+	store.saveFunc = nil
+	require.NoError(t, thread.SaveConversation(t.Context()))
+	require.NoError(t, thread.SaveConversation(t.Context()))
+
+	require.Len(t, store.savedRecords, 3)
+	changed := map[string]struct{}{"new": {}}
+	assert.Equal(t, changed, store.savedRecords[0].ChangedToolResults)
+	assert.Equal(t, changed, store.savedRecords[1].ChangedToolResults, "a failed save keeps changes pending")
+	assert.Equal(t, map[string]struct{}{}, store.savedRecords[2].ChangedToolResults)
+	assert.Len(t, store.savedRecords[2].ToolResults, 2)
+}
+
+func TestNoSaveRestoreMarksToolResultsChanged(t *testing.T) {
+	config := llmtypes.Config{Provider: "openai", Model: "gpt-4.1", OpenAI: &llmtypes.OpenAIConfig{Platform: "openai"}}
+	thread := &Thread{Thread: base.NewThread(config, "conv-test")}
+	thread.ResetStructuredToolResults(map[string]tooltypes.StructuredToolResult{"kept": {ToolName: "bash"}})
+	snapshot := thread.snapshotNoSaveState()
+	thread.SetStructuredToolResult("temporary", tooltypes.StructuredToolResult{ToolName: "bash"})
+	thread.restoreNoSaveState(snapshot)
+
+	assert.Equal(t, map[string]tooltypes.StructuredToolResult{"kept": {ToolName: "bash"}}, thread.GetStructuredToolResults())
+	assert.Contains(t, thread.PendingToolResultChanges().IDs, "kept", "restored results are rewritten")
+}

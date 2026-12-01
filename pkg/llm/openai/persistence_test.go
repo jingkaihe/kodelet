@@ -1307,3 +1307,34 @@ func TestStreamMessages_EdgeCases(t *testing.T) {
 		})
 	}
 }
+
+func TestSaveConversationTracksChangedToolResults(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "test-key")
+	thread, err := NewOpenAIThread(llmtypes.Config{Model: "gpt-4.1"})
+	require.NoError(t, err)
+	store := &MockConversationStore{LoadedRecord: &conversations.ConversationRecord{
+		ID: "conv-test", Provider: "openai", RawMessages: json.RawMessage(`[]`),
+		ToolResults: map[string]tooltypes.StructuredToolResult{"stored": {ToolName: "bash"}},
+	}}
+	thread.Store = store
+	thread.Persisted = true
+	thread.ConversationID = "conv-test"
+	thread.SetState(tools.NewBasicState(context.Background()))
+	thread.ConversationMu.Lock()
+	require.NoError(t, thread.loadConversation(t.Context()))
+	thread.ConversationMu.Unlock()
+	thread.SetStructuredToolResult("new", tooltypes.StructuredToolResult{ToolName: "bash"})
+
+	store.SaveErr = errors.New("disk full")
+	require.Error(t, thread.SaveConversation(t.Context()))
+	store.SaveErr = nil
+	require.NoError(t, thread.SaveConversation(t.Context()))
+	require.NoError(t, thread.SaveConversation(t.Context()))
+
+	require.Len(t, store.SavedRecords, 3)
+	changed := map[string]struct{}{"new": {}}
+	assert.Equal(t, changed, store.SavedRecords[0].ChangedToolResults)
+	assert.Equal(t, changed, store.SavedRecords[1].ChangedToolResults, "a failed save keeps changes pending")
+	assert.Equal(t, map[string]struct{}{}, store.SavedRecords[2].ChangedToolResults)
+	assert.Len(t, store.SavedRecords[2].ToolResults, 2)
+}

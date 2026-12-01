@@ -181,6 +181,8 @@ type ConversationRecord struct {
 	UpdatedAt         time.Time                             `json:"updatedAt"`
 	Metadata          map[string]any                        `json:"metadata,omitempty"`
 	ToolResults       map[string]tools.StructuredToolResult `json:"toolResults,omitempty"` // Maps tool_call_id to structured result
+	// ChangedToolResults limits a save to these and unstored results; nil saves all.
+	ChangedToolResults map[string]struct{} `json:"-"`
 }
 
 // ConversationSummary provides a brief overview of a conversation
