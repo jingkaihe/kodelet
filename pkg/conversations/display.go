@@ -231,10 +231,15 @@ func ConversationTitle(metadata map[string]any, fallbacks ...string) string {
 
 // EnsureConversationName persists the deterministic fallback the first time it is available.
 func EnsureConversationName(metadata map[string]any, fallback string) (map[string]any, string) {
-	if ExplicitConversationName(metadata) == "" && AutomaticConversationName(metadata) == "" {
+	if !HasConversationName(metadata) {
 		metadata = SetAutomaticConversationName(metadata, fallback)
 	}
 	return metadata, ResolveConversationName(metadata, fallback)
+}
+
+// HasConversationName reports whether metadata names the conversation, so a fallback is unused.
+func HasConversationName(metadata map[string]any) bool {
+	return ExplicitConversationName(metadata) != "" || AutomaticConversationName(metadata) != ""
 }
 
 // PreserveStoredConversationName keeps a persisted explicit name from being overwritten by stale thread metadata.

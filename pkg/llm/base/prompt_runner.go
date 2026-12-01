@@ -74,6 +74,18 @@ func UtilityPromptOptions(useWeakModel bool) llmtypes.MessageOpt {
 	}
 }
 
+// FallbackConversationName builds messages for a fallback name only when metadata has none.
+func FallbackConversationName(metadata map[string]any, messages func() ([]conversations.StreamableMessage, error)) (string, error) {
+	if conversations.HasConversationName(metadata) {
+		return "", nil
+	}
+	streamable, err := messages()
+	if err != nil {
+		return "", err
+	}
+	return FirstUserMessageName(conversations.ApplyDisplayToStreamableMessages(streamable, metadata)), nil
+}
+
 // FirstUserMessageName builds a deterministic conversation name from the first user text message.
 func FirstUserMessageName(messages []conversations.StreamableMessage) string {
 	for _, msg := range messages {

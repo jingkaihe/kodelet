@@ -199,7 +199,12 @@ func (t *Thread) buildConversationRecord(ctx context.Context, messagesToSave []o
 	if explicitName := conversations.ExplicitConversationName(metadata); updateThreadMetadata && explicitName != "" {
 		t.SetMetadataValue(conversations.ConversationNameMetadataKey, explicitName)
 	}
-	fallbackName := base.FirstUserMessageName(conversations.ApplyDisplayToStreamableMessages(conversationsFromOpenAI(streamMessagesForName(messagesToSave, toolResults)), metadata))
+	fallbackName, err := base.FallbackConversationName(metadata, func() ([]conversations.StreamableMessage, error) {
+		return conversationsFromOpenAI(streamMessagesForName(messagesToSave, toolResults)), nil
+	})
+	if err != nil {
+		return convtypes.ConversationRecord{}, err
+	}
 	metadata, name := conversations.EnsureConversationName(metadata, fallbackName)
 	if automaticName := conversations.AutomaticConversationName(metadata); updateThreadMetadata && automaticName != "" {
 		t.SetMetadataValue(conversations.ConversationAutoNameMetadataKey, automaticName)

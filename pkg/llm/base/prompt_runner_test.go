@@ -205,3 +205,29 @@ func TestFirstUserMessageName(t *testing.T) {
 		assert.Equal(t, strings.Repeat("界", 97)+"...", name)
 	})
 }
+
+func TestFallbackConversationNameSkipsNamedConversations(t *testing.T) {
+	built := 0
+	messages := func() ([]conversations.StreamableMessage, error) {
+		built++
+		return []conversations.StreamableMessage{{Kind: "text", Role: "user", Content: "Fix the flaky test"}}, nil
+	}
+	name, err := FallbackConversationName(nil, messages)
+	require.NoError(t, err)
+	assert.Equal(t, "Fix the flaky test", name)
+
+	for _, metadata := range []map[string]any{
+		conversations.SetConversationName(nil, "Explicit"),
+		conversations.SetAutomaticConversationName(nil, "Automatic"),
+	} {
+		name, err = FallbackConversationName(metadata, messages)
+		require.NoError(t, err)
+		assert.Empty(t, name)
+	}
+	assert.Equal(t, 1, built, "named conversations do not rebuild messages")
+
+	_, err = FallbackConversationName(nil, func() ([]conversations.StreamableMessage, error) {
+		return nil, errors.New("unreadable history")
+	})
+	assert.ErrorContains(t, err, "unreadable history")
+}

@@ -181,16 +181,18 @@ func (t *Thread) buildConversationRecord(ctx context.Context, messagesToSave []a
 	}
 
 	toolResults := t.GetStructuredToolResults()
-	messages, err := StreamMessages(rawMessages, toolResults)
-	if err != nil {
-		return convtypes.ConversationRecord{}, errors.Wrap(err, "failed to parse conversation messages for naming")
-	}
 	metadata := t.GetMetadata()
 	metadata = conversations.PreserveStoredConversationName(ctx, t.Store, t.ConversationID, metadata)
 	if explicitName := conversations.ExplicitConversationName(metadata); updateThreadMetadata && explicitName != "" {
 		t.SetMetadataValue(conversations.ConversationNameMetadataKey, explicitName)
 	}
-	fallbackName := base.FirstUserMessageName(conversations.ApplyDisplayToStreamableMessages(conversationsFromAnthropic(messages), metadata))
+	fallbackName, err := base.FallbackConversationName(metadata, func() ([]conversations.StreamableMessage, error) {
+		messages, err := StreamMessages(rawMessages, toolResults)
+		return conversationsFromAnthropic(messages), errors.Wrap(err, "failed to parse conversation messages for naming")
+	})
+	if err != nil {
+		return convtypes.ConversationRecord{}, err
+	}
 	metadata, name := conversations.EnsureConversationName(metadata, fallbackName)
 	if automaticName := conversations.AutomaticConversationName(metadata); updateThreadMetadata && automaticName != "" {
 		t.SetMetadataValue(conversations.ConversationAutoNameMetadataKey, automaticName)
