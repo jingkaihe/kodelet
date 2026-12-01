@@ -45,15 +45,3 @@ func EachJSONArrayItem(raw json.RawMessage, fn func(index int, item json.RawMess
 	}
 	return nil
 }
-
-// IsJSONArray reports whether EachJSONArrayItem accepts raw.
-func IsJSONArray(raw json.RawMessage) bool {
-	if len(raw) == 0 {
-		return true
-	}
-	if !json.Valid(raw) {
-		return false
-	}
-	trimmed := bytes.TrimLeft(raw, " \t\r\n")
-	return trimmed[0] == '[' || bytes.HasPrefix(trimmed, []byte("null"))
-}

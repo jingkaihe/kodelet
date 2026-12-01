@@ -74,11 +74,9 @@ func FuzzEachJSONArrayItem(f *testing.F) {
 		var want []json.RawMessage
 		if json.Unmarshal([]byte(input), &want) != nil {
 			assert.Error(t, err)
-			assert.False(t, IsJSONArray(json.RawMessage(input)))
 			return
 		}
 		require.NoError(t, err)
-		assert.True(t, IsJSONArray(json.RawMessage(input)))
 		require.Len(t, items, len(want))
 		for i := range want {
 			assert.Equal(t, string(want[i]), string(items[i]))

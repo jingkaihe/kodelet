@@ -102,22 +102,34 @@ func TestLegacyMessagesMoveToRowsOnSave(t *testing.T) {
 	assert.Equal(t, original.CompactionHistory, reloaded.CompactionHistory)
 }
 
-func TestNonArrayHistoryStaysInLegacyColumns(t *testing.T) {
-	store := testToolResultStore(t)
-	record := conversations.NewConversationRecord("odd")
-	record.Provider = "anthropic"
-	record.RawMessages = json.RawMessage(`[{"role":"user","content":"hi"}]`)
-	require.NoError(t, store.Save(t.Context(), record))
-	require.NotEmpty(t, messageRowCounts(t, store, record.ID))
+func TestHistoryThatWouldNotReloadExactlyStaysInLegacyColumns(t *testing.T) {
+	for _, odd := range []string{`{"not":"a transcript"}`, `null`, "[\n  {\"role\":\"user\"}\n]", `[{"role":"user"}, {}]`} {
+		store := testToolResultStore(t)
+		record := conversations.NewConversationRecord("odd")
+		record.Provider = "anthropic"
+		record.RawMessages = json.RawMessage(`[{"role":"user","content":"hi"}]`)
+		require.NoError(t, store.Save(t.Context(), record))
+		require.NotEmpty(t, messageRowCounts(t, store, record.ID))
 
-	record.RawMessages = json.RawMessage(`{"not":"a transcript"}`)
+		record.RawMessages = json.RawMessage(odd)
+		require.NoError(t, store.Save(t.Context(), record))
+		assert.Empty(t, messageRowCounts(t, store, record.ID), odd)
+		raw, _ := legacyMessages(t, store, record.ID)
+		assert.Equal(t, odd, raw)
+		loaded, err := store.Load(t.Context(), record.ID)
+		require.NoError(t, err)
+		assert.Equal(t, odd, string(loaded.RawMessages))
+	}
+
+	// One such segment keeps the whole history in the legacy columns.
+	store := testToolResultStore(t)
+	record := compactedRecord("odd-archive")
+	record.CompactionHistory.Segments[1].RawMessages = json.RawMessage(`[ ]`)
 	require.NoError(t, store.Save(t.Context(), record))
 	assert.Empty(t, messageRowCounts(t, store, record.ID))
-	raw, _ := legacyMessages(t, store, record.ID)
-	assert.Equal(t, `{"not":"a transcript"}`, raw)
 	loaded, err := store.Load(t.Context(), record.ID)
 	require.NoError(t, err)
-	assert.Equal(t, `{"not":"a transcript"}`, string(loaded.RawMessages))
+	assert.Equal(t, string(record.RawMessages), string(loaded.RawMessages))
 }
 
 func TestCompactionMovesMessagesIntoTheArchive(t *testing.T) {

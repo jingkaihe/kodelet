@@ -42,15 +42,26 @@ func messageSegments(record conversations.ConversationRecord) []json.RawMessage 
 	return append(segments, record.RawMessages)
 }
 
-// storesMessagesAsRows reports whether every segment is a JSON array; anything
-// else stays in the legacy columns, as before.
+// storesMessagesAsRows reports whether every segment reloads byte for byte from
+// rows; anything else, such as null or indented JSON, stays in the legacy columns.
 func storesMessagesAsRows(record conversations.ConversationRecord) bool {
 	for _, raw := range messageSegments(record) {
-		if !conversations.IsJSONArray(raw) {
+		if !joinsExactly(raw) {
 			return false
 		}
 	}
 	return true
+}
+
+// joinsExactly reports whether raw is "[" + its items joined by "," + "]".
+func joinsExactly(raw json.RawMessage) bool {
+	size, count := 0, 0
+	err := conversations.EachJSONArrayItem(raw, func(_ int, item json.RawMessage) error {
+		size += len(item)
+		count++
+		return nil
+	})
+	return err == nil && len(raw) == 2+size+max(count-1, 0)
 }
 
 // saveMessages writes rows whose content changed and removes rows past the history's end.
