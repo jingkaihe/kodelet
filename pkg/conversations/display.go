@@ -243,11 +243,20 @@ func PreserveStoredConversationName(ctx context.Context, store ConversationStore
 		return metadata
 	}
 
-	record, err := store.Load(ctx, conversationID)
-	if err != nil {
-		return metadata
+	var stored map[string]any
+	if metadataStore, ok := store.(ConversationMetadataStore); ok {
+		var err error
+		if stored, err = metadataStore.LoadMetadata(ctx, conversationID); err != nil {
+			return metadata
+		}
+	} else {
+		record, err := store.Load(ctx, conversationID)
+		if err != nil {
+			return metadata
+		}
+		stored = record.Metadata
 	}
-	storedName := ExplicitConversationName(record.Metadata)
+	storedName := ExplicitConversationName(stored)
 	if storedName == "" || preferCurrentConversationName(ctx) {
 		return metadata
 	}

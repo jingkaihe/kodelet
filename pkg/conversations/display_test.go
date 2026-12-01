@@ -6,7 +6,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jingkaihe/kodelet/pkg/types/conversations"
 	llmtypes "github.com/jingkaihe/kodelet/pkg/types/llm"
+	"github.com/pkg/errors"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -275,4 +277,24 @@ func TestLookupMessageDisplayIgnoresMalformedMetadata(t *testing.T) {
 		_, ok := LookupMessageDisplay(metadata, "prompt")
 		assert.False(t, ok)
 	}
+}
+
+func TestPreserveStoredConversationNameReadsOnlyMetadata(t *testing.T) {
+	mockStore := newMockConversationStore()
+	mockStore.loadFunc = func(context.Context, string) (*conversations.ConversationRecord, error) {
+		return nil, errors.New("the whole conversation must not be loaded")
+	}
+	store := metadataOnlyStore{mockStore, SetConversationName(nil, "Saved name")}
+
+	metadata := PreserveStoredConversationName(context.Background(), store, "conv-1", map[string]any{})
+	assert.Equal(t, "Saved name", ExplicitConversationName(metadata))
+}
+
+type metadataOnlyStore struct {
+	*mockConversationStore
+	metadata map[string]any
+}
+
+func (s metadataOnlyStore) LoadMetadata(context.Context, string) (map[string]any, error) {
+	return s.metadata, nil
 }
