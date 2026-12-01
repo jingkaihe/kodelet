@@ -1,5 +1,13 @@
 # Kodelet
 
+## 0.8.40-beta
+
+Reduced database writes for long conversations. SQLite now stores messages and tool results in separate rows and saves new or changed entries without rewriting the entire history. Existing conversations remain readable without manual conversion. Opening an individual tool result or checking a saved conversation name no longer requires loading the full transcript.
+
+Reduced server memory use by no longer loading runner manifests at startup and releasing them from memory when runs finish. Background image cleanup now skips references already verified against the saved conversation.
+
+Updated the Web UI to React Router 8.5.3 and refreshed related dependencies.
+
 ## 0.8.39-beta
 
 OpenAI and Codex turns using the Responses API now recover from stalled streams and dropped connections. A response that sends nothing for 5 minutes is retried, and retries wait as long as the server's `Retry-After` asks. When WebSocket retries run out, the conversation switches to HTTPS instead of failing. Requests larger than the server's WebSocket message limit go over HTTPS directly. If your network drops mid-turn, Kodelet keeps retrying until the connection returns or you stop the turn. Tune this per profile with [`openai.stream_idle_timeout` and `openai.stream_max_retries`](docs/MANUAL.md#configure-codex).
