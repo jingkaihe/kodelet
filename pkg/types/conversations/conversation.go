@@ -4,6 +4,7 @@
 package conversations
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -347,50 +348,28 @@ func (cr *ConversationRecord) ToSummary() ConversationSummary {
 	if history := cr.CompactionHistory; history != nil && len(history.Segments) > 0 {
 		firstMessages = history.Segments[0].RawMessages
 	}
-	// Extract first message by parsing the raw messages
 	firstMessage := ""
 	if len(firstMessages) > 0 {
-		displays := parseConversationDisplayMetadata(cr.Metadata)
-		var messages []map[string]any
-		if err := json.Unmarshal(firstMessages, &messages); err == nil && len(messages) > 0 {
-			// Find first user message
-			for _, msg := range messages {
-				if role, ok := msg["role"].(string); ok && role == "user" {
-					if text, ok := msg["content"].(string); ok && text != "" {
-						firstMessage = applyConversationDisplay(text, displays)
-						if len(firstMessage) > 100 {
-							firstMessage = firstMessage[:97] + "..."
-						}
-						break
-					}
-					if content, ok := msg["content"].([]any); ok && len(content) > 0 {
-						if block, ok := content[0].(map[string]any); ok {
-							if text, ok := block["text"].(string); ok {
-								firstMessage = applyConversationDisplay(text, displays)
-								// Truncate if too long
-								if len(firstMessage) > 100 {
-									firstMessage = firstMessage[:97] + "..."
-								}
-								break
-							}
-						}
-					}
-				}
+		if text, ok := firstUserMessage(firstMessages); ok {
+			firstMessage = applyConversationDisplay(text, parseConversationDisplayMetadata(cr.Metadata))
+			if len(firstMessage) > 100 {
+				firstMessage = firstMessage[:97] + "..."
 			}
 		}
 	}
 
 	// Estimate message count from the raw JSON (this is just an approximation)
-	messageCount := 0
-	if len(cr.RawMessages) > 0 {
-		// Count the occurrences of Role fields as a rough estimate
-		messageCount = strings.Count(string(cr.RawMessages), `"role"`)
-	}
+	role := []byte(`"role"`)
+	messageCount := bytes.Count(cr.RawMessages, role)
 	if history := cr.CompactionHistory; history != nil {
-		if visible, err := history.VisibleMessages(cr.RawMessages); err == nil {
-			messageCount = strings.Count(string(visible), `"role"`)
+		visible := 0
+		err := history.eachVisibleItem(cr.RawMessages, func(item json.RawMessage) {
+			visible += bytes.Count(item, role)
+		})
+		if err == nil {
+			messageCount = visible
 			for _, segment := range history.Segments {
-				messageCount += strings.Count(string(segment.RawMessages), `"role"`)
+				messageCount += bytes.Count(segment.RawMessages, role)
 			}
 		}
 	}
@@ -408,6 +387,48 @@ func (cr *ConversationRecord) ToSummary() ConversationSummary {
 		CreatedAt:            cr.CreatedAt,
 		UpdatedAt:            cr.UpdatedAt,
 	}
+}
+
+// firstUserMessage decodes items only up to the first user text. Like decoding
+// the whole array, it finds nothing if any item is not an object.
+func firstUserMessage(raw json.RawMessage) (string, bool) {
+	var text string
+	found := false
+	err := EachJSONArrayItem(raw, func(_ int, item json.RawMessage) error {
+		if kind := item.Kind(); kind != '{' && kind != 'n' {
+			return errNotAnObject
+		}
+		if found {
+			return nil
+		}
+		var msg map[string]any
+		if err := json.Unmarshal(item, &msg); err != nil {
+			return err
+		}
+		text, found = userMessageText(msg)
+		return nil
+	})
+	return text, err == nil && found
+}
+
+var errNotAnObject = errors.New("message is not an object")
+
+// userMessageText returns the text of a user message, if it has any.
+func userMessageText(msg map[string]any) (string, bool) {
+	if role, ok := msg["role"].(string); !ok || role != "user" {
+		return "", false
+	}
+	if text, ok := msg["content"].(string); ok && text != "" {
+		return text, true
+	}
+	if content, ok := msg["content"].([]any); ok && len(content) > 0 {
+		if block, ok := content[0].(map[string]any); ok {
+			if text, ok := block["text"].(string); ok {
+				return text, true
+			}
+		}
+	}
+	return "", false
 }
 
 func parseConversationDisplayMetadata(metadata map[string]any) map[string]string {

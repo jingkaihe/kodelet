@@ -40,8 +40,30 @@ func (h *CompactionHistory) Validate(raw json.RawMessage) error {
 	if h == nil {
 		return nil
 	}
-	_, err := h.VisibleMessages(raw)
-	return err
+	return h.eachVisibleItem(raw, func(json.RawMessage) {})
+}
+
+// eachVisibleItem calls fn with each item after the boundary, without decoding them.
+func (h *CompactionHistory) eachVisibleItem(raw json.RawMessage, fn func(item json.RawMessage)) error {
+	// Unlike EachJSONArrayItem, json.Unmarshal rejects empty input.
+	if len(raw) == 0 {
+		return errors.New("failed to decode active compaction history: empty input")
+	}
+	count := 0
+	err := EachJSONArrayItem(raw, func(index int, item json.RawMessage) error {
+		count++
+		if index >= h.ActiveDisplayStart {
+			fn(item)
+		}
+		return nil
+	})
+	if err != nil {
+		return errors.Wrap(err, "failed to decode active compaction history")
+	}
+	if h.ActiveDisplayStart < 0 || h.ActiveDisplayStart > count {
+		return errors.Errorf("invalid compaction display boundary %d for %d items", h.ActiveDisplayStart, count)
+	}
+	return nil
 }
 
 // VisibleMessages excludes replacement/bootstrap items before provider normalization.

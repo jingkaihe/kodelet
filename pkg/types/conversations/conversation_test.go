@@ -292,3 +292,15 @@ func TestToSummary(t *testing.T) {
 	assert.Equal(t, 100, len(summary.FirstMessage), "Long first message should be truncated to 100 chars")
 	assert.Equal(t, longMessage[:97]+"...", summary.FirstMessage, "Should truncate and add ellipsis")
 }
+
+func TestToSummaryFindsTheFirstUserText(t *testing.T) {
+	record := NewConversationRecord("scan")
+	record.RawMessages = json.RawMessage(`[null,{"role":"user","content":""},{"role":"user","content":[{"type":"text","text":"first"}]},{"role":"assistant","content":"later"}]`)
+	summary := record.ToSummary()
+	assert.Equal(t, "first", summary.FirstMessage)
+	assert.Equal(t, 3, summary.MessageCount)
+
+	// As with a whole-array decode, a non-object item hides the first message.
+	record.RawMessages = json.RawMessage(`[{"role":"user","content":"first"},"text"]`)
+	assert.Empty(t, record.ToSummary().FirstMessage)
+}

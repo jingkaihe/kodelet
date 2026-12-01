@@ -54,6 +54,7 @@ func TestCompactionHistoryInvalidBoundary(t *testing.T) {
 	require.NoError(t, err)
 	assert.JSONEq(t, `[]`, string(visible))
 	require.Error(t, history.Validate(json.RawMessage(`invalid`)))
+	require.Error(t, (&CompactionHistory{}).Validate(nil))
 	_, err = history.Append(json.RawMessage(`[{}]`), 0, llmtypes.CompactionMarker{})
 	require.Error(t, err)
 }
@@ -86,4 +87,17 @@ func TestCompactedConversationSummaryUsesDisplayHistory(t *testing.T) {
 		assert.Equal(t, "original question", summary.FirstMessage)
 		assert.Equal(t, 3, summary.MessageCount)
 	}
+}
+
+func TestCompactedSummaryCountsOnlyVisibleItems(t *testing.T) {
+	record := NewConversationRecord("count")
+	record.RawMessages = json.RawMessage(`[{"role":"user"},{"role":"user"},{"role":"user","content":"visible"}]`)
+	record.CompactionHistory = &CompactionHistory{
+		ActiveDisplayStart: 2,
+		Segments:           []CompactedSegment{{RawMessages: json.RawMessage(`[{"role":"user","content":"old"}]`)}},
+	}
+	assert.Equal(t, 2, record.ToSummary().MessageCount)
+	// An invalid boundary falls back to counting the whole active history.
+	record.CompactionHistory.ActiveDisplayStart = 4
+	assert.Equal(t, 3, record.ToSummary().MessageCount)
 }
