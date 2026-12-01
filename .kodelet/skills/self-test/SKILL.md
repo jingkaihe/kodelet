@@ -32,7 +32,7 @@ printf 'Trial directory: %s\n' "$SELF_TEST_ROOT"
 
 Restore these variables in subsequent tool calls; do not globally export the temporary HOME. Record the live PID/instance/URL from `$LIVE_BASE/server/connection.json` and checksums of the source config and installed binary.
 
-Create `$SELF_TEST_ROOT/config.yaml` (0600) using a YAML parser, preserving `profile`, `profiles`, and relevant `tool_mode`/`code_mode` settings from `~/.kodelet/config.yaml`. Do not hard-code model names. Replace server settings:
+Create `$SELF_TEST_ROOT/config.yaml` (0600) using a YAML parser, preserving `profile`, `profiles`, and relevant `tool_mode`/`code_mode` settings from `~/.kodelet/config.yaml`. Do not hard-code model names. Extensions are disabled below, so recreate an extension-defined profile as a regular one from a recent conversation's `config_snapshot` in the live DB (read-only). Add extra trial profiles when a test needs other settings, such as extreme but valid limits that make a timeout or retry path fail quickly and boundedly. Set `log_level: debug` when assertions depend on debug log lines. Replace server settings:
 
 ```yaml
 serve:
@@ -68,18 +68,20 @@ Use `state/server/connection.json` and `state/server/client-token` beneath the t
 
 ## 3. Validate behavior
 
-- **CLI/tools:** Pass explicit candidate `--server`, `--auth-token`, and disposable `--cwd`. Write a random marker to `fixture.txt`; ask the model to read it without revealing it in the prompt. Use `--allowed-tools code_execute,bash --allowed-commands "cat fixture.txt" --max-turns 6 --result-only`. Assert exact output and a saved successful tool result.
+- **CLI/tools:** Pass explicit candidate `--server`, `--auth-token`, disposable `--cwd`, and `--profile`. Write a random marker to `fixture.txt`; ask the model to read it without revealing it in the prompt. Use `--allowed-tools code_execute,bash --max-turns 6 --result-only`; `kodelet run` has no per-command allowlist. Assert exact output and a saved successful tool result.
 - **Code mode:** Keep `code_execute` in the allowlist; allowing only `bash` disables code mode. Verify actual code-execution calls and nested results.
 - **Persistence:** Restart only the idle candidate, rediscover its URL/token, and resume with `--no-tools`. Assert it recalls the marker.
 - **Ownership:** When relevant, a second `candidate serve` against candidate state must fail with the ownership error.
 - **Regression:** Add an assertion that would fail without the change. Smoke tests complement targeted repository tests, not replace them.
+- **Config validation:** For new settings, run `candidate serve` with a separate invalid config and state directory, and assert it exits with the expected error.
+- **Raw provider data:** To check fields Kodelet does not log, run a temporary build-tagged `_test.go` probe in the relevant package with `HOME` set to the trial home and the normal `GOCACHE`, `GOMODCACHE`, `GOPATH`, and `GOENV`. Keep it to a few small requests and delete it before reporting.
 
 ## 4. Shared-browser Web UI test
 
 Use the current conversation’s browser tool; the candidate does not need browser integration enabled.
 
-1. Get `candidate server url`, then use browser actions `open` and `navigate`. Keep the token URL out of reports; inspect DOM readiness with `evaluate`.
-2. Inspect current controls, select a model, enter a prompt, and click Send. For React textareas, use the native value setter and a bubbling input event; check Send is enabled in a subsequent evaluation.
+1. Get `candidate server url`, then use browser actions `open` and `navigate`. Keep the token URL out of reports; inspect DOM readiness with `evaluate`. Wait for page changes with a polling loop inside the evaluated page script; the calling code-execution script has no timers.
+2. Inspect current controls, select a model, enter a prompt, and click Send. For React textareas, use the native value setter and a bubbling input event; check Send is enabled in a subsequent evaluation. The submit button's `aria-label` follows the conversation state (`Send`, `Steer`, `Queue command`, or `Queueing…`), so look it up when clicking and wait for `Send` before sending to an idle conversation.
 3. Observe execution and the final response; expand code/tool details and verify command, exit status, output, and fixture marker. Do not substitute direct API calls for UI interactions.
 4. Reload the saved `/c/<id>` route, confirm history, and send a follow-up through the composer. Check persisted turn outcomes and candidate logs.
 5. Capture a screenshot artifact. Error/unhandledrejection listeners help, but are not complete console coverage. The user shares this page: reinspect unexpected changes.
