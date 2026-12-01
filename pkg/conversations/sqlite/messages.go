@@ -1,6 +1,7 @@
 package sqlite
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -52,27 +53,51 @@ func storesMessagesAsRows(record conversations.ConversationRecord) bool {
 	return true
 }
 
-// saveMessages rewrites the conversation's message rows.
+// saveMessages writes rows whose content changed and removes rows past the history's end.
 func saveMessages(ctx context.Context, tx *sqlx.Tx, record conversations.ConversationRecord, asRows bool) error {
-	if _, err := tx.ExecContext(ctx, `DELETE FROM conversation_messages WHERE conversation_id = ?`, record.ID); err != nil {
+	if !asRows {
+		_, err := tx.ExecContext(ctx, `DELETE FROM conversation_messages WHERE conversation_id = ?`, record.ID)
 		return errors.Wrap(err, "failed to clear saved messages")
 	}
-	if !asRows {
-		return nil
+	var stored []struct {
+		Segment  int    `db:"segment"`
+		Position int    `db:"position"`
+		Digest   []byte `db:"digest"`
 	}
-	for segment, raw := range messageSegments(record) {
+	if err := tx.SelectContext(ctx, &stored, `SELECT segment, position, digest
+		FROM conversation_messages WHERE conversation_id = ?`, record.ID); err != nil {
+		return errors.Wrap(err, "failed to list saved messages")
+	}
+	digests := make(map[[2]int][]byte, len(stored))
+	for _, row := range stored {
+		digests[[2]int{row.Segment, row.Position}] = row.Digest
+	}
+	segments := messageSegments(record)
+	for segment, raw := range segments {
+		count := 0
 		err := conversations.EachJSONArrayItem(raw, func(position int, item json.RawMessage) error {
+			count++
 			digest := sha256.Sum256(item)
+			if bytes.Equal(digests[[2]int{segment, position}], digest[:]) {
+				return nil
+			}
 			_, err := tx.ExecContext(ctx, `INSERT INTO conversation_messages
-				(conversation_id, segment, position, digest, item) VALUES (?, ?, ?, ?, ?)`,
+				(conversation_id, segment, position, digest, item) VALUES (?, ?, ?, ?, ?)
+				ON CONFLICT (conversation_id, segment, position) DO UPDATE SET digest = excluded.digest, item = excluded.item`,
 				record.ID, segment, position, digest[:], string(item))
 			return errors.Wrap(err, "failed to save message")
 		})
 		if err != nil {
 			return errors.Wrapf(err, "failed to save message segment %d", segment)
 		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM conversation_messages
+			WHERE conversation_id = ? AND segment = ? AND position >= ?`, record.ID, segment, count); err != nil {
+			return errors.Wrap(err, "failed to remove trailing messages")
+		}
 	}
-	return nil
+	_, err := tx.ExecContext(ctx, `DELETE FROM conversation_messages WHERE conversation_id = ? AND segment >= ?`,
+		record.ID, len(segments))
+	return errors.Wrap(err, "failed to remove stale segments")
 }
 
 // loadMessages replaces the legacy columns with message rows, if there are any.

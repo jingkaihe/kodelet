@@ -157,3 +157,33 @@ func TestMessageRowsShrinkAndAreDeleted(t *testing.T) {
 	require.NoError(t, store.Delete(t.Context(), record.ID))
 	assert.Empty(t, messageRowCounts(t, store, record.ID))
 }
+
+func TestUnchangedMessagesAreNotRewritten(t *testing.T) {
+	store := testToolResultStore(t)
+	record := compactedRecord("incremental")
+	require.NoError(t, store.Save(t.Context(), record))
+	// A rewrite of an unchanged row would replace these markers.
+	_, err := store.db.Writer.Exec(`UPDATE conversation_messages SET item = '"untouched"'
+		WHERE conversation_id = 'incremental' AND position = 0`)
+	require.NoError(t, err)
+
+	// The edited item repeats position 0, so it must be compared with its own row.
+	record.RawMessages = json.RawMessage(`[{"role":"user","content":"summary"},{"role":"user","content":"summary"},{"role":"assistant","content":"x"},{"role":"user","content":"new"}]`)
+	require.NoError(t, store.Save(t.Context(), record))
+	var items []string
+	require.NoError(t, store.db.Reader.Select(&items, `SELECT item FROM conversation_messages
+		WHERE conversation_id = 'incremental' ORDER BY segment, position`))
+	assert.Equal(t, []string{
+		`"untouched"`, `{"role":"assistant","content":"reply"}`,
+		`"untouched"`, `{"role":"user","content":"summary"}`, `{"role":"assistant","content":"x"}`, `{"role":"user","content":"new"}`,
+	}, items)
+
+	// Dropping the archive removes its segments.
+	record.CompactionHistory = nil
+	require.NoError(t, store.Save(t.Context(), record))
+	assert.Equal(t, map[int]int{0: 4}, messageRowCounts(t, store, record.ID))
+	loaded, err := store.Load(t.Context(), record.ID)
+	require.NoError(t, err)
+	assert.Equal(t, string(record.RawMessages), string(loaded.RawMessages))
+	assert.Nil(t, loaded.CompactionHistory)
+}
