@@ -176,9 +176,13 @@ func TestResumeLoadFailurePreservesDurableTranscript(t *testing.T) {
 				}
 				history, err := json.Marshal(record.CompactionHistory)
 				require.NoError(t, err)
+				// Older records keep history in the legacy columns, as bytes.
+				_, err = sqlDB.Writer.ExecContext(t.Context(),
+					`DELETE FROM conversation_messages WHERE conversation_id = ?`, record.ID)
+				require.NoError(t, err)
 				_, err = sqlDB.Writer.ExecContext(t.Context(),
 					`UPDATE conversations SET raw_messages = ?, compaction_history = ? WHERE id = ?`,
-					raw, string(history), record.ID,
+					[]byte(raw), history, record.ID,
 				)
 				require.NoError(t, err)
 

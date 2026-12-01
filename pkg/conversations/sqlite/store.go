@@ -6,6 +6,7 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"strings"
 	"time"
 
@@ -105,6 +106,12 @@ func saveConversationRecord(ctx context.Context, tx *sqlx.Tx, record conversatio
 	// Convert to database models
 	dbRecord := fromConversationRecord(record)
 	dbSummary := fromConversationSummary(record.ToSummary())
+	asRows := storesMessagesAsRows(record)
+	if asRows {
+		// Messages are saved as rows; the conversation keeps only the archive markers.
+		dbRecord.RawMessages = json.RawMessage(`[]`)
+		dbRecord.CompactionHistory.Data = archiveMarkers(record.CompactionHistory)
+	}
 
 	// Insert or update conversation record with UPSERT to preserve created_at.
 	// Tool results are saved as rows below, so the legacy blob is cleared.
@@ -154,6 +161,9 @@ func saveConversationRecord(ctx context.Context, tx *sqlx.Tx, record conversatio
 		return errors.Wrap(err, "failed to save conversation summary")
 	}
 	if err := saveToolResults(ctx, tx, record); err != nil {
+		return err
+	}
+	if err := saveMessages(ctx, tx, record, asRows); err != nil {
 		return err
 	}
 	return artifacts.SaveReferences(ctx, tx, record.ID, record.ToolResults)
@@ -207,6 +217,9 @@ func (s *Store) Load(ctx context.Context, id string) (conversations.Conversation
 	}
 
 	record := dbRecord.ToConversationRecord()
+	if err := loadMessages(ctx, tx, &record); err != nil {
+		return conversations.ConversationRecord{}, err
+	}
 	record.ToolResults, err = loadToolResults(ctx, tx, id, record.ToolResults)
 	if err != nil {
 		return conversations.ConversationRecord{}, err

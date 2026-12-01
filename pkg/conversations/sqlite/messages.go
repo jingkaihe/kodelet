@@ -1,0 +1,126 @@
+package sqlite
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/json"
+
+	"github.com/jmoiron/sqlx"
+	"github.com/pkg/errors"
+
+	"github.com/jingkaihe/kodelet/pkg/types/conversations"
+)
+
+// Messages are stored one row per provider item. Segments number the
+// compaction archive first, then the active history.
+
+// archiveMarkers keeps the archive's markers; its messages are saved as rows.
+func archiveMarkers(history *conversations.CompactionHistory) *conversations.CompactionHistory {
+	if history == nil {
+		return nil
+	}
+	markers := &conversations.CompactionHistory{
+		ActiveDisplayStart: history.ActiveDisplayStart,
+		Segments:           make([]conversations.CompactedSegment, len(history.Segments)),
+	}
+	for i, segment := range history.Segments {
+		markers.Segments[i] = conversations.CompactedSegment{RawMessages: json.RawMessage(`[]`), Marker: segment.Marker}
+	}
+	return markers
+}
+
+// messageSegments lists the archived segments, then the active history.
+func messageSegments(record conversations.ConversationRecord) []json.RawMessage {
+	var segments []json.RawMessage
+	if record.CompactionHistory != nil {
+		for _, segment := range record.CompactionHistory.Segments {
+			segments = append(segments, segment.RawMessages)
+		}
+	}
+	return append(segments, record.RawMessages)
+}
+
+// storesMessagesAsRows reports whether every segment is a JSON array; anything
+// else stays in the legacy columns, as before.
+func storesMessagesAsRows(record conversations.ConversationRecord) bool {
+	for _, raw := range messageSegments(record) {
+		if !conversations.IsJSONArray(raw) {
+			return false
+		}
+	}
+	return true
+}
+
+// saveMessages rewrites the conversation's message rows.
+func saveMessages(ctx context.Context, tx *sqlx.Tx, record conversations.ConversationRecord, asRows bool) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM conversation_messages WHERE conversation_id = ?`, record.ID); err != nil {
+		return errors.Wrap(err, "failed to clear saved messages")
+	}
+	if !asRows {
+		return nil
+	}
+	for segment, raw := range messageSegments(record) {
+		err := conversations.EachJSONArrayItem(raw, func(position int, item json.RawMessage) error {
+			digest := sha256.Sum256(item)
+			_, err := tx.ExecContext(ctx, `INSERT INTO conversation_messages
+				(conversation_id, segment, position, digest, item) VALUES (?, ?, ?, ?, ?)`,
+				record.ID, segment, position, digest[:], string(item))
+			return errors.Wrap(err, "failed to save message")
+		})
+		if err != nil {
+			return errors.Wrapf(err, "failed to save message segment %d", segment)
+		}
+	}
+	return nil
+}
+
+// loadMessages replaces the legacy columns with message rows, if there are any.
+func loadMessages(ctx context.Context, tx *sqlx.Tx, record *conversations.ConversationRecord) error {
+	rows, err := tx.QueryContext(ctx, `SELECT segment, item FROM conversation_messages
+		WHERE conversation_id = ? ORDER BY segment, position`, record.ID)
+	if err != nil {
+		return errors.Wrap(err, "failed to load messages")
+	}
+	defer rows.Close()
+	archived := 0
+	if record.CompactionHistory != nil {
+		archived = len(record.CompactionHistory.Segments)
+	}
+	segments := make([]json.RawMessage, archived+1)
+	found := false
+	for rows.Next() {
+		var segment int
+		var item sql.RawBytes
+		if err := rows.Scan(&segment, &item); err != nil {
+			return errors.Wrap(err, "failed to read message")
+		}
+		if segment < 0 || segment > archived {
+			return errors.Errorf("message row for unknown segment %d", segment)
+		}
+		found = true
+		separator := byte(',')
+		if len(segments[segment]) == 0 {
+			separator = '['
+		}
+		segments[segment] = append(append(segments[segment], separator), item...)
+	}
+	if err := rows.Err(); err != nil {
+		return errors.Wrap(err, "failed to load messages")
+	}
+	if !found {
+		return nil
+	}
+	for i := range segments {
+		if len(segments[i]) == 0 {
+			segments[i] = json.RawMessage(`[]`)
+		} else {
+			segments[i] = append(segments[i], ']')
+		}
+	}
+	for i := range archived {
+		record.CompactionHistory.Segments[i].RawMessages = segments[i]
+	}
+	record.RawMessages = segments[archived]
+	return nil
+}

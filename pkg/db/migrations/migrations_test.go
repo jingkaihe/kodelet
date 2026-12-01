@@ -15,7 +15,7 @@ import (
 
 func TestAll(t *testing.T) {
 	migrations := All()
-	require.Len(t, migrations, 22)
+	require.Len(t, migrations, 23)
 
 	versions := make([]int64, 0, len(migrations))
 	for _, migration := range migrations {
@@ -47,6 +47,7 @@ func TestAll(t *testing.T) {
 		20261017180000,
 		20261201120000,
 		20261201130000,
+		20261201140000,
 	}, versions)
 }
 
@@ -71,6 +72,7 @@ func TestMigrationsCreateExpectedSchema(t *testing.T) {
 	assertIndexExists(t, database.Writer.DB, "idx_conversation_artifacts_artifact")
 	assertColumnExists(t, database.Writer.DB, "conversation_artifacts", "checkpointed_at")
 	assertTableExists(t, database.Writer.DB, "conversation_tool_results")
+	assertTableExists(t, database.Writer.DB, "conversation_messages")
 	assertIndexExists(t, database.Writer.DB, "idx_chat_turns_active")
 	assertTableExists(t, database.Writer.DB, "runner_registrations")
 	assertTableExists(t, database.Writer.DB, "runner_runs")
@@ -155,6 +157,7 @@ func TestMigrationsCreateExpectedSchema(t *testing.T) {
 		20261017180000,
 		20261201120000,
 		20261201130000,
+		20261201140000,
 	}, versions)
 }
 
@@ -453,6 +456,8 @@ func TestMigrationFunctionsReturnTransactionErrors(t *testing.T) {
 		{"artifact checkpoints down", Migration20261201120000AddArtifactCheckpoints().Down},
 		{"conversation tool results up", Migration20261201130000CreateConversationToolResults().Up},
 		{"conversation tool results down", Migration20261201130000CreateConversationToolResults().Down},
+		{"conversation messages up", Migration20261201140000CreateConversationMessages().Up},
+		{"conversation messages down", Migration20261201140000CreateConversationMessages().Down},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			err := tt.run(closedTx(t))
@@ -468,8 +473,43 @@ func TestMigrationsDownFunctions(t *testing.T) {
 	runner := db.NewMigrationRunner(database)
 	require.NoError(t, runner.Run(ctx, All()))
 
-	// Tool result rollback packs rows back into the legacy column.
+	// Message rollback packs rows back into the legacy columns.
+	now := time.Now()
 	_, err := database.Writer.ExecContext(ctx, `INSERT INTO conversations
+		(id, raw_messages, provider, usage, created_at, updated_at, compaction_history)
+		VALUES ('paged', X'5B5D', 'openai', '{}', ?, ?, ?), ('flat', X'5B5D', 'openai', '{}', ?, ?, NULL)`,
+		now, now, []byte(`{"segments":[{"rawMessages":[],"marker":{"id":"one"}}],"activeDisplayStart":1}`), now, now)
+	require.NoError(t, err)
+	_, err = database.Writer.ExecContext(ctx, `INSERT INTO conversation_messages
+		(conversation_id, segment, position, digest, item) VALUES
+		('paged', 0, 0, X'00', '{"role":"user","content":"old"}'),
+		('paged', 1, 1, X'00', '{"role":"assistant","content":"b"}'),
+		('paged', 1, 0, X'00', '{"role":"user","content":"a"}'),
+		('flat', 0, 0, X'00', '{"role":"user","content":"only"}')`)
+	require.NoError(t, err)
+	require.NoError(t, runner.Rollback(ctx, All()))
+	assertTableMissing(t, database.Writer.DB, "conversation_messages")
+	var restored []struct {
+		RawType string  `db:"raw_type"`
+		Raw     string  `db:"raw"`
+		History *string `db:"history"`
+	}
+	require.NoError(t, database.Writer.SelectContext(ctx, &restored, `SELECT typeof(raw_messages) AS raw_type,
+		CAST(raw_messages AS TEXT) AS raw, CAST(compaction_history AS TEXT) AS history
+		FROM conversations WHERE id IN ('flat', 'paged') ORDER BY id`))
+	require.Len(t, restored, 2)
+	assert.Equal(t, "blob", restored[0].RawType)
+	assert.JSONEq(t, `[{"role":"user","content":"only"}]`, restored[0].Raw)
+	assert.Nil(t, restored[0].History)
+	assert.JSONEq(t, `[{"role":"user","content":"a"},{"role":"assistant","content":"b"}]`, restored[1].Raw)
+	require.NotNil(t, restored[1].History)
+	assert.JSONEq(t, `{"segments":[{"rawMessages":[{"role":"user","content":"old"}],"marker":{"id":"one"}}],"activeDisplayStart":1}`,
+		*restored[1].History)
+	_, err = database.Writer.ExecContext(ctx, `DELETE FROM conversations WHERE id IN ('flat', 'paged')`)
+	require.NoError(t, err)
+
+	// Tool result rollback packs rows back into the legacy column.
+	_, err = database.Writer.ExecContext(ctx, `INSERT INTO conversations
 		(id, raw_messages, provider, usage, created_at, updated_at, tool_results)
 		VALUES ('moved', '[]', 'openai', '{}', ?, ?, NULL), ('legacy', '[]', 'openai', '{}', ?, ?, '{"old":{}}')`,
 		time.Now(), time.Now(), time.Now(), time.Now())

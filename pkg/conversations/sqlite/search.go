@@ -67,8 +67,13 @@ func (s *Store) PendingSearchIndex(ctx context.Context, version int) ([]conversa
 // LoadSearchSource loads the fields needed to build search entries, skipping
 // usage and structured tool results, which dominate stored conversation size.
 func (s *Store) LoadSearchSource(ctx context.Context, id string) (conversations.ConversationRecord, error) {
+	tx, err := s.db.Reader.BeginTxx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return conversations.ConversationRecord{}, errors.Wrap(err, "failed to begin search source load")
+	}
+	defer tx.Rollback()
 	var dbRecord dbConversationRecord
-	err := s.db.Reader.GetContext(ctx, &dbRecord, `
+	err = tx.GetContext(ctx, &dbRecord, `
 		SELECT id, cwd, raw_messages, provider, summary, created_at, updated_at, metadata, compaction_history
 		FROM conversations WHERE id = ?
 	`, id)
@@ -78,7 +83,11 @@ func (s *Store) LoadSearchSource(ctx context.Context, id string) (conversations.
 		}
 		return conversations.ConversationRecord{}, errors.Wrap(err, "failed to load conversation for search indexing")
 	}
-	return dbRecord.ToConversationRecord(), nil
+	record := dbRecord.ToConversationRecord()
+	if err := loadMessages(ctx, tx, &record); err != nil {
+		return conversations.ConversationRecord{}, err
+	}
+	return record, nil
 }
 
 // ReplaceSearchIndex atomically replaces one conversation's search entries.

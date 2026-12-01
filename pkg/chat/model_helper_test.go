@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/jingkaihe/kodelet/pkg/agentenv"
+	"github.com/jingkaihe/kodelet/pkg/conversations"
 	"github.com/jingkaihe/kodelet/pkg/db"
 	"github.com/jingkaihe/kodelet/pkg/db/migrations"
 	openaillm "github.com/jingkaihe/kodelet/pkg/llm/openai"
@@ -178,13 +179,9 @@ func TestCentralModelHelperUsesFrozenToolFreeProvider(t *testing.T) {
 	var conversationCount int
 	require.NoError(t, database.Writer.GetContext(t.Context(), &conversationCount, "SELECT COUNT(*) FROM conversations"))
 	assert.Equal(t, 1, conversationCount, "only the parent is persisted")
-	var storedMessages string
-	require.NoError(t, database.Writer.GetContext(
-		t.Context(),
-		&storedMessages,
-		"SELECT raw_messages FROM conversations WHERE id = ?",
-		parent.GetConversationID(),
-	))
+	stored, err := conversations.NewConversationStore(database).Load(t.Context(), parent.GetConversationID())
+	require.NoError(t, err)
+	storedMessages := string(stored.RawMessages)
 	assert.Contains(t, storedMessages, "PARENT_ONLY")
 	assert.NotContains(t, storedMessages, "DOCUMENT_ONLY")
 	assert.NotContains(t, storedMessages, "Extraction request:")
