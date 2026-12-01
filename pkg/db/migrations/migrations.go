@@ -31,5 +31,6 @@ func All() []db.Migration {
 		Migration20260929120000CreateConversationSearch(),
 		Migration20261017180000CreateRealtimeTranscript(),
 		Migration20261201120000AddArtifactCheckpoints(),
+		Migration20261201130000CreateConversationToolResults(),
 	}
 }

@@ -3,8 +3,6 @@ package sqlite
 import (
 	"database/sql/driver"
 	"encoding/json"
-	"maps"
-	"slices"
 	"time"
 
 	llmtypes "github.com/jingkaihe/kodelet/pkg/types/llm"
@@ -54,7 +52,7 @@ type dbConversationRecord struct {
 	CreatedAt         time.Time                                        `db:"created_at"`
 	UpdatedAt         time.Time                                        `db:"updated_at"`
 	Metadata          JSONField[map[string]any]                        `db:"metadata"`
-	ToolResults       JSONField[map[string]tools.StructuredToolResult] `db:"tool_results"`
+	ToolResults       JSONField[map[string]tools.StructuredToolResult] `db:"tool_results"` // Legacy blob, read only
 }
 
 // dbConversationSummary represents the conversation_summaries table structure
@@ -125,18 +123,9 @@ func (dbs *dbConversationSummary) ToConversationSummary() conversations.Conversa
 	return summary
 }
 
-// fromConversationRecord converts domain model to database record
+// fromConversationRecord converts domain model to database record.
+// Tool results are saved separately as rows; see saveToolResults.
 func fromConversationRecord(record conversations.ConversationRecord) *dbConversationRecord {
-	// Public origins can change. Persist opaque image handles, not URLs, without
-	// mutating the live thread's map or attachment slices.
-	results := maps.Clone(record.ToolResults)
-	for callID, result := range results {
-		result.Attachments = slices.Clone(result.Attachments)
-		for i := range result.Attachments {
-			result.Attachments[i].ViewURL = ""
-		}
-		results[callID] = result
-	}
 	dbRecord := &dbConversationRecord{
 		ID:                record.ID,
 		RawMessages:       record.RawMessages,
@@ -146,7 +135,6 @@ func fromConversationRecord(record conversations.ConversationRecord) *dbConversa
 		CreatedAt:         record.CreatedAt,
 		UpdatedAt:         record.UpdatedAt,
 		Metadata:          JSONField[map[string]any]{Data: record.Metadata},
-		ToolResults:       JSONField[map[string]tools.StructuredToolResult]{Data: results},
 	}
 
 	if record.Summary != "" {

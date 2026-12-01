@@ -106,14 +106,15 @@ func saveConversationRecord(ctx context.Context, tx *sqlx.Tx, record conversatio
 	dbRecord := fromConversationRecord(record)
 	dbSummary := fromConversationSummary(record.ToSummary())
 
-	// Insert or update conversation record with UPSERT to preserve created_at
+	// Insert or update conversation record with UPSERT to preserve created_at.
+	// Tool results are saved as rows below, so the legacy blob is cleared.
 	conversationQuery := `
 		INSERT INTO conversations (
 			id, cwd, raw_messages, provider, usage,
-			summary, created_at, updated_at, metadata, tool_results, compaction_history
+			summary, created_at, updated_at, metadata, compaction_history
 		) VALUES (
 			:id, :cwd, :raw_messages, :provider, :usage,
-			:summary, :created_at, :updated_at, :metadata, :tool_results, :compaction_history
+			:summary, :created_at, :updated_at, :metadata, :compaction_history
 		)
 		ON CONFLICT(id) DO UPDATE SET
 			cwd = excluded.cwd,
@@ -123,7 +124,7 @@ func saveConversationRecord(ctx context.Context, tx *sqlx.Tx, record conversatio
 			summary = excluded.summary,
 			updated_at = excluded.updated_at,
 			metadata = excluded.metadata,
-			tool_results = excluded.tool_results,
+			tool_results = NULL,
 			compaction_history = excluded.compaction_history
 	`
 	_, err := tx.NamedExecContext(ctx, conversationQuery, dbRecord)
@@ -151,6 +152,9 @@ func saveConversationRecord(ctx context.Context, tx *sqlx.Tx, record conversatio
 	_, err = tx.NamedExecContext(ctx, summaryQuery, dbSummary)
 	if err != nil {
 		return errors.Wrap(err, "failed to save conversation summary")
+	}
+	if err := saveToolResults(ctx, tx, record); err != nil {
+		return err
 	}
 	return artifacts.SaveReferences(ctx, tx, record.ID, record.ToolResults)
 }
@@ -183,12 +187,18 @@ func (s *Store) LoadSummary(ctx context.Context, id string) (conversations.Conve
 
 // Load retrieves a conversation record by ID
 func (s *Store) Load(ctx context.Context, id string) (conversations.ConversationRecord, error) {
-	var dbRecord dbConversationRecord
+	// One read transaction keeps the record and its tool results consistent.
+	tx, err := s.db.Reader.BeginTxx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return conversations.ConversationRecord{}, errors.Wrap(err, "failed to begin conversation load")
+	}
+	defer tx.Rollback()
 
+	var dbRecord dbConversationRecord
 	query := `SELECT id, cwd, raw_messages, provider, usage,
 		summary, created_at, updated_at, metadata, tool_results, compaction_history
 		FROM conversations WHERE id = ?`
-	err := s.db.Reader.GetContext(ctx, &dbRecord, query, id)
+	err = tx.GetContext(ctx, &dbRecord, query, id)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return conversations.ConversationRecord{}, errors.Wrapf(conversations.ErrConversationNotFound, "%s", id)
@@ -197,11 +207,15 @@ func (s *Store) Load(ctx context.Context, id string) (conversations.Conversation
 	}
 
 	record := dbRecord.ToConversationRecord()
+	record.ToolResults, err = loadToolResults(ctx, tx, id, record.ToolResults)
+	if err != nil {
+		return conversations.ConversationRecord{}, err
+	}
 	var affinity struct {
 		RunnerID           string `db:"runner_id"`
 		EnvironmentProfile string `db:"environment_profile"`
 	}
-	err = s.db.Reader.GetContext(ctx, &affinity, `
+	err = tx.GetContext(ctx, &affinity, `
 		SELECT runner_id, environment_profile
 		FROM conversation_runner_affinity
 		WHERE conversation_id = ?

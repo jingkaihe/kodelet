@@ -323,7 +323,7 @@ func TestFromConversationRecord(t *testing.T) {
 	assert.Equal(t, now.Add(time.Hour), dbRecord.UpdatedAt)
 	assert.Equal(t, llmtypes.Usage{InputTokens: 100, OutputTokens: 50}, dbRecord.Usage.Data)
 	assert.Equal(t, map[string]any{"key": "value"}, dbRecord.Metadata.Data)
-	assert.Contains(t, dbRecord.ToolResults.Data, "call1")
+	assert.Nil(t, dbRecord.ToolResults.Data, "tool results are saved as rows")
 }
 
 func TestFromConversationRecord_EmptySummary(t *testing.T) {
@@ -436,19 +436,6 @@ func TestRoundTripConversion(t *testing.T) {
 			"priority": float64(1),
 			"tags":     []any{"greeting", "test"},
 		},
-		ToolResults: map[string]tools.StructuredToolResult{
-			"call1": {
-				ToolName:  "file_read",
-				Success:   true,
-				Timestamp: now,
-				Metadata: tools.FileReadMetadata{
-					FilePath: "/test/file.txt",
-					Offset:   1,
-					Lines:    []string{"line1", "line2"},
-					Language: "text",
-				},
-			},
-		},
 	}
 
 	// Convert to database model and back
@@ -475,14 +462,5 @@ func TestRoundTripConversion(t *testing.T) {
 
 	// Compare Metadata
 	assert.Equal(t, originalRecord.Metadata, convertedRecord.Metadata)
-
-	// Compare ToolResults
-	assert.Equal(t, len(originalRecord.ToolResults), len(convertedRecord.ToolResults))
-	for callID, originalResult := range originalRecord.ToolResults {
-		convertedResult, exists := convertedRecord.ToolResults[callID]
-		assert.True(t, exists)
-		assert.Equal(t, originalResult.ToolName, convertedResult.ToolName)
-		assert.Equal(t, originalResult.Success, convertedResult.Success)
-		assert.Equal(t, originalResult.Timestamp.Format(time.RFC3339), convertedResult.Timestamp.Format(time.RFC3339))
-	}
+	// Tool results are stored as rows; see TestToolResultsRoundTripAsRows.
 }

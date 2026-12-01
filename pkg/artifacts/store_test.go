@@ -390,6 +390,24 @@ func TestSweepMarksOnlyUnchangedSnapshots(t *testing.T) {
 	assert.Empty(t, remainingReferences(t, database))
 }
 
+func TestSweepReadsToolResultRows(t *testing.T) {
+	store, database := testStore(t)
+	refs := seedCleanupReferences(t, database, "rows", 2)
+	now := time.Now().UTC()
+	_, err := database.Writer.Exec(`INSERT INTO conversations
+		(id, raw_messages, provider, usage, created_at, updated_at) VALUES ('rows', '[]', 'openai', '{}', ?, ?)`, now, now)
+	require.NoError(t, err)
+	// Only call-000's saved result holds its image; call-001 was never checkpointed.
+	_, err = database.Writer.Exec(`INSERT INTO conversation_tool_results (conversation_id, tool_call_id, result)
+		VALUES ('rows', 'call-000', ?), ('rows', 'call-001', '{"toolName":"image"}'), ('rows', 'other', '{broken')`,
+		fmt.Sprintf(`{"attachments": [{"artifactId": %q}]}`, refs[0].ArtifactID))
+	require.NoError(t, err)
+
+	require.NoError(t, store.Sweep(t.Context()))
+	assert.Equal(t, refs[:1], remainingReferences(t, database), "unrelated rows are not read")
+	assert.Zero(t, uncheckpointedReferences(t, database))
+}
+
 func TestSweepRechecksSnapshotBeforeDeleting(t *testing.T) {
 	for _, test := range []struct {
 		name     string

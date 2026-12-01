@@ -15,7 +15,7 @@ import (
 
 func TestAll(t *testing.T) {
 	migrations := All()
-	require.Len(t, migrations, 21)
+	require.Len(t, migrations, 22)
 
 	versions := make([]int64, 0, len(migrations))
 	for _, migration := range migrations {
@@ -46,6 +46,7 @@ func TestAll(t *testing.T) {
 		20260929120000,
 		20261017180000,
 		20261201120000,
+		20261201130000,
 	}, versions)
 }
 
@@ -69,6 +70,7 @@ func TestMigrationsCreateExpectedSchema(t *testing.T) {
 	assertTableExists(t, database.Writer.DB, "conversation_artifacts")
 	assertIndexExists(t, database.Writer.DB, "idx_conversation_artifacts_artifact")
 	assertColumnExists(t, database.Writer.DB, "conversation_artifacts", "checkpointed_at")
+	assertTableExists(t, database.Writer.DB, "conversation_tool_results")
 	assertIndexExists(t, database.Writer.DB, "idx_chat_turns_active")
 	assertTableExists(t, database.Writer.DB, "runner_registrations")
 	assertTableExists(t, database.Writer.DB, "runner_runs")
@@ -152,6 +154,7 @@ func TestMigrationsCreateExpectedSchema(t *testing.T) {
 		20260929120000,
 		20261017180000,
 		20261201120000,
+		20261201130000,
 	}, versions)
 }
 
@@ -448,6 +451,8 @@ func TestMigrationFunctionsReturnTransactionErrors(t *testing.T) {
 		{"realtime transcript down", Migration20261017180000CreateRealtimeTranscript().Down},
 		{"artifact checkpoints up", Migration20261201120000AddArtifactCheckpoints().Up},
 		{"artifact checkpoints down", Migration20261201120000AddArtifactCheckpoints().Down},
+		{"conversation tool results up", Migration20261201130000CreateConversationToolResults().Up},
+		{"conversation tool results down", Migration20261201130000CreateConversationToolResults().Down},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			err := tt.run(closedTx(t))
@@ -462,6 +467,22 @@ func TestMigrationsDownFunctions(t *testing.T) {
 	database := openMigrationsTestDB(t)
 	runner := db.NewMigrationRunner(database)
 	require.NoError(t, runner.Run(ctx, All()))
+
+	// Tool result rollback packs rows back into the legacy column.
+	_, err := database.Writer.ExecContext(ctx, `INSERT INTO conversations
+		(id, raw_messages, provider, usage, created_at, updated_at, tool_results)
+		VALUES ('moved', '[]', 'openai', '{}', ?, ?, NULL), ('legacy', '[]', 'openai', '{}', ?, ?, '{"old":{}}')`,
+		time.Now(), time.Now(), time.Now(), time.Now())
+	require.NoError(t, err)
+	_, err = database.Writer.ExecContext(ctx, `INSERT INTO conversation_tool_results (conversation_id, tool_call_id, result)
+		VALUES ('moved', 'call-1', '{"toolName":"bash","success":true}')`)
+	require.NoError(t, err)
+	require.NoError(t, runner.Rollback(ctx, All()))
+	assertTableMissing(t, database.Writer.DB, "conversation_tool_results")
+	var packed []string
+	require.NoError(t, database.Writer.SelectContext(ctx, &packed,
+		`SELECT coalesce(json_extract(tool_results, '$."call-1".toolName'), tool_results) FROM conversations ORDER BY id`))
+	assert.Equal(t, []string{`{"old":{}}`, "bash"}, packed)
 
 	// Checkpoint rollback keeps the references themselves.
 	require.NoError(t, runner.Rollback(ctx, All()))

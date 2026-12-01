@@ -159,7 +159,8 @@ func (s *Store) abandonedReferences(ctx context.Context, id string, cutoff time.
 		return snapshot, errors.Wrap(err, "failed to read artifact cleanup snapshot")
 	}
 	defer tx.Rollback()
-	// Scan bytes rather than a string to avoid copying the JSON twice.
+	// The legacy blob is NULL once a save moves results to rows. Scan bytes
+	// rather than a string to avoid copying the JSON twice.
 	var raw sql.Null[[]byte]
 	err = tx.QueryRowContext(ctx, `SELECT tool_results, updated_at FROM conversations WHERE id = ?`, id).Scan(&raw, &snapshot.updatedAt)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -180,6 +181,18 @@ func (s *Store) abandonedReferences(ctx context.Context, id string, cutoff time.
 		cutoff, id); err != nil {
 		return snapshot, errors.Wrap(err, "failed to read artifact cleanup references")
 	}
+	// Saved rows are read only for tool calls that reference images.
+	var saved []struct {
+		ToolCallID string `db:"tool_call_id"`
+		Result     []byte `db:"result"`
+	}
+	if err := tx.SelectContext(ctx, &saved, `
+		SELECT tool_call_id, result FROM conversation_tool_results
+		WHERE conversation_id = ? AND tool_call_id IN (
+			SELECT tool_call_id FROM conversation_artifacts WHERE conversation_id = ?)`,
+		id, id); err != nil {
+		return snapshot, errors.Wrap(err, "failed to read saved tool results")
+	}
 	if err := tx.Commit(); err != nil {
 		return snapshot, errors.Wrap(err, "failed to finish artifact cleanup snapshot")
 	}
@@ -188,16 +201,28 @@ func (s *Store) abandonedReferences(ctx context.Context, id string, cutoff time.
 	}
 	// Ignore tool data and metadata: only the (tool call, artifact) pair proves
 	// a reference is checkpointed. Do not invoke StructuredToolResult decoding.
-	var results map[string]struct {
+	type savedAttachments struct {
 		Attachments []struct {
 			ArtifactID string `json:"artifactId"`
 		} `json:"attachments"`
 	}
+	var results map[string]savedAttachments
 	if raw.Valid {
 		if err := json.Unmarshal(raw.V, &results); err != nil {
 			logger.G(ctx).WithError(err).WithField("conversation_id", id).Warn("skipping artifact cleanup for unreadable tool results")
 			return snapshot, nil
 		}
+	}
+	for _, row := range saved {
+		var result savedAttachments
+		if err := json.Unmarshal(row.Result, &result); err != nil {
+			logger.G(ctx).WithError(err).WithField("conversation_id", id).Warn("skipping artifact cleanup for unreadable tool results")
+			return snapshot, nil
+		}
+		if results == nil {
+			results = make(map[string]savedAttachments)
+		}
+		results[row.ToolCallID] = result
 	}
 	if err := ctx.Err(); err != nil {
 		return snapshot, err
