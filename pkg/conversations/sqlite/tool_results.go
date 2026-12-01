@@ -97,3 +97,36 @@ func loadToolResults(
 	}
 	return results, errors.Wrap(rows.Err(), "failed to load tool results")
 }
+
+// LoadToolResult loads one tool result without the rest of the conversation.
+func (s *Store) LoadToolResult(ctx context.Context, conversationID, toolCallID string) (tools.StructuredToolResult, bool, error) {
+	tx, err := s.db.Reader.BeginTxx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return tools.StructuredToolResult{}, false, errors.Wrap(err, "failed to begin tool result load")
+	}
+	defer tx.Rollback()
+
+	var result tools.StructuredToolResult
+	var payload []byte
+	err = tx.QueryRowContext(ctx, `SELECT result FROM conversation_tool_results
+		WHERE conversation_id = ? AND tool_call_id = ?`, conversationID, toolCallID).Scan(&payload)
+	if err == nil {
+		if err := json.Unmarshal(payload, &result); err != nil {
+			return result, false, errors.Wrapf(err, "failed to decode tool result %s", toolCallID)
+		}
+		return result, true, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return result, false, errors.Wrap(err, "failed to load tool result")
+	}
+	var legacy JSONField[map[string]tools.StructuredToolResult]
+	err = tx.GetContext(ctx, &legacy, `SELECT tool_results FROM conversations WHERE id = ?`, conversationID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return result, false, errors.Wrapf(conversations.ErrConversationNotFound, "%s", conversationID)
+	}
+	if err != nil {
+		return result, false, errors.Wrap(err, "failed to load legacy tool results")
+	}
+	result, found := legacy.Data[toolCallID]
+	return result, found, nil
+}

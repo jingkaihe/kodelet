@@ -186,3 +186,35 @@ func TestIncrementalSaveWritesOnlyChangedResults(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "bash", loaded.ToolResults["same"].ToolName, "a full save rewrites every result")
 }
+
+func TestLoadToolResult(t *testing.T) {
+	store := testToolResultStore(t)
+	record := conversations.NewConversationRecord("rows")
+	record.Provider = "openai"
+	record.ToolResults["call"] = tools.StructuredToolResult{ToolName: "bash", Success: true}
+	require.NoError(t, store.Save(t.Context(), record))
+	legacy, err := json.Marshal(map[string]tools.StructuredToolResult{"old": {ToolName: "file_read"}})
+	require.NoError(t, err)
+	now := time.Now().UTC()
+	_, err = store.db.Writer.Exec(`INSERT INTO conversations
+		(id, raw_messages, provider, usage, created_at, updated_at, tool_results)
+		VALUES ('legacy', ?, 'openai', '{}', ?, ?, ?)`, []byte(`[]`), now, now, legacy)
+	require.NoError(t, err)
+
+	for _, test := range []struct {
+		conversationID, toolCallID, toolName string
+		found                                bool
+	}{
+		{"rows", "call", "bash", true},
+		{"rows", "missing", "", false},
+		{"legacy", "old", "file_read", true},
+		{"legacy", "missing", "", false},
+	} {
+		result, found, err := store.LoadToolResult(t.Context(), test.conversationID, test.toolCallID)
+		require.NoError(t, err)
+		assert.Equal(t, test.found, found, test.toolCallID)
+		assert.Equal(t, test.toolName, result.ToolName)
+	}
+	_, _, err = store.LoadToolResult(t.Context(), "unknown", "call")
+	assert.ErrorIs(t, err, conversations.ErrConversationNotFound)
+}

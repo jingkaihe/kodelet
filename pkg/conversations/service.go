@@ -331,14 +331,21 @@ func (s *ConversationService) GetConversation(ctx context.Context, id string) (*
 func (s *ConversationService) GetToolResult(ctx context.Context, conversationID, toolCallID string) (*GetToolResultResponse, error) {
 	logger.G(ctx).WithField("conversationID", conversationID).WithField("toolCallID", toolCallID).Debug("Getting tool result")
 
-	// Load the conversation record
-	record, err := s.store.Load(ctx, conversationID)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to load conversation")
+	var result tools.StructuredToolResult
+	var exists bool
+	if store, ok := s.store.(ToolResultStore); ok {
+		var err error
+		result, exists, err = store.LoadToolResult(ctx, conversationID, toolCallID)
+		if err != nil {
+			return nil, errors.Wrap(err, "failed to load tool result")
+		}
+	} else {
+		record, err := s.store.Load(ctx, conversationID)
+		if err != nil {
+			return nil, errors.Wrap(err, "failed to load conversation")
+		}
+		result, exists = record.ToolResults[toolCallID]
 	}
-
-	// Find the tool result
-	result, exists := record.ToolResults[toolCallID]
 	if !exists {
 		return nil, errors.Errorf("tool result not found: %s", toolCallID)
 	}

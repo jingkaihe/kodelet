@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/jingkaihe/kodelet/pkg/types/conversations"
+	"github.com/jingkaihe/kodelet/pkg/types/tools"
 	"github.com/pkg/errors"
 )
 
@@ -30,6 +31,11 @@ type ConversationSummaryStore interface {
 // ConversationMetadataStore optionally loads metadata without reading message or tool history.
 type ConversationMetadataStore interface {
 	LoadMetadata(ctx context.Context, id string) (map[string]any, error)
+}
+
+// ToolResultStore optionally loads one tool result without the rest of the conversation.
+type ToolResultStore interface {
+	LoadToolResult(ctx context.Context, conversationID, toolCallID string) (tools.StructuredToolResult, bool, error)
 }
 
 // AtomicConversationForkStore persists a fork and copies any durable runner

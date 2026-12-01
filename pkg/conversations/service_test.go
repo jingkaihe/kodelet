@@ -487,6 +487,30 @@ func TestConversationService_GetToolResult(t *testing.T) {
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "failed to load conversation")
 	})
+
+	t.Run("loads one result when the store supports it", func(t *testing.T) {
+		mockStore := newMockConversationStore()
+		mockStore.loadFunc = func(_ context.Context, _ string) (*conversations.ConversationRecord, error) {
+			return nil, errors.New("the whole conversation must not be loaded")
+		}
+		service := NewConversationService(toolResultLookupStore{mockStore, record.ToolResults})
+
+		response, err := service.GetToolResult(context.Background(), "conv-1", "tool-call-1")
+		require.NoError(t, err)
+		assert.Equal(t, "bash", response.Result.ToolName)
+		_, err = service.GetToolResult(context.Background(), "conv-1", "missing")
+		assert.ErrorContains(t, err, "tool result not found")
+	})
+}
+
+type toolResultLookupStore struct {
+	*mockConversationStore
+	results map[string]tools.StructuredToolResult
+}
+
+func (s toolResultLookupStore) LoadToolResult(_ context.Context, _, toolCallID string) (tools.StructuredToolResult, bool, error) {
+	result, found := s.results[toolCallID]
+	return result, found, nil
 }
 
 func TestConversationService_DeleteConversation(t *testing.T) {
