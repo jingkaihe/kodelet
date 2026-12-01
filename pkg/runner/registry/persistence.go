@@ -100,10 +100,10 @@ func (s *SQLitePersistence) Load(ctx context.Context) (PersistedState, error) {
 		return PersistedState{}, errors.Wrap(err, "failed to prune orphaned runner runs")
 	}
 
+	// Skip manifests: only active runs read them, and restored runs never are.
 	if err := s.db.Reader.SelectContext(ctx, &state.Runs, `
 		SELECT rr.id, rr.conversation_id, rr.runner_id, rr.status,
 			COALESCE(rr.manifest_digest, '') AS manifest_digest,
-			COALESCE(rr.manifest_json, '') AS manifest_json,
 			COALESCE(rr.error, '') AS error,
 			rr.created_at, rr.updated_at
 		FROM runner_runs rr
@@ -252,6 +252,7 @@ func (s *SQLitePersistence) SaveRun(ctx context.Context, run Run) error {
 }
 
 func (s *SQLitePersistence) saveRun(ctx context.Context, executor sqlExecutor, run Run) error {
+	// An empty manifest keeps the stored one; manifests are never cleared.
 	_, err := executor.ExecContext(ctx, `
 		INSERT INTO runner_runs (
 			id, conversation_id, runner_id, status, manifest_digest, manifest_json, error, created_at, updated_at
@@ -261,7 +262,7 @@ func (s *SQLitePersistence) saveRun(ctx context.Context, executor sqlExecutor, r
 			runner_id = excluded.runner_id,
 			status = excluded.status,
 			manifest_digest = excluded.manifest_digest,
-			manifest_json = excluded.manifest_json,
+			manifest_json = COALESCE(excluded.manifest_json, runner_runs.manifest_json),
 			error = excluded.error,
 			updated_at = excluded.updated_at
 	`, run.ID, run.ConversationID, run.RunnerID, run.Status, nullString(run.ManifestDigest), nullString(run.ManifestJSON), nullString(run.Error), run.CreatedAt, run.UpdatedAt)

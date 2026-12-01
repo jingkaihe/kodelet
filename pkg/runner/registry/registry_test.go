@@ -1714,8 +1714,14 @@ func TestRegistryRestoresStableIdentityAffinityAndLostRuns(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, RunStatusLost, restoredRun.Status)
 	assert.Contains(t, restoredRun.Error, "server restarted")
+	assert.NotEmpty(t, restoredRun.ManifestDigest)
+	assert.Empty(t, restoredRun.ManifestJSON, "manifests stay in SQLite")
+	// Marking the run lost keeps its stored manifest.
+	var durableManifestJSON string
+	require.NoError(t, secondPersistence.db.Reader.GetContext(t.Context(), &durableManifestJSON,
+		`SELECT manifest_json FROM runner_runs WHERE id = ?`, "run-one"))
 	var restoredManifest runnerpayload.Manifest
-	require.NoError(t, json.Unmarshal([]byte(restoredRun.ManifestJSON), &restoredManifest))
+	require.NoError(t, json.Unmarshal([]byte(durableManifestJSON), &restoredManifest))
 	assert.Equal(t, "run-one", restoredManifest.RunID)
 	assert.Equal(t, restoredRun.ManifestDigest, restoredManifest.Digest)
 
