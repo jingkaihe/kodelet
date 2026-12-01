@@ -15,7 +15,7 @@ import (
 
 func TestAll(t *testing.T) {
 	migrations := All()
-	require.Len(t, migrations, 20)
+	require.Len(t, migrations, 21)
 
 	versions := make([]int64, 0, len(migrations))
 	for _, migration := range migrations {
@@ -45,6 +45,7 @@ func TestAll(t *testing.T) {
 		20260924120000,
 		20260929120000,
 		20261017180000,
+		20261201120000,
 	}, versions)
 }
 
@@ -67,6 +68,7 @@ func TestMigrationsCreateExpectedSchema(t *testing.T) {
 	assertTableExists(t, database.Writer.DB, "image_artifacts")
 	assertTableExists(t, database.Writer.DB, "conversation_artifacts")
 	assertIndexExists(t, database.Writer.DB, "idx_conversation_artifacts_artifact")
+	assertColumnExists(t, database.Writer.DB, "conversation_artifacts", "checkpointed_at")
 	assertIndexExists(t, database.Writer.DB, "idx_chat_turns_active")
 	assertTableExists(t, database.Writer.DB, "runner_registrations")
 	assertTableExists(t, database.Writer.DB, "runner_runs")
@@ -149,6 +151,7 @@ func TestMigrationsCreateExpectedSchema(t *testing.T) {
 		20260924120000,
 		20260929120000,
 		20261017180000,
+		20261201120000,
 	}, versions)
 }
 
@@ -443,6 +446,8 @@ func TestMigrationFunctionsReturnTransactionErrors(t *testing.T) {
 		{"conversation search down", Migration20260929120000CreateConversationSearch().Down},
 		{"realtime transcript up", Migration20261017180000CreateRealtimeTranscript().Up},
 		{"realtime transcript down", Migration20261017180000CreateRealtimeTranscript().Down},
+		{"artifact checkpoints up", Migration20261201120000AddArtifactCheckpoints().Up},
+		{"artifact checkpoints down", Migration20261201120000AddArtifactCheckpoints().Down},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			err := tt.run(closedTx(t))
@@ -457,6 +462,11 @@ func TestMigrationsDownFunctions(t *testing.T) {
 	database := openMigrationsTestDB(t)
 	runner := db.NewMigrationRunner(database)
 	require.NoError(t, runner.Run(ctx, All()))
+
+	// Checkpoint rollback keeps the references themselves.
+	require.NoError(t, runner.Rollback(ctx, All()))
+	assertColumnMissing(t, database.Writer.DB, "conversation_artifacts", "checkpointed_at")
+	assertColumnExists(t, database.Writer.DB, "conversation_artifacts", "artifact_id")
 
 	require.NoError(t, runner.Rollback(ctx, All()))
 	assertTableMissing(t, database.Writer.DB, "realtime_transcript")

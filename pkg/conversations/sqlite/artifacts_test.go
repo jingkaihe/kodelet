@@ -36,10 +36,19 @@ func TestArtifactConversationLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	attachment.ViewURL = "https://old.example/i/" + attachment.ShortCode
 
+	uncheckpointed := func() int {
+		var count int
+		require.NoError(t, store.db.Reader.Get(&count, `SELECT COUNT(*) FROM conversation_artifacts r
+			LEFT JOIN conversations c ON c.id = r.conversation_id
+			WHERE c.id IS NULL OR r.checkpointed_at IS NOT c.updated_at`))
+		return count
+	}
+
 	// A checkpoint without the completed result must retain the uploaded reference.
 	require.NoError(t, store.Save(t.Context(), parent))
 	_, path, err := images.Get(t.Context(), parent.ID, attachment.ArtifactID)
 	require.NoError(t, err)
+	assert.Equal(t, 1, uncheckpointed(), "an upload missing from the checkpoint stays unverified")
 	parent.ToolResults["generate"] = tooltypes.StructuredToolResult{
 		ToolName:    "generate",
 		Success:     true,
@@ -53,6 +62,7 @@ func TestArtifactConversationLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	parent.RawMessages = json.RawMessage(`[{"type":"compaction","encrypted_content":"opaque"}]`)
 	require.NoError(t, store.Save(t.Context(), parent))
+	assert.Zero(t, uncheckpointed(), "saves mark the references they contain")
 	// Cleanup must still find attachments belonging to archived calls.
 	_, err = store.db.Writer.Exec(`UPDATE image_artifacts SET created_at = ?`, time.Now().Add(-48*time.Hour))
 	require.NoError(t, err)

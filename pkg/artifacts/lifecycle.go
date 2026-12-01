@@ -17,14 +17,17 @@ import (
 
 // SaveReferences adds references from an authoritative conversation snapshot in its save transaction.
 // It deliberately retains earlier uploads not yet present in a checkpoint. This also handles live forks.
+// Saved references are marked checkpointed at the saved version, so Sweep need not parse them.
 func SaveReferences(ctx context.Context, tx *sqlx.Tx, conversationID string, results map[string]tooltypes.StructuredToolResult) error {
 	for callID, result := range results {
 		for _, attachment := range result.Attachments {
 			if attachment.ArtifactID == "" || attachment.Error != "" {
 				continue
 			}
-			_, err := tx.ExecContext(ctx, `INSERT INTO conversation_artifacts (conversation_id, tool_call_id, artifact_id)
-				VALUES (?, ?, ?) ON CONFLICT DO NOTHING`, conversationID, callID, attachment.ArtifactID)
+			_, err := tx.ExecContext(ctx, `INSERT INTO conversation_artifacts (conversation_id, tool_call_id, artifact_id, checkpointed_at)
+				VALUES (?, ?, ?, (SELECT updated_at FROM conversations WHERE id = ?))
+				ON CONFLICT (conversation_id, tool_call_id, artifact_id) DO UPDATE SET checkpointed_at = excluded.checkpointed_at`,
+				conversationID, callID, attachment.ArtifactID, conversationID)
 			if err != nil {
 				return errors.Wrap(err, "failed to save conversation artifact reference")
 			}
@@ -89,15 +92,17 @@ type artifactReference struct {
 }
 
 type artifactSnapshot struct {
-	exists    bool
-	updatedAt time.Time
-	abandoned []artifactReference
+	exists       bool
+	updatedAt    time.Time
+	abandoned    []artifactReference
+	checkpointed []artifactReference
 }
 
 // Sweep releases abandoned uploads and unreferenced files older than 24 hours.
 // Run one pass at a time, with a context canceled before the database is closed.
 // JSON is inspected once per conversation through the reader pool; only guarded,
-// bounded deletions acquire the writer connection.
+// bounded writes acquire the writer connection. References already checkpointed
+// at the conversation's current version are skipped without parsing.
 func (s *Store) Sweep(ctx context.Context) error {
 	cutoff := time.Now().UTC().Add(-cleanupGrace)
 	var after string
@@ -106,7 +111,9 @@ func (s *Store) Sweep(ctx context.Context) error {
 		if err := s.db.Reader.SelectContext(ctx, &conversations, `
 			SELECT DISTINCT r.conversation_id FROM conversation_artifacts r
 			JOIN image_artifacts a ON a.id = r.artifact_id
+			LEFT JOIN conversations c ON c.id = r.conversation_id
 			WHERE r.conversation_id > ? AND a.created_at < ?
+			AND (c.id IS NULL OR r.checkpointed_at IS NOT c.updated_at)
 			AND NOT EXISTS (SELECT 1 FROM runner_runs rr
 				WHERE rr.conversation_id = r.conversation_id AND rr.status IN ('opening', 'running'))
 			ORDER BY r.conversation_id LIMIT ?`, after, cutoff, cleanupBatchSize); err != nil {
@@ -131,6 +138,9 @@ func (s *Store) Sweep(ctx context.Context) error {
 				}
 				refs = refs[n:]
 			}
+			if err := s.markCheckpointed(ctx, id, snapshot); err != nil {
+				return err
+			}
 		}
 		after = conversations[len(conversations)-1]
 	}
@@ -149,17 +159,25 @@ func (s *Store) abandonedReferences(ctx context.Context, id string, cutoff time.
 		return snapshot, errors.Wrap(err, "failed to read artifact cleanup snapshot")
 	}
 	defer tx.Rollback()
-	var raw sql.NullString
+	// Scan bytes rather than a string to avoid copying the JSON twice.
+	var raw sql.Null[[]byte]
 	err = tx.QueryRowContext(ctx, `SELECT tool_results, updated_at FROM conversations WHERE id = ?`, id).Scan(&raw, &snapshot.updatedAt)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return snapshot, errors.Wrap(err, "failed to read saved artifact references")
 	}
 	snapshot.exists = err == nil
-	var refs []artifactReference
+	// Include fresh references so any found checkpointed are marked too.
+	var refs []struct {
+		artifactReference
+		Eligible bool `db:"eligible"`
+	}
 	if err := tx.SelectContext(ctx, &refs, `
-		SELECT r.tool_call_id, r.artifact_id FROM conversation_artifacts r
+		SELECT r.tool_call_id, r.artifact_id, a.created_at < ? AS eligible
+		FROM conversation_artifacts r
 		JOIN image_artifacts a ON a.id = r.artifact_id
-		WHERE r.conversation_id = ? AND a.created_at < ?`, id, cutoff); err != nil {
+		LEFT JOIN conversations c ON c.id = r.conversation_id
+		WHERE r.conversation_id = ? AND (c.id IS NULL OR r.checkpointed_at IS NOT c.updated_at)`,
+		cutoff, id); err != nil {
 		return snapshot, errors.Wrap(err, "failed to read artifact cleanup references")
 	}
 	if err := tx.Commit(); err != nil {
@@ -176,7 +194,7 @@ func (s *Store) abandonedReferences(ctx context.Context, id string, cutoff time.
 		} `json:"attachments"`
 	}
 	if raw.Valid {
-		if err := json.Unmarshal([]byte(raw.String), &results); err != nil {
+		if err := json.Unmarshal(raw.V, &results); err != nil {
 			logger.G(ctx).WithError(err).WithField("conversation_id", id).Warn("skipping artifact cleanup for unreadable tool results")
 			return snapshot, nil
 		}
@@ -191,11 +209,54 @@ func (s *Store) abandonedReferences(ctx context.Context, id string, cutoff time.
 		}
 	}
 	for _, ref := range refs {
-		if _, ok := checkpointed[ref]; !ok {
-			snapshot.abandoned = append(snapshot.abandoned, ref)
+		if _, ok := checkpointed[ref.artifactReference]; ok {
+			snapshot.checkpointed = append(snapshot.checkpointed, ref.artifactReference)
+		} else if ref.Eligible {
+			snapshot.abandoned = append(snapshot.abandoned, ref.artifactReference)
 		}
 	}
 	return snapshot, nil
+}
+
+// markCheckpointed records references found in an unchanged snapshot.
+func (s *Store) markCheckpointed(ctx context.Context, id string, snapshot artifactSnapshot) error {
+	for refs := snapshot.checkpointed; len(refs) > 0; {
+		n := min(len(refs), cleanupBatchSize)
+		unchanged, err := s.markCheckpointedBatch(ctx, id, snapshot, refs[:n])
+		if err != nil || !unchanged {
+			return err
+		}
+		refs = refs[n:]
+	}
+	return nil
+}
+
+func (s *Store) markCheckpointedBatch(ctx context.Context, id string, snapshot artifactSnapshot, refs []artifactReference) (bool, error) {
+	tx, err := s.db.Writer.BeginTxx(ctx, nil)
+	if err != nil {
+		return false, errors.Wrap(err, "failed to begin artifact checkpoint")
+	}
+	defer tx.Rollback()
+	var updatedAt time.Time
+	if err := tx.GetContext(ctx, &updatedAt, `SELECT updated_at FROM conversations WHERE id = ?`, id); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		return false, errors.Wrap(err, "failed to recheck artifact checkpoint")
+	}
+	if !updatedAt.Equal(snapshot.updatedAt) {
+		return false, nil
+	}
+	for _, ref := range refs {
+		// Copy the stored value so later comparisons are exact.
+		if _, err := tx.ExecContext(ctx, `UPDATE conversation_artifacts
+			SET checkpointed_at = (SELECT updated_at FROM conversations WHERE id = ?)
+			WHERE conversation_id = ? AND tool_call_id = ? AND artifact_id = ?`,
+			id, id, ref.ToolCallID, ref.ArtifactID); err != nil {
+			return false, errors.Wrap(err, "failed to mark checkpointed image reference")
+		}
+	}
+	return true, errors.Wrap(tx.Commit(), "failed to commit artifact checkpoint")
 }
 
 func (s *Store) pruneReferences(ctx context.Context, id string, snapshot artifactSnapshot, refs []artifactReference, cutoff time.Time) (bool, error) {

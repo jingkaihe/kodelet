@@ -306,23 +306,88 @@ func saveCleanupConversation(t testing.TB, database *db.DB, id, results string) 
 	require.NoError(t, err)
 }
 
-func TestSweepCheckpointedReferencesDoNotAcquireWriter(t *testing.T) {
+func uncheckpointedReferences(t testing.TB, database *db.DB) int {
+	t.Helper()
+	var count int
+	require.NoError(t, database.Reader.Get(&count, `SELECT COUNT(*) FROM conversation_artifacts r
+		LEFT JOIN conversations c ON c.id = r.conversation_id
+		WHERE c.id IS NULL OR r.checkpointed_at IS NOT c.updated_at`))
+	return count
+}
+
+func remainingReferences(t testing.TB, database *db.DB) []artifactReference {
+	t.Helper()
+	var refs []artifactReference
+	require.NoError(t, database.Reader.Select(&refs,
+		`SELECT tool_call_id, artifact_id FROM conversation_artifacts ORDER BY tool_call_id`))
+	return refs
+}
+
+func TestSweepSkipsCheckpointedReferences(t *testing.T) {
 	store, database := testStore(t)
 	refs := seedCleanupReferences(t, database, "saved", 2)
 	saveCleanupConversation(t, database, "saved", fmt.Sprintf(`{
 		"call-000": {"attachments": [{"artifactId": %q}], "data": %q, "metadataType": "unknown"},
 		"call-001": {"attachments": [{"artifactId": %q}]}
 	}`, refs[0].ArtifactID, strings.Repeat("large tool output", 4096), refs[1].ArtifactID))
+	require.NoError(t, store.Sweep(t.Context()))
+	assert.Zero(t, uncheckpointedReferences(t, database))
+
 	writer, err := database.Writer.Connx(t.Context())
 	require.NoError(t, err)
 	defer writer.Close()
+	// Results that would abandon both references prove they are not parsed again.
+	_, err = writer.ExecContext(t.Context(), `UPDATE conversations SET tool_results = '{}' WHERE id = 'saved'`)
+	require.NoError(t, err)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	// Holding the only writer makes any attempted acquisition time out.
 	require.NoError(t, store.Sweep(ctx))
-	var count int
-	require.NoError(t, database.Reader.Get(&count, `SELECT COUNT(*) FROM conversation_artifacts`))
-	assert.Equal(t, 2, count)
+	assert.Equal(t, refs, remainingReferences(t, database))
+}
+
+func TestSweepRechecksChangedReferences(t *testing.T) {
+	store, database := testStore(t)
+	refs := seedCleanupReferences(t, database, "saved", 2)
+	saveCleanupConversation(t, database, "saved", fmt.Sprintf(
+		`{"call-000": {"attachments": [{"artifactId": %q}]}, "call-001": {"attachments": [{"artifactId": %q}]}}`,
+		refs[0].ArtifactID, refs[1].ArtifactID))
+	require.NoError(t, store.Sweep(t.Context()))
+	require.Zero(t, uncheckpointedReferences(t, database))
+
+	// A later upload to a checkpointed conversation is still checked.
+	old := time.Now().UTC().Add(-48 * time.Hour)
+	_, err := database.Writer.Exec(`INSERT INTO image_artifacts
+		(id, short_code, filename, mime_type, width, height, size, created_at)
+		VALUES ('art_late', 'art_late', 'image.png', 'image/png', 1, 1, 1, ?)`, old)
+	require.NoError(t, err)
+	_, err = database.Writer.Exec(`INSERT INTO conversation_artifacts (conversation_id, tool_call_id, artifact_id)
+		VALUES ('saved', 'call-late', 'art_late')`)
+	require.NoError(t, err)
+	require.NoError(t, store.Sweep(t.Context()))
+	assert.Equal(t, refs, remainingReferences(t, database))
+
+	// A save that drops a result invalidates its checkpoint.
+	saveCleanupConversation(t, database, "saved", fmt.Sprintf(
+		`{"call-000": {"attachments": [{"artifactId": %q}]}}`, refs[0].ArtifactID))
+	require.NoError(t, store.Sweep(t.Context()))
+	assert.Equal(t, refs[:1], remainingReferences(t, database))
+}
+
+func TestSweepMarksOnlyUnchangedSnapshots(t *testing.T) {
+	store, database := testStore(t)
+	refs := seedCleanupReferences(t, database, "conversation", 1)
+	saveCleanupConversation(t, database, "conversation", fmt.Sprintf(
+		`{"call-000": {"attachments": [{"artifactId": %q}]}}`, refs[0].ArtifactID))
+	snapshot, err := store.abandonedReferences(t.Context(), "conversation", time.Now().UTC().Add(-cleanupGrace))
+	require.NoError(t, err)
+	require.Equal(t, refs, snapshot.checkpointed)
+	// A save dropping the result lands before the mark.
+	saveCleanupConversation(t, database, "conversation", `{}`)
+	require.NoError(t, store.markCheckpointed(t.Context(), "conversation", snapshot))
+	assert.Equal(t, 1, uncheckpointedReferences(t, database))
+	require.NoError(t, store.Sweep(t.Context()))
+	assert.Empty(t, remainingReferences(t, database))
 }
 
 func TestSweepRechecksSnapshotBeforeDeleting(t *testing.T) {
@@ -402,7 +467,8 @@ func TestSweepBatchesAndSharedImages(t *testing.T) {
 	saveCleanupConversation(t, database, "saved", fmt.Sprintf(
 		`{"call-000": {"attachments": [{"artifactId": %q}]}}`, refs[0].ArtifactID))
 	for _, id := range []string{"saved", "abandoned-sharing-image"} {
-		_, err := database.Writer.Exec(`INSERT INTO conversation_artifacts VALUES (?, 'wrong-call', ?)`, id, refs[0].ArtifactID)
+		_, err := database.Writer.Exec(`INSERT INTO conversation_artifacts (conversation_id, tool_call_id, artifact_id)
+			VALUES (?, 'wrong-call', ?)`, id, refs[0].ArtifactID)
 		require.NoError(t, err)
 	}
 	require.NoError(t, store.Sweep(t.Context()))
