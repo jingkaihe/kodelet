@@ -1672,6 +1672,53 @@ func TestSessionRequiresRegistrationBeforeOtherRequests(t *testing.T) {
 	assert.Equal(t, RunnerStatusIdle, runner.Status)
 }
 
+func TestFinishedRunsReleaseManifests(t *testing.T) {
+	database := dbtest.Open(t, filepath.Join(t.TempDir(), "storage.db"))
+	registry, err := New(t.Context(), Options{
+		HeartbeatInterval: time.Hour,
+		HeartbeatTimeout:  2 * time.Hour,
+		NewID:             sequentialIDs(),
+		Persistence:       NewSQLitePersistence(database, "owner-one"),
+	})
+	require.NoError(t, err)
+	link := newFakeLink()
+	registration, err := registry.Register(testRegisterParams("host-one", "/work/project"), link)
+	require.NoError(t, err)
+	configureManifestLink(t, link, registration)
+	markRunnerReady(t, registry, registration)
+	storedManifest := func(runID string) runnerpayload.Manifest {
+		t.Helper()
+		var snapshot string
+		require.NoError(t, database.Reader.GetContext(t.Context(), &snapshot,
+			`SELECT manifest_json FROM runner_runs WHERE id = ?`, runID))
+		var manifest runnerpayload.Manifest
+		require.NoError(t, json.Unmarshal([]byte(snapshot), &manifest))
+		return manifest
+	}
+
+	_, err = registry.OpenRun(t.Context(), registration.RunnerID, testRunOpenParams("run-one", "conversation-one"))
+	require.NoError(t, err)
+	require.NoError(t, registry.CommitConversationAffinity(t.Context(), "conversation-one"))
+	run, ok := registry.Run("run-one")
+	require.True(t, ok)
+	require.NotEmpty(t, run.ManifestJSON, "active runs keep their manifest")
+	require.NoError(t, registry.CloseRun(t.Context(), "run-one", RunStatusSucceeded, nil))
+	run, ok = registry.Run("run-one")
+	require.True(t, ok)
+	assert.Empty(t, run.ManifestJSON)
+	assert.Equal(t, run.ManifestDigest, storedManifest("run-one").Digest)
+
+	// Shutdown marks active runs lost.
+	_, err = registry.OpenRun(t.Context(), registration.RunnerID, testRunOpenParams("run-two", "conversation-one"))
+	require.NoError(t, err)
+	require.NoError(t, registry.Close())
+	run, ok = registry.Run("run-two")
+	require.True(t, ok)
+	assert.Equal(t, RunStatusLost, run.Status)
+	assert.Empty(t, run.ManifestJSON)
+	assert.Equal(t, "run-two", storedManifest("run-two").RunID)
+}
+
 func TestRegistryRestoresStableIdentityAffinityAndLostRuns(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "storage.db")
 	database := dbtest.Open(t, dbPath)

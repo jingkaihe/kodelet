@@ -2162,6 +2162,10 @@ func (r *Registry) finishRunLocked(runID string, status RunStatus, message strin
 	run.Error = message
 	run.UpdatedAt = now
 	run.missingHeartbeats = 0
+	if _, ok := r.persistence.(manifestStore); ok {
+		// Only active runs read it; persistence keeps a copy.
+		run.ManifestJSON = ""
+	}
 	r.affinities.deactivate(run.ConversationID)
 	r.clearRunTransientStateLocked(run.ID)
 	if runner := r.runners[run.RunnerID]; runner != nil && runnerHasActiveRun(runner, runID) {

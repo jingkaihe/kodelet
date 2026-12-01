@@ -60,9 +60,7 @@ func (r *Registry) sessionExtensionTargetLocked(identity UIRequestIdentity, fram
 // RequiredSessionExtensions returns the callback identities from the most recent
 // pinned manifest. Live transports and attachment credentials are never persisted.
 func (r *Registry) RequiredSessionExtensions(conversationID string) ([]string, error) {
-	if store, ok := r.persistence.(interface {
-		SessionExtensionRequirements(context.Context, string) ([]string, error)
-	}); ok {
+	if store, ok := r.persistence.(manifestStore); ok {
 		return store.SessionExtensionRequirements(r.ctx, conversationID)
 	}
 	r.mu.RLock()

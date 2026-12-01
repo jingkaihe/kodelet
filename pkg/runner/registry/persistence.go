@@ -46,6 +46,11 @@ type Persistence interface {
 	Close() error
 }
 
+// manifestStore reads manifests that finished runs no longer hold in memory.
+type manifestStore interface {
+	SessionExtensionRequirements(ctx context.Context, conversationID string) ([]string, error)
+}
+
 // SQLitePersistence stores runner state in Kodelet's shared SQLite database.
 type SQLitePersistence struct {
 	db      *db.DB
