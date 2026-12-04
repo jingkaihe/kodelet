@@ -16,8 +16,8 @@ const (
 	defaultSearchLimit     = 8
 	maxSearchLimit         = 25
 	maxHitsPerConversation = 3
-	// maxRankedMatches bounds the FTS matches ranked per search, so snippets
-	// are built for at most this many events.
+	// maxRankedMatches bounds the in-scope FTS matches ranked per search, so
+	// snippets are built for at most this many events.
 	maxRankedMatches = 2000
 )
 
@@ -148,7 +148,10 @@ func (r searchRequest) matchExpression(anyTerm bool) string {
 }
 
 // SQL ranks events by BM25, demoting tool calls, tool output, and thinking
-// relative to prose, then groups the best hits by conversation.
+// relative to prose, then groups the best hits by conversation. Filters apply
+// before the match limit, so out-of-scope events cannot crowd out matches.
+// CROSS JOIN keeps the full-text index as the outer loop, so it returns
+// matches in rank order and snippets are built only for those kept.
 func (r searchRequest) SQL(anyTerm bool) string {
 	filters := []string{"1"}
 	if len(r.Kinds) > 0 {
@@ -174,14 +177,13 @@ func (r searchRequest) SQL(anyTerm bool) string {
 			"NOT (e.conversation_id = "+current+" AND e.segment >= (SELECT segment_count - 1 FROM conversations WHERE id = "+current+"))",
 			"e.conversation_id NOT IN (SELECT id FROM conversations WHERE parent_id = "+current+")")
 	}
-	return fmt.Sprintf(`WITH matched AS MATERIALIZED (
-	SELECT rowid AS id, rank, snippet(events_fts, 0, '**', '**', '…', 24) AS snippet
-	FROM events_fts WHERE events_fts MATCH %s ORDER BY rank LIMIT %d
-), hits AS (
-	SELECT e.conversation_id, e.entry_index, e.role, e.kind, e.tool_name, m.snippet,
-		m.rank * CASE WHEN e.kind IN ('text', 'compaction') THEN 1.0 ELSE 0.6 END AS score
-	FROM matched m JOIN events e ON e.id = m.id
-	WHERE %s
+	return fmt.Sprintf(`WITH hits AS MATERIALIZED (
+	SELECT e.conversation_id, e.entry_index, e.role, e.kind, e.tool_name,
+		snippet(events_fts, 0, '**', '**', '…', 24) AS snippet,
+		events_fts.rank * CASE WHEN e.kind IN ('text', 'compaction') THEN 1.0 ELSE 0.6 END AS score
+	FROM events_fts CROSS JOIN events e ON e.id = events_fts.rowid
+	WHERE events_fts MATCH %s AND %s
+	ORDER BY events_fts.rank LIMIT %d
 ), ranked AS (
 	SELECT h.*,
 		ROW_NUMBER() OVER (PARTITION BY h.conversation_id ORDER BY h.score, h.entry_index) AS hit_rank,
@@ -198,7 +200,7 @@ JOIN ranked r ON r.conversation_id = t.conversation_id
 JOIN conversations c ON c.id = r.conversation_id
 WHERE r.hit_rank <= %d
 ORDER BY t.best, r.conversation_id, r.hit_rank`,
-		sqlString(r.matchExpression(anyTerm)), maxRankedMatches, strings.Join(filters, " AND "),
+		sqlString(r.matchExpression(anyTerm)), strings.Join(filters, " AND "), maxRankedMatches,
 		r.Limit, maxHitsPerConversation)
 }
 

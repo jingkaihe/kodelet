@@ -236,6 +236,8 @@ func TestSearchQuotesUserInputAndFilters(t *testing.T) {
 	assert.Contains(t, sql, `MATCH '"O''Brien"* AND "drop table"'`, "terms are quoted for FTS5 and SQL")
 	assert.Contains(t, sql, "e.kind IN ('tool-result', 'thinking')")
 	assert.Contains(t, sql, "cwd = '/srv/it''s'")
+	assert.Less(t, strings.Index(sql, "cwd = '/srv/it''s'"), strings.Index(sql, "LIMIT 2000"),
+		"filters apply before the match limit, so out-of-scope matches cannot crowd out in-scope ones")
 	assert.NotContains(t, sql, "conv-current", "include_current searches this conversation too")
 	assert.Contains(t, sql, "LIMIT 3")
 
