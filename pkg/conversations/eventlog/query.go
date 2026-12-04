@@ -2,6 +2,7 @@ package eventlog
 
 import (
 	"context"
+	"encoding/json"
 	stderrors "errors"
 	"fmt"
 	"math"
@@ -20,9 +21,11 @@ const (
 	QueryTimeout = 10 * time.Second
 	// MaxQueryBytes bounds the SQL text.
 	MaxQueryBytes = 32 * 1024
-	// maxResponseBytes bounds a result's approximate encoded size; rows past
-	// it are dropped and the result is marked truncated.
-	maxResponseBytes = 1 << 20
+	// maxResponseBytes bounds the JSON encoding of a result's columns and
+	// rows; rows past it are dropped and the result is marked truncated. It
+	// leaves room for the other fields and for callers that wrap the result
+	// under a 1 MiB limit, such as the memory extension's structured content.
+	maxResponseBytes = 1<<20 - 16<<10
 )
 
 // ErrInvalidQuery matches every QueryError.
@@ -93,7 +96,11 @@ func (s *Store) Query(ctx context.Context, request convtypes.EventQueryRequest) 
 		return convtypes.EventQueryResponse{}, errors.Wrap(err, "failed to read query columns")
 	}
 	response := convtypes.EventQueryResponse{Columns: columns, Rows: [][]any{}}
-	size := 0
+	encodedColumns, err := json.Marshal(columns)
+	if err != nil {
+		return convtypes.EventQueryResponse{}, errors.Wrap(err, "failed to encode query columns")
+	}
+	size := len(encodedColumns)
 	values := make([]any, len(columns))
 	pointers := make([]any, len(columns))
 	for i := range values {
@@ -108,19 +115,28 @@ func (s *Store) Query(ctx context.Context, request convtypes.EventQueryRequest) 
 			return convtypes.EventQueryResponse{}, s.queryContextError(ctx, err)
 		}
 		row := make([]any, len(values))
+		truncatedCells := 0
 		for i, value := range values {
 			var truncated bool
 			row[i], truncated = jsonValue(value, maxCellChars)
 			if truncated {
-				response.TruncatedCells++
+				truncatedCells++
 			}
-			size += valueSize(row[i])
 		}
-		if size > maxResponseBytes && len(response.Rows) > 0 {
+		encoded, err := json.Marshal(row)
+		if err != nil {
+			return convtypes.EventQueryResponse{}, errors.Wrap(err, "failed to encode a query row")
+		}
+		size += len(encoded) + 1
+		if size > maxResponseBytes {
+			if len(response.Rows) == 0 {
+				return convtypes.EventQueryResponse{}, invalidQuery("the first row is larger than the %d KiB result limit; select fewer or shorter columns, such as substr(content, 1, 2000)", maxResponseBytes>>10)
+			}
 			response.Truncated = true
 			break
 		}
 		response.Rows = append(response.Rows, row)
+		response.TruncatedCells += truncatedCells
 	}
 	if err := rows.Err(); err != nil {
 		return convtypes.EventQueryResponse{}, s.queryContextError(ctx, err)
@@ -315,11 +331,4 @@ func capChars(value string, maxChars int) (string, bool) {
 		end += size
 	}
 	return value[:end] + fmt.Sprintf("… [+%d chars]", count-maxChars), true
-}
-
-func valueSize(value any) int {
-	if text, ok := value.(string); ok {
-		return len(text) + 2
-	}
-	return 8
 }

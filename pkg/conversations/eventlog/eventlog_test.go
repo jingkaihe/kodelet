@@ -345,6 +345,29 @@ func TestQueryCapsRowsCellsAndTime(t *testing.T) {
 	}
 }
 
+func TestQueryBoundsTheEncodedResult(t *testing.T) {
+	store := openEventLog(t)
+	// JSON encodes each '<' as \u003c, so a 100,000-character value takes
+	// 600,000 bytes and only one such row fits.
+	escaped, err := store.Query(t.Context(), convtypes.EventQueryRequest{
+		SQL:          "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 20) SELECT printf('%.*c', 100000, '<') AS c FROM c",
+		MaxCellChars: convtypes.MaxEventQueryCellChars,
+	})
+	require.NoError(t, err)
+	assert.Len(t, escaped.Rows, 1)
+	assert.True(t, escaped.Truncated)
+	encoded, err := json.Marshal(escaped)
+	require.NoError(t, err)
+	assert.Less(t, len(encoded), 1<<20)
+
+	_, err = store.Query(t.Context(), convtypes.EventQueryRequest{
+		SQL:          "SELECT printf('%.*c', 100000, '<') AS a, printf('%.*c', 100000, '<') AS b",
+		MaxCellChars: convtypes.MaxEventQueryCellChars,
+	})
+	require.ErrorIs(t, err, ErrInvalidQuery)
+	assert.Contains(t, err.Error(), "the first row is larger than the 1008 KiB result limit")
+}
+
 func TestNewStoreRebuildsAnotherSchemaVersion(t *testing.T) {
 	path := filepath.Join(t.TempDir(), FileName)
 	database, err := db.Open(t.Context(), path)
