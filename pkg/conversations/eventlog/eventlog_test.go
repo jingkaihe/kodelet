@@ -438,6 +438,20 @@ func TestQueryCapsRowsCellsAndTime(t *testing.T) {
 	}
 }
 
+func TestQuerySendsIntegersADoubleCannotHoldAsText(t *testing.T) {
+	store := openEventLog(t)
+	response := query(t, store, "SELECT 9007199254740991 AS safe, 9007199254740993 AS big, -9007199254740993 AS negative, CAST(1 << 60 AS REAL) AS real")
+	assert.Equal(t, [][]any{{int64(9007199254740991), "9007199254740993", "-9007199254740993", float64(1 << 60)}}, response.Rows)
+
+	// Clients decode numbers as doubles, as Go's any and JavaScript do.
+	encoded, err := json.Marshal(response)
+	require.NoError(t, err)
+	var decoded convtypes.EventQueryResponse
+	require.NoError(t, json.Unmarshal(encoded, &decoded))
+	assert.Equal(t, [][]any{{float64(9007199254740991), "9007199254740993", "-9007199254740993", float64(1 << 60)}}, decoded.Rows,
+		"every value survives the round trip, including a large REAL")
+}
+
 func TestQueryBoundsTheEncodedResult(t *testing.T) {
 	store := openEventLog(t)
 	// JSON encodes each '<' as \u003c, so a 100,000-character value takes

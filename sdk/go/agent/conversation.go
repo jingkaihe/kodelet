@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -200,8 +199,8 @@ type QueryConversationsOptions struct {
 }
 
 // ConversationQueryResult holds a query's columns and rows. Values decode as
-// int64 for integers, float64 for other numbers, string, or nil; text cut at
-// MaxCellChars ends with "… [+N chars]".
+// float64, string, or nil; integers beyond ±(2^53-1) arrive as decimal
+// strings, and text cut at MaxCellChars ends with "… [+N chars]".
 type ConversationQueryResult struct {
 	Columns []string `json:"columns"`
 	Rows    [][]any  `json:"rows"`
@@ -213,37 +212,6 @@ type ConversationQueryResult struct {
 	// may be incomplete while it is nonzero.
 	IndexPending int   `json:"indexPending"`
 	ElapsedMs    int64 `json:"elapsedMs"`
-}
-
-// UnmarshalJSON decodes integer values as int64, because float64 holds
-// integers exactly only up to 2^53.
-func (r *ConversationQueryResult) UnmarshalJSON(data []byte) error {
-	type plain ConversationQueryResult
-	var decoded plain
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.UseNumber()
-	if err := decoder.Decode(&decoded); err != nil {
-		return err
-	}
-	for _, row := range decoded.Rows {
-		for i, value := range row {
-			if number, ok := value.(json.Number); ok {
-				row[i] = queryNumber(number)
-			}
-		}
-	}
-	*r = ConversationQueryResult(decoded)
-	return nil
-}
-
-func queryNumber(number json.Number) any {
-	if value, err := number.Int64(); err == nil {
-		return value
-	}
-	if value, err := number.Float64(); err == nil {
-		return value
-	}
-	return number.String()
 }
 
 // QueryConversations runs one read-only SQL statement (SELECT, WITH, or

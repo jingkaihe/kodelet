@@ -6,6 +6,7 @@ import (
 	stderrors "errors"
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -26,6 +27,10 @@ const (
 	// leaves room for the other fields and for callers that wrap the result
 	// under a 1 MiB limit, such as the memory extension's structured content.
 	maxResponseBytes = 1<<20 - 16<<10
+	// maxExactInteger is the largest integer a double holds exactly. JSON
+	// clients such as JavaScript read every number as a double, so larger
+	// integers are sent as decimal strings.
+	maxExactInteger = 1<<53 - 1
 )
 
 // ErrInvalidQuery matches every QueryError.
@@ -296,7 +301,12 @@ func stripLeadingComments(text string) string {
 // text at maxChars characters.
 func jsonValue(value any, maxChars int) (any, bool) {
 	switch typed := value.(type) {
-	case nil, int64, bool:
+	case nil, bool:
+		return typed, false
+	case int64:
+		if typed > maxExactInteger || typed < -maxExactInteger {
+			return strconv.FormatInt(typed, 10), false
+		}
 		return typed, false
 	case float64:
 		if math.IsNaN(typed) || math.IsInf(typed, 0) {

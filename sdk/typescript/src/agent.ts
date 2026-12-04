@@ -214,7 +214,8 @@ export interface QueryConversationsOptions {
 
 /**
  * One read-only query's columns and rows. Values are numbers, strings, or
- * null; text cut at `maxCellChars` ends with "… [+N chars]".
+ * null; integers beyond ±(2^53-1) arrive as decimal strings, and text cut at
+ * `maxCellChars` ends with "… [+N chars]".
  */
 export interface ConversationQueryResult {
   columns: string[];

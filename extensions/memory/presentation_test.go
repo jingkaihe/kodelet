@@ -28,7 +28,7 @@ func TestQueryPresentsShortRowsAsAMarkdownTable(t *testing.T) {
 			Columns: []string{"conversation_id", "entry_index", "tool_name", "snippet"},
 			Rows: [][]any{
 				{"eval-c01-flaky", float64(3), "bash", "--- FAIL: **TestCartTotals** | x_y"},
-				{"eval-c09", int64(9007199254740993), nil, "<b>nil</b> pointer"},
+				{"eval-c09", float64(12), nil, "<b>nil</b> pointer"},
 			},
 			IndexPending: 1,
 		}, nil
@@ -46,7 +46,7 @@ func TestQueryPresentsShortRowsAsAMarkdownTable(t *testing.T) {
 		"| conversation\\_id | entry\\_index | tool\\_name | snippet |\n"+
 		"| --- | ---: | --- | --- |\n"+
 		"| eval-c01-flaky | 3 | bash | --- FAIL: \\*\\*TestCartTotals\\*\\* \\| x\\_y |\n"+
-		"| eval-c09 | 9007199254740993 | _null_ | \\<b\\>nil\\</b\\> pointer |\n\n"+
+		"| eval-c09 | 12 | _null_ | \\<b\\>nil\\</b\\> pointer |\n\n"+
 		"_1 conversation not indexed yet._", presentation.Body)
 }
 

@@ -203,7 +203,7 @@ func TestQueryConversationsSendsSQLAndDecodesRows(t *testing.T) {
 	fake := conversationFake(t, func(f *fakeACP, message jsonrpc.Message) {
 		f.respond(message.ID, map[string]any{
 			"columns":        []string{"conversation_id", "entry_index", "content"},
-			"rows":           []any{[]any{"conv-1", 6, "region: eu-central-1"}, []any{"conv-2", int64(9007199254740993), 2.5}},
+			"rows":           []any{[]any{"conv-1", 6, "region: eu-central-1"}, []any{"conv-2", 3, nil}},
 			"truncated":      true,
 			"truncatedCells": 1,
 			"indexPending":   2,
@@ -220,7 +220,7 @@ func TestQueryConversationsSendsSQLAndDecodesRows(t *testing.T) {
 	assert.JSONEq(t, `{"sql":"SELECT conversation_id, entry_index, content FROM events","maxRows":2,"maxCellChars":50}`, string(request.Params))
 	assert.Equal(t, ConversationQueryResult{
 		Columns:        []string{"conversation_id", "entry_index", "content"},
-		Rows:           [][]any{{"conv-1", int64(6), "region: eu-central-1"}, {"conv-2", int64(9007199254740993), 2.5}},
+		Rows:           [][]any{{"conv-1", float64(6), "region: eu-central-1"}, {"conv-2", float64(3), nil}},
 		Truncated:      true,
 		TruncatedCells: 1,
 		IndexPending:   2,

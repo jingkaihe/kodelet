@@ -52,7 +52,7 @@ func TestQueryConversationEventsReadsOnlyTheEventLog(t *testing.T) {
 	var result convtypes.EventQueryResponse
 	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &result))
 	assert.Equal(t, []string{"conversation_id", "entry_index", "kind", "tool_name", "content"}, result.Columns)
-	assert.Equal(t, [][]any{{"conv-events", int64(2), "tool-result", "bash", "region: needle-7731"}}, result.Rows,
+	assert.Equal(t, [][]any{{"conv-events", float64(2), "tool-result", "bash", "region: needle-7731"}}, result.Rows,
 		"a save is visible to the next query without waiting for the background sweep")
 	assert.Zero(t, result.IndexPending)
 
