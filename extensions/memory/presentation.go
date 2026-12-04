@@ -282,7 +282,9 @@ func numericColumn(rows [][]any, column int) bool {
 		if column >= len(row) || row[column] == nil {
 			continue
 		}
-		if _, ok := row[column].(float64); !ok {
+		switch row[column].(type) {
+		case int64, float64:
+		default:
 			return false
 		}
 		seen = true

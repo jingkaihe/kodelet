@@ -1,6 +1,10 @@
 package conversations
 
-import "time"
+import (
+	"bytes"
+	"encoding/json"
+	"time"
+)
 
 // Event kinds in the conversation event log.
 const (
@@ -42,6 +46,7 @@ type EventQueryRequest struct {
 
 // EventQueryResponse holds a query's columns and rows. Values are JSON
 // numbers, strings, or null; truncated text ends with "… [+N chars]".
+// Decoded integers are int64 and other numbers float64.
 type EventQueryResponse struct {
 	Columns []string `json:"columns"`
 	Rows    [][]any  `json:"rows"`
@@ -53,4 +58,35 @@ type EventQueryResponse struct {
 	// log; results may be incomplete while it is nonzero.
 	IndexPending int   `json:"indexPending"`
 	ElapsedMs    int64 `json:"elapsedMs"`
+}
+
+// UnmarshalJSON decodes integer values as int64, because float64 holds
+// integers exactly only up to 2^53.
+func (r *EventQueryResponse) UnmarshalJSON(data []byte) error {
+	type plain EventQueryResponse
+	var decoded plain
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	if err := decoder.Decode(&decoded); err != nil {
+		return err
+	}
+	for _, row := range decoded.Rows {
+		for i, value := range row {
+			if number, ok := value.(json.Number); ok {
+				row[i] = queryNumber(number)
+			}
+		}
+	}
+	*r = EventQueryResponse(decoded)
+	return nil
+}
+
+func queryNumber(number json.Number) any {
+	if value, err := number.Int64(); err == nil {
+		return value
+	}
+	if value, err := number.Float64(); err == nil {
+		return value
+	}
+	return number.String()
 }

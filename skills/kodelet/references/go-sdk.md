@@ -143,7 +143,7 @@ result, err := client.QueryConversations(ctx, "SELECT conversation_id, entry_ind
 var rpcErr *agent.RPCError // a rejected query, such as a syntax error, explains why in rpcErr.Message
 ```
 
-`MaxRows` is 1-1000 (0 uses 100) and `MaxCellChars` 1-100000 (0 uses 4000); values decode as `float64`, `string`, or `nil`, and cut text ends with `… [+N chars]`. `Truncated`, `TruncatedCells`, and `IndexPending` report rows left out, values cut, and conversations not yet indexed. Older daemons return `agent.ErrConversationQueryUnsupported`.
+`MaxRows` is 1-1000 (0 uses 100) and `MaxCellChars` 1-100000 (0 uses 4000); values decode as `int64` for integers, `float64` for other numbers, `string`, or `nil`, and cut text ends with `… [+N chars]`. `Truncated`, `TruncatedCells`, and `IndexPending` report rows left out, values cut, and conversations not yet indexed. Older daemons return `agent.ErrConversationQueryUnsupported`.
 
 ## Task progress
 
