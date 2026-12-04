@@ -26,6 +26,7 @@ interface FakeACPProcessOptions {
   sessionExtensionsVersion?: number;
   conversationHierarchyVersion?: number;
   conversationsVersion?: number;
+  conversationsQuery?: boolean;
 }
 
 class FakeACPProcess extends EventEmitter implements SpawnedProcess {
@@ -122,7 +123,10 @@ class FakeACPProcess extends EventEmitter implements SpawnedProcess {
           authMethods: [],
           _meta: { ...(this.options.steeringSupported === false ? {} : { steering: { supported: true } }),
             ...(this.options.conversationHierarchyVersion === undefined ? {} : { conversationHierarchy: { version: this.options.conversationHierarchyVersion } }),
-            ...(this.options.conversationsVersion === undefined ? {} : { conversations: { version: this.options.conversationsVersion } }),
+            ...(this.options.conversationsVersion === undefined ? {} : { conversations: {
+              version: this.options.conversationsVersion,
+              ...(this.options.conversationsQuery === undefined ? {} : { query: this.options.conversationsQuery }),
+            } }),
             ...(this.options.sessionExtensionsVersion === undefined ? {} : { sessionExtensions: { version: this.options.sessionExtensionsVersion } }) },
         });
         return;
@@ -1403,6 +1407,51 @@ test("Conversation get rejects a response without the requested transcript", asy
     },
   }) });
   await assert.rejects(() => client.getConversation("conv-9", { format: "messages" }), /Invalid _conversation\/get response/);
+});
+
+test("Conversation queries send read-only SQL and decode rows", async () => {
+  const requests: unknown[] = [];
+  const queryResult = {
+    columns: ["conversation_id", "entry_index", "content"],
+    rows: [["conv-1", 6, "region: eu-central-1"], ["conv-2", 3, null]],
+    truncated: true,
+    truncatedCells: 1,
+    indexPending: 2,
+    elapsedMs: 4,
+  };
+  const client = new Client({ server: "http://daemon", runner: "runner-one", spawn: (_command, flags) => {
+    assert.deepEqual(flags, ["acp", "--server", "http://daemon"], "queries do not select a runner");
+    return new FakeACPProcess({
+      conversationsVersion: 1,
+      conversationsQuery: true,
+      onRequest({ method, params, id }, fake) {
+        if (method !== "_conversation/query") return false;
+        requests.push(params);
+        if ((params as { sql: string }).sql === "SELECT nope") fake.respondError(id, "SQL logic error: no such column: nope (1)", -32602);
+        else fake.respond(id, queryResult);
+        return true;
+      },
+    });
+  } });
+
+  assert.deepEqual(await client.queryConversations(" SELECT conversation_id, entry_index, content FROM events ", { maxRows: 2, maxCellChars: 50 }), queryResult);
+  await assert.rejects(() => client.queryConversations("SELECT nope"), /no such column: nope/);
+  await assert.rejects(() => client.queryConversations("  "), /non-empty query/);
+  assert.deepEqual(requests, [
+    { sql: "SELECT conversation_id, entry_index, content FROM events", maxRows: 2, maxCellChars: 50 },
+    { sql: "SELECT nope" },
+  ]);
+});
+
+test("Conversation queries require the query flag", async () => {
+  const client = new Client({ spawn: () => new FakeACPProcess({
+    conversationsVersion: 1,
+    onRequest({ method }) {
+      assert.notEqual(method, "_conversation/query", "older daemons are never sent the query");
+      return false;
+    },
+  }) });
+  await assert.rejects(() => client.queryConversations("SELECT 1"), /_meta.conversations.query/);
 });
 
 test("Conversation methods require the conversations capability", async () => {

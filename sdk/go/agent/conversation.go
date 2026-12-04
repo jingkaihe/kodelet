@@ -14,6 +14,7 @@ const (
 	conversationStopMethod   = "_conversation/stop"
 	conversationSearchMethod = "_conversation/search"
 	conversationGetMethod    = "_conversation/get"
+	conversationQueryMethod  = "_conversation/query"
 	// codeResourceNotFound is ACP's error code for a missing resource.
 	codeResourceNotFound = -32002
 )
@@ -25,6 +26,9 @@ var (
 	// ErrConversationsUnsupported reports that kodelet acp predates the
 	// conversation methods (conversations version 1).
 	ErrConversationsUnsupported = errors.New("kodelet acp does not support conversation methods (conversations version 1); update Kodelet and the daemon")
+	// ErrConversationQueryUnsupported reports that kodelet acp predates
+	// QueryConversations (_meta.conversations.query).
+	ErrConversationQueryUnsupported = errors.New("kodelet acp does not support conversation queries (_meta.conversations.query); update Kodelet and the daemon")
 )
 
 // Turn statuses reported by ConversationTurn.Status.
@@ -186,6 +190,58 @@ type ConversationMessage struct {
 	Content string `json:"content"`
 }
 
+// QueryConversationsOptions configures QueryConversations.
+type QueryConversationsOptions struct {
+	// MaxRows is the maximum number of rows, 1-1000; 0 uses 100.
+	MaxRows int
+	// MaxCellChars caps each text value, 1-100000; 0 uses 4000.
+	MaxCellChars int
+}
+
+// ConversationQueryResult holds a query's columns and rows. Values decode as
+// float64, string, or nil; text cut at MaxCellChars ends with "… [+N chars]".
+type ConversationQueryResult struct {
+	Columns []string `json:"columns"`
+	Rows    [][]any  `json:"rows"`
+	// Truncated reports that the query produced more rows than were returned.
+	Truncated bool `json:"truncated"`
+	// TruncatedCells counts text values cut at MaxCellChars.
+	TruncatedCells int `json:"truncatedCells"`
+	// IndexPending counts conversations not yet in the event log; results
+	// may be incomplete while it is nonzero.
+	IndexPending int   `json:"indexPending"`
+	ElapsedMs    int64 `json:"elapsedMs"`
+}
+
+// QueryConversations runs one read-only SQL statement (SELECT, WITH, or
+// VALUES) against the daemon's conversation event log through a short-lived
+// kodelet acp process. The log has the tables conversations, events, and
+// events_fts (FTS5 over events.content); see kodelet conversation query
+// --help. A query the daemon rejects, such as a syntax error, returns an
+// *RPCError whose Message explains why.
+func (c *Client) QueryConversations(ctx context.Context, sql string, opts QueryConversationsOptions) (ConversationQueryResult, error) {
+	sql = strings.TrimSpace(sql)
+	if sql == "" {
+		return ConversationQueryResult{}, errors.New("sql is required")
+	}
+	params := map[string]any{"sql": sql}
+	if opts.MaxRows != 0 {
+		params["maxRows"] = opts.MaxRows
+	}
+	if opts.MaxCellChars != 0 {
+		params["maxCellChars"] = opts.MaxCellChars
+	}
+	raw, err := c.conversationRequest(ctx, conversationQueryMethod, params)
+	if err != nil {
+		return ConversationQueryResult{}, err
+	}
+	var result ConversationQueryResult
+	if err := json.Unmarshal(raw, &result); err != nil || result.Columns == nil || result.Rows == nil {
+		return ConversationQueryResult{}, errors.New("invalid _conversation/query response from kodelet acp")
+	}
+	return result, nil
+}
+
 // SearchConversations searches saved conversations by full text, most
 // relevant first, through a short-lived kodelet acp process. Bare words match
 // as prefixes and "quoted text" as an exact phrase; all terms must appear in
@@ -312,10 +368,13 @@ func conversationCall(ctx context.Context, conn *acpConn, method string, params 
 		return nil, err
 	}
 	conn.mu.Lock()
-	supported := conn.conversations
+	supported, querySupported := conn.conversations, conn.conversationQuery
 	conn.mu.Unlock()
 	if !supported {
 		return nil, ErrConversationsUnsupported
+	}
+	if method == conversationQueryMethod && !querySupported {
+		return nil, ErrConversationQueryUnsupported
 	}
 	return conn.request(ctx, method, params)
 }

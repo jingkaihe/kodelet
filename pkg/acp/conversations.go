@@ -159,6 +159,48 @@ func (s *Server) handleConversationGet(req *acptypes.Request) error {
 	return s.sendResult(req.ID, response)
 }
 
+// handleConversationQuery answers _conversation/query by running one
+// read-only SQL statement against the daemon's conversation event log.
+// Queries the daemon rejects, such as syntax errors, are invalid params whose
+// message the caller can act on.
+func (s *Server) handleConversationQuery(req *acptypes.Request) error {
+	var params acptypes.ConversationQueryRequest
+	client, ok, err := s.conversationRequest(req, &params, func() error {
+		params.SQL = strings.TrimSpace(params.SQL)
+		switch {
+		case params.SQL == "":
+			return errors.New("sql is required")
+		case params.MaxRows < 0 || params.MaxRows > convtypes.MaxEventQueryRows:
+			return errors.Errorf("maxRows must be between 1 and %d", convtypes.MaxEventQueryRows)
+		case params.MaxCellChars < 0 || params.MaxCellChars > convtypes.MaxEventQueryCellChars:
+			return errors.Errorf("maxCellChars must be between 1 and %d", convtypes.MaxEventQueryCellChars)
+		}
+		return nil
+	})
+	if !ok {
+		return err
+	}
+	result, err := client.QueryConversationEvents(s.clientCtx, convtypes.EventQueryRequest{
+		SQL:          params.SQL,
+		MaxRows:      params.MaxRows,
+		MaxCellChars: params.MaxCellChars,
+	})
+	var httpErr *chat.ControlPlaneHTTPError
+	if errors.As(err, &httpErr) && httpErr.StatusCode == http.StatusBadRequest && httpErr.Message != "" {
+		return s.sendError(req.ID, acptypes.ErrCodeInvalidParams, httpErr.Message, nil)
+	}
+	if err != nil {
+		return s.sendConversationError(req, err)
+	}
+	if result.Rows == nil {
+		result.Rows = [][]any{}
+	}
+	if result.Columns == nil {
+		result.Columns = []string{}
+	}
+	return s.sendResult(req.ID, acptypes.ConversationQueryResponse(result))
+}
+
 // conversationRequest decodes and validates a conversation method's params and
 // returns the server client. When ok is false the error response has been
 // sent and err is the result of sending it.

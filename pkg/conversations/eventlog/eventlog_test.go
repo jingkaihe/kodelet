@@ -1,0 +1,352 @@
+package eventlog
+
+import (
+	"encoding/json"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+	"unicode/utf8"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/jingkaihe/kodelet/pkg/conversations/searchindex"
+	"github.com/jingkaihe/kodelet/pkg/conversations/sqlite"
+	"github.com/jingkaihe/kodelet/pkg/db"
+	"github.com/jingkaihe/kodelet/pkg/db/dbtest"
+	convtypes "github.com/jingkaihe/kodelet/pkg/types/conversations"
+	llmtypes "github.com/jingkaihe/kodelet/pkg/types/llm"
+	tooltypes "github.com/jingkaihe/kodelet/pkg/types/tools"
+)
+
+const anthropicTranscript = `[
+	{"role": "user", "content": [{"type": "text", "text": "Please inspect the price columns"}]},
+	{"role": "assistant", "content": [
+		{"type": "thinking", "thinking": "private reasoning words", "signature": "sig"},
+		{"type": "text", "text": "I will describe the table."},
+		{"type": "tool_use", "id": "toolu_1", "name": "bash", "input": {"command": "sqlite3 shop.db .schema", "description": "Describe tables", "timeout": 10}}
+	]},
+	{"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_1", "content": [{"type": "text", "text": "CREATE TABLE items_g2 (prc_v2 INTEGER) -- migrated price column"}]}]},
+	{"role": "assistant", "content": [{"type": "text", "text": "The schema is described."}]}
+]`
+
+const appendedTranscript = `[
+	{"role": "user", "content": [{"type": "text", "text": "Please inspect the price columns"}]},
+	{"role": "assistant", "content": [
+		{"type": "thinking", "thinking": "private reasoning words", "signature": "sig"},
+		{"type": "text", "text": "I will describe the table."},
+		{"type": "tool_use", "id": "toolu_1", "name": "bash", "input": {"command": "sqlite3 shop.db .schema", "description": "Describe tables", "timeout": 10}}
+	]},
+	{"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_1", "content": [{"type": "text", "text": "CREATE TABLE items_g2 (prc_v2 INTEGER) -- migrated price column"}]}]},
+	{"role": "assistant", "content": [{"type": "text", "text": "The schema is described."}]},
+	{"role": "user", "content": [{"type": "text", "text": "Thanks, remember the zebra marker"}]}
+]`
+
+func testRecord(id string) convtypes.ConversationRecord {
+	record := convtypes.NewConversationRecord(id)
+	record.Provider = "anthropic"
+	record.CWD = "/workspace/shop"
+	record.Summary = "Price columns"
+	record.RawMessages = json.RawMessage(anthropicTranscript)
+	record.CompactionHistory = &convtypes.CompactionHistory{Segments: []convtypes.CompactedSegment{{
+		RawMessages: json.RawMessage(`[{"role": "user", "content": [{"type": "text", "text": "Archived question about kumquats"}]}]`),
+		Marker: llmtypes.CompactionMarker{
+			ID: "marker", Method: "summary", Summary: "Earlier we fixed the parser.",
+			CreatedAt: time.Date(2026, 11, 1, 9, 30, 0, 0, time.UTC),
+		},
+	}}}
+	return record
+}
+
+func openEventLog(t *testing.T) *Store {
+	t.Helper()
+	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), FileName))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	store, err := NewStore(t.Context(), database)
+	require.NoError(t, err)
+	return store
+}
+
+func query(t *testing.T, store *Store, sql string) convtypes.EventQueryResponse {
+	t.Helper()
+	response, err := store.Query(t.Context(), convtypes.EventQueryRequest{SQL: sql})
+	require.NoError(t, err)
+	return response
+}
+
+func TestBuildDocumentProjectsEveryEntryAtSearchPositions(t *testing.T) {
+	record := testRecord("conv-1")
+	resultTime := time.Date(2026, 12, 1, 14, 3, 0, 0, time.UTC)
+	record.ToolResults = map[string]tooltypes.StructuredToolResult{
+		"toolu_1": {ToolName: "bash", Success: false, Error: "exit status 1", Timestamp: resultTime},
+	}
+
+	document, err := BuildDocument(record)
+	require.NoError(t, err)
+	assert.Equal(t, 2, document.Conversation.SegmentCount)
+	assert.Equal(t, "Price columns", document.Conversation.Title)
+
+	type row struct {
+		Index   int
+		Segment int
+		Role    string
+		Kind    string
+		Tool    string
+		IsError bool
+		Content string
+	}
+	var rows []row
+	for _, event := range document.Events {
+		rows = append(rows, row{event.EntryIndex, event.Segment, event.Role, event.Kind, event.ToolName, event.IsError, event.Content})
+	}
+	assert.Equal(t, []row{
+		{0, 0, "user", "text", "", false, "Archived question about kumquats"},
+		{1, 0, "assistant", "compaction", "", false, "Earlier we fixed the parser."},
+		{2, 1, "user", "text", "", false, "Please inspect the price columns"},
+		{3, 1, "assistant", "thinking", "", false, "private reasoning words"},
+		{4, 1, "assistant", "text", "", false, "I will describe the table."},
+		{5, 1, "assistant", "tool-use", "bash", false, "command: sqlite3 shop.db .schema\ndescription: Describe tables\ntimeout: 10"},
+		{6, 1, "user", "tool-result", "bash", true, "CREATE TABLE items_g2 (prc_v2 INTEGER) -- migrated price column"},
+		{7, 1, "assistant", "text", "", false, "The schema is described."},
+	}, rows, "thinking and tool output are projected, unlike the search index")
+	require.NotNil(t, document.Events[6].CreatedAt)
+	assert.Equal(t, resultTime, *document.Events[6].CreatedAt)
+	require.NotNil(t, document.Events[1].CreatedAt)
+
+	// Every search entry points at the event holding the same text, so search
+	// hits, citations, and event log reads share one numbering.
+	search, err := searchindex.BuildDocument(record)
+	require.NoError(t, err)
+	checked := 0
+	for _, entry := range search.Entries {
+		if entry.EntryIndex < 0 {
+			continue
+		}
+		event := document.Events[entry.EntryIndex]
+		assert.Equal(t, entry.Kind, event.Kind, "entry %d", entry.EntryIndex)
+		if entry.Kind == convtypes.SearchEntryKindToolUse {
+			assert.Equal(t, entry.Payload, event.ToolName+"\n"+event.Content)
+		} else {
+			assert.Equal(t, entry.Payload, event.Content)
+		}
+		checked++
+	}
+	assert.Equal(t, 6, checked)
+}
+
+func TestBuildDocumentUsesRegisteredToolNames(t *testing.T) {
+	record := convtypes.NewConversationRecord("conv-subscription")
+	record.Provider = "anthropic"
+	// Anthropic subscription mode saves capitalized tool names.
+	record.RawMessages = json.RawMessage(`[
+		{"role": "user", "content": [{"type": "text", "text": "List files"}]},
+		{"role": "assistant", "content": [
+			{"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": {"command": "ls"}},
+			{"type": "tool_use", "id": "toolu_2", "name": "Memory_query", "input": {"sql": "SELECT 1"}}
+		]},
+		{"role": "user", "content": [
+			{"type": "tool_result", "tool_use_id": "toolu_1", "content": [{"type": "text", "text": "README.md"}]}
+		]}
+	]`)
+	record.ToolResults = map[string]tooltypes.StructuredToolResult{"toolu_1": {ToolName: "bash", Success: true}}
+
+	document, err := BuildDocument(record)
+	require.NoError(t, err)
+	var names []string
+	for _, event := range document.Events {
+		names = append(names, event.Kind+":"+event.ToolName)
+	}
+	assert.Equal(t, []string{"text:", "tool-use:bash", "tool-use:Memory_query", "tool-result:bash"}, names,
+		"calls with a saved result use its registered name; others keep the stored name")
+}
+
+func TestBuildDocumentReturnsMetadataForUnreadableTranscript(t *testing.T) {
+	record := convtypes.NewConversationRecord("broken")
+	record.Provider = "anthropic"
+	record.RawMessages = json.RawMessage(`{"not": "a transcript"}`)
+	document, err := BuildDocument(record)
+	require.Error(t, err)
+	assert.Equal(t, "broken", document.Conversation.ID)
+	assert.Empty(t, document.Events)
+}
+
+func TestCapContentKeepsStartAndEndOnRuneBoundaries(t *testing.T) {
+	content := strings.Repeat("é", 1000) + "MIDDLE" + strings.Repeat("ü", 1000) + "THE-END"
+	capped := capContent(content, 400)
+	assert.True(t, utf8.ValidString(capped))
+	assert.True(t, strings.HasPrefix(capped, "éé"))
+	assert.True(t, strings.HasSuffix(capped, "THE-END"))
+	assert.Contains(t, capped, "bytes omitted")
+	assert.NotContains(t, capped, "MIDDLE")
+	assert.Less(t, len(capped), 500)
+	assert.Equal(t, "short", capContent("short", 400))
+}
+
+func TestIndexerProjectsAppendsAndPrunesSavedConversations(t *testing.T) {
+	conversationStore := sqlite.NewStore(dbtest.OpenTemp(t))
+	first := testRecord("conv-1")
+	require.NoError(t, conversationStore.Save(t.Context(), first))
+	second := testRecord("conv-2")
+	second.RawMessages = json.RawMessage(`[{"role": "user", "content": [{"type": "text", "text": "Unrelated question"}]}]`)
+	second.CompactionHistory = nil
+	second.Metadata = map[string]any{convtypes.ParentConversationIDMetadataKey: "conv-1"}
+	second.Summary = ""
+	require.NoError(t, conversationStore.Save(t.Context(), second))
+
+	store := openEventLog(t)
+	indexer := NewIndexer(store, conversationStore, WithRefreshBudget(5*time.Second))
+	pending, err := indexer.Refresh(t.Context())
+	require.NoError(t, err)
+	assert.Zero(t, pending)
+
+	// Tool output is searchable in the event log but not in conversation search.
+	hits := query(t, store, `
+		SELECT e.conversation_id, e.entry_index, e.kind, e.tool_name
+		FROM events_fts JOIN events e ON e.id = events_fts.rowid
+		WHERE events_fts MATCH 'prc_v2' ORDER BY bm25(events_fts)`)
+	assert.Equal(t, [][]any{{"conv-1", int64(6), "tool-result", "bash"}}, hits.Rows)
+	searchResult, err := conversationStore.Query(t.Context(), convtypes.QueryOptions{SearchTerm: "prc_v2"})
+	require.NoError(t, err)
+	assert.Empty(t, searchResult.ConversationSummaries, "conversation search does not index tool output")
+
+	conversations := query(t, store, `SELECT id, parent_id, title, event_count, segment_count, cwd FROM conversations ORDER BY id`)
+	assert.Equal(t, [][]any{
+		{"conv-1", nil, "Price columns", int64(8), int64(2), "/workspace/shop"},
+		{"conv-2", "conv-1", "Unrelated question", int64(1), int64(1), "/workspace/shop"},
+	}, conversations.Rows, "unnamed conversations are titled by their first message")
+	recent := query(t, store, `SELECT count(*) FROM conversations WHERE updated_at >= datetime('now', '-1 day')`)
+	assert.Equal(t, [][]any{{int64(2)}}, recent.Rows, "times compare with SQLite datetime()")
+
+	before := query(t, store, `SELECT id FROM events WHERE conversation_id = 'conv-1' ORDER BY entry_index`)
+	first.RawMessages = json.RawMessage(appendedTranscript)
+	first.UpdatedAt = first.UpdatedAt.Add(time.Minute)
+	require.NoError(t, conversationStore.Save(t.Context(), first))
+	pending, err = indexer.Refresh(t.Context())
+	require.NoError(t, err)
+	assert.Zero(t, pending)
+	after := query(t, store, `SELECT id FROM events WHERE conversation_id = 'conv-1' ORDER BY entry_index`)
+	require.Len(t, after.Rows, 9)
+	assert.Equal(t, before.Rows, after.Rows[:8], "appending keeps existing event rows")
+	zebra := query(t, store, `SELECT entry_index FROM events_fts JOIN events ON events.id = events_fts.rowid WHERE events_fts MATCH 'zebra'`)
+	assert.Equal(t, [][]any{{int64(8)}}, zebra.Rows)
+
+	require.NoError(t, conversationStore.Delete(t.Context(), "conv-2"))
+	_, err = indexer.Refresh(t.Context())
+	require.NoError(t, err)
+	remaining := query(t, store, `SELECT (SELECT group_concat(id) FROM conversations), (SELECT count(*) FROM events WHERE conversation_id = 'conv-2')`)
+	assert.Equal(t, [][]any{{"conv-1", int64(0)}}, remaining.Rows)
+}
+
+func TestRefreshReportsPendingWhenBudgetExpires(t *testing.T) {
+	conversationStore := sqlite.NewStore(dbtest.OpenTemp(t))
+	for _, id := range []string{"a", "b", "c"} {
+		require.NoError(t, conversationStore.Save(t.Context(), testRecord(id)))
+	}
+	indexer := NewIndexer(openEventLog(t), conversationStore, WithRefreshBudget(time.Nanosecond))
+	pending, err := indexer.Refresh(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, 3, pending)
+}
+
+func TestQueryAcceptsOnlyOneReadStatement(t *testing.T) {
+	store := openEventLog(t)
+	for _, sql := range []string{
+		"SELECT 1",
+		"  -- leading comment\n/* block */ select 1;",
+		"SELECT ';' AS semicolon; -- trailing comment",
+		"VALUES (1)",
+		"WITH t(x) AS (SELECT 1) SELECT x FROM t",
+		"SELECT name FROM pragma_table_info('events')",
+	} {
+		_, err := store.Query(t.Context(), convtypes.EventQueryRequest{SQL: sql})
+		assert.NoError(t, err, sql)
+	}
+	for sql, message := range map[string]string{
+		"ATTACH DATABASE '/tmp/other.db' AS other":   "only SELECT, WITH, or VALUES statements are allowed, not ATTACH",
+		"/* hide */ attach '/tmp/other.db' as other": "not ATTACH",
+		"PRAGMA query_only = 0":                      "not PRAGMA",
+		"DELETE FROM events":                         "not DELETE",
+		"SELECT 1; DROP TABLE events":                "only one statement is allowed",
+		"SELECT 1; ATTACH '/tmp/x' AS x":             "only one statement is allowed",
+		"WITH t(x) AS (SELECT 1) DELETE FROM events": "readonly",
+		"WITH t(x) AS (SELECT 1) INSERT INTO events_fts(events_fts) VALUES ('delete-all')": "readonly",
+		"SELECT load_extension('/tmp/evil.so')":                                            "not authorized",
+		"SELECT * FROM user_access_tokens":                                                 "no such table: user_access_tokens",
+		"   ":                                                                              "the query is empty",
+	} {
+		_, err := store.Query(t.Context(), convtypes.EventQueryRequest{SQL: sql})
+		require.Error(t, err, sql)
+		assert.ErrorIs(t, err, ErrInvalidQuery, sql)
+		assert.Contains(t, err.Error(), message, sql)
+	}
+}
+
+func TestEventLogHoldsOnlyItsOwnTables(t *testing.T) {
+	store := openEventLog(t)
+	tables := query(t, store, `
+		SELECT name FROM sqlite_master
+		WHERE type = 'table' AND name NOT LIKE 'events_fts_%' AND name NOT LIKE 'sqlite_%'
+		ORDER BY name`)
+	assert.Equal(t, [][]any{{"conversations"}, {"events"}, {"events_fts"}, {"index_state"}}, tables.Rows)
+}
+
+func TestQueryCapsRowsCellsAndTime(t *testing.T) {
+	store := openEventLog(t)
+	counted, err := store.Query(t.Context(), convtypes.EventQueryRequest{
+		SQL:     "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 50) SELECT x FROM c",
+		MaxRows: 10,
+	})
+	require.NoError(t, err)
+	assert.Len(t, counted.Rows, 10)
+	assert.True(t, counted.Truncated)
+	assert.Equal(t, []string{"x"}, counted.Columns)
+
+	long, err := store.Query(t.Context(), convtypes.EventQueryRequest{
+		SQL:          "SELECT printf('%.*c', 5000, 'x') AS long, 1e999 AS inf, NULL AS missing, 2.5 AS half",
+		MaxCellChars: 100,
+	})
+	require.NoError(t, err)
+	require.Len(t, long.Rows, 1)
+	assert.Equal(t, strings.Repeat("x", 100)+"… [+4900 chars]", long.Rows[0][0])
+	assert.Equal(t, "+Inf", long.Rows[0][1], "non-finite numbers stay JSON-encodable")
+	assert.Nil(t, long.Rows[0][2])
+	assert.Equal(t, 2.5, long.Rows[0][3])
+	assert.Equal(t, 1, long.TruncatedCells)
+	_, err = json.Marshal(long)
+	require.NoError(t, err)
+
+	for _, request := range []convtypes.EventQueryRequest{{SQL: "SELECT 1", MaxRows: 1001}, {SQL: "SELECT 1", MaxCellChars: -1}} {
+		_, err := store.Query(t.Context(), request)
+		assert.ErrorIs(t, err, ErrInvalidQuery)
+	}
+
+	store.queryTimeout = 50 * time.Millisecond
+	start := time.Now()
+	_, err = store.Query(t.Context(), convtypes.EventQueryRequest{
+		SQL: "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) SELECT count(*) FROM c",
+	})
+	require.ErrorIs(t, err, ErrInvalidQuery)
+	assert.Contains(t, err.Error(), "time limit")
+	assert.Less(t, time.Since(start), 5*time.Second)
+}
+
+func TestNewStoreRebuildsAnotherSchemaVersion(t *testing.T) {
+	path := filepath.Join(t.TempDir(), FileName)
+	database, err := db.Open(t.Context(), path)
+	require.NoError(t, err)
+	defer database.Close()
+	store, err := NewStore(t.Context(), database)
+	require.NoError(t, err)
+	require.NoError(t, store.Replace(t.Context(), Document{Conversation: Conversation{ID: "old", Title: "Old"}}))
+	_, err = database.Writer.ExecContext(t.Context(), `CREATE TABLE stray (x); PRAGMA user_version = 99`)
+	require.NoError(t, err)
+
+	store, err = NewStore(t.Context(), database)
+	require.NoError(t, err)
+	assert.Equal(t, [][]any{{int64(0), int64(0)}}, query(t, store, `SELECT (SELECT count(*) FROM conversations), (SELECT count(*) FROM sqlite_master WHERE name = 'stray')`).Rows)
+	var version int
+	require.NoError(t, database.Reader.GetContext(t.Context(), &version, `PRAGMA user_version`))
+	assert.Equal(t, schemaVersion, version)
+}

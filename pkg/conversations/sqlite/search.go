@@ -64,6 +64,17 @@ func (s *Store) PendingSearchIndex(ctx context.Context, version int) ([]conversa
 	return candidates, nil
 }
 
+// ConversationVersions lists every saved conversation's ID and update time,
+// for indexes kept outside this database such as the conversation event log.
+func (s *Store) ConversationVersions(ctx context.Context) ([]conversations.ConversationVersion, error) {
+	var versions []conversations.ConversationVersion
+	err := s.db.Reader.SelectContext(ctx, &versions, `SELECT id, updated_at FROM conversation_summaries`)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to list conversation versions")
+	}
+	return versions, nil
+}
+
 // LoadSearchSource loads the fields needed to build search entries, skipping
 // usage and structured tool results, which dominate stored conversation size.
 func (s *Store) LoadSearchSource(ctx context.Context, id string) (conversations.ConversationRecord, error) {

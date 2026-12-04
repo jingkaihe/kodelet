@@ -35,7 +35,7 @@ VERSION_PKG = "github.com/jingkaihe/kodelet/pkg/version"
 
 [tasks.build]
 description = "Build the application with embedded web UI"
-depends = ["code-generation", "mcp-build", "schedule-build"]
+depends = ["code-generation", "mcp-build", "schedule-build", "memory-build"]
 run = [
   "mkdir -p bin",
   "echo 'Building kodelet binary...'",
@@ -44,7 +44,7 @@ run = [
 
 [tasks.build-dev]
 description = "Build the application without web UI (faster for development)"
-depends = ["codemode-generation", "mcp-build", "schedule-build"]
+depends = ["codemode-generation", "mcp-build", "schedule-build", "memory-build"]
 run = [
   "mkdir -p bin",
   "echo 'Building kodelet binary (without frontend)...'",
@@ -321,6 +321,19 @@ run = ["go -C extensions/schedule vet ./...", "go -C extensions/schedule test -r
 description = "Lint the schedule extension"
 run = ["cd extensions/schedule && golangci-lint run --config ../../.golangci.yml ./..."]
 
+[tasks.memory-build]
+description = "Build the memory extension"
+run = ["CGO_ENABLED=0 go -C extensions/memory build -trimpath -ldflags=\"-s -w -X main.version=$VERSION\" -o ../../bin/kodelet-extension-memory ."]
+
+[tasks.memory-test]
+description = "Vet and test the memory extension"
+env = { CGO_ENABLED = "1" }
+run = ["go -C extensions/memory vet ./...", "go -C extensions/memory test -race ./..."]
+
+[tasks.memory-lint]
+description = "Lint the memory extension"
+run = ["cd extensions/memory && golangci-lint run --config ../../.golangci.yml ./..."]
+
 [tasks.sdk-acceptance]
 description = "Run SDK, ACP, daemon, and runner process-boundary gates (KODELET_TEST_EXTENSION_SDKS, default: typescript go)"
 run = ['''
@@ -410,7 +423,7 @@ run = [
 
 [tasks.release]
 description = "Build GoReleaser snapshot artifacts"
-depends = ["lint", "test", "mcp-lint", "mcp-test", "schedule-lint", "schedule-test", "clipboard-lint", "clipboard-test"]
+depends = ["lint", "test", "mcp-lint", "mcp-test", "schedule-lint", "schedule-test", "memory-lint", "memory-test", "clipboard-lint", "clipboard-test"]
 run = [
   "mise run release-snapshot",
 ]
@@ -451,6 +464,7 @@ run = [
   "go -C sdk/go mod download",
   "go -C extensions/mcp mod download",
   "go -C extensions/schedule mod download",
+  "go -C extensions/memory mod download",
   "go -C clipboard mod download",
   "echo 'Installing frontend npm dependencies...'",
   "cd pkg/webui/frontend && npm install",

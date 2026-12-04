@@ -35,6 +35,9 @@ func runRemoteConversationCommand(cmd *cobra.Command, args []string) error {
 	if cmd.Name() == "import" || cmd.Name() == "edit" {
 		return errors.Errorf("'kodelet conversation %s' is no longer supported; use 'kodelet conversation export' to save a copy, or 'kodelet conversation move <conversation-id> <runner-id>[:<cwd>]' to assign a runner", cmd.Name())
 	}
+	if cmd.Name() == "query" {
+		return runRemoteConversationQuery(cmd, args)
+	}
 	var query conversations.ListConversationsRequest
 	if cmd.Name() == "list" || cmd.Name() == "search" {
 		config := getConversationListConfigFromFlags(cmd)
@@ -91,6 +94,25 @@ func runRemoteConversationCommand(cmd *cobra.Command, args []string) error {
 		return errors.Wrap(err, "could not complete the conversation command")
 	}
 	return nil
+}
+
+func runRemoteConversationQuery(cmd *cobra.Command, args []string) error {
+	request, err := conversationQueryRequest(cmd, args)
+	if err != nil {
+		return err
+	}
+	client, err := remoteAdministrationClient(cmd)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(cmd.Context(), 30*time.Second)
+	defer cancel()
+	result, err := client.QueryConversationEvents(ctx, request)
+	if err != nil {
+		return errors.Wrap(err, "could not query conversations")
+	}
+	jsonOutput, _ := cmd.Flags().GetBool("json")
+	return renderConversationQuery(cmd.OutOrStdout(), result, jsonOutput)
 }
 
 func executeRemoteConversation(ctx context.Context, cmd *cobra.Command, args []string, client *chat.Client, query conversations.ListConversationsRequest) error {

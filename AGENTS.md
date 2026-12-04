@@ -4,7 +4,9 @@ Kodelet is an agentic coding CLI: Go backend in `cmd/kodelet/` and `pkg/`, React
 
 SDKs live in `sdk/typescript/` and `sdk/go/`. Keep their wire types aligned with `pkg/extensions` and `pkg/acp`.
 
-`sdk/go/`, `extensions/mcp/`, and `extensions/schedule/` are separate Go modules, excluded from root `./...` checks. Keep MCP dependencies out of the core and SDKs; see the [MCP guide](skills/kodelet/references/mcp.md). The [schedule extension](extensions/schedule/README.md) ships with releases like the MCP extension.
+`sdk/go/`, `extensions/mcp/`, `extensions/schedule/`, and `extensions/memory/` are separate Go modules, excluded from root `./...` checks. Keep MCP dependencies out of the core and SDKs; see the [MCP guide](skills/kodelet/references/mcp.md). The [schedule extension](extensions/schedule/README.md) and [memory extension](extensions/memory/README.md) ship with releases like the MCP extension.
+
+The daemon projects saved conversations into a separate read-only SQL event log (`pkg/conversations/eventlog`, `conversation-events.db` beside `storage.db`); `_conversation/query` and `kodelet conversation query` read it, and the memory extension exposes it to agents. Keep its schema in step with `eventlog.Schema` and the memory extension's tool descriptions; it is a cache, so bump `schemaVersion` or `ProjectionVersion` instead of writing migrations.
 
 TUI audio uses `audio/` (Rust) and `pkg/audio/` (Go IPC); see [audio/README.md](audio/README.md) for local build/test tasks.
 
@@ -39,6 +41,7 @@ Use `mise` tasks. For code changes, run the relevant lint and tests:
 | Go SDK | `mise run sdk-go-lint` | `mise run sdk-go-test` |
 | MCP extension | `mise run mcp-lint` | `mise run mcp-test` |
 | Schedule extension | `mise run schedule-lint` | `mise run schedule-test` |
+| Memory extension | `mise run memory-lint` | `mise run memory-test` |
 | Clipboard helper | `mise run clipboard-lint` | `mise run clipboard-test` |
 
 `mise run sdk-acceptance` checks TypeScript and Go SDK process boundaries.

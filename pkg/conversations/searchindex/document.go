@@ -78,7 +78,7 @@ func searchEntry(index int, message conversations.StreamableMessage) (convtypes.
 		entry.Payload = message.Content
 	case "tool-use":
 		entry.Kind = convtypes.SearchEntryKindToolUse
-		entry.Payload = message.ToolName + "\n" + flattenToolInput(message.Input)
+		entry.Payload = message.ToolName + "\n" + FlattenToolInput(message.Input)
 		limit = maxToolInputPayloadBytes
 	case "context-compacted":
 		if message.Compaction == nil {
@@ -93,7 +93,9 @@ func searchEntry(index int, message conversations.StreamableMessage) (convtypes.
 	return entry, entry.Payload != ""
 }
 
-func flattenToolInput(input string) string {
+// FlattenToolInput renders JSON tool input as sorted "key: value" lines,
+// the text search and the conversation event log match against.
+func FlattenToolInput(input string) string {
 	input = strings.TrimSpace(input)
 	decoder := json.NewDecoder(strings.NewReader(input))
 	decoder.UseNumber()

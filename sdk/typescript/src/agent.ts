@@ -205,6 +205,29 @@ export interface ConversationSearchResults {
   searchPending: number;
 }
 
+export interface QueryConversationsOptions {
+  /** Maximum rows, 1-1000; defaults to 100. */
+  maxRows?: number;
+  /** Maximum characters per text value, 1-100000; defaults to 4000. */
+  maxCellChars?: number;
+}
+
+/**
+ * One read-only query's columns and rows. Values are numbers, strings, or
+ * null; text cut at `maxCellChars` ends with "… [+N chars]".
+ */
+export interface ConversationQueryResult {
+  columns: string[];
+  rows: Array<Array<string | number | null>>;
+  /** The query produced more rows than were returned. */
+  truncated: boolean;
+  /** Text values cut at `maxCellChars`. */
+  truncatedCells: number;
+  /** Conversations not yet in the event log; results may be incomplete while nonzero. */
+  indexPending: number;
+  elapsedMs: number;
+}
+
 /**
  * `markdown` renders the transcript, including tool calls and results, after a
  * metadata header, like `kodelet conversation show --format markdown`.
@@ -558,6 +581,32 @@ export class Client {
       throw new Error("Invalid _conversation/search response from kodelet acp");
     }
     return result as unknown as ConversationSearchResults;
+  }
+
+  /**
+   * Runs one read-only SQL statement (SELECT, WITH, or VALUES) against the
+   * daemon's conversation event log through a kodelet acp process that lives
+   * only for the call. The log has the tables `conversations`, `events`, and
+   * `events_fts` (FTS5 over `events.content`); see `kodelet conversation
+   * query --help`. A query the daemon rejects, such as a syntax error, rejects
+   * with an RPCError whose message explains why.
+   */
+  async queryConversations(sql: string, options: QueryConversationsOptions = {}): Promise<ConversationQueryResult> {
+    const trimmed = typeof sql === "string" ? sql.trim() : "";
+    if (!trimmed) {
+      throw new Error("sql must be a non-empty query");
+    }
+    const params: Record<string, unknown> = { sql: trimmed };
+    for (const key of ["maxRows", "maxCellChars"] as const) {
+      if (options[key] !== undefined) {
+        params[key] = options[key];
+      }
+    }
+    const result = await this.conversationRequest("_conversation/query", params);
+    if (!isRecord(result) || !Array.isArray(result.columns) || !Array.isArray(result.rows)) {
+      throw new Error("Invalid _conversation/query response from kodelet acp");
+    }
+    return result as unknown as ConversationQueryResult;
   }
 
   /**
@@ -922,6 +971,7 @@ class ACPRPCClient {
   private sessionExtensionsSupported = false;
   private conversationHierarchySupported = false;
   private conversationsSupported = false;
+  private conversationQuerySupported = false;
   private extensionsClosePromise?: Promise<void>;
 
   constructor(private readonly child: SpawnedProcess, extensions: ExtensionEntrypoint[] = [], private readonly ui?: AgentUIHandlers) {
@@ -995,6 +1045,12 @@ class ACPRPCClient {
       && isRecord(result._meta)
       && isRecord(result._meta.conversations)
       && result._meta.conversations.version === 1;
+    // SDKs require conversations version 1 exactly, so later methods are flags.
+    this.conversationQuerySupported = this.conversationsSupported
+      && isRecord(result)
+      && isRecord(result._meta)
+      && isRecord(result._meta.conversations)
+      && result._meta.conversations.query === true;
     if (this.extensions.size && !this.sessionExtensionsSupported) {
       throw new Error("kodelet acp does not support inline session extensions (sessionExtensions version 1); update Kodelet and the selected runner");
     }
@@ -1054,6 +1110,9 @@ class ACPRPCClient {
   async conversationRequest(method: string, params: ConversationRequestParams): Promise<unknown> {
     if (!this.conversationsSupported) {
       throw new Error("kodelet acp does not support conversation methods (conversations version 1); update Kodelet and the daemon");
+    }
+    if (method === "_conversation/query" && !this.conversationQuerySupported) {
+      throw new Error("kodelet acp does not support conversation queries (_meta.conversations.query); update Kodelet and the daemon");
     }
     try {
       return await this.request(method, params);

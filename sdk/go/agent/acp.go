@@ -45,6 +45,7 @@ type acpConn struct {
 	sessionExtensions bool
 	hierarchy         bool
 	conversations     bool
+	conversationQuery bool
 	sessionID         string
 
 	closeOnce   sync.Once
@@ -312,7 +313,8 @@ func (c *acpConn) initialize(ctx context.Context) error {
 				Version int `json:"version"`
 			} `json:"conversationHierarchy"`
 			Conversations struct {
-				Version int `json:"version"`
+				Version int  `json:"version"`
+				Query   bool `json:"query"`
 			} `json:"conversations"`
 		} `json:"_meta"`
 	}
@@ -322,6 +324,7 @@ func (c *acpConn) initialize(ctx context.Context) error {
 	c.sessionExtensions = result.Meta.SessionExtensions.Version == 1
 	c.hierarchy = result.Meta.ConversationHierarchy.Version == 1
 	c.conversations = result.Meta.Conversations.Version == 1
+	c.conversationQuery = c.conversations && result.Meta.Conversations.Query
 	sessionExtensions := c.sessionExtensions
 	c.mu.Unlock()
 	if c.relay != nil && !sessionExtensions {

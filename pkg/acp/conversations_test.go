@@ -51,7 +51,8 @@ func TestConversationMethodsUseTheServerWithoutASession(t *testing.T) {
 
 	init := request("initialize", `{"protocolVersion":1}`)
 	meta := init["result"].(map[string]any)["_meta"].(map[string]any)
-	assert.Equal(t, map[string]any{"version": float64(1)}, meta["conversations"])
+	assert.Equal(t, map[string]any{"version": float64(1), "query": true}, meta["conversations"],
+		"SDKs require version 1 exactly, so the query method is an added flag")
 	response := request("_conversation/status", `{"conversationId":" known "}`)
 	status := response["result"].(map[string]any)
 	assert.Equal(t, "known", status["id"])
@@ -131,6 +132,48 @@ func TestConversationSearchRanksByRelevance(t *testing.T) {
 		assertRPCErrorCode(t, request("_conversation/search", params), acptypes.ErrCodeInvalidParams)
 	}
 	assert.Len(t, queries, 2, "invalid searches never reach the server")
+}
+
+func TestConversationQueryForwardsReadOnlySQL(t *testing.T) {
+	var queries []convtypes.EventQueryRequest
+	request := conversationRequester(t, &fakeRemoteChatClient{
+		events: func(query convtypes.EventQueryRequest) (convtypes.EventQueryResponse, error) {
+			queries = append(queries, query)
+			switch query.SQL {
+			case "SELECT nope":
+				return convtypes.EventQueryResponse{}, &chat.ControlPlaneHTTPError{StatusCode: http.StatusBadRequest, Message: "no such column: nope"}
+			case "SELECT broken":
+				return convtypes.EventQueryResponse{}, &chat.ControlPlaneHTTPError{StatusCode: http.StatusInternalServerError, Message: "disk I/O error"}
+			case "SELECT nothing":
+				return convtypes.EventQueryResponse{}, nil
+			}
+			return convtypes.EventQueryResponse{Columns: []string{"n"}, Rows: [][]any{{float64(1)}}, IndexPending: 2, ElapsedMs: 3}, nil
+		},
+	})
+
+	response := request("_conversation/query", `{"sql":" SELECT 1 AS n ","maxRows":5,"maxCellChars":20}`)
+	assert.JSONEq(t, `{"columns":["n"],"rows":[[1]],"truncated":false,"truncatedCells":0,"indexPending":2,"elapsedMs":3}`, rpcResultJSON(t, response))
+	assert.JSONEq(t, `{"columns":[],"rows":[],"truncated":false,"truncatedCells":0,"indexPending":0,"elapsedMs":0}`,
+		rpcResultJSON(t, request("_conversation/query", `{"sql":"SELECT nothing"}`)), "empty results keep JSON arrays")
+
+	rejected := request("_conversation/query", `{"sql":"SELECT nope"}`)
+	assertRPCErrorCode(t, rejected, acptypes.ErrCodeInvalidParams)
+	assert.Equal(t, "no such column: nope", rejected["error"].(map[string]any)["message"], "the agent sees the daemon's reason")
+	assertRPCErrorCode(t, request("_conversation/query", `{"sql":"SELECT broken"}`), acptypes.ErrCodeInternalError)
+
+	for _, params := range []string{
+		`{"sql":"  "}`,
+		`{"sql":"SELECT 1","maxRows":1001}`,
+		`{"sql":"SELECT 1","maxCellChars":-1}`,
+	} {
+		assertRPCErrorCode(t, request("_conversation/query", params), acptypes.ErrCodeInvalidParams)
+	}
+	assert.Equal(t, []convtypes.EventQueryRequest{
+		{SQL: "SELECT 1 AS n", MaxRows: 5, MaxCellChars: 20},
+		{SQL: "SELECT nothing"},
+		{SQL: "SELECT nope"},
+		{SQL: "SELECT broken"},
+	}, queries, "invalid params never reach the server")
 }
 
 func TestConversationGetRendersTheSavedTranscript(t *testing.T) {

@@ -104,9 +104,9 @@ func TestBuildDocumentKeepsTitleForUnreadableTranscript(t *testing.T) {
 
 func TestFlattenToolInputAndTruncation(t *testing.T) {
 	assert.Equal(t, "edits.new: b\nedits.old: a\nedits.new: d\nedits.old: c\npath: main.go",
-		flattenToolInput(`{"path": "main.go", "edits": [{"old": "a", "new": "b"}, {"old": "c", "new": "d"}], "unused": null}`))
-	assert.Equal(t, "<b> & \"quoted\"", flattenToolInput(`"\u003cb\u003e \u0026 \"quoted\""`))
-	assert.Equal(t, "not json {", flattenToolInput(" not json { "))
+		FlattenToolInput(`{"path": "main.go", "edits": [{"old": "a", "new": "b"}, {"old": "c", "new": "d"}], "unused": null}`))
+	assert.Equal(t, "<b> & \"quoted\"", FlattenToolInput(`"\u003cb\u003e \u0026 \"quoted\""`))
+	assert.Equal(t, "not json {", FlattenToolInput(" not json { "))
 
 	payload := strings.Repeat("界", maxToolInputPayloadBytes)
 	entry, ok := searchEntry(0, conversations.StreamableMessage{Kind: "tool-use", Role: "assistant", ToolName: "file_write", Input: `{"content":"` + payload + `"}`})

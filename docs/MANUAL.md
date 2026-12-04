@@ -700,6 +700,9 @@ kodelet conversation list --start 2026-05-01 --end 2026-05-19 --limit 20 --offse
 kodelet conversation search database migration
 kodelet conversation search '"release notes"' --cwd /srv/workspace
 
+# Query past conversations with read-only SQL
+kodelet conversation query "SELECT id, title FROM conversations ORDER BY updated_at DESC LIMIT 5"
+
 # View conversation details
 kodelet conversation show <conversation-id>
 kodelet conversation show <conversation-id> --format [text|markdown|json|raw]
@@ -716,6 +719,8 @@ kodelet run --resume <conversation-id> "/rename New conversation name"
 ```
 
 `conversation search` finds past conversations by title, conversation ID, or workspace, and by what happened in them: your messages, the agent's replies, and the commands and files it worked with. The best matches are listed first with the matching words highlighted; tool output isn't searched. Words also match longer words that start with them, so `deploy` finds "deployment", and `"quoted text"` matches an exact phrase; all words must appear in the same message. Use `--cwd` to search one workspace, `--sort-by updated_at` to show the newest first, and `--json` for scripts. `conversation list --search`, the Web UI search, and `/sessions` use the same matching. After upgrading, older conversations can take a short while to appear in results.
+
+`conversation query` runs one read-only SQL query over every saved conversation's events, including tool output; `--help` lists the tables. The server keeps this log in `conversation-events.db` beside `storage.db` and rebuilds it if deleted. Agents query it through the [memory extension](../extensions/memory/README.md).
 
 `conversation fork` copies the specified conversation, or the most recent conversation when no ID is provided, into a new conversation with the same transcript and execution context; it resets cumulative usage. Extension state keyed by conversation ID is not copied.
 
@@ -1426,7 +1431,7 @@ Extensions are Kodelet's unified external extensibility primitive. They replace 
 
 Extensions communicate with Kodelet over stdio JSON-RPC using `Content-Length` framing. `stdout` is reserved for protocol messages and `stderr` is used for logs.
 
-The standalone installer and Linux RPM and deb packages include two extensions that runners discover on `PATH`: `kodelet-extension-mcp` for [MCP servers](../skills/kodelet/references/mcp.md) and `kodelet-extension-schedule`, which runs agent instructions on recurring cron schedules through a daemon that `kodelet-extension-schedule daemon install` runs as a launchd agent or systemd user service. See the [schedule extension guide](../extensions/schedule/README.md).
+The standalone installer and Linux RPM and deb packages include extensions that runners discover on `PATH`: `kodelet-extension-mcp` for [MCP servers](../skills/kodelet/references/mcp.md); `kodelet-extension-schedule`, which runs agent instructions on recurring cron schedules through a daemon that `kodelet-extension-schedule daemon install` runs as a launchd agent or systemd user service (see the [schedule extension guide](../extensions/schedule/README.md)); and `kodelet-extension-memory`, which lets agents search past conversations (see the [memory extension guide](../extensions/memory/README.md)).
 
 ### TypeScript Agent SDK
 

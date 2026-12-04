@@ -581,7 +581,23 @@ func (r *Client) FetchImage(ctx context.Context, shortCode string) ([]byte, erro
 	return data, nil
 }
 
+// QueryConversationEvents runs one read-only SQL statement against the
+// daemon's conversation event log.
+func (r *Client) QueryConversationEvents(ctx context.Context, query convtypes.EventQueryRequest) (convtypes.EventQueryResponse, error) {
+	var result convtypes.EventQueryResponse
+	body, err := json.Marshal(query)
+	if err != nil {
+		return result, errors.Wrap(err, "failed to encode the conversation query")
+	}
+	err = r.conversationAPIBodyRequest(ctx, http.MethodPost, []string{"api", "conversations", "query"}, nil, bytes.NewReader(body), &result)
+	return result, err
+}
+
 func (r *Client) conversationAPIRequest(ctx context.Context, method string, path []string, query url.Values, result any) error {
+	return r.conversationAPIBodyRequest(ctx, method, path, query, nil, result)
+}
+
+func (r *Client) conversationAPIBodyRequest(ctx context.Context, method string, path []string, query url.Values, body io.Reader, result any) error {
 	if r == nil || r.client == nil {
 		return errors.New("the chat connection is not initialized")
 	}
@@ -592,9 +608,12 @@ func (r *Client) conversationAPIRequest(ctx context.Context, method string, path
 	if len(query) > 0 {
 		endpoint += "?" + query.Encode()
 	}
-	request, err := http.NewRequestWithContext(ctx, method, endpoint, nil)
+	request, err := http.NewRequestWithContext(ctx, method, endpoint, body)
 	if err != nil {
 		return errors.Wrap(err, "failed to create conversation request")
+	}
+	if body != nil {
+		request.Header.Set("Content-Type", "application/json")
 	}
 	r.authorize(request)
 	response, err := r.client.Do(request)

@@ -62,6 +62,23 @@ builds:
     ldflags:
       - -s -w -X main.version={{ .Version }}
 
+  - id: kodelet-extension-memory
+    dir: extensions/memory
+    main: .
+    binary: kodelet-extension-memory
+    goos:
+      - linux
+      - darwin
+    goarch:
+      - amd64
+      - arm64
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X main.version={{ .Version }}
+
   - id: kodelet-clipboard
     dir: clipboard
     main: .
@@ -102,6 +119,12 @@ archives:
     formats:
       - binary
     name_template: kodelet-extension-schedule-{{ .Os }}-{{ .Arch }}
+  - id: memory-raw-binaries
+    ids:
+      - kodelet-extension-memory
+    formats:
+      - binary
+    name_template: kodelet-extension-memory-{{ .Os }}-{{ .Arch }}
   - id: clipboard-raw-binaries
     ids:
       - kodelet-clipboard
@@ -129,6 +152,7 @@ nfpms:
       - kodelet
       - kodelet-extension-mcp
       - kodelet-extension-schedule
+      - kodelet-extension-memory
       - kodelet-clipboard
     package_name: kodelet
     formats:

@@ -25,6 +25,7 @@ import (
 	chat "github.com/jingkaihe/kodelet/pkg/chat"
 	"github.com/jingkaihe/kodelet/pkg/controlplane/userauth"
 	"github.com/jingkaihe/kodelet/pkg/conversations"
+	"github.com/jingkaihe/kodelet/pkg/conversations/eventlog"
 	"github.com/jingkaihe/kodelet/pkg/conversations/searchindex"
 	"github.com/jingkaihe/kodelet/pkg/db"
 	"github.com/jingkaihe/kodelet/pkg/extensions"
@@ -80,6 +81,9 @@ type Server struct {
 	conversationService   conversations.ConversationServiceInterface
 	searchIndexer         *searchindex.Indexer
 	searchIndexDone       chan struct{}
+	eventDatabase         *db.DB // conversation event log; Close closes it after database users stop
+	eventIndexer          *eventlog.Indexer
+	eventIndexDone        chan struct{}
 	chatRunner            chat.ChatRunner
 	transcription         llmtypes.Transcriber
 	realtime              llmtypes.RealtimeProvider
@@ -324,6 +328,14 @@ func NewServer(ctx context.Context, config *ServerConfig, frontendHandler Fronte
 		searchIndexer = searchindex.New(store)
 		conversationService.SetSearchIndex(searchIndexer)
 	}
+	eventDatabase, eventIndexer := openEventLog(runCtx, database, conversationStore)
+	if eventDatabase != nil {
+		closeDatabase := closeOnError
+		closeOnError = func() {
+			closeDatabase()
+			_ = eventDatabase.Close()
+		}
+	}
 	var authenticationStore *authStore
 	if config.requiresAuthStore() {
 		authenticationStore = newAuthStore(database)
@@ -367,6 +379,8 @@ func NewServer(ctx context.Context, config *ServerConfig, frontendHandler Fronte
 		threadStorage:       threadStorage,
 		conversationService: conversationService,
 		searchIndexer:       searchIndexer,
+		eventDatabase:       eventDatabase,
+		eventIndexer:        eventIndexer,
 		chatRunner: &serverChatRunner{
 			runner: chat.NewExecutor("", threadStorage, nil),
 		},
@@ -476,6 +490,7 @@ func (s *Server) setupRoutes() {
 	api.HandleFunc("/runners/{id}", s.requireRole(RoleRunnerAdmin, s.handleGetRunner)).Methods("GET")
 	api.HandleFunc("/runners/{id}", s.requireRole(RoleRunnerAdmin, s.handleDeleteRunner)).Methods("DELETE")
 	api.HandleFunc("/conversations", s.handleListConversations).Methods("GET")
+	api.HandleFunc("/conversations/query", s.requireRole(RoleUser, s.handleQueryConversationEvents)).Methods("POST")
 	api.HandleFunc("/conversations/{id}", s.handleGetConversation).Methods("GET")
 	api.HandleFunc("/conversations/{id}/stream", s.handleStreamConversation).Methods("GET")
 	api.HandleFunc("/conversations/{id}/fork", s.handleForkConversation).Methods("POST")
@@ -2638,6 +2653,7 @@ func (s *Server) Start(ctx context.Context) error {
 func (s *Server) Serve(ctx context.Context, listener net.Listener) error {
 	s.server = &http.Server{Addr: listener.Addr().String(), Handler: s.router}
 	s.startSearchIndexer()
+	s.startEventIndexer()
 	serveDone := make(chan error, 1)
 	go func() { serveDone <- s.server.Serve(listener) }()
 	s.startArtifactSweep()
@@ -2845,6 +2861,7 @@ func (s *Server) Close() error {
 		}
 	}
 	s.waitForSearchIndexer()
+	s.waitForEventIndexer()
 	// Stop cancels the sweep; it must release every database handle before
 	// the shared pools close, even if JSON parsing is still finishing.
 	if s.artifactSweepDone != nil {
@@ -2859,6 +2876,11 @@ func (s *Server) Close() error {
 	if s.database != nil {
 		if err := s.database.Close(); err != nil && firstErr == nil {
 			firstErr = errors.Wrap(err, "failed to close the database")
+		}
+	}
+	if s.eventDatabase != nil {
+		if err := s.eventDatabase.Close(); err != nil && firstErr == nil {
+			firstErr = errors.Wrap(err, "failed to close the conversation event log")
 		}
 	}
 	return firstErr

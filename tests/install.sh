@@ -22,7 +22,7 @@ gh() {
                 echo partial > "$9"
                 return 1
             fi
-            if [ "$scenario" = legacy ] && [[ "$7" == kodelet-extension-schedule-* ]]; then
+            if [ "$scenario" = legacy ] && [[ "$7" == kodelet-extension-schedule-* || "$7" == kodelet-extension-memory-* ]]; then
                 return 1
             fi
             echo "gh:$7" > "$9"
@@ -41,9 +41,9 @@ curl() {
             ;;
         https://github.com/jingkaihe/kodelet/releases/download/"$tag"/*)
             [ "$4" = -o ] || return 1
-            if [ "$scenario" = legacy ] && [[ "${url##*/}" == kodelet-extension-schedule-* ]]; then
+            if [ "$scenario" = legacy ] && [[ "${url##*/}" == kodelet-extension-schedule-* || "${url##*/}" == kodelet-extension-memory-* ]]; then
                 echo "Not Found" > "$5"
-                echo 404 # Releases before the schedule extension.
+                echo 404 # Releases before the schedule and memory extensions.
                 return 0
             fi
             echo "curl:${url##*/}" > "$5"
@@ -64,9 +64,9 @@ for scenario in latest retry anonymous legacy; do
         if [[ "$scenario" = retry || "$scenario" = legacy ]]; then KODELET_VERSION="${tag#v}"; fi
         source "$installer" --binary
     )
-    for binary in kodelet kodelet-extension-mcp kodelet-extension-schedule kodelet-clipboard; do
+    for binary in kodelet kodelet-extension-mcp kodelet-extension-schedule kodelet-extension-memory kodelet-clipboard; do
         path="$home/prefix/bin/$binary"
-        if [ "$scenario" = legacy ] && [ "$binary" = kodelet-extension-schedule ]; then
+        if [ "$scenario" = legacy ] && [[ "$binary" = kodelet-extension-schedule || "$binary" = kodelet-extension-memory ]]; then
             [ ! -e "$path" ] # A missing optional asset is skipped, not installed.
             continue
         fi

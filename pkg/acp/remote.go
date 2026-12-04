@@ -25,6 +25,7 @@ type RemoteChatClient interface {
 	DiscoverWorkspace(context.Context, chat.WorkspaceTarget) (protocol.WorkspaceDiscoverResult, error)
 	GetConversationStatus(ctx context.Context, conversationID string) (chat.ConversationStatus, error)
 	QueryConversations(ctx context.Context, options conversations.ListConversationsRequest) (conversations.ListConversationsResponse, error)
+	QueryConversationEvents(ctx context.Context, query convtypes.EventQueryRequest) (convtypes.EventQueryResponse, error)
 	LoadConversationRecord(ctx context.Context, conversationID string) (convtypes.ConversationRecord, error)
 	SteerConversation(ctx context.Context, conversationID, message string, images []string) (bool, error)
 	StopConversation(ctx context.Context, conversationID string) error

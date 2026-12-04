@@ -235,6 +235,7 @@ func init() {
 
 	conversationCmd.AddCommand(conversationListCmd)
 	conversationCmd.AddCommand(conversationSearchCmd)
+	conversationCmd.AddCommand(conversationQueryCmd)
 	conversationCmd.AddCommand(conversationDeleteCmd)
 	conversationCmd.AddCommand(conversationShowCmd)
 	conversationCmd.AddCommand(conversationImportCmd)

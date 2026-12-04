@@ -231,7 +231,34 @@ const (
 	ConversationStopMethod   = "_conversation/stop"
 	ConversationSearchMethod = "_conversation/search"
 	ConversationGetMethod    = "_conversation/get"
+	// ConversationQueryMethod is advertised by _meta.conversations.query.
+	ConversationQueryMethod = "_conversation/query"
 )
+
+// ConversationQueryRequest runs one read-only SQL statement (SELECT, WITH, or
+// VALUES) against the daemon's conversation event log.
+type ConversationQueryRequest struct {
+	SQL string `json:"sql"`
+	// MaxRows is 1-1000; 0 uses 100.
+	MaxRows int `json:"maxRows,omitempty"`
+	// MaxCellChars caps each text value, 1-100000; 0 uses 4000.
+	MaxCellChars int `json:"maxCellChars,omitempty"`
+}
+
+// ConversationQueryResponse holds a query's columns and rows. Values are JSON
+// numbers, strings, or null; truncated text ends with "… [+N chars]".
+type ConversationQueryResponse struct {
+	Columns []string `json:"columns"`
+	Rows    [][]any  `json:"rows"`
+	// Truncated reports that the query produced more rows than were returned.
+	Truncated bool `json:"truncated"`
+	// TruncatedCells counts text values cut at MaxCellChars.
+	TruncatedCells int `json:"truncatedCells"`
+	// IndexPending counts conversations not yet in the event log; results
+	// may be incomplete while it is nonzero.
+	IndexPending int   `json:"indexPending"`
+	ElapsedMs    int64 `json:"elapsedMs"`
+}
 
 // ConversationSearchRequest searches saved conversations by full text, most
 // relevant first. Bare words match as prefixes and "quoted text" as an exact

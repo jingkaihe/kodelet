@@ -2,6 +2,8 @@
 
 ## 0.8.40-beta
 
+Added the [memory extension](extensions/memory/README.md), which lets agents recall past work from every saved conversation, including tool output, errors, and history compacted out of context. `memory_search` finds ranked events and `memory_query` runs read-only SQL over them; an opt-in `memory_recall` delegates broader research to an agent that cites what it found. It is included in the standalone installer and Linux packages. The server keeps this event log in `conversation-events.db` beside `storage.db`, with no credentials or other server data, and `kodelet conversation query` runs the same SQL from the CLI. The TypeScript and Go SDKs add `queryConversations` and `QueryConversations`.
+
 Reduced database writes for long conversations. SQLite now stores messages and tool results in separate rows and saves new or changed entries without rewriting the entire history. Existing conversations remain readable without manual conversion. Opening an individual tool result or checking a saved conversation name no longer requires loading the full transcript.
 
 Reduced server memory use by no longer loading runner manifests at startup and releasing them from memory when runs finish. Background image cleanup now skips references already verified against the saved conversation.

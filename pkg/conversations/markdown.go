@@ -251,6 +251,15 @@ func markdownRoleHeading(role string, kind string) string {
 	}
 }
 
+// MessageText returns a text message's content, preferring a provider raw
+// item's text parts the way Markdown export does.
+func MessageText(msg StreamableMessage) string {
+	if rendered := renderOpenAIResponsesRawItemMarkdown(msg.RawItem); strings.TrimSpace(rendered) != "" {
+		return rendered
+	}
+	return msg.Content
+}
+
 func renderTextBlockMarkdown(msg StreamableMessage) string {
 	if rendered := renderOpenAIResponsesRawItemMarkdown(msg.RawItem); strings.TrimSpace(rendered) != "" {
 		return rendered

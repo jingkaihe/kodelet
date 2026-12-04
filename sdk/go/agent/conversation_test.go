@@ -198,3 +198,54 @@ func TestGetConversationRejectsMissingConversationsAndTranscripts(t *testing.T) 
 	_, err = noTranscript.client(ClientOptions{}).GetConversation(t.Context(), "conv-1", GetConversationOptions{Format: ConversationMessages})
 	require.EqualError(t, err, "invalid _conversation/get response from kodelet acp")
 }
+
+func TestQueryConversationsSendsSQLAndDecodesRows(t *testing.T) {
+	fake := conversationFake(t, func(f *fakeACP, message jsonrpc.Message) {
+		f.respond(message.ID, map[string]any{
+			"columns":        []string{"conversation_id", "entry_index", "content"},
+			"rows":           []any{[]any{"conv-1", 6, "region: eu-central-1"}, []any{"conv-2", 3, nil}},
+			"truncated":      true,
+			"truncatedCells": 1,
+			"indexPending":   2,
+			"elapsedMs":      4,
+		})
+	})
+	fake.meta["conversations"] = map[string]any{"version": 1, "query": true}
+	client := fake.client(ClientOptions{Server: "http://daemon", Runner: "workstation"})
+	result, err := client.QueryConversations(t.Context(), " SELECT conversation_id, entry_index, content FROM events ", QueryConversationsOptions{MaxRows: 2, MaxCellChars: 50})
+	require.NoError(t, err)
+
+	assert.Equal(t, []string{"acp", "--server", "http://daemon"}, fake.args, "queries do not select a runner")
+	request := fake.nextRequest(conversationQueryMethod)
+	assert.JSONEq(t, `{"sql":"SELECT conversation_id, entry_index, content FROM events","maxRows":2,"maxCellChars":50}`, string(request.Params))
+	assert.Equal(t, ConversationQueryResult{
+		Columns:        []string{"conversation_id", "entry_index", "content"},
+		Rows:           [][]any{{"conv-1", float64(6), "region: eu-central-1"}, {"conv-2", float64(3), nil}},
+		Truncated:      true,
+		TruncatedCells: 1,
+		IndexPending:   2,
+		ElapsedMs:      4,
+	}, result)
+
+	_, err = client.QueryConversations(t.Context(), " ", QueryConversationsOptions{})
+	require.EqualError(t, err, "sql is required")
+}
+
+func TestQueryConversationsReportsRejectedQueries(t *testing.T) {
+	fake := conversationFake(t, func(f *fakeACP, message jsonrpc.Message) {
+		f.respondError(message.ID, jsonrpc.CodeInvalidParams, "SQL logic error: no such column: nope (1)")
+	})
+	fake.meta["conversations"] = map[string]any{"version": 1, "query": true}
+	_, err := fake.client(ClientOptions{}).QueryConversations(t.Context(), "SELECT nope", QueryConversationsOptions{})
+	var rpcErr *RPCError
+	require.ErrorAs(t, err, &rpcErr)
+	assert.Equal(t, "SQL logic error: no such column: nope (1)", rpcErr.Message)
+}
+
+func TestQueryConversationsRequiresTheQueryFlag(t *testing.T) {
+	fake := conversationFake(t, func(f *fakeACP, message jsonrpc.Message) {
+		t.Errorf("unexpected request %s", message.Method)
+	})
+	_, err := fake.client(ClientOptions{}).QueryConversations(t.Context(), "SELECT 1", QueryConversationsOptions{})
+	require.ErrorIs(t, err, ErrConversationQueryUnsupported, "version 1 without the query flag predates queries")
+}

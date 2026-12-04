@@ -136,6 +136,15 @@ fmt.Println(conversation.Markdown)
 
 Search follows `kodelet conversation search`, most relevant first: bare words match as prefixes, `"quoted text"` matches an exact phrase, and all terms must appear in the same message. `CWD` and `RunnerID` filter results; `Limit` (1-100, default 10) and `Offset` page through them; and `Matches` (1-10, default 3) sets the highlighted excerpts per conversation, with matched terms wrapped in `**`. `Total` counts every match, and a nonzero `SearchPending` means the index is still catching up. `GetConversation` returns `Markdown` by default, the transcript with tool calls and results after a metadata header, as `kodelet conversation show --format markdown` prints it; `Format: agent.ConversationMessages` returns role and content `Messages` instead, and `TruncateToolResults` shortens verbose tool results in Markdown.
 
+Run read-only SQL over the daemon's conversation event log, the tables listed by `kodelet conversation query --help`:
+
+```go
+result, err := client.QueryConversations(ctx, "SELECT conversation_id, entry_index, content FROM events WHERE kind = 'tool-result' AND is_error", agent.QueryConversationsOptions{MaxRows: 10})
+var rpcErr *agent.RPCError // a rejected query, such as a syntax error, explains why in rpcErr.Message
+```
+
+`MaxRows` is 1-1000 (0 uses 100) and `MaxCellChars` 1-100000 (0 uses 4000); values decode as `float64`, `string`, or `nil`, and cut text ends with `… [+N chars]`. `Truncated`, `TruncatedCells`, and `IndexPending` report rows left out, values cut, and conversations not yet indexed. Older daemons return `agent.ErrConversationQueryUnsupported`.
+
 ## Task progress
 
 ```go

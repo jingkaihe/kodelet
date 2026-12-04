@@ -107,6 +107,15 @@ console.log(conversation.markdown);
 
 Search follows `kodelet conversation search`: bare words match as prefixes, `"quoted text"` matches an exact phrase, and all terms must appear in the same message. `cwd` and `runnerId` filter results; `limit` (1-100, default 10) and `offset` page through them; and `matches` (1-10, default 3) sets the highlighted excerpts per conversation, with matched terms wrapped in `**`. `total` counts every match, and a nonzero `searchPending` means the index is still catching up. `getConversation()` returns `markdown` by default, the transcript with tool calls and results after a metadata header, as `kodelet conversation show --format markdown` prints it; `{ format: "messages" }` returns role and content `messages` instead, and `truncateToolResults: true` shortens verbose tool results in Markdown. Both run a short-lived `kodelet acp` that never selects a runner and share the `_meta.conversations.version` 1 requirement.
 
+`client.queryConversations(sql, { maxRows, maxCellChars })` runs one read-only SQL statement against the daemon's conversation event log, the same tables as `kodelet conversation query --help`, and returns `{ columns, rows, truncated, truncatedCells, indexPending, elapsedMs }`. `maxRows` is 1-1000 (default 100) and `maxCellChars` 1-100000 (default 4000); cut text ends with `… [+N chars]`. A query the daemon rejects, such as a syntax error, rejects with an `RPCError` whose message explains why. It requires `_meta.conversations.query` from `kodelet acp` in addition to version 1.
+
+```typescript
+const { columns, rows } = await client.queryConversations(
+  "SELECT conversation_id, entry_index, content FROM events WHERE kind = 'tool-result' AND is_error ORDER BY id DESC",
+  { maxRows: 10 },
+);
+```
+
 ## Extension definitions
 
 ```typescript

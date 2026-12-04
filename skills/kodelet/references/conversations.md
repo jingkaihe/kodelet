@@ -9,6 +9,10 @@ kodelet conversation list --search "keyword"
 kodelet conversation search database migration
 kodelet conversation search '"release notes"' --cwd /srv/project --json
 
+# Read-only SQL over every event of every conversation
+kodelet conversation query "SELECT conversation_id, entry_index, kind, content FROM events WHERE kind = 'tool-result' AND is_error LIMIT 5"
+kodelet conversation query --json --max-rows 500 "SELECT tool_name, count(*) FROM events WHERE kind = 'tool-use' GROUP BY tool_name"
+
 # View conversation
 kodelet conversation show <id>
 kodelet conversation show <id> --format markdown
@@ -30,6 +34,8 @@ kodelet run --follow "/rename New name for the latest conversation"
 ```
 
 `conversation search` finds past conversations by title, ID, or workspace, and by your messages, the agent's replies, and the commands and files it worked with, listing the best matches first with highlighted excerpts. Tool output isn't searched. Words also match longer words that start with them, `"quoted text"` matches an exact phrase, and all words must appear in the same message. `conversation list --search`, the Web UI search, and the TUI conversation picker (`Ctrl+L` or `/sessions`) use the same matching.
+
+`conversation query` runs one read-only `SELECT`, `WITH`, or `VALUES` statement against the server's conversation event log (`conversation-events.db`): `conversations(id, parent_id, title, cwd, runner_id, provider, created_at, updated_at, event_count, segment_count)`, `events(id, conversation_id, entry_index, segment, role, kind, tool_name, tool_call_id, is_error, content, content_bytes, created_at)`, and the FTS5 index `events_fts(content)` joined on `events.id = events_fts.rowid`. Events cover thinking, tool calls, tool output, and compaction summaries; `entry_index` matches `conversation search` positions, and times are UTC in SQLite's `datetime()` format. Queries time out after 10 seconds and return at most `--max-rows` (default 100) rows. The [memory extension](../../../extensions/memory/README.md) gives agents the same log as `memory_search` and `memory_query`, plus an opt-in `memory_recall`.
 
 `conversation move` supports legacy history and registered offline runners. It preserves history and settings, copies no files, and does not check destination readiness. Finish or stop active work first. The command displays the move before confirmation; `--no-confirm` skips the prompt.
 

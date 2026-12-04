@@ -363,6 +363,8 @@ func (s *Server) handleRequest(data []byte) error {
 		return s.handleConversationSearch(&req)
 	case acptypes.ConversationGetMethod:
 		return s.handleConversationGet(&req)
+	case acptypes.ConversationQueryMethod:
+		return s.handleConversationQuery(&req)
 	default:
 		return s.sendError(req.ID, acptypes.ErrCodeMethodNotFound, "Method not found", nil)
 	}
@@ -582,7 +584,9 @@ func (s *Server) handleInitialize(req *acptypes.Request) error {
 	}
 	if s.remoteSessions != nil {
 		result.Meta["sessionExtensions"] = map[string]any{"version": 1}
-		result.Meta["conversations"] = map[string]any{"version": 1}
+		// SDKs require version 1 exactly, so methods added later are
+		// advertised as flags: query marks _conversation/query.
+		result.Meta["conversations"] = map[string]any{"version": 1, "query": true}
 	}
 
 	s.initialized.Store(true)

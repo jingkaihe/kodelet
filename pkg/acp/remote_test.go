@@ -78,6 +78,7 @@ type fakeRemoteChatClient struct {
 	status   func(string) (chat.ConversationStatus, error)
 	query    func(conversations.ListConversationsRequest) (conversations.ListConversationsResponse, error)
 	record   func(string) (convtypes.ConversationRecord, error)
+	events   func(convtypes.EventQueryRequest) (convtypes.EventQueryResponse, error)
 	requests []chat.ChatRequest
 	stopped  []string
 	steered  []string
@@ -142,6 +143,13 @@ func (c *fakeRemoteChatClient) QueryConversations(_ context.Context, options con
 		return conversations.ListConversationsResponse{}, nil
 	}
 	return c.query(options)
+}
+
+func (c *fakeRemoteChatClient) QueryConversationEvents(_ context.Context, query convtypes.EventQueryRequest) (convtypes.EventQueryResponse, error) {
+	if c.events == nil {
+		return convtypes.EventQueryResponse{}, errors.New("event queries are not configured")
+	}
+	return c.events(query)
 }
 
 func (c *fakeRemoteChatClient) LoadConversationRecord(_ context.Context, conversationID string) (convtypes.ConversationRecord, error) {

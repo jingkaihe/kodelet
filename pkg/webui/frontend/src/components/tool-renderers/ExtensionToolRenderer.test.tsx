@@ -68,6 +68,49 @@ describe('ExtensionToolRenderer', () => {
     expect(screen.queryByText('Started run run_456.')).not.toBeInTheDocument();
   });
 
+  it('renders markdown presentation tables and code blocks safely', () => {
+    const toolResult: ToolResult = {
+      toolName: 'memory_query',
+      success: true,
+      metadata: {
+        type: 'extension_tool',
+        extensionID: 'memory',
+        toolName: 'memory_query',
+        output: 'model-facing rows',
+        data: {
+          presentation: {
+            summary: 'Queried memory (events) · 2 rows',
+            body: [
+              '```sql',
+              'SELECT entry_index, kind FROM events',
+              '```',
+              '',
+              '| entry\\_index | kind |',
+              '| ---: | --- |',
+              '| 3 | tool-result |',
+              '| 4 | \\<img src=x onerror=alert(1)\\> |',
+            ].join('\n'),
+            format: 'markdown',
+          },
+        },
+      },
+    };
+
+    const { container } = render(<ExtensionToolRenderer toolResult={toolResult} />);
+
+    const body = container.querySelector('.tool-compact-markdown');
+    expect(body?.querySelector('pre code')).toHaveTextContent(
+      'SELECT entry_index, kind FROM events'
+    );
+    const headers = [...(body?.querySelectorAll('th') ?? [])].map((cell) => cell.textContent);
+    expect(headers).toEqual(['entry_index', 'kind']);
+    expect(body?.querySelector('th')).toHaveAttribute('align', 'right');
+    const cells = [...(body?.querySelectorAll('td') ?? [])].map((cell) => cell.textContent);
+    expect(cells).toEqual(['3', 'tool-result', '4', '<img src=x onerror=alert(1)>']);
+    expect(body?.querySelector('img')).toBeNull();
+    expect(screen.queryByText('model-facing rows')).not.toBeInTheDocument();
+  });
+
   it('sanitizes generic markdown presentation bodies', () => {
     const toolResult: ToolResult = {
       toolName: 'redirect_worker',
