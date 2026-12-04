@@ -1,8 +1,18 @@
 # Kodelet
 
-## 0.8.40-beta
+## 0.8.41-beta
 
-Added the [memory extension](extensions/memory/README.md), which lets agents recall past work from every saved conversation, including tool output, errors, and history compacted out of context. `memory_search` finds ranked events and `memory_query` runs read-only SQL over them; an opt-in `memory_recall` delegates broader research to an agent that cites what it found. It is included in the standalone installer and Linux packages. The server keeps this event log in `conversation-events.db` beside `storage.db`, with no credentials or other server data, and `kodelet conversation query` runs the same SQL from the CLI. The TypeScript and Go SDKs add `queryConversations` and `QueryConversations`.
+Added the [memory extension](extensions/memory/README.md) so agents can recall past work from saved conversations, including tool output, errors, and history compacted out of context. `memory_search` returns ranked matches with excerpts and transcript positions, `memory_query` runs read-only SQL, and the opt-in `memory_recall` delegates broader questions to an agent that cites its sources. The standalone installer and Linux packages include the extension.
+
+Added [`kodelet conversation query`](docs/MANUAL.md#conversation-management), TypeScript `queryConversations()`, and Go `QueryConversations` for read-only SQL over the same event log. The server stores full event content in a rebuildable `conversation-events.db` beside `storage.db`. Queries have time and output limits, and integers outside JavaScript's safe range are returned as decimal strings to preserve their exact values.
+
+The Web UI shows memory query results as tables or transcript entries. Wide tables scroll without widening the conversation, and code mode provides typed results for memory tools.
+
+Fixed saved OpenAI Responses history showing expanded recipe text instead of the slash command the user typed.
+
+**Upgrade:** The memory extension and conversation queries require an updated daemon and CLI. The memory extension also needs `kodelet` on the runner's `PATH`.
+
+## 0.8.40-beta
 
 Reduced database writes for long conversations. SQLite now stores messages and tool results in separate rows and saves new or changed entries without rewriting the entire history. Existing conversations remain readable without manual conversion. Opening an individual tool result or checking a saved conversation name no longer requires loading the full transcript.
 
