@@ -83,18 +83,20 @@ func newExtension(client querier, recall recaller) *extension.Extension {
 		return m.configure(ext, params.Extension.Config)
 	})
 	extension.RegisterTool(ext, extension.Tool[searchInput]{
-		Name:        searchToolName,
-		Description: searchDescription,
-		Short:       searchShort,
-		Timeout:     queryToolTimeout,
-		Execute:     m.search,
+		Name:         searchToolName,
+		Description:  searchDescription,
+		Short:        searchShort,
+		OutputSchema: searchOutputSchema,
+		Timeout:      queryToolTimeout,
+		Execute:      m.search,
 	})
 	extension.RegisterTool(ext, extension.Tool[queryInput]{
-		Name:        queryToolName,
-		Description: queryDescription,
-		Short:       queryShort,
-		Timeout:     queryToolTimeout,
-		Execute:     m.query,
+		Name:         queryToolName,
+		Description:  queryDescription,
+		Short:        queryShort,
+		OutputSchema: queryOutputSchema,
+		Timeout:      queryToolTimeout,
+		Execute:      m.query,
 	})
 	return ext
 }
