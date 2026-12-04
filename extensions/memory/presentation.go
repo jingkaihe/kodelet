@@ -38,7 +38,8 @@ func presentationData(presentation extension.Presentation) map[string]any {
 }
 
 // queryPresentation renders a query result for people: the SQL, then the rows
-// as a table when every value is short, or as records otherwise.
+// as a table when every value is short, as transcript entries when they are
+// events, or as records otherwise.
 func queryPresentation(sql string, result agent.ConversationQueryResult) extension.Presentation {
 	var body strings.Builder
 	body.WriteString(fencedBlock("sql", sql))
@@ -48,8 +49,14 @@ func queryPresentation(sql string, result agent.ConversationQueryResult) extensi
 		body.WriteString("\n_No rows._\n")
 	case tabular(result):
 		shown = writeMarkdownTable(&body, result)
+	case slices.Contains(result.Columns, "kind") && slices.Contains(result.Columns, "content"):
+		shown = writeRows(&body, result.Rows, func(index int, row []any) string {
+			return eventBlock(index, result.Columns, row)
+		})
 	default:
-		shown = writeMarkdownRecords(&body, result)
+		shown = writeRows(&body, result.Rows, func(index int, row []any) string {
+			return recordBlock(index, result.Columns, row)
+		})
 	}
 	var notes []string
 	if shown < len(result.Rows) {
@@ -160,40 +167,113 @@ func writeMarkdownTable(body *strings.Builder, result agent.ConversationQueryRes
 	return shown
 }
 
-// writeMarkdownRecords prints one block per row: short values on a single
-// line, then each long or multi-line value in its own fenced block.
-func writeMarkdownRecords(body *strings.Builder, result agent.ConversationQueryResult) int {
+// writeRows appends one block per row while the body stays within the host
+// limit, and returns how many rows it showed. The first row always shows.
+func writeRows(body *strings.Builder, rows [][]any, block func(index int, row []any) string) int {
 	shown := 0
-	for index, row := range result.Rows {
-		var record strings.Builder
-		var short []string
-		var long []string
-		for i, value := range row {
-			if value == nil || i >= len(result.Columns) {
-				continue
-			}
-			text := formatValue(value)
-			if strings.ContainsAny(text, "\n\r") || utf8.RuneCountInString(text) > maxInlineValueChars {
-				long = append(long, codeSpan(result.Columns[i])+"\n\n"+fencedBlock("text", shortenValue(text)))
-				continue
-			}
-			short = append(short, codeSpan(result.Columns[i])+" "+markdownEscaper.Replace(text))
-		}
-		fmt.Fprintf(&record, "\n**Row %d**", index+1)
-		if len(short) > 0 {
-			record.WriteString(" · " + strings.Join(short, " · "))
-		}
-		record.WriteString("\n")
-		for _, block := range long {
-			record.WriteString("\n" + block)
-		}
-		if shown > 0 && body.Len()+record.Len() > maxPresentationBytes {
+	for index, row := range rows {
+		text := block(index, row)
+		if shown > 0 && body.Len()+len(text) > maxPresentationBytes {
 			break
 		}
-		body.WriteString(record.String())
+		body.WriteString(text)
 		shown++
 	}
 	return shown
+}
+
+// recordBlock prints a row's short values on its header line, then each long
+// or multi-line value in its own fenced block.
+func recordBlock(index int, columns []string, row []any) string {
+	return fmt.Sprintf("\n**Row %d**", index+1) + recordValues(columns, row, nil, "")
+}
+
+// recordValues formats a row's values to follow its header, skipping NULLs and
+// the columns in skip. content, if any, goes before the long values.
+func recordValues(columns []string, row []any, skip map[int]bool, content string) string {
+	var short, long []string
+	for i, value := range row {
+		if value == nil || i >= len(columns) || skip[i] {
+			continue
+		}
+		text := formatValue(value)
+		label := markdownEscaper.Replace(columns[i])
+		if strings.ContainsAny(text, "\n\r") || utf8.RuneCountInString(text) > maxInlineValueChars {
+			long = append(long, label+":\n\n"+fencedBlock("text", shortenValue(text)))
+			continue
+		}
+		short = append(short, label+": "+markdownEscaper.Replace(text))
+	}
+	var block strings.Builder
+	if len(short) > 0 {
+		block.WriteString(" · " + strings.Join(short, " · "))
+	}
+	block.WriteString("\n")
+	if content != "" {
+		block.WriteString("\n" + content)
+	}
+	for _, value := range long {
+		block.WriteString("\n" + value)
+	}
+	return block.String()
+}
+
+// eventBlock prints an events row like a transcript entry: a header naming
+// the entry, then its content. Messages, thinking and compaction summaries are
+// Markdown; tool input and output are code. Other columns follow as in
+// recordBlock.
+func eventBlock(index int, columns []string, row []any) string {
+	used := make(map[int]bool)
+	field := func(name string) any {
+		i := slices.Index(columns, name)
+		if i < 0 || i >= len(row) {
+			return nil
+		}
+		used[i] = true
+		return row[i]
+	}
+	var header []string
+	if value := field("entry_index"); value != nil {
+		header = append(header, "#"+markdownEscaper.Replace(formatValue(value)))
+	}
+	for _, name := range []string{"role", "kind", "tool_name"} {
+		if value := field(name); value != nil {
+			header = append(header, markdownEscaper.Replace(formatValue(value)))
+		}
+	}
+	if value := field("is_error"); value != nil && formatValue(value) != "0" {
+		header = append(header, "failed")
+	}
+	if len(header) == 0 {
+		header = append(header, fmt.Sprintf("Row %d", index+1))
+	}
+	var content string
+	if value := field("content"); value != nil && strings.TrimSpace(formatValue(value)) != "" {
+		text := shortenValue(strings.ReplaceAll(formatValue(value), "\r\n", "\n"))
+		kind := formatValue(field("kind"))
+		switch {
+		case kind == "tool-use" && formatValue(field("tool_name")) == "code_execute" && strings.HasPrefix(text, "code: "):
+			content = fencedBlock("javascript", strings.TrimPrefix(text, "code: "))
+		case kind == "tool-use" || kind == "tool-result":
+			content = fencedBlock("text", text)
+		default:
+			content = blockquote(text)
+		}
+	}
+	return "\n**" + strings.Join(header, " · ") + "**" + recordValues(columns, row, used, content)
+}
+
+// blockquote quotes Markdown so it renders as one block under its header.
+func blockquote(text string) string {
+	lines := strings.Split(strings.TrimRight(text, "\n"), "\n")
+	for i, line := range lines {
+		if line == "" {
+			lines[i] = ">"
+		} else {
+			lines[i] = "> " + line
+		}
+	}
+	return strings.Join(lines, "\n") + "\n"
 }
 
 func numericColumn(rows [][]any, column int) bool {
@@ -230,16 +310,6 @@ func shortenValue(text string) string {
 func fencedBlock(language, text string) string {
 	fence := strings.Repeat("`", max(3, longestBacktickRun(text)+1))
 	return fence + language + "\n" + strings.TrimRight(text, "\n") + "\n" + fence + "\n"
-}
-
-// codeSpan renders text literally; Markdown escapes do not apply inside code
-// spans, so the delimiter is longer than any backtick run instead.
-func codeSpan(text string) string {
-	delimiter := strings.Repeat("`", longestBacktickRun(text)+1)
-	if strings.HasPrefix(text, "`") || strings.HasSuffix(text, "`") {
-		text = " " + text + " "
-	}
-	return delimiter + text + delimiter
 }
 
 func longestBacktickRun(text string) int {

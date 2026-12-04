@@ -168,7 +168,9 @@
   word-break: break-word;
 }
 
+/* Markdown bodies grow with the card; their code blocks and tables scroll on their own. */
 .tool-compact-markdown.extension-presentation-body {
+  max-height: none;
   padding: 0;
   border: 0;
   border-radius: 0;
@@ -227,6 +229,16 @@
 
 .tool-compact-markdown p {
   margin: 0 0 0.55rem;
+}
+
+.tool-compact-markdown blockquote {
+  margin: 0.42rem 0 0.62rem;
+  padding-left: 0.75rem;
+  border-left: 2px solid color-mix(in srgb, var(--kodelet-orange) 32%, transparent);
+}
+
+.tool-compact-markdown blockquote > :last-child {
+  margin-bottom: 0;
 }
 
 .tool-compact-markdown h1,

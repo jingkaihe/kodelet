@@ -50,28 +50,50 @@ func TestQueryPresentsShortRowsAsAMarkdownTable(t *testing.T) {
 		"_1 conversation not indexed yet._", presentation.Body)
 }
 
-func TestQueryPresentsLongValuesAsRecords(t *testing.T) {
+func TestQueryPresentsEventsAsTranscriptEntries(t *testing.T) {
 	output := "panic: nil pointer dereference\n\tledger.go:212\n```go\nnested fence\n```"
 	fake := &fakeQuerier{respond: func(int, string) (agent.ConversationQueryResult, error) {
 		return agent.ConversationQueryResult{
-			Columns:        []string{"entry_index", "kind", "tool_name", "content"},
-			Rows:           [][]any{{float64(2), "tool-result", "bash", output}, {float64(3), "text", nil, "Guard added."}},
+			Columns: []string{"conversation_id", "entry_index", "role", "kind", "tool_name", "is_error", "content"},
+			Rows: [][]any{
+				{"eval-c09", float64(2), "assistant", "tool-use", "code_execute", float64(0), "code: const r = await tools.bash({command: \"go test ./...\"});\nreturn r.text;"},
+				{"eval-c09", float64(3), "user", "tool-result", "code_execute", float64(1), output},
+				{"eval-c09", float64(4), "assistant", "text", nil, float64(0), "Guard added in `ledger.go`.\n\nTests pass."},
+			},
 			TruncatedCells: 1,
 			Truncated:      true,
 		}, nil
 	}}
-	result, err := harness(t, fake, noRecall).ExecuteTool(t.Context(), queryToolName, map[string]any{
-		"sql": "SELECT entry_index, kind, tool_name, content FROM events WHERE conversation_id = 'eval-c09' LIMIT 2",
-	}, currentCall)
+	sql := "SELECT conversation_id, entry_index, role, kind, tool_name, is_error, content FROM events WHERE conversation_id = 'eval-c09' LIMIT 3"
+	result, err := harness(t, fake, noRecall).ExecuteTool(t.Context(), queryToolName, map[string]any{"sql": sql}, currentCall)
 	require.NoError(t, err)
 	presentation := presentationOf(t, result)
-	assert.Equal(t, "Queried memory (events) · first 2 rows", presentation.Summary)
-	assert.Equal(t, "```sql\nSELECT entry_index, kind, tool_name, content FROM events WHERE conversation_id = 'eval-c09' LIMIT 2\n```\n\n"+
-		"**Row 1** · `entry_index` 2 · `kind` tool-result · `tool_name` bash\n\n"+
-		"`content`\n\n````text\n"+output+"\n````\n\n"+
-		"**Row 2** · `entry_index` 3 · `kind` text · `content` Guard added.\n\n"+
+	assert.Equal(t, "Queried memory (events) · first 3 rows", presentation.Summary)
+	assert.Equal(t, "```sql\n"+sql+"\n```\n\n"+
+		"**#2 · assistant · tool-use · code\\_execute** · conversation\\_id: eval-c09\n\n"+
+		"```javascript\nconst r = await tools.bash({command: \"go test ./...\"});\nreturn r.text;\n```\n\n"+
+		"**#3 · user · tool-result · code\\_execute · failed** · conversation\\_id: eval-c09\n\n"+
+		"````text\n"+output+"\n````\n\n"+
+		"**#4 · assistant · text** · conversation\\_id: eval-c09\n\n"+
+		"> Guard added in `ledger.go`.\n>\n> Tests pass.\n\n"+
 		"_The query matched more rows than it returned. 1 long value was shortened for the agent._", presentation.Body,
 		"a longer fence keeps backticks in tool output literal")
+}
+
+func TestQueryPresentsOtherLongValuesAsRecords(t *testing.T) {
+	summary := "Fixed the flaky cart test.\nThe totals now round once."
+	fake := &fakeQuerier{respond: func(int, string) (agent.ConversationQueryResult, error) {
+		return agent.ConversationQueryResult{
+			Columns: []string{"id", "parent_id", "title", "summary"},
+			Rows:    [][]any{{"eval-c01", nil, "Fix *flaky* cart_test", summary}},
+		}, nil
+	}}
+	sql := "SELECT id, parent_id, title, summary FROM conversations LIMIT 1"
+	result, err := harness(t, fake, noRecall).ExecuteTool(t.Context(), queryToolName, map[string]any{"sql": sql}, currentCall)
+	require.NoError(t, err)
+	assert.Equal(t, "```sql\n"+sql+"\n```\n\n"+
+		"**Row 1** · id: eval-c01 · title: Fix \\*flaky\\* cart\\_test\n\n"+
+		"summary:\n\n```text\n"+summary+"\n```", presentationOf(t, result).Body, "records skip NULLs")
 }
 
 func TestQueryPresentationStaysWithinTheHostLimit(t *testing.T) {
@@ -120,10 +142,7 @@ func TestFailedQueryPresentsTheSQL(t *testing.T) {
 	assert.Equal(t, "Memory query", presentationOf(t, result).Summary)
 }
 
-func TestCodeSpanAndFenceKeepTextLiteral(t *testing.T) {
-	assert.Equal(t, "`entry_index`", codeSpan("entry_index"))
-	assert.Equal(t, "``a`b``", codeSpan("a`b"))
-	assert.Equal(t, "`` `x` ``", codeSpan("`x`"), "padding keeps edge backticks literal")
+func TestFenceKeepsTextLiteral(t *testing.T) {
 	assert.Equal(t, "```text\nplain\n```\n", fencedBlock("text", "plain\n"))
 	assert.Equal(t, "`````text\n````x\n`````\n", fencedBlock("text", "````x"))
 }
