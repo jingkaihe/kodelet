@@ -35,7 +35,7 @@ events_fts(content)  -- FTS5 over events.content; join with events.id = events_f
 - `kind` is `text`, `thinking`, `tool-use`, `tool-result`, `compaction`, or `notice`. A tool call and its result share `tool_call_id`, and `is_error` marks failed tools.
 - A `compaction` event summarizes and closes a `segment`; earlier segments are history that conversation no longer has in context.
 - Times are UTC in SQLite's `datetime()` format.
-- Content over 64 KiB keeps its start and end; `content_bytes` is the original size.
+- Events keep their full content; `content_bytes` is its size. Read long content in pieces with `substr(content, start, length)`.
 
 Queries must be a single `SELECT`, `WITH`, or `VALUES` statement, time out after 10 seconds, and return at most 500 rows through the tool. Run the same SQL yourself with `kodelet conversation query`.
 

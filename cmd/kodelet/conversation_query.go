@@ -19,7 +19,7 @@ var conversationQueryCmd = &cobra.Command{
 	Short: "Query saved conversations with read-only SQL",
 	Long: `Run one read-only SQL statement (SELECT, WITH, or VALUES) against the daemon's conversation event log.
 
-The event log holds every saved conversation as one row per transcript entry: user and assistant text, thinking, tool calls, tool output, and compaction summaries. entry_index matches the positions 'kodelet conversation search' reports. Times are UTC in SQLite's datetime format. Content longer than 64 KiB keeps its start and end; content_bytes is the original size.
+The event log holds every saved conversation as one row per transcript entry: user and assistant text, thinking, tool calls, tool output, and compaction summaries. entry_index matches the positions 'kodelet conversation search' reports. Times are UTC in SQLite's datetime format. content_bytes is each event's size in bytes; read long content in pieces with substr(content, start, length).
 
 Tables:
   ` + strings.ReplaceAll(eventlog.Schema, "\n", "\n  ") + `

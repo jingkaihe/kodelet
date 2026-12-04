@@ -7,7 +7,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/pkg/errors"
 
@@ -16,11 +15,6 @@ import (
 	"github.com/jingkaihe/kodelet/pkg/llm"
 	convtypes "github.com/jingkaihe/kodelet/pkg/types/conversations"
 )
-
-// MaxEventContentBytes caps each event's stored content. Longer content
-// keeps its start and end around an omission marker; content_bytes records
-// the original size.
-const MaxEventContentBytes = 64 * 1024
 
 // sqliteTimeLayout matches SQLite's datetime() output, so stored UTC times
 // compare correctly with expressions such as datetime('now', '-7 days').
@@ -174,44 +168,11 @@ func BuildDocument(record convtypes.ConversationRecord) (Document, error) {
 			event.Role = "system"
 		}
 		event.ContentBytes = len(content)
-		event.Content = capContent(content, MaxEventContentBytes)
+		event.Content = content
 		document.Events = append(document.Events, event)
 	}
 	document.Conversation.SegmentCount = segment + 1
 	return document, nil
-}
-
-// capContent keeps the first three quarters and the last quarter of content
-// longer than limit bytes, split on UTF-8 boundaries.
-func capContent(content string, limit int) string {
-	if len(content) <= limit {
-		return content
-	}
-	head := prefixUTF8(content, limit*3/4)
-	tail := suffixUTF8(content, limit-len(head))
-	omitted := len(content) - len(head) - len(tail)
-	return head + fmt.Sprintf("\n[… %d bytes omitted …]\n", omitted) + tail
-}
-
-func prefixUTF8(value string, limit int) string {
-	if len(value) <= limit {
-		return value
-	}
-	for limit > 0 && !utf8.RuneStart(value[limit]) {
-		limit--
-	}
-	return value[:limit]
-}
-
-func suffixUTF8(value string, limit int) string {
-	if len(value) <= limit {
-		return value
-	}
-	start := len(value) - limit
-	for start < len(value) && !utf8.RuneStart(value[start]) {
-		start++
-	}
-	return value[start:]
 }
 
 // digest identifies an event's stored values, so re-indexing rewrites only

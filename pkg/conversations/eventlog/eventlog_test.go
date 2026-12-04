@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"unicode/utf8"
 
 	"github.com/pkg/errors"
 	"github.com/stretchr/testify/assert"
@@ -174,16 +173,18 @@ func TestBuildDocumentReturnsMetadataForUnreadableTranscript(t *testing.T) {
 	assert.Empty(t, document.Events)
 }
 
-func TestCapContentKeepsStartAndEndOnRuneBoundaries(t *testing.T) {
-	content := strings.Repeat("é", 1000) + "MIDDLE" + strings.Repeat("ü", 1000) + "THE-END"
-	capped := capContent(content, 400)
-	assert.True(t, utf8.ValidString(capped))
-	assert.True(t, strings.HasPrefix(capped, "éé"))
-	assert.True(t, strings.HasSuffix(capped, "THE-END"))
-	assert.Contains(t, capped, "bytes omitted")
-	assert.NotContains(t, capped, "MIDDLE")
-	assert.Less(t, len(capped), 500)
-	assert.Equal(t, "short", capContent("short", 400))
+func TestBuildDocumentKeepsLongContentWhole(t *testing.T) {
+	long := strings.Repeat("é", 100_000) + "MIDDLE" + strings.Repeat("ü", 100_000)
+	raw, err := json.Marshal([]any{map[string]any{"role": "user", "content": []any{map[string]any{"type": "text", "text": long}}}})
+	require.NoError(t, err)
+	record := testRecord("long")
+	record.RawMessages = raw
+	record.CompactionHistory = nil
+	document, err := BuildDocument(record)
+	require.NoError(t, err)
+	require.Len(t, document.Events, 1)
+	assert.Equal(t, long, document.Events[0].Content, "the event log is lossless")
+	assert.Equal(t, len(long), document.Events[0].ContentBytes)
 }
 
 func TestIndexerProjectsAppendsAndPrunesSavedConversations(t *testing.T) {
