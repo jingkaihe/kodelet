@@ -369,7 +369,10 @@ func ApplyDisplayToStreamableMessages(messages []StreamableMessage, metadata map
 				message.Content = display.Text
 				message.RawItem = nil
 			} else if message.Role == "user" {
+				// Drop the raw provider item too: it still holds the model
+				// text, and readers such as MessageText prefer it.
 				message.Content = display.Text
+				message.RawItem = nil
 			}
 		}
 		result = append(result, message)

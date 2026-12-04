@@ -144,6 +144,18 @@ func TestApplyDisplayToStreamableMessages(t *testing.T) {
 	assert.Equal(t, "full recipe prompt", messages[0].Content, "input slice is not mutated")
 }
 
+func TestApplyDisplayToStreamableMessagesReplacesTheRawItem(t *testing.T) {
+	metadata := AddSlashCommandDisplay(nil, "full recipe prompt", "/init focus", "init")
+	rawItem := json.RawMessage(`{"type": "message", "role": "user", "content": [{"type": "input_text", "text": "full recipe prompt"}]}`)
+	messages := []StreamableMessage{{Kind: "text", Role: "user", Content: "full recipe prompt", RawItem: rawItem}}
+	assert.Equal(t, "full recipe prompt", MessageText(messages[0]))
+
+	got := ApplyDisplayToStreamableMessages(messages, metadata)
+	require.Len(t, got, 1)
+	assert.Equal(t, "/init focus", MessageText(got[0]), "OpenAI Responses items show what the user typed")
+	assert.Equal(t, rawItem, messages[0].RawItem, "input slice is not mutated")
+}
+
 func TestApplyDisplayToLLMMessages(t *testing.T) {
 	metadata := AddSlashCommandDisplay(nil, "full recipe prompt", "/init focus", "init")
 	messages := []llmtypes.Message{

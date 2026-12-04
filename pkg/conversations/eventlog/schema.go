@@ -26,7 +26,7 @@ const (
 
 	// ProjectionVersion identifies the event extraction rules. Changing it
 	// re-indexes every conversation.
-	ProjectionVersion = 1
+	ProjectionVersion = 2
 )
 
 // Schema documents the tables agents can query. Keep it in sync with
