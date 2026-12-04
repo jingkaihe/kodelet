@@ -330,6 +330,19 @@ func TestQueryCapsRowsCellsAndTime(t *testing.T) {
 	require.ErrorIs(t, err, ErrInvalidQuery)
 	assert.Contains(t, err.Error(), "time limit")
 	assert.Less(t, time.Since(start), 5*time.Second)
+
+	// The first row arrives at once; counting the rest takes many seconds.
+	start = time.Now()
+	_, err = store.Query(t.Context(), convtypes.EventQueryRequest{
+		SQL: "SELECT 1 UNION ALL SELECT count(*) FROM (WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 100000000) SELECT x FROM c)",
+	})
+	require.ErrorIs(t, err, ErrInvalidQuery)
+	assert.Contains(t, err.Error(), "time limit")
+	assert.Less(t, time.Since(start), 5*time.Second, "the limit still applies after the first row")
+	store.queryTimeout = QueryTimeout
+	for range 8 {
+		assert.Equal(t, [][]any{{int64(1)}}, query(t, store, "SELECT 1").Rows, "an interrupt never reaches a later query")
+	}
 }
 
 func TestNewStoreRebuildsAnotherSchemaVersion(t *testing.T) {

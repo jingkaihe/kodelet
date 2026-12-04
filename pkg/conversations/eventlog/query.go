@@ -69,7 +69,21 @@ func (s *Store) Query(ctx context.Context, request convtypes.EventQueryRequest) 
 		return convtypes.EventQueryResponse{}, s.queryContextError(ctx, ctx.Err())
 	}
 
-	rows, err := s.db.Reader.QueryContext(ctx, statement)
+	conn, err := s.db.Reader.Conn(ctx)
+	if err != nil {
+		if ctx.Err() != nil {
+			return convtypes.EventQueryResponse{}, s.queryContextError(ctx, err)
+		}
+		return convtypes.EventQueryResponse{}, errors.Wrap(err, "failed to open an event log connection")
+	}
+	defer conn.Close()
+	stopInterrupt, err := interruptWhenDone(ctx, conn)
+	if err != nil {
+		return convtypes.EventQueryResponse{}, err
+	}
+	defer stopInterrupt()
+
+	rows, err := conn.QueryContext(ctx, statement)
 	if err != nil {
 		return convtypes.EventQueryResponse{}, s.queryContextError(ctx, err)
 	}
