@@ -24,7 +24,7 @@ Tables:
 
 - entry_index numbers a conversation's events from 0, matching memory_search hits.
 - kind is text, thinking, tool-use, tool-result, compaction, or notice. Tool input is "key: value" lines; its result shares tool_call_id, and is_error = 1 marks a failure. parent_id marks subagent conversations.
-- Times are UTC text like '2026-12-01 14:03:00'; compare with datetime('now', '-7 days'). events.created_at is set only for tool results and compactions.
+- Times are UTC text like '2026-12-01 14:03:00'; compare with datetime('now', '-7 days'). events.created_at is set only for tool results and compactions. Filter conversations by created_at or updated_at, not their IDs.
 - FTS: MATCH 'a b' (all terms), 'a OR b', '"phrase"', or 'prefix*'; ORDER BY bm25(events_fts). Use LIKE '%text%' for punctuation.
 - Values longer than max_cell_chars end with "… [+N chars]"; read on with substr(content, start, length).
 
