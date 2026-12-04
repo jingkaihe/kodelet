@@ -22,7 +22,7 @@ const (
 
 	// schemaVersion is stored in PRAGMA user_version. A different value
 	// drops and recreates every table.
-	schemaVersion = 1
+	schemaVersion = 2
 
 	// ProjectionVersion identifies the event extraction rules. Changing it
 	// re-indexes every conversation.
@@ -91,6 +91,8 @@ END;
 CREATE TABLE index_state (
 	conversation_id TEXT PRIMARY KEY,
 	source_updated_at TEXT NOT NULL,
+	source_cwd TEXT NOT NULL,
+	source_runner_id TEXT NOT NULL,
 	projection_version INTEGER NOT NULL
 );
 `

@@ -64,11 +64,15 @@ func (s *Store) PendingSearchIndex(ctx context.Context, version int) ([]conversa
 	return candidates, nil
 }
 
-// ConversationVersions lists every saved conversation's ID and update time,
-// for indexes kept outside this database such as the conversation event log.
+// ConversationVersions lists every saved conversation's ID, update time,
+// directory and runner, for indexes kept outside this database such as the
+// conversation event log.
 func (s *Store) ConversationVersions(ctx context.Context) ([]conversations.ConversationVersion, error) {
 	var versions []conversations.ConversationVersion
-	err := s.db.Reader.SelectContext(ctx, &versions, `SELECT id, updated_at FROM conversation_summaries`)
+	err := s.db.Reader.SelectContext(ctx, &versions, `
+		SELECT id, updated_at, COALESCE(cwd, '') AS cwd,
+			COALESCE(CASE WHEN json_valid(metadata) THEN CAST(json_extract(metadata, '$.runner_id') AS TEXT) END, '') AS runner_id
+		FROM conversation_summaries`)
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to list conversation versions")
 	}

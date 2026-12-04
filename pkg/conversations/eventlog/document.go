@@ -60,9 +60,8 @@ type Conversation struct {
 type Document struct {
 	Conversation Conversation
 	Events       []Event
-	// SourceUpdatedAt is the saved conversation's updated_at value the
-	// events were extracted from.
-	SourceUpdatedAt time.Time
+	// Source is the saved revision the projection was built from.
+	Source convtypes.ConversationVersion
 }
 
 // BuildDocument projects a conversation record, including tool results, into
@@ -82,7 +81,9 @@ func BuildDocument(record convtypes.ConversationRecord) (Document, error) {
 			UpdatedAt:    record.UpdatedAt,
 			SegmentCount: 1,
 		},
-		SourceUpdatedAt: record.UpdatedAt,
+		Source: convtypes.ConversationVersion{
+			ID: record.ID, UpdatedAt: record.UpdatedAt, CWD: record.CWD, RunnerID: strings.TrimSpace(runnerID),
+		},
 	}
 	messages, err := llm.ExtractConversationRecordEntries(record)
 	if err != nil {

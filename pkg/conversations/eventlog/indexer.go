@@ -247,6 +247,8 @@ func (i *Indexer) index(ctx context.Context, version convtypes.ConversationVersi
 	}
 	delete(i.loadFailures, version.ID)
 	document, err := BuildDocument(record)
+	// Record the listed revision, so the next listing compares like with like.
+	document.Source = version
 	if err != nil {
 		// Store the conversation without events and record the version, so
 		// an unreadable transcript is retried only after it changes.

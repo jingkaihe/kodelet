@@ -20,10 +20,14 @@ const (
 	MaxEventQueryCellChars     = 100_000
 )
 
-// ConversationVersion identifies one saved revision of a conversation.
+// ConversationVersion identifies one saved revision of a conversation. Moving
+// a conversation changes its directory and runner but keeps UpdatedAt, so
+// indexes compare all three.
 type ConversationVersion struct {
 	ID        string    `db:"id"`
 	UpdatedAt time.Time `db:"updated_at"`
+	CWD       string    `db:"cwd"`
+	RunnerID  string    `db:"runner_id"`
 }
 
 // EventQueryRequest runs one read-only SQL statement against the

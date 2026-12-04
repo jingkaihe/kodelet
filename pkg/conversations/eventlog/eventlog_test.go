@@ -275,6 +275,34 @@ func TestRefreshPrunesDeletedConversationsWhileAnotherPassIndexes(t *testing.T) 
 	assert.Equal(t, [][]any{{"kept", int64(0)}}, remaining.Rows)
 }
 
+func TestIndexerFollowsAMovedConversation(t *testing.T) {
+	database := dbtest.OpenTemp(t)
+	conversationStore := sqlite.NewStore(database)
+	record := testRecord("moved")
+	record.Metadata = map[string]any{convtypes.RunnerIDMetadataKey: "runner-a"}
+	require.NoError(t, conversationStore.Save(t.Context(), record))
+	store := openEventLog(t)
+	indexer := NewIndexer(store, conversationStore, WithRefreshBudget(5*time.Second))
+	_, err := indexer.Refresh(t.Context())
+	require.NoError(t, err)
+
+	// Like conversation move, change the directory and runner but keep
+	// updated_at.
+	for _, table := range []string{"conversations", "conversation_summaries"} {
+		_, err := database.Writer.ExecContext(t.Context(), `UPDATE `+table+` SET cwd = ?,
+			metadata = json_set(metadata, '$.runner_id', ?) WHERE id = ?`, "/workspace/other", "runner-b", "moved")
+		require.NoError(t, err)
+	}
+	pending, err := indexer.Refresh(t.Context())
+	require.NoError(t, err)
+	assert.Zero(t, pending)
+	assert.Equal(t, [][]any{{"/workspace/other", "runner-b"}}, query(t, store, `SELECT cwd, runner_id FROM conversations`).Rows)
+
+	pending, err = indexer.Refresh(t.Context())
+	require.NoError(t, err)
+	assert.Zero(t, pending, "the moved conversation stays current")
+}
+
 // failingSource fails to load one conversation.
 type failingSource struct {
 	Source

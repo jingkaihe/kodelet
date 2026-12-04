@@ -26,8 +26,33 @@ type Store struct {
 
 // IndexState is the saved conversation revision a projection was built from.
 type IndexState struct {
-	SourceUpdatedAt   time.Time
+	// Source is the saved revision the projection was built from.
+	Source            convtypes.ConversationVersion
 	ProjectionVersion int
+}
+
+type indexStateRow struct {
+	ConversationID    string `db:"conversation_id"`
+	SourceUpdatedAt   string `db:"source_updated_at"`
+	SourceCWD         string `db:"source_cwd"`
+	SourceRunnerID    string `db:"source_runner_id"`
+	ProjectionVersion int    `db:"projection_version"`
+}
+
+const selectIndexState = `SELECT conversation_id, source_updated_at, source_cwd, source_runner_id, projection_version FROM index_state`
+
+func (row indexStateRow) state() IndexState {
+	updatedAt, err := time.Parse(time.RFC3339Nano, row.SourceUpdatedAt)
+	if err != nil {
+		// An unreadable state is stale; re-indexing replaces it.
+		updatedAt = time.Time{}
+	}
+	return IndexState{
+		Source: convtypes.ConversationVersion{
+			ID: row.ConversationID, UpdatedAt: updatedAt, CWD: row.SourceCWD, RunnerID: row.SourceRunnerID,
+		},
+		ProjectionVersion: row.ProjectionVersion,
+	}
 }
 
 // NewStore creates or upgrades the event log schema in database, which must
@@ -48,52 +73,35 @@ func NewStore(ctx context.Context, database *db.DB) (*Store, error) {
 
 // States returns the indexed revision of every projected conversation.
 func (s *Store) States(ctx context.Context) (map[string]IndexState, error) {
-	var rows []struct {
-		ConversationID    string `db:"conversation_id"`
-		SourceUpdatedAt   string `db:"source_updated_at"`
-		ProjectionVersion int    `db:"projection_version"`
-	}
-	err := s.db.Reader.SelectContext(ctx, &rows, `SELECT conversation_id, source_updated_at, projection_version FROM index_state`)
-	if err != nil {
+	var rows []indexStateRow
+	if err := s.db.Reader.SelectContext(ctx, &rows, selectIndexState); err != nil {
 		return nil, errors.Wrap(err, "failed to read event log index state")
 	}
 	states := make(map[string]IndexState, len(rows))
 	for _, row := range rows {
-		updatedAt, err := time.Parse(time.RFC3339Nano, row.SourceUpdatedAt)
-		if err != nil {
-			// An unreadable state is stale; re-indexing replaces it.
-			updatedAt = time.Time{}
-		}
-		states[row.ConversationID] = IndexState{SourceUpdatedAt: updatedAt, ProjectionVersion: row.ProjectionVersion}
+		states[row.ConversationID] = row.state()
 	}
 	return states, nil
 }
 
 // State returns one conversation's indexed revision.
 func (s *Store) State(ctx context.Context, conversationID string) (IndexState, bool, error) {
-	var row struct {
-		SourceUpdatedAt   string `db:"source_updated_at"`
-		ProjectionVersion int    `db:"projection_version"`
-	}
-	err := s.db.Reader.GetContext(ctx, &row,
-		`SELECT source_updated_at, projection_version FROM index_state WHERE conversation_id = ?`, conversationID)
+	var row indexStateRow
+	err := s.db.Reader.GetContext(ctx, &row, selectIndexState+` WHERE conversation_id = ?`, conversationID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return IndexState{}, false, nil
 	}
 	if err != nil {
 		return IndexState{}, false, errors.Wrap(err, "failed to read event log index state")
 	}
-	updatedAt, err := time.Parse(time.RFC3339Nano, row.SourceUpdatedAt)
-	if err != nil {
-		updatedAt = time.Time{}
-	}
-	return IndexState{SourceUpdatedAt: updatedAt, ProjectionVersion: row.ProjectionVersion}, true, nil
+	return row.state(), true, nil
 }
 
 // current reports whether the state was built from version by the current
 // extraction rules.
 func (state IndexState) current(version convtypes.ConversationVersion) bool {
-	return state.ProjectionVersion == ProjectionVersion && state.SourceUpdatedAt.Equal(version.UpdatedAt)
+	return state.ProjectionVersion == ProjectionVersion && state.Source.UpdatedAt.Equal(version.UpdatedAt) &&
+		state.Source.CWD == version.CWD && state.Source.RunnerID == version.RunnerID
 }
 
 // Replace stores a conversation's projection. Events whose digests are
@@ -147,10 +155,13 @@ func (s *Store) Replace(ctx context.Context, document Document) error {
 		return errors.Wrap(err, "failed to store the conversation row")
 	}
 	_, err = tx.ExecContext(ctx, `
-		INSERT INTO index_state (conversation_id, source_updated_at, projection_version) VALUES (?, ?, ?)
+		INSERT INTO index_state (conversation_id, source_updated_at, source_cwd, source_runner_id, projection_version)
+		VALUES (?, ?, ?, ?, ?)
 		ON CONFLICT(conversation_id) DO UPDATE SET
-			source_updated_at = excluded.source_updated_at, projection_version = excluded.projection_version
-	`, conversationID, document.SourceUpdatedAt.UTC().Format(time.RFC3339Nano), ProjectionVersion)
+			source_updated_at = excluded.source_updated_at, source_cwd = excluded.source_cwd,
+			source_runner_id = excluded.source_runner_id, projection_version = excluded.projection_version
+	`, conversationID, document.Source.UpdatedAt.UTC().Format(time.RFC3339Nano), document.Source.CWD, document.Source.RunnerID,
+		ProjectionVersion)
 	if err != nil {
 		return errors.Wrap(err, "failed to store event log index state")
 	}
