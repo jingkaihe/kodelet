@@ -72,9 +72,10 @@ func (i *Indexer) Store() *Store {
 }
 
 // Refresh indexes pending conversations, newest first, until its budget
-// expires, and returns how many remain. Deleted conversations are always
-// pruned first, so queries never see them. A conversation already being
-// indexed finishes even if the budget expires.
+// expires, and returns how many remain. Deleted conversations are pruned
+// first, even while another pass holds the indexing lock, so queries do not
+// see them. A conversation already being indexed finishes even if the budget
+// expires.
 func (i *Indexer) Refresh(ctx context.Context) (int, error) {
 	result, err := i.sync(ctx, time.Now().Add(i.refreshBudget))
 	return result.pending, err
@@ -116,17 +117,7 @@ type syncResult struct {
 // conversation is attempted at most once per pass, so one that keeps
 // changing cannot stall it.
 func (i *Indexer) sync(ctx context.Context, deadline time.Time) (syncResult, error) {
-	// Every write holds the lock, so listing and pruning under it cannot
-	// remove a conversation another pass indexed after the listing.
-	if !i.acquire(ctx, deadline) {
-		if err := ctx.Err(); err != nil {
-			return syncResult{}, err
-		}
-		pending, err := i.pending(ctx, false)
-		return syncResult{pending: len(pending)}, err
-	}
-	pending, err := i.pending(ctx, true)
-	<-i.lock
+	pending, err := i.pending(ctx)
 	if err != nil {
 		return syncResult{}, err
 	}
@@ -152,17 +143,19 @@ func (i *Indexer) sync(ctx context.Context, deadline time.Time) (syncResult, err
 	return result, nil
 }
 
-// pending lists conversations whose projection is missing or stale, newest
-// first. With prune, it also removes projections of deleted conversations;
-// the caller must then hold the indexing lock.
-func (i *Indexer) pending(ctx context.Context, prune bool) ([]convtypes.ConversationVersion, error) {
-	versions, err := i.source.ConversationVersions(ctx)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to list saved conversations")
-	}
+// pending removes the projections of deleted conversations, then lists
+// conversations whose projection is missing or stale, newest first. It reads
+// the projections before listing saved conversations, so it never removes
+// one that another pass adds in between and needs no indexing lock. A
+// conversation deleted while a pass indexes it is removed by the next pass.
+func (i *Indexer) pending(ctx context.Context) ([]convtypes.ConversationVersion, error) {
 	states, err := i.store.States(ctx)
 	if err != nil {
 		return nil, err
+	}
+	versions, err := i.source.ConversationVersions(ctx)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to list saved conversations")
 	}
 	saved := make(map[string]struct{}, len(versions))
 	var pending []convtypes.ConversationVersion
@@ -172,16 +165,14 @@ func (i *Indexer) pending(ctx context.Context, prune bool) ([]convtypes.Conversa
 			pending = append(pending, version)
 		}
 	}
-	if prune {
-		var deleted []string
-		for id := range states {
-			if _, ok := saved[id]; !ok {
-				deleted = append(deleted, id)
-			}
+	var deleted []string
+	for id := range states {
+		if _, ok := saved[id]; !ok {
+			deleted = append(deleted, id)
 		}
-		if err := i.store.Delete(ctx, deleted); err != nil {
-			return nil, err
-		}
+	}
+	if err := i.store.Delete(ctx, deleted); err != nil {
+		return nil, err
 	}
 	sort.SliceStable(pending, func(a, b int) bool {
 		return pending[a].UpdatedAt.After(pending[b].UpdatedAt)

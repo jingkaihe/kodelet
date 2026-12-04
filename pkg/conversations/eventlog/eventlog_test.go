@@ -250,6 +250,29 @@ func TestRefreshReportsPendingWhenBudgetExpires(t *testing.T) {
 	assert.Equal(t, 3, pending)
 }
 
+func TestRefreshPrunesDeletedConversationsWhileAnotherPassIndexes(t *testing.T) {
+	conversationStore := sqlite.NewStore(dbtest.OpenTemp(t))
+	kept := testRecord("kept")
+	require.NoError(t, conversationStore.Save(t.Context(), kept))
+	require.NoError(t, conversationStore.Save(t.Context(), testRecord("deleted")))
+	store := openEventLog(t)
+	indexer := NewIndexer(store, conversationStore, WithRefreshBudget(5*time.Second))
+	_, err := indexer.Refresh(t.Context())
+	require.NoError(t, err)
+
+	require.NoError(t, conversationStore.Delete(t.Context(), "deleted"))
+	kept.UpdatedAt = kept.UpdatedAt.Add(time.Minute)
+	require.NoError(t, conversationStore.Save(t.Context(), kept))
+	indexer.refreshBudget = 50 * time.Millisecond
+	indexer.lock <- struct{}{} // another pass is indexing a large conversation
+	pending, err := indexer.Refresh(t.Context())
+	<-indexer.lock
+	require.NoError(t, err)
+	assert.Equal(t, 1, pending, "the changed conversation waits for the lock")
+	remaining := query(t, store, `SELECT (SELECT group_concat(id) FROM conversations), (SELECT count(*) FROM events WHERE conversation_id = 'deleted')`)
+	assert.Equal(t, [][]any{{"kept", int64(0)}}, remaining.Rows)
+}
+
 func TestQueryAcceptsOnlyOneReadStatement(t *testing.T) {
 	store := openEventLog(t)
 	for _, sql := range []string{
