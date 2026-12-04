@@ -36,7 +36,14 @@ type Indexer struct {
 	// never write the same conversation concurrently. It is a channel so
 	// waits can give up at a deadline or on cancellation.
 	lock chan struct{}
+	// loadFailures holds the version of each conversation that last failed
+	// to load, so each failure is logged once. Guarded by lock.
+	loadFailures map[string]time.Time
 }
+
+// errLoadFailed marks a conversation that could not be loaded. It stays
+// pending, and later passes retry it.
+var errLoadFailed = errors.New("failed to load the conversation")
 
 // Option configures an Indexer.
 type Option func(*Indexer)
@@ -59,6 +66,7 @@ func NewIndexer(store *Store, source Source, options ...Option) *Indexer {
 		refreshBudget: DefaultRefreshBudget,
 		sweepInterval: DefaultSweepInterval,
 		lock:          make(chan struct{}, 1),
+		loadFailures:  make(map[string]time.Time),
 	}
 	for _, option := range options {
 		option(indexer)
@@ -132,6 +140,11 @@ func (i *Indexer) sync(ctx context.Context, deadline time.Time) (syncResult, err
 		}
 		wrote, err := i.index(ctx, version)
 		<-i.lock
+		if errors.Is(err, errLoadFailed) {
+			// Keep going, so one unreadable conversation cannot keep the
+			// older ones behind it from ever being indexed.
+			continue
+		}
 		if err != nil {
 			return result, err
 		}
@@ -222,8 +235,17 @@ func (i *Indexer) index(ctx context.Context, version convtypes.ConversationVersi
 		return false, nil
 	}
 	if err != nil {
-		return false, errors.Wrapf(err, "failed to load conversation %s", version.ID)
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
+		if failed, ok := i.loadFailures[version.ID]; !ok || !failed.Equal(version.UpdatedAt) {
+			i.loadFailures[version.ID] = version.UpdatedAt
+			logger.G(ctx).WithError(err).WithField("conversation_id", version.ID).
+				Warn("failed to load a conversation into the event log; retrying on later passes")
+		}
+		return false, errLoadFailed
 	}
+	delete(i.loadFailures, version.ID)
 	document, err := BuildDocument(record)
 	if err != nil {
 		// Store the conversation without events and record the version, so

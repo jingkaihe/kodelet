@@ -1,6 +1,7 @@
 package eventlog
 
 import (
+	"context"
 	"encoding/json"
 	"path/filepath"
 	"strings"
@@ -8,6 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/pkg/errors"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -271,6 +273,46 @@ func TestRefreshPrunesDeletedConversationsWhileAnotherPassIndexes(t *testing.T) 
 	assert.Equal(t, 1, pending, "the changed conversation waits for the lock")
 	remaining := query(t, store, `SELECT (SELECT group_concat(id) FROM conversations), (SELECT count(*) FROM events WHERE conversation_id = 'deleted')`)
 	assert.Equal(t, [][]any{{"kept", int64(0)}}, remaining.Rows)
+}
+
+// failingSource fails to load one conversation.
+type failingSource struct {
+	Source
+	fail string
+}
+
+func (s *failingSource) Load(ctx context.Context, id string) (convtypes.ConversationRecord, error) {
+	if id == s.fail {
+		return convtypes.ConversationRecord{}, errors.New("corrupt record")
+	}
+	return s.Source.Load(ctx, id)
+}
+
+func TestIndexerSkipsAnUnreadableConversation(t *testing.T) {
+	conversationStore := sqlite.NewStore(dbtest.OpenTemp(t))
+	older := testRecord("older")
+	require.NoError(t, conversationStore.Save(t.Context(), older))
+	newer := testRecord("newer")
+	newer.UpdatedAt = older.UpdatedAt.Add(time.Minute)
+	require.NoError(t, conversationStore.Save(t.Context(), newer))
+	source := &failingSource{Source: conversationStore, fail: "newer"}
+	store := openEventLog(t)
+	indexer := NewIndexer(store, source, WithRefreshBudget(5*time.Second))
+
+	for range 2 {
+		pending, err := indexer.Refresh(t.Context())
+		require.NoError(t, err)
+		assert.Equal(t, 1, pending, "the unreadable conversation stays pending")
+		assert.Equal(t, [][]any{{"older"}}, query(t, store, `SELECT id FROM conversations`).Rows,
+			"the newest conversation failing does not block older ones")
+	}
+
+	source.fail = ""
+	pending, err := indexer.Refresh(t.Context())
+	require.NoError(t, err)
+	assert.Zero(t, pending)
+	assert.Equal(t, [][]any{{"newer"}, {"older"}}, query(t, store, `SELECT id FROM conversations ORDER BY id`).Rows)
+	assert.Empty(t, indexer.loadFailures)
 }
 
 func TestQueryAcceptsOnlyOneReadStatement(t *testing.T) {
