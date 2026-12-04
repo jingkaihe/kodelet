@@ -67,7 +67,8 @@ The extension starts a short-lived `kodelet acp` for each query, so `kodelet` mu
 From the repository root:
 
 ```bash
-mise run memory-build   # bin/kodelet-extension-memory
+mise run memory-build     # bin/kodelet-extension-memory
+mise run memory-install   # also copies it to ~/.local/bin (MEMORY_INSTALL_DIR overrides)
 mise run memory-test
 mise run memory-lint
 ```

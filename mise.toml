@@ -325,6 +325,30 @@ run = ["cd extensions/schedule && golangci-lint run --config ../../.golangci.yml
 description = "Build the memory extension"
 run = ["CGO_ENABLED=0 go -C extensions/memory build -trimpath -ldflags=\"-s -w -X main.version=$VERSION\" -o ../../bin/kodelet-extension-memory ."]
 
+[tasks.memory-install]
+description = "Build the memory extension and install it in ~/.local/bin (MEMORY_INSTALL_DIR overrides)"
+depends = ["memory-build"]
+run = ['''
+set -eu
+dir="${MEMORY_INSTALL_DIR:-$HOME/.local/bin}"
+mkdir -p "$dir"
+# Copy then rename, so running extension processes keep their old binary intact.
+tmp="$(mktemp "$dir/.kodelet-extension-memory.XXXXXX")"
+cp bin/kodelet-extension-memory "$tmp"
+chmod 0755 "$tmp"
+mv -f "$tmp" "$dir/kodelet-extension-memory"
+echo "Installed $("$dir/kodelet-extension-memory" version) to $dir"
+case ":$PATH:" in
+  *":$dir:"*) ;;
+  *) echo "Warning: $dir is not on PATH; Kodelet discovers the extension only from directories on the runner's PATH." ;;
+esac
+# Older releases answer unknown subcommands with the parent's help, so check the text.
+if ! kodelet conversation query --help 2>/dev/null | grep -q 'read-only SQL'; then
+  echo "Warning: the kodelet on PATH cannot query conversations; install a newer Kodelet and restart the server, or the memory tools will fail."
+fi
+echo 'Use /reload in running conversations to pick up the extension.'
+''']
+
 [tasks.memory-test]
 description = "Vet and test the memory extension"
 env = { CGO_ENABLED = "1" }
