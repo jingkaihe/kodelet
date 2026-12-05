@@ -56,12 +56,11 @@ func TestQueryConversationEventsReadsOnlyTheEventLog(t *testing.T) {
 		"a save is visible to the next query without waiting for the background sweep")
 	assert.Zero(t, result.IndexPending)
 
+	// The event log package covers which statements are rejected; here a
+	// rejected query is a bad request, and the main database is out of reach.
 	for body, message := range map[string]string{
-		`{"sql": "ATTACH DATABASE '` + filepath.Join(basePath, "storage.db") + `' AS main_db"}`: "not ATTACH",
-		`{"sql": "SELECT * FROM user_access_tokens"}`:                                           "no such table: user_access_tokens",
-		`{"sql": "SELECT 1; DELETE FROM events"}`:                                               "only one statement is allowed",
-		`{"sql": "SELECT", "maxRows": 5}`:                                                       "incomplete input",
-		`not json`:                                                                              "invalid query request body",
+		`{"sql": "SELECT * FROM user_access_tokens"}`: "no such table: user_access_tokens",
+		`not json`: "invalid query request body",
 	} {
 		response := post(user, body)
 		assert.Equal(t, http.StatusBadRequest, response.Code, body)

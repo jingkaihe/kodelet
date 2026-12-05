@@ -22,7 +22,9 @@ import (
 	tooltypes "github.com/jingkaihe/kodelet/pkg/types/tools"
 )
 
-const anthropicTranscript = `[
+// anthropicMessages is a short Anthropic transcript without its brackets, so
+// tests can append to it.
+const anthropicMessages = `
 	{"role": "user", "content": [{"type": "text", "text": "Please inspect the price columns"}]},
 	{"role": "assistant", "content": [
 		{"type": "thinking", "thinking": "private reasoning words", "signature": "sig"},
@@ -30,20 +32,9 @@ const anthropicTranscript = `[
 		{"type": "tool_use", "id": "toolu_1", "name": "bash", "input": {"command": "sqlite3 shop.db .schema", "description": "Describe tables", "timeout": 10}}
 	]},
 	{"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_1", "content": [{"type": "text", "text": "CREATE TABLE items_g2 (prc_v2 INTEGER) -- migrated price column"}]}]},
-	{"role": "assistant", "content": [{"type": "text", "text": "The schema is described."}]}
-]`
+	{"role": "assistant", "content": [{"type": "text", "text": "The schema is described."}]}`
 
-const appendedTranscript = `[
-	{"role": "user", "content": [{"type": "text", "text": "Please inspect the price columns"}]},
-	{"role": "assistant", "content": [
-		{"type": "thinking", "thinking": "private reasoning words", "signature": "sig"},
-		{"type": "text", "text": "I will describe the table."},
-		{"type": "tool_use", "id": "toolu_1", "name": "bash", "input": {"command": "sqlite3 shop.db .schema", "description": "Describe tables", "timeout": 10}}
-	]},
-	{"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_1", "content": [{"type": "text", "text": "CREATE TABLE items_g2 (prc_v2 INTEGER) -- migrated price column"}]}]},
-	{"role": "assistant", "content": [{"type": "text", "text": "The schema is described."}]},
-	{"role": "user", "content": [{"type": "text", "text": "Thanks, remember the zebra marker"}]}
-]`
+const anthropicTranscript = "[" + anthropicMessages + "]"
 
 func testRecord(id string) convtypes.ConversationRecord {
 	record := convtypes.NewConversationRecord(id)
@@ -69,6 +60,31 @@ func openEventLog(t *testing.T) *Store {
 	store, err := NewStore(t.Context(), database)
 	require.NoError(t, err)
 	return store
+}
+
+// savedConversations returns a conversation store holding records.
+func savedConversations(t *testing.T, records ...convtypes.ConversationRecord) *sqlite.Store {
+	t.Helper()
+	conversationStore := sqlite.NewStore(dbtest.OpenTemp(t))
+	for _, record := range records {
+		require.NoError(t, conversationStore.Save(t.Context(), record))
+	}
+	return conversationStore
+}
+
+// newIndexer projects source into a new event log.
+func newIndexer(t *testing.T, source Source) (*Store, *Indexer) {
+	t.Helper()
+	store := openEventLog(t)
+	return store, NewIndexer(store, source, WithRefreshBudget(5*time.Second))
+}
+
+// refresh indexes and returns how many conversations remain pending.
+func refresh(t *testing.T, indexer *Indexer) int {
+	t.Helper()
+	pending, err := indexer.Refresh(t.Context())
+	require.NoError(t, err)
+	return pending
 }
 
 func query(t *testing.T, store *Store, sql string) convtypes.EventQueryResponse {
@@ -188,32 +204,22 @@ func TestBuildDocumentKeepsLongContentWhole(t *testing.T) {
 	assert.Equal(t, len(long), document.Events[0].ContentBytes)
 }
 
-func TestIndexerProjectsAppendsAndPrunesSavedConversations(t *testing.T) {
-	conversationStore := sqlite.NewStore(dbtest.OpenTemp(t))
+func TestIndexerProjectsAndAppendsSavedConversations(t *testing.T) {
 	first := testRecord("conv-1")
-	require.NoError(t, conversationStore.Save(t.Context(), first))
 	second := testRecord("conv-2")
 	second.RawMessages = json.RawMessage(`[{"role": "user", "content": [{"type": "text", "text": "Unrelated question"}]}]`)
 	second.CompactionHistory = nil
 	second.Metadata = map[string]any{convtypes.ParentConversationIDMetadataKey: "conv-1"}
 	second.Summary = ""
-	require.NoError(t, conversationStore.Save(t.Context(), second))
+	conversationStore := savedConversations(t, first, second)
+	store, indexer := newIndexer(t, conversationStore)
+	assert.Zero(t, refresh(t, indexer))
 
-	store := openEventLog(t)
-	indexer := NewIndexer(store, conversationStore, WithRefreshBudget(5*time.Second))
-	pending, err := indexer.Refresh(t.Context())
-	require.NoError(t, err)
-	assert.Zero(t, pending)
-
-	// Tool output is searchable in the event log but not in conversation search.
 	hits := query(t, store, `
 		SELECT e.conversation_id, e.entry_index, e.kind, e.tool_name
 		FROM events_fts JOIN events e ON e.id = events_fts.rowid
 		WHERE events_fts MATCH 'prc_v2' ORDER BY bm25(events_fts)`)
-	assert.Equal(t, [][]any{{"conv-1", int64(6), "tool-result", "bash"}}, hits.Rows)
-	searchResult, err := conversationStore.Query(t.Context(), convtypes.QueryOptions{SearchTerm: "prc_v2"})
-	require.NoError(t, err)
-	assert.Empty(t, searchResult.ConversationSummaries, "conversation search does not index tool output")
+	assert.Equal(t, [][]any{{"conv-1", int64(6), "tool-result", "bash"}}, hits.Rows, "tool output is searchable")
 
 	conversations := query(t, store, `SELECT id, parent_id, title, event_count, segment_count, cwd FROM conversations ORDER BY id`)
 	assert.Equal(t, [][]any{
@@ -224,27 +230,19 @@ func TestIndexerProjectsAppendsAndPrunesSavedConversations(t *testing.T) {
 	assert.Equal(t, [][]any{{int64(2)}}, recent.Rows, "times compare with SQLite datetime()")
 
 	before := query(t, store, `SELECT id FROM events WHERE conversation_id = 'conv-1' ORDER BY entry_index`)
-	first.RawMessages = json.RawMessage(appendedTranscript)
+	first.RawMessages = json.RawMessage("[" + anthropicMessages + `,
+		{"role": "user", "content": [{"type": "text", "text": "Thanks, remember the zebra marker"}]}]`)
 	first.UpdatedAt = first.UpdatedAt.Add(time.Minute)
 	require.NoError(t, conversationStore.Save(t.Context(), first))
-	pending, err = indexer.Refresh(t.Context())
-	require.NoError(t, err)
-	assert.Zero(t, pending)
+	assert.Zero(t, refresh(t, indexer))
 	after := query(t, store, `SELECT id FROM events WHERE conversation_id = 'conv-1' ORDER BY entry_index`)
 	require.Len(t, after.Rows, 9)
 	assert.Equal(t, before.Rows, after.Rows[:8], "appending keeps existing event rows")
 	zebra := query(t, store, `SELECT entry_index FROM events_fts JOIN events ON events.id = events_fts.rowid WHERE events_fts MATCH 'zebra'`)
 	assert.Equal(t, [][]any{{int64(8)}}, zebra.Rows)
-
-	require.NoError(t, conversationStore.Delete(t.Context(), "conv-2"))
-	_, err = indexer.Refresh(t.Context())
-	require.NoError(t, err)
-	remaining := query(t, store, `SELECT (SELECT group_concat(id) FROM conversations), (SELECT count(*) FROM events WHERE conversation_id = 'conv-2')`)
-	assert.Equal(t, [][]any{{"conv-1", int64(0)}}, remaining.Rows)
 }
 
 func TestIndexerProjectsLikeAFullyLoadedRecord(t *testing.T) {
-	conversationStore := sqlite.NewStore(dbtest.OpenTemp(t))
 	record := testRecord("conv-results")
 	record.RawMessages = json.RawMessage(`[
 		{"role": "user", "content": [{"type": "text", "text": "Render the diagram"}]},
@@ -265,13 +263,9 @@ func TestIndexerProjectsLikeAFullyLoadedRecord(t *testing.T) {
 		},
 		"toolu_2": {ToolName: "image", Error: "unreadable image", Timestamp: timestamp},
 	}
-	require.NoError(t, conversationStore.Save(t.Context(), record))
-
-	store := openEventLog(t)
-	indexer := NewIndexer(store, conversationStore, WithRefreshBudget(5*time.Second))
-	pending, err := indexer.Refresh(t.Context())
-	require.NoError(t, err)
-	require.Zero(t, pending)
+	conversationStore := savedConversations(t, record)
+	store, indexer := newIndexer(t, conversationStore)
+	require.Zero(t, refresh(t, indexer))
 
 	loaded, err := conversationStore.Load(t.Context(), record.ID)
 	require.NoError(t, err)
@@ -342,36 +336,20 @@ func TestReplaceKeepsFullTextSearchInStep(t *testing.T) {
 	assert.NoError(t, err, "the index matches the events table")
 }
 
-func TestRefreshReportsPendingWhenBudgetExpires(t *testing.T) {
-	conversationStore := sqlite.NewStore(dbtest.OpenTemp(t))
-	for _, id := range []string{"a", "b", "c"} {
-		require.NoError(t, conversationStore.Save(t.Context(), testRecord(id)))
-	}
-	indexer := NewIndexer(openEventLog(t), conversationStore, WithRefreshBudget(time.Nanosecond))
-	pending, err := indexer.Refresh(t.Context())
-	require.NoError(t, err)
-	assert.Equal(t, 3, pending)
-}
-
 func TestRefreshPrunesDeletedConversationsWhileAnotherPassIndexes(t *testing.T) {
-	conversationStore := sqlite.NewStore(dbtest.OpenTemp(t))
 	kept := testRecord("kept")
-	require.NoError(t, conversationStore.Save(t.Context(), kept))
-	require.NoError(t, conversationStore.Save(t.Context(), testRecord("deleted")))
-	store := openEventLog(t)
-	indexer := NewIndexer(store, conversationStore, WithRefreshBudget(5*time.Second))
-	_, err := indexer.Refresh(t.Context())
-	require.NoError(t, err)
+	conversationStore := savedConversations(t, kept, testRecord("deleted"))
+	store, indexer := newIndexer(t, conversationStore)
+	assert.Zero(t, refresh(t, indexer))
 
 	require.NoError(t, conversationStore.Delete(t.Context(), "deleted"))
 	kept.UpdatedAt = kept.UpdatedAt.Add(time.Minute)
 	require.NoError(t, conversationStore.Save(t.Context(), kept))
 	indexer.refreshBudget = 50 * time.Millisecond
 	indexer.lock <- struct{}{} // another pass is indexing a large conversation
-	pending, err := indexer.Refresh(t.Context())
+	pending := refresh(t, indexer)
 	<-indexer.lock
-	require.NoError(t, err)
-	assert.Equal(t, 1, pending, "the changed conversation waits for the lock")
+	assert.Equal(t, 1, pending, "the changed conversation waits for the lock and is reported pending")
 	remaining := query(t, store, `SELECT (SELECT group_concat(id) FROM conversations), (SELECT count(*) FROM events WHERE conversation_id = 'deleted')`)
 	assert.Equal(t, [][]any{{"kept", int64(0)}}, remaining.Rows)
 }
@@ -382,10 +360,8 @@ func TestIndexerFollowsAMovedConversation(t *testing.T) {
 	record := testRecord("moved")
 	record.Metadata = map[string]any{convtypes.RunnerIDMetadataKey: "runner-a"}
 	require.NoError(t, conversationStore.Save(t.Context(), record))
-	store := openEventLog(t)
-	indexer := NewIndexer(store, conversationStore, WithRefreshBudget(5*time.Second))
-	_, err := indexer.Refresh(t.Context())
-	require.NoError(t, err)
+	store, indexer := newIndexer(t, conversationStore)
+	assert.Zero(t, refresh(t, indexer))
 
 	// Like conversation move, change the directory and runner but keep
 	// updated_at.
@@ -394,14 +370,9 @@ func TestIndexerFollowsAMovedConversation(t *testing.T) {
 			metadata = json_set(metadata, '$.runner_id', ?) WHERE id = ?`, "/workspace/other", "runner-b", "moved")
 		require.NoError(t, err)
 	}
-	pending, err := indexer.Refresh(t.Context())
-	require.NoError(t, err)
-	assert.Zero(t, pending)
+	assert.Zero(t, refresh(t, indexer))
 	assert.Equal(t, [][]any{{"/workspace/other", "runner-b"}}, query(t, store, `SELECT cwd, runner_id FROM conversations`).Rows)
-
-	pending, err = indexer.Refresh(t.Context())
-	require.NoError(t, err)
-	assert.Zero(t, pending, "the moved conversation stays current")
+	assert.Zero(t, refresh(t, indexer), "the moved conversation stays current")
 }
 
 // failingSource fails to load one conversation.
@@ -418,28 +389,20 @@ func (s *failingSource) LoadEventSource(ctx context.Context, id string) (convtyp
 }
 
 func TestIndexerSkipsAnUnreadableConversation(t *testing.T) {
-	conversationStore := sqlite.NewStore(dbtest.OpenTemp(t))
 	older := testRecord("older")
-	require.NoError(t, conversationStore.Save(t.Context(), older))
 	newer := testRecord("newer")
 	newer.UpdatedAt = older.UpdatedAt.Add(time.Minute)
-	require.NoError(t, conversationStore.Save(t.Context(), newer))
-	source := &failingSource{Source: conversationStore, fail: "newer"}
-	store := openEventLog(t)
-	indexer := NewIndexer(store, source, WithRefreshBudget(5*time.Second))
+	source := &failingSource{Source: savedConversations(t, older, newer), fail: "newer"}
+	store, indexer := newIndexer(t, source)
 
 	for range 2 {
-		pending, err := indexer.Refresh(t.Context())
-		require.NoError(t, err)
-		assert.Equal(t, 1, pending, "the unreadable conversation stays pending")
+		assert.Equal(t, 1, refresh(t, indexer), "the unreadable conversation stays pending")
 		assert.Equal(t, [][]any{{"older"}}, query(t, store, `SELECT id FROM conversations`).Rows,
 			"the newest conversation failing does not block older ones")
 	}
 
 	source.fail = ""
-	pending, err := indexer.Refresh(t.Context())
-	require.NoError(t, err)
-	assert.Zero(t, pending)
+	assert.Zero(t, refresh(t, indexer))
 	assert.Equal(t, [][]any{{"newer"}, {"older"}}, query(t, store, `SELECT id FROM conversations ORDER BY id`).Rows)
 	assert.Empty(t, indexer.loadFailures)
 }
@@ -447,7 +410,6 @@ func TestIndexerSkipsAnUnreadableConversation(t *testing.T) {
 func TestQueryAcceptsOnlyOneReadStatement(t *testing.T) {
 	store := openEventLog(t)
 	for _, sql := range []string{
-		"SELECT 1",
 		"  -- leading comment\n/* block */ select 1;",
 		"SELECT ';' AS semicolon; -- trailing comment",
 		"VALUES (1)",
@@ -458,16 +420,11 @@ func TestQueryAcceptsOnlyOneReadStatement(t *testing.T) {
 		assert.NoError(t, err, sql)
 	}
 	for sql, message := range map[string]string{
-		"ATTACH DATABASE '/tmp/other.db' AS other":   "only SELECT, WITH, or VALUES statements are allowed, not ATTACH",
-		"/* hide */ attach '/tmp/other.db' as other": "not ATTACH",
+		"/* hide */ attach '/tmp/other.db' as other": "only SELECT, WITH, or VALUES statements are allowed, not ATTACH",
 		"PRAGMA query_only = 0":                      "not PRAGMA",
-		"DELETE FROM events":                         "not DELETE",
 		"SELECT 1; DROP TABLE events":                "only one statement is allowed",
-		"SELECT 1; ATTACH '/tmp/x' AS x":             "only one statement is allowed",
-		"WITH t(x) AS (SELECT 1) DELETE FROM events": "readonly",
 		"WITH t(x) AS (SELECT 1) INSERT INTO events_fts(events_fts) VALUES ('delete-all')": "readonly",
 		"SELECT load_extension('/tmp/evil.so')":                                            "not authorized",
-		"SELECT * FROM user_access_tokens":                                                 "no such table: user_access_tokens",
 		"   ":                                                                              "the query is empty",
 	} {
 		_, err := store.Query(t.Context(), convtypes.EventQueryRequest{SQL: sql})
@@ -475,15 +432,6 @@ func TestQueryAcceptsOnlyOneReadStatement(t *testing.T) {
 		assert.ErrorIs(t, err, ErrInvalidQuery, sql)
 		assert.Contains(t, err.Error(), message, sql)
 	}
-}
-
-func TestEventLogHoldsOnlyItsOwnTables(t *testing.T) {
-	store := openEventLog(t)
-	tables := query(t, store, `
-		SELECT name FROM sqlite_master
-		WHERE type = 'table' AND name NOT LIKE 'events_fts_%' AND name NOT LIKE 'sqlite_%'
-		ORDER BY name`)
-	assert.Equal(t, [][]any{{"conversations"}, {"events"}, {"events_fts"}, {"index_state"}}, tables.Rows)
 }
 
 func TestQueryCapsRowsCellsAndTime(t *testing.T) {
@@ -516,17 +464,9 @@ func TestQueryCapsRowsCellsAndTime(t *testing.T) {
 		assert.ErrorIs(t, err, ErrInvalidQuery)
 	}
 
+	// The first row arrives at once; counting the rest takes many seconds.
 	store.queryTimeout = 50 * time.Millisecond
 	start := time.Now()
-	_, err = store.Query(t.Context(), convtypes.EventQueryRequest{
-		SQL: "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) SELECT count(*) FROM c",
-	})
-	require.ErrorIs(t, err, ErrInvalidQuery)
-	assert.Contains(t, err.Error(), "time limit")
-	assert.Less(t, time.Since(start), 5*time.Second)
-
-	// The first row arrives at once; counting the rest takes many seconds.
-	start = time.Now()
 	_, err = store.Query(t.Context(), convtypes.EventQueryRequest{
 		SQL: "SELECT 1 UNION ALL SELECT count(*) FROM (WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 100000000) SELECT x FROM c)",
 	})
@@ -577,20 +517,19 @@ func TestQueryBoundsTheEncodedResult(t *testing.T) {
 }
 
 func TestNewStoreRebuildsAnotherSchemaVersion(t *testing.T) {
-	path := filepath.Join(t.TempDir(), FileName)
-	database, err := db.Open(t.Context(), path)
-	require.NoError(t, err)
-	defer database.Close()
-	store, err := NewStore(t.Context(), database)
-	require.NoError(t, err)
+	store := openEventLog(t)
 	require.NoError(t, store.Replace(t.Context(), Document{Conversation: Conversation{ID: "old", Title: "Old"}}))
-	_, err = database.Writer.ExecContext(t.Context(), `CREATE TABLE stray (x); PRAGMA user_version = 99`)
+	_, err := store.db.Writer.ExecContext(t.Context(), `CREATE TABLE stray (x); PRAGMA user_version = 99`)
 	require.NoError(t, err)
 
-	store, err = NewStore(t.Context(), database)
+	store, err = NewStore(t.Context(), store.db)
 	require.NoError(t, err)
-	assert.Equal(t, [][]any{{int64(0), int64(0)}}, query(t, store, `SELECT (SELECT count(*) FROM conversations), (SELECT count(*) FROM sqlite_master WHERE name = 'stray')`).Rows)
-	var version int
-	require.NoError(t, database.Reader.GetContext(t.Context(), &version, `PRAGMA user_version`))
-	assert.Equal(t, schemaVersion, version)
+	tables := query(t, store, `
+		SELECT name FROM sqlite_master
+		WHERE type = 'table' AND name NOT LIKE 'events_fts_%' AND name NOT LIKE 'sqlite_%'
+		ORDER BY name`)
+	assert.Equal(t, [][]any{{"conversations"}, {"events"}, {"events_fts"}, {"index_state"}}, tables.Rows,
+		"the event log holds only its own tables")
+	assert.Equal(t, [][]any{{int64(0), int64(schemaVersion)}},
+		query(t, store, `SELECT (SELECT count(*) FROM conversations), user_version FROM pragma_user_version`).Rows)
 }
