@@ -56,6 +56,11 @@ type Document struct {
 	Events       []Event
 	// Source is the saved revision the projection was built from.
 	Source convtypes.ConversationVersion
+	// structuredResults lists the events whose content is a serialized
+	// structured tool result, used when the model's output was blank. The
+	// indexer loads only summaries of tool results, so it serializes these
+	// from the whole results.
+	structuredResults []int
 }
 
 // BuildDocument projects a conversation record, including tool results, into
@@ -127,6 +132,9 @@ func BuildDocument(record convtypes.ConversationRecord) (Document, error) {
 			content = message.ToolOutput
 			if strings.TrimSpace(content) == "" {
 				content = message.Content
+				if _, ok := record.ToolResults[message.ToolCallID]; ok {
+					document.structuredResults = append(document.structuredResults, index)
+				}
 			}
 			if event.ToolName == "" {
 				event.ToolName = toolNames[message.ToolCallID]

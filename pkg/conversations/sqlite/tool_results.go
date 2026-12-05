@@ -100,33 +100,72 @@ func loadToolResults(
 
 // LoadToolResult loads one tool result without the rest of the conversation.
 func (s *Store) LoadToolResult(ctx context.Context, conversationID, toolCallID string) (tools.StructuredToolResult, bool, error) {
+	results, err := s.LoadToolResults(ctx, conversationID, []string{toolCallID})
+	result, found := results[toolCallID]
+	return result, found, err
+}
+
+// LoadToolResults loads the named tool results without the rest of the
+// conversation; calls without a result are absent from the map. Only the
+// named results are decoded, even from the legacy blob.
+func (s *Store) LoadToolResults(ctx context.Context, conversationID string, toolCallIDs []string) (map[string]tools.StructuredToolResult, error) {
+	results := make(map[string]tools.StructuredToolResult, len(toolCallIDs))
+	if len(toolCallIDs) == 0 {
+		return results, nil
+	}
 	tx, err := s.db.Reader.BeginTxx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		return tools.StructuredToolResult{}, false, errors.Wrap(err, "failed to begin tool result load")
+		return nil, errors.Wrap(err, "failed to begin tool result load")
 	}
 	defer tx.Rollback()
 
-	var result tools.StructuredToolResult
-	var payload []byte
-	err = tx.QueryRowContext(ctx, `SELECT result FROM conversation_tool_results
-		WHERE conversation_id = ? AND tool_call_id = ?`, conversationID, toolCallID).Scan(&payload)
-	if err == nil {
-		if err := json.Unmarshal(payload, &result); err != nil {
-			return result, false, errors.Wrapf(err, "failed to decode tool result %s", toolCallID)
+	query, args, err := sqlx.In(`SELECT tool_call_id, result FROM conversation_tool_results
+		WHERE conversation_id = ? AND tool_call_id IN (?)`, conversationID, toolCallIDs)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to build the tool result query")
+	}
+	rows, err := tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to load tool results")
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var callID string
+		var payload sql.RawBytes
+		if err := rows.Scan(&callID, &payload); err != nil {
+			return nil, errors.Wrap(err, "failed to read tool result")
 		}
-		return result, true, nil
+		var result tools.StructuredToolResult
+		if err := json.Unmarshal(payload, &result); err != nil {
+			return nil, errors.Wrapf(err, "failed to decode tool result %s", callID)
+		}
+		results[callID] = result
 	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return result, false, errors.Wrap(err, "failed to load tool result")
+	if err := rows.Err(); err != nil {
+		return nil, errors.Wrap(err, "failed to load tool results")
 	}
-	var legacy JSONField[map[string]tools.StructuredToolResult]
+	if len(results) == len(toolCallIDs) {
+		return results, nil
+	}
+
+	var legacy JSONField[map[string]json.RawMessage]
 	err = tx.GetContext(ctx, &legacy, `SELECT tool_results FROM conversations WHERE id = ?`, conversationID)
 	if errors.Is(err, sql.ErrNoRows) {
-		return result, false, errors.Wrapf(conversations.ErrConversationNotFound, "%s", conversationID)
+		return nil, errors.Wrapf(conversations.ErrConversationNotFound, "%s", conversationID)
 	}
 	if err != nil {
-		return result, false, errors.Wrap(err, "failed to load legacy tool results")
+		return nil, errors.Wrap(err, "failed to load legacy tool results")
 	}
-	result, found := legacy.Data[toolCallID]
-	return result, found, nil
+	for _, callID := range toolCallIDs {
+		payload, ok := legacy.Data[callID]
+		if _, loaded := results[callID]; loaded || !ok {
+			continue
+		}
+		var result tools.StructuredToolResult
+		if err := json.Unmarshal(payload, &result); err != nil {
+			return nil, errors.Wrapf(err, "failed to decode legacy tool result %s", callID)
+		}
+		results[callID] = result
+	}
+	return results, nil
 }

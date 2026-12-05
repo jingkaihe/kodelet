@@ -224,24 +224,8 @@ func (s *Store) Load(ctx context.Context, id string) (conversations.Conversation
 	if err != nil {
 		return conversations.ConversationRecord{}, err
 	}
-	var affinity struct {
-		RunnerID           string `db:"runner_id"`
-		EnvironmentProfile string `db:"environment_profile"`
-	}
-	err = tx.GetContext(ctx, &affinity, `
-		SELECT runner_id, environment_profile
-		FROM conversation_runner_affinity
-		WHERE conversation_id = ?
-	`, id)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return conversations.ConversationRecord{}, errors.Wrap(err, "failed to load conversation runner affinity")
-	}
-	if err == nil {
-		if record.Metadata == nil {
-			record.Metadata = make(map[string]any)
-		}
-		record.Metadata[conversations.RunnerIDMetadataKey] = affinity.RunnerID
-		record.Metadata[conversations.RunnerEnvironmentProfileMetadataKey] = affinity.EnvironmentProfile
+	if err := loadRunnerAffinity(ctx, tx, &record); err != nil {
+		return conversations.ConversationRecord{}, err
 	}
 	return record, nil
 }

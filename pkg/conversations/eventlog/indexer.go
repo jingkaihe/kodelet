@@ -9,6 +9,7 @@ import (
 
 	"github.com/jingkaihe/kodelet/pkg/logger"
 	convtypes "github.com/jingkaihe/kodelet/pkg/types/conversations"
+	tooltypes "github.com/jingkaihe/kodelet/pkg/types/tools"
 )
 
 const (
@@ -21,7 +22,11 @@ const (
 // Source reads saved conversations. The conversation store implements it.
 type Source interface {
 	ConversationVersions(ctx context.Context) ([]convtypes.ConversationVersion, error)
-	Load(ctx context.Context, id string) (convtypes.ConversationRecord, error)
+	// LoadEventSource loads a conversation whose tool results hold only
+	// their tool name, success and timestamp.
+	LoadEventSource(ctx context.Context, id string) (convtypes.ConversationRecord, error)
+	// LoadToolResults loads whole structured tool results by call ID.
+	LoadToolResults(ctx context.Context, conversationID string, toolCallIDs []string) (map[string]tooltypes.StructuredToolResult, error)
 }
 
 // Indexer keeps the event log in step with saved conversations by comparing
@@ -230,22 +235,13 @@ func (i *Indexer) index(ctx context.Context, version convtypes.ConversationVersi
 	if ok && state.current(version) {
 		return false, nil
 	}
-	record, err := i.source.Load(ctx, version.ID)
+	record, err := i.source.LoadEventSource(ctx, version.ID)
 	if errors.Is(err, convtypes.ErrConversationNotFound) {
 		return false, nil
 	}
 	if err != nil {
-		if ctx.Err() != nil {
-			return false, ctx.Err()
-		}
-		if failed, ok := i.loadFailures[version.ID]; !ok || !failed.Equal(version.UpdatedAt) {
-			i.loadFailures[version.ID] = version.UpdatedAt
-			logger.G(ctx).WithError(err).WithField("conversation_id", version.ID).
-				Warn("failed to load a conversation into the event log; retrying on later passes")
-		}
-		return false, errLoadFailed
+		return false, i.loadFailed(ctx, version, err)
 	}
-	delete(i.loadFailures, version.ID)
 	document, err := BuildDocument(record)
 	// Record the listed revision, so the next listing compares like with like.
 	document.Source = version
@@ -255,8 +251,59 @@ func (i *Indexer) index(ctx context.Context, version convtypes.ConversationVersi
 		logger.G(ctx).WithError(err).WithField("conversation_id", version.ID).
 			Warn("projected only the metadata of a conversation whose transcript could not be read")
 	}
+	if err := i.serializeStructuredResults(ctx, &document); err != nil {
+		return false, i.loadFailed(ctx, version, err)
+	}
+	delete(i.loadFailures, version.ID)
 	if err := i.store.Replace(ctx, document); err != nil {
 		return false, err
 	}
 	return true, nil
+}
+
+// loadFailed logs a conversation's load failure once per saved revision and
+// returns errLoadFailed, or the context's error once it ends.
+func (i *Indexer) loadFailed(ctx context.Context, version convtypes.ConversationVersion, err error) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if failed, ok := i.loadFailures[version.ID]; !ok || !failed.Equal(version.UpdatedAt) {
+		i.loadFailures[version.ID] = version.UpdatedAt
+		logger.G(ctx).WithError(err).WithField("conversation_id", version.ID).
+			Warn("failed to load a conversation into the event log; retrying on later passes")
+	}
+	return errLoadFailed
+}
+
+// serializeStructuredResults fills the events whose content is a serialized
+// structured tool result. BuildDocument serialized only the summaries the
+// source loaded, so each is loaded whole; this is rare, as it applies only
+// when the model's output was blank.
+func (i *Indexer) serializeStructuredResults(ctx context.Context, document *Document) error {
+	if len(document.structuredResults) == 0 {
+		return nil
+	}
+	callIDs := make([]string, 0, len(document.structuredResults))
+	for _, index := range document.structuredResults {
+		callIDs = append(callIDs, document.Events[index].ToolCallID)
+	}
+	results, err := i.source.LoadToolResults(ctx, document.Conversation.ID, callIDs)
+	if err != nil {
+		return errors.Wrap(err, "failed to load structured tool results")
+	}
+	for _, index := range document.structuredResults {
+		event := &document.Events[index]
+		// As in the display transcript, a result that is missing or cannot
+		// be serialized leaves the model's blank output.
+		content := ""
+		if result, ok := results[event.ToolCallID]; ok {
+			if encoded, err := result.MarshalJSON(); err == nil {
+				content = string(encoded)
+			}
+		}
+		event.Content = content
+		event.ContentBytes = len(content)
+	}
+	document.structuredResults = nil
+	return nil
 }

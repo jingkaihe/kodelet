@@ -112,10 +112,16 @@ func (s *Store) Replace(ctx context.Context, document Document) error {
 		return errors.Wrap(err, "failed to begin event log update")
 	}
 	defer tx.Rollback()
+	if err := replace(ctx, tx, document); err != nil {
+		return err
+	}
+	return errors.Wrap(tx.Commit(), "failed to commit the event log update")
+}
 
+func replace(ctx context.Context, tx *sqlx.Tx, document Document) error {
 	conversationID := document.Conversation.ID
 	var existing []string
-	err = tx.SelectContext(ctx, &existing, `SELECT digest FROM events WHERE conversation_id = ? ORDER BY entry_index`, conversationID)
+	err := tx.SelectContext(ctx, &existing, `SELECT digest FROM events WHERE conversation_id = ? ORDER BY entry_index`, conversationID)
 	if err != nil {
 		return errors.Wrap(err, "failed to read indexed events")
 	}
@@ -132,7 +138,8 @@ func (s *Store) Replace(ctx context.Context, document Document) error {
 			return errors.Wrap(err, "failed to delete changed events")
 		}
 	}
-	if unchanged < len(document.Events) {
+	inserted := unchanged < len(document.Events)
+	if inserted {
 		if err := insertEvents(ctx, tx, conversationID, document.Events[unchanged:], digests[unchanged:]); err != nil {
 			return err
 		}
@@ -165,7 +172,18 @@ func (s *Store) Replace(ctx context.Context, document Document) error {
 	if err != nil {
 		return errors.Wrap(err, "failed to store event log index state")
 	}
-	return errors.Wrap(tx.Commit(), "failed to commit the event log update")
+	// Index the inserted events with one statement, last, so FTS5 keeps
+	// their terms in memory and writes them as one segment on commit.
+	if inserted {
+		_, err = tx.ExecContext(ctx, `
+			INSERT INTO events_fts(rowid, content)
+			SELECT id, content FROM events WHERE conversation_id = ? AND entry_index >= ?
+		`, conversationID, unchanged)
+		if err != nil {
+			return errors.Wrap(err, "failed to index the inserted events for full-text search")
+		}
+	}
+	return nil
 }
 
 func insertEvents(ctx context.Context, tx *sqlx.Tx, conversationID string, events []Event, digests []string) error {

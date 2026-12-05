@@ -3,6 +3,7 @@ package eventlog
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -242,6 +243,105 @@ func TestIndexerProjectsAppendsAndPrunesSavedConversations(t *testing.T) {
 	assert.Equal(t, [][]any{{"conv-1", int64(0)}}, remaining.Rows)
 }
 
+func TestIndexerProjectsLikeAFullyLoadedRecord(t *testing.T) {
+	conversationStore := sqlite.NewStore(dbtest.OpenTemp(t))
+	record := testRecord("conv-results")
+	record.RawMessages = json.RawMessage(`[
+		{"role": "user", "content": [{"type": "text", "text": "Render the diagram"}]},
+		{"role": "assistant", "content": [
+			{"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": {"command": "ls"}},
+			{"type": "tool_use", "id": "toolu_2", "name": "image", "input": {"path": "diagram.png"}}
+		]},
+		{"role": "user", "content": [
+			{"type": "tool_result", "tool_use_id": "toolu_1", "content": [{"type": "text", "text": "diagram.png"}]},
+			{"type": "tool_result", "tool_use_id": "toolu_2", "content": []}
+		]}
+	]`)
+	timestamp := time.Date(2026, 11, 2, 8, 0, 0, 0, time.UTC)
+	record.ToolResults = map[string]tooltypes.StructuredToolResult{
+		"toolu_1": {
+			ToolName: "bash", Success: true, Timestamp: timestamp,
+			Metadata: tooltypes.BashMetadata{Command: "ls", Output: "diagram.png"},
+		},
+		"toolu_2": {ToolName: "image", Error: "unreadable image", Timestamp: timestamp},
+	}
+	require.NoError(t, conversationStore.Save(t.Context(), record))
+
+	store := openEventLog(t)
+	indexer := NewIndexer(store, conversationStore, WithRefreshBudget(5*time.Second))
+	pending, err := indexer.Refresh(t.Context())
+	require.NoError(t, err)
+	require.Zero(t, pending)
+
+	loaded, err := conversationStore.Load(t.Context(), record.ID)
+	require.NoError(t, err)
+	want, err := BuildDocument(loaded)
+	require.NoError(t, err)
+	var wantRows [][]any
+	for _, event := range want.Events {
+		createdAt := any(nil)
+		if event.CreatedAt != nil {
+			createdAt = formatTime(*event.CreatedAt)
+		}
+		isError := int64(0)
+		if event.IsError {
+			isError = 1
+		}
+		wantRows = append(wantRows, []any{
+			int64(event.EntryIndex), event.Kind, nullable(event.ToolName), isError, event.Content, createdAt,
+		})
+	}
+	got := query(t, store, `SELECT entry_index, kind, tool_name, is_error, content, created_at
+		FROM events WHERE conversation_id = 'conv-results' ORDER BY entry_index`)
+	assert.Equal(t, wantRows, got.Rows, "summaries of tool results project like whole ones")
+
+	blank := query(t, store, `SELECT content FROM events WHERE tool_call_id = 'toolu_2' AND kind = 'tool-result'`)
+	require.Len(t, blank.Rows, 1)
+	assert.Contains(t, blank.Rows[0][0], `"error":"unreadable image"`,
+		"a blank output is replaced by the whole serialized result")
+}
+
+func TestReplaceKeepsFullTextSearchInStep(t *testing.T) {
+	store := openEventLog(t)
+	document := func(texts ...string) Document {
+		now := time.Now()
+		document := Document{Conversation: Conversation{ID: "conv", Title: "Search", CreatedAt: now, UpdatedAt: now}}
+		for i, text := range texts {
+			document.Events = append(document.Events, Event{
+				EntryIndex: i, Role: "user", Kind: convtypes.EventKindText, Content: text, ContentBytes: len(text),
+			})
+		}
+		return document
+	}
+	matches := func(term string) [][]any {
+		return query(t, store, `SELECT e.entry_index FROM events_fts JOIN events e ON e.id = events_fts.rowid
+			WHERE events_fts MATCH '`+term+`' ORDER BY e.entry_index`).Rows
+	}
+
+	texts := make([]string, 200)
+	for i := range texts {
+		texts[i] = fmt.Sprintf("filler%d words", i)
+	}
+	texts[1] = "bravo kept"
+	texts[199] = "charlie replaced"
+	require.NoError(t, store.Replace(t.Context(), document(texts...)))
+	var dataRows int
+	require.NoError(t, store.db.Reader.GetContext(t.Context(), &dataRows, `SELECT COUNT(*) FROM events_fts_data`))
+	// Averages, structure and one leaf: indexing event by event would write,
+	// then merge, a segment per event.
+	assert.LessOrEqual(t, dataRows, 3, "a conversation's events are indexed as one segment")
+	assert.Equal(t, [][]any{{int64(1)}}, matches("bravo"))
+	assert.Equal(t, [][]any{{int64(199)}}, matches("charlie"))
+
+	require.NoError(t, store.Replace(t.Context(), document("filler0 words", "bravo kept", "delta appended")))
+	assert.Equal(t, [][]any{{int64(1)}}, matches("bravo"))
+	assert.Empty(t, matches("charlie"), "deleted events leave the index")
+	assert.Empty(t, matches("filler5"))
+	assert.Equal(t, [][]any{{int64(2)}}, matches("delta"))
+	_, err := store.db.Writer.ExecContext(t.Context(), `INSERT INTO events_fts(events_fts, rank) VALUES ('integrity-check', 1)`)
+	assert.NoError(t, err, "the index matches the events table")
+}
+
 func TestRefreshReportsPendingWhenBudgetExpires(t *testing.T) {
 	conversationStore := sqlite.NewStore(dbtest.OpenTemp(t))
 	for _, id := range []string{"a", "b", "c"} {
@@ -310,11 +410,11 @@ type failingSource struct {
 	fail string
 }
 
-func (s *failingSource) Load(ctx context.Context, id string) (convtypes.ConversationRecord, error) {
+func (s *failingSource) LoadEventSource(ctx context.Context, id string) (convtypes.ConversationRecord, error) {
 	if id == s.fail {
 		return convtypes.ConversationRecord{}, errors.New("corrupt record")
 	}
-	return s.Source.Load(ctx, id)
+	return s.Source.LoadEventSource(ctx, id)
 }
 
 func TestIndexerSkipsAnUnreadableConversation(t *testing.T) {

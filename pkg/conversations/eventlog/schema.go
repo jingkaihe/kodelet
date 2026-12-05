@@ -22,7 +22,7 @@ const (
 
 	// schemaVersion is stored in PRAGMA user_version. A different value
 	// drops and recreates every table.
-	schemaVersion = 2
+	schemaVersion = 3
 
 	// ProjectionVersion identifies the event extraction rules. Changing it
 	// re-indexes every conversation.
@@ -77,9 +77,9 @@ CREATE VIRTUAL TABLE events_fts USING fts5(
 	content_rowid = 'id',
 	tokenize = 'unicode61 remove_diacritics 2'
 );
-CREATE TRIGGER events_ai AFTER INSERT ON events BEGIN
-	INSERT INTO events_fts(rowid, content) VALUES (new.id, new.content);
-END;
+-- Store.Replace indexes inserted events with one statement: a trigger would
+-- run inside each insert's statement savepoint, where FTS5 flushes its
+-- pending terms, writing and then merging one index segment per event.
 CREATE TRIGGER events_ad AFTER DELETE ON events BEGIN
 	INSERT INTO events_fts(events_fts, rowid, content) VALUES ('delete', old.id, old.content);
 END;
