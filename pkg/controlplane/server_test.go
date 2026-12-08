@@ -3699,6 +3699,41 @@ func TestServer_convertToWebMessages(t *testing.T) {
 	}
 }
 
+func TestServer_convertGoogleToWebMessages(t *testing.T) {
+	raw := json.RawMessage(`[
+		{"role":"user","parts":[{"inlineData":{"mimeType":"image/png","data":"cG5n"}},{"text":"What is this?"}]},
+		{"role":"model","parts":[
+			{"text":"Looking closely","thought":true},
+			{"text":"Let me check."},
+			{"functionCall":{"id":"call_1","name":"bash","args":{"command":"ls"}},"thoughtSignature":"c2ln"}
+		]},
+		{"role":"user","parts":[{"functionResponse":{"id":"call_1","name":"bash","response":{"output":"files"}}}]},
+		{"role":"model","parts":[{"text":"Done."}]}
+	]`)
+
+	messages, err := (&Server{}).convertToWebMessages(raw, "google", nil, nil)
+	require.NoError(t, err)
+	require.Len(t, messages, 5, "tool results render from the ToolResults map")
+
+	assert.Equal(t, "user", messages[0].Role)
+	blocks, ok := messages[0].Content.([]WebContentBlock)
+	require.True(t, ok, "mixed image and text input renders as blocks")
+	require.Len(t, blocks, 2)
+	assert.Equal(t, "image", blocks[0].Type)
+	require.NotNil(t, blocks[0].Source)
+	assert.Equal(t, "image/png", blocks[0].Source.MediaType)
+	assert.Equal(t, "What is this?", blocks[1].Text)
+
+	assert.Equal(t, "Looking closely", messages[1].ThinkingText)
+	assert.Equal(t, "Let me check.", messages[2].Content)
+	require.Len(t, messages[3].ToolCalls, 1)
+	assert.Equal(t, "call_1", messages[3].ToolCalls[0].ID)
+	assert.Equal(t, "bash", messages[3].ToolCalls[0].Function.Name)
+	assert.JSONEq(t, `{"command":"ls"}`, messages[3].ToolCalls[0].Function.Arguments)
+	assert.Equal(t, "Done.", messages[4].Content)
+	assert.Equal(t, "Google", displayProviderName("google"))
+}
+
 func TestServer_convertToWebMessagesAppliesMessageDisplay(t *testing.T) {
 	server := &Server{}
 	expandedPrompt := "Full rendered recipe prompt"

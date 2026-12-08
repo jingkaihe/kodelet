@@ -605,6 +605,11 @@ func TestDisplayProviderName(t *testing.T) {
 			provider: "anthropic",
 			expected: "Anthropic",
 		},
+		{
+			name:     "google provider",
+			provider: "google",
+			expected: "Google",
+		},
 	}
 
 	for _, tt := range tests {

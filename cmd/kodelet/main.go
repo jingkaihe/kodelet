@@ -355,7 +355,7 @@ func main() {
 	})
 
 	addRunFlags(rootCmd)
-	rootCmd.PersistentFlags().String("provider", "", "LLM provider to use (anthropic, openai; overrides selected profile)")
+	rootCmd.PersistentFlags().String("provider", "", "LLM provider to use (anthropic, openai, google; overrides selected profile)")
 	rootCmd.PersistentFlags().String("model", "", "LLM model to use (overrides selected profile)")
 	rootCmd.PersistentFlags().Int("max-tokens", 8192, "Maximum tokens for response (overrides config)")
 	rootCmd.PersistentFlags().Int("thinking-budget-tokens", 4048, "Thinking budget for non-adaptive Claude models; adaptive Claude models ignore this and use reasoning-effort instead (overrides config)")
