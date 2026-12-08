@@ -276,6 +276,56 @@ func TestNewThread(t *testing.T) {
 	}
 }
 
+func TestNewThreadGoogle(t *testing.T) {
+	for _, name := range []string{"GOOGLE_API_KEY", "GOOGLE_CLOUD_PROJECT", "GOOGLE_GENAI_USE_VERTEXAI", "GOOGLE_GEMINI_BASE_URL"} {
+		t.Setenv(name, "")
+	}
+	t.Setenv("GEMINI_API_KEY", "test-key")
+
+	thread, err := NewThread(llmtypes.Config{Provider: "google", Model: "gemini-4-neon", ReasoningEffort: "xhigh"})
+	require.NoError(t, err)
+	assert.Equal(t, "google", thread.Provider())
+	assert.Equal(t, "xhigh", thread.GetConfig().ReasoningEffort)
+	require.NoError(t, SetEnvironment(thread, agentenv.NewLocalEnvironment(t.TempDir(), nil)))
+
+	_, err = NewThread(llmtypes.Config{Provider: "google", Model: "gemini-4-neon", ReasoningEffort: "max"})
+	require.ErrorContains(t, err, "not supported by the google provider")
+
+	t.Setenv("GEMINI_API_KEY", "")
+	_, err = NewThread(llmtypes.Config{Provider: "google", Model: "gemini-4-neon"})
+	require.ErrorContains(t, err, "GEMINI_API_KEY or GOOGLE_API_KEY")
+}
+
+func TestExtractConversationRecordGoogle(t *testing.T) {
+	record := convtypes.ConversationRecord{
+		Provider: "google",
+		RawMessages: json.RawMessage(`[
+			{"role":"user","parts":[{"text":"read it"}]},
+			{"role":"model","parts":[
+				{"text":"planning","thought":true},
+				{"functionCall":{"id":"call_1","name":"file_read","args":{"file_path":"a.txt"}},"thoughtSignature":"c2ln"}
+			]},
+			{"role":"user","parts":[{"functionResponse":{"id":"call_1","name":"file_read","response":{"output":"contents"}}}]},
+			{"role":"model","parts":[{"text":"It says contents."}]}
+		]`),
+	}
+
+	entries, err := ExtractConversationRecordEntries(record)
+	require.NoError(t, err)
+	var kinds []string
+	for _, entry := range entries {
+		kinds = append(kinds, entry.Kind)
+	}
+	assert.Equal(t, []string{"text", "thinking", "tool-use", "tool-result", "text"}, kinds)
+	assert.Equal(t, "file_read", entries[3].ToolName)
+	assert.Equal(t, "contents", entries[3].ToolOutput)
+
+	messages, err := ExtractConversationRecordMessages(record)
+	require.NoError(t, err)
+	require.Len(t, messages, 5)
+	assert.Equal(t, "It says contents.", messages[4].Content)
+}
+
 func TestSetEnvironmentAttachesEnvironmentToProviderThread(t *testing.T) {
 	require.ErrorContains(t, SetEnvironment(nil, nil), "thread is required")
 	t.Setenv("ANTHROPIC_API_KEY", "test-key")

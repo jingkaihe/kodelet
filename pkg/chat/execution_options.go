@@ -237,6 +237,10 @@ func extensionSnapshotBase(ctx context.Context, snapshot *llmtypes.ConversationC
 		if snapshot.Anthropic != nil && snapshot.Anthropic.Platform != "" {
 			platform = snapshot.Anthropic.Platform
 		}
+	case "google":
+		if snapshot.Google != nil && snapshot.Google.Platform != "" {
+			platform = snapshot.Google.Platform
+		}
 	}
 	platform = strings.ToLower(strings.TrimSpace(platform))
 	if resolve, ok := ctx.Value(profileResolverContextKey{}).(func(string, string) (llmtypes.Config, error)); ok {

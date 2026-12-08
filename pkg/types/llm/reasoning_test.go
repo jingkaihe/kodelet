@@ -44,6 +44,10 @@ func TestReasoningEffortOptionsUsesProviderDefaultsWithoutPolicy(t *testing.T) {
 	anthropic.ReasoningEffort = "minimal"
 	assert.Equal(t, []string{"none", "low", "medium", "high", "xhigh", "max"}, ReasoningEffortOptions(anthropic))
 
+	google := Config{Provider: "google", ReasoningEffort: "medium"}
+	assert.Equal(t, []string{"low", "medium", "high", "xhigh"}, ReasoningEffortOptions(google),
+		"Gemini 4 Neon rejects minimal, so it is not offered by default")
+
 	unknown := Config{Provider: "custom", ReasoningEffort: "high"}
 	assert.Equal(t, []string{"high"}, ReasoningEffortOptions(unknown))
 
@@ -142,6 +146,45 @@ func TestConversationConfigSnapshotCapturesProviderDefaults(t *testing.T) {
 	assert.Empty(t, applied.Anthropic.Platform)
 	assert.False(t, applied.Anthropic.AdaptiveThinking)
 	assert.Equal(t, "https://live.example", applied.Anthropic.BaseURL)
+}
+
+func TestConversationConfigSnapshotPinsGooglePlatform(t *testing.T) {
+	snapshot, err := NewConversationConfigSnapshot(Config{
+		Provider:        "google",
+		Model:           "gemini-4-neon",
+		ReasoningEffort: "xhigh",
+		Google:          &GoogleConfig{Platform: " vertex ", Project: "creation-project"},
+	})
+	require.NoError(t, err)
+	require.NotNil(t, snapshot.Google)
+	assert.Equal(t, "vertex", snapshot.Google.Platform)
+	assert.Nil(t, snapshot.OpenAI)
+	assert.Nil(t, snapshot.Anthropic)
+
+	cloned := CloneConversationConfigSnapshot(snapshot)
+	cloned.Google.Platform = "gemini"
+	assert.Equal(t, "vertex", snapshot.Google.Platform, "clones do not share provider settings")
+
+	applied, err := snapshot.Apply(Config{
+		OpenAI:    &OpenAIConfig{Platform: "codex"},
+		Anthropic: &AnthropicConfig{Platform: "copilot"},
+		Google:    &GoogleConfig{Platform: "gemini", Project: "live-project", Location: "eu"},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "google", applied.Provider)
+	assert.Equal(t, "xhigh", applied.ReasoningEffort)
+	assert.Nil(t, applied.OpenAI)
+	assert.Nil(t, applied.Anthropic)
+	require.NotNil(t, applied.Google)
+	assert.Equal(t, "vertex", applied.Google.Platform, "the conversation keeps the platform that issued its signatures")
+	assert.Equal(t, "live-project", applied.Google.Project, "connection settings stay live")
+	assert.Equal(t, "eu", applied.Google.Location)
+
+	openAI, err := NewConversationConfigSnapshot(Config{Provider: "openai", Model: "gpt", ReasoningEffort: "low"})
+	require.NoError(t, err)
+	applied, err = openAI.Apply(Config{Google: &GoogleConfig{Platform: "vertex"}})
+	require.NoError(t, err)
+	assert.Nil(t, applied.Google, "other providers drop the Google block")
 }
 
 func TestConversationConfigSnapshotProfileAccess(t *testing.T) {

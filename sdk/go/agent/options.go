@@ -73,7 +73,7 @@ type UIHandlers struct {
 // Unset pointer and slice fields keep the daemon defaults; set values,
 // including false, zero, and empty slices, are sent explicitly.
 type ExecutionOptions struct {
-	// Provider is "openai" or "anthropic".
+	// Provider is "openai", "anthropic" or "google".
 	Provider             string
 	Model                string
 	WeakModel            string
@@ -95,8 +95,8 @@ type ExecutionOptions struct {
 
 func (o ExecutionOptions) validate() error {
 	var problems []string
-	if o.Provider != "" && o.Provider != "openai" && o.Provider != "anthropic" {
-		problems = append(problems, "provider must be openai or anthropic")
+	if o.Provider != "" && o.Provider != "openai" && o.Provider != "anthropic" && o.Provider != "google" {
+		problems = append(problems, "provider must be openai, anthropic or google")
 	}
 	positive := func(name string, value *int) {
 		if value != nil && *value <= 0 {

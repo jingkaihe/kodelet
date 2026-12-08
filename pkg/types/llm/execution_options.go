@@ -119,7 +119,7 @@ func (o *ExecutionOptions) Validate() error {
 			return errors.Errorf("execution option %s must be nonempty and contain no NUL", name)
 		}
 	}
-	if o.Provider != nil && *o.Provider != "openai" && *o.Provider != "anthropic" {
+	if o.Provider != nil && *o.Provider != "openai" && *o.Provider != "anthropic" && *o.Provider != "google" {
 		return errors.Errorf("unsupported execution provider %q", *o.Provider)
 	}
 	for name, value := range map[string]*int{"maxTokens": o.MaxTokens, "weakModelMaxTokens": o.WeakModelMaxTokens} {

@@ -8,6 +8,7 @@ import (
 
 	"github.com/jingkaihe/kodelet/pkg/auth"
 	"github.com/jingkaihe/kodelet/pkg/llm/anthropic"
+	"github.com/jingkaihe/kodelet/pkg/llm/google"
 	"github.com/jingkaihe/kodelet/pkg/llm/openai"
 	"github.com/jingkaihe/kodelet/pkg/llm/openai/copilotdefaults"
 	codexpreset "github.com/jingkaihe/kodelet/pkg/llm/openai/preset/codex"
@@ -87,6 +88,12 @@ func profileModelCatalog(ctx context.Context, config llmtypes.Config, loadCopilo
 			for model := range anthropic.ModelPricingMap {
 				models = append(models, model)
 			}
+		}
+	case google.ProviderName:
+		models = append(models, google.ConfiguredPricingModels(config)...)
+		// An endpoint override can expose an entirely different model catalog.
+		if google.GetConfiguredBaseURL(config) == "" {
+			models = append(models, google.BuiltinModels()...)
 		}
 	default:
 		return nil

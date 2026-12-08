@@ -17,6 +17,9 @@ import (
 func TestModelOptionsScopedCatalogs(t *testing.T) {
 	t.Setenv("OPENAI_API_BASE", "")
 	t.Setenv("ANTHROPIC_BASE_URL", "")
+	t.Setenv("GOOGLE_GEMINI_BASE_URL", "")
+	t.Setenv("GOOGLE_VERTEX_BASE_URL", "")
+	t.Setenv("GOOGLE_GENAI_USE_VERTEXAI", "")
 
 	tests := []struct {
 		name     string
@@ -168,6 +171,26 @@ func TestModelOptionsScopedCatalogs(t *testing.T) {
 			contains: []string{"gpt-image-1", "o3-deep-research"},
 		},
 		{
+			name: "google lists built-in and priced models",
+			config: llmtypes.Config{
+				Provider: "google", Model: "gemini-custom",
+				Google: &llmtypes.GoogleConfig{Platform: "vertex", Pricing: map[string]llmtypes.ModelPricing{"gemini-priced": {}}},
+				OpenAI: &llmtypes.OpenAIConfig{Pricing: llmtypes.CustomPricing{"priced-openai": {}}},
+			},
+			want: []string{"gemini-custom", "gemini-4-neon", "gemini-priced"},
+		},
+		{
+			name: "google endpoint override lists only configured models",
+			config: llmtypes.Config{
+				Provider: "google", Model: "gateway-pro",
+				Google: &llmtypes.GoogleConfig{
+					BaseURL: "https://gateway.example.com",
+					Pricing: map[string]llmtypes.ModelPricing{"gateway-flash": {}},
+				},
+			},
+			want: []string{"gateway-pro", "gateway-flash"},
+		},
+		{
 			name: "empty config returns empty array",
 			want: []string{},
 		},
@@ -199,10 +222,12 @@ func TestModelOptionsScopedCatalogs(t *testing.T) {
 }
 
 func TestModelOptionsEndpointEnvironmentOverrides(t *testing.T) {
-	for _, provider := range []string{"openai", "anthropic"} {
+	for _, provider := range []string{"openai", "anthropic", "google"} {
 		t.Run(provider, func(t *testing.T) {
 			t.Setenv("OPENAI_API_BASE", "https://custom.example/v1")
 			t.Setenv("ANTHROPIC_BASE_URL", "https://custom.example")
+			t.Setenv("GOOGLE_GENAI_USE_VERTEXAI", "")
+			t.Setenv("GOOGLE_GEMINI_BASE_URL", "https://custom.example")
 			assert.Equal(t, []string{"current"}, ModelOptions(t.Context(), llmtypes.Config{Provider: provider, Model: "current"}))
 		})
 	}

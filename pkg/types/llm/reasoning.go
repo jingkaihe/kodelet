@@ -37,6 +37,14 @@ var providerReasoningEfforts = map[string][]string{
 		"xhigh",
 		"max",
 	},
+	// Gemini 4 thinking levels. Gemini 4 Neon rejects minimal, so it is not
+	// offered by default; profiles may still configure it for models that accept it.
+	"google": {
+		"low",
+		"medium",
+		"high",
+		"xhigh",
+	},
 }
 
 // NormalizeReasoningEffort normalizes and validates a reasoning effort value.

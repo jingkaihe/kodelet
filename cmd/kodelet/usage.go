@@ -64,7 +64,7 @@ func init() {
 	usageCmd.Flags().String("since", defaults.Since, "Show usage since this time (e.g., 2025-06-01, 1d, 1w)")
 	usageCmd.Flags().String("until", defaults.Until, "Show usage until this time (e.g., 2025-06-01)")
 	usageCmd.Flags().String("format", defaults.Format, "Output format: table or json")
-	usageCmd.Flags().String("provider", defaults.Provider, "Filter usage by LLM provider (anthropic or openai)")
+	usageCmd.Flags().String("provider", defaults.Provider, "Filter usage by LLM provider (anthropic, openai or google)")
 	usageCmd.Flags().Bool("breakdown", defaults.Breakdown, "Show usage breakdown by provider")
 }
 
@@ -145,8 +145,8 @@ func runRemoteUsage(cmd *cobra.Command, _ []string) error {
 	if config.Format != "table" && config.Format != "json" {
 		return errors.New("--format must be table or json")
 	}
-	if config.Provider != "" && config.Provider != "anthropic" && config.Provider != "openai" && config.Provider != "openai-responses" {
-		return errors.New("--provider must be anthropic, openai or openai-responses")
+	if config.Provider != "" && config.Provider != "anthropic" && config.Provider != "openai" && config.Provider != "openai-responses" && config.Provider != "google" {
+		return errors.New("--provider must be anthropic, openai, openai-responses or google")
 	}
 	var startTime, endTime time.Time
 	var err error
@@ -373,6 +373,8 @@ func displayDailyProviderBreakdownTable(w io.Writer, stats *usage.DailyProviderB
 				displayName = "Anthropic"
 			case "openai":
 				displayName = "OpenAI"
+			case "google":
+				displayName = "Google"
 			}
 
 			fmt.Fprintf(tw, "%s\t%s\t%d\t%s\t%s\t%s\t%s\t$%.4f\n",
@@ -435,6 +437,8 @@ func displayDailyProviderBreakdownTable(w io.Writer, stats *usage.DailyProviderB
 				displayName = "Anthropic"
 			case "openai":
 				displayName = "OpenAI"
+			case "google":
+				displayName = "Google"
 			}
 
 			fmt.Fprintf(tw, "TOTAL\t%s\t%d\t%s\t%s\t%s\t%s\t$%.4f\n",
@@ -492,6 +496,8 @@ func displayDailyProviderBreakdownJSON(w io.Writer, stats *usage.DailyProviderBr
 				displayName = "Anthropic"
 			case "openai":
 				displayName = "OpenAI"
+			case "google":
+				displayName = "Google"
 			}
 
 			providers[displayName] = ProviderUsageJSON{

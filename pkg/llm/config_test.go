@@ -250,6 +250,42 @@ func TestGetConfigFromProfileIsolatedConfiguration(t *testing.T) {
 	assert.Equal(t, before, map[string]any(profile))
 }
 
+func TestGoogleProfileDecodesConnectionSettings(t *testing.T) {
+	config, err := GetConfigFromProfile(llmtypes.ProfileConfig{
+		"provider":         "google",
+		"model":            "gemini-4-neon",
+		"reasoning_effort": "xhigh",
+		"google": map[string]any{
+			"platform":        "vertex",
+			"project":         "demo-project",
+			"location":        "global",
+			"base_url":        "https://vertex.example.com",
+			"api_key_env_var": "VERTEX_KEY",
+			"api_version":     "v1",
+			"pricing": map[string]any{
+				"gemini-4-neon": map[string]any{"input": 0.000003, "output": 0.000015, "context_window": 1048576},
+			},
+		},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "google", config.Provider)
+	assert.Equal(t, "xhigh", config.ReasoningEffort)
+	require.NotNil(t, config.Google)
+	assert.Equal(t, llmtypes.GoogleConfig{
+		Platform:     "vertex",
+		Project:      "demo-project",
+		Location:     "global",
+		BaseURL:      "https://vertex.example.com",
+		APIKeyEnvVar: "VERTEX_KEY",
+		APIVersion:   "v1",
+		Pricing: map[string]llmtypes.ModelPricing{
+			"gemini-4-neon": {Input: 0.000003, Output: 0.000015, ContextWindow: 1048576},
+		},
+	}, *config.Google)
+	assert.Equal(t, "vertex", ProviderPlatform(config, "google"))
+	assert.Equal(t, "google", ProviderPlatform(llmtypes.Config{}, "google"))
+}
+
 func TestModelProfileValidation(t *testing.T) {
 	for _, test := range []struct {
 		key, wantErr string

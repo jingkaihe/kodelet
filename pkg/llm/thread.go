@@ -1,5 +1,5 @@
 // Package llm provides a unified interface for Large Language Model providers.
-// It abstracts different LLM providers (Anthropic Claude, OpenAI GPT) behind
+// It abstracts different LLM providers (Anthropic Claude, OpenAI GPT, Google Gemini) behind
 // a common Thread interface for consistent interaction patterns.
 package llm
 
@@ -13,6 +13,7 @@ import (
 
 	"github.com/jingkaihe/kodelet/pkg/llm/anthropic"
 	"github.com/jingkaihe/kodelet/pkg/llm/base"
+	"github.com/jingkaihe/kodelet/pkg/llm/google"
 	"github.com/jingkaihe/kodelet/pkg/llm/openai"
 	"github.com/jingkaihe/kodelet/pkg/llm/openai/responses"
 	"github.com/jingkaihe/kodelet/pkg/logger"
@@ -106,6 +107,8 @@ func newProviderThread(config llmtypes.Config) (llmtypes.Thread, error) {
 		return openai.NewThread(config)
 	case "anthropic":
 		return anthropic.NewAnthropicThread(config)
+	case google.ProviderName:
+		return google.NewThread(config)
 	default:
 		return nil, errors.Errorf("unsupported provider: %s", config.Provider)
 	}
@@ -147,6 +150,8 @@ func extractMessages(provider string, rawMessages []byte, metadata map[string]an
 	switch provider {
 	case "anthropic":
 		messages, err = anthropic.ExtractMessages(rawMessages, toolResults)
+	case google.ProviderName:
+		messages, err = google.ExtractMessages(rawMessages, toolResults)
 	case "openai", "openai-responses":
 		if provider == "openai-responses" || openai.RecordUsesResponsesMode(metadata, rawMessages) {
 			messages, err = openai.ExtractResponsesMessages(rawMessages, toolResults)
@@ -245,6 +250,12 @@ func extractConversationEntries(provider string, rawMessages []byte, metadata ma
 			return nil, err
 		}
 		messages = convertAnthropicStreamableMessages(msgs)
+	case google.ProviderName:
+		msgs, err := google.StreamMessages(rawMessages, toolResults)
+		if err != nil {
+			return nil, err
+		}
+		messages = google.ToConversationEntries(msgs)
 	case "openai", "openai-responses":
 		if provider == "openai-responses" || openai.RecordUsesResponsesMode(metadata, rawMessages) {
 			msgs, err := openai.StreamResponsesMessages(rawMessages, toolResults)

@@ -131,8 +131,8 @@ func parseDefinition(key string, definition map[string]any) (extension.ProfileRe
 	}
 	provider, _ := definition["provider"].(string)
 	registration.Provider = strings.ToLower(strings.TrimSpace(provider))
-	if registration.Provider != "openai" && registration.Provider != "anthropic" {
-		return registration, errors.New("provider must be openai or anthropic")
+	if registration.Provider != "openai" && registration.Provider != "anthropic" && registration.Provider != "google" {
+		return registration, errors.New("provider must be openai, anthropic or google")
 	}
 	model, _ := definition["model"].(string)
 	registration.Model = strings.TrimSpace(model)

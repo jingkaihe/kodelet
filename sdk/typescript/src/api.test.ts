@@ -147,9 +147,9 @@ test("remote profiles preserve ordinary configuration JSON and isolate input and
     extension: { id: "installed-id" },
     capabilities: { profiles: { remote: true } },
   };
-  for (const provider of ["openai", "anthropic"] as const) {
+  for (const provider of ["openai", "anthropic", "google"] as const) {
     const settings = {
-      platform: provider === "openai" ? "codex" : "copilot",
+      platform: { openai: "codex", anthropic: "copilot", google: "vertex" }[provider],
       api_mode: "responses",
       service_tier: "custom-tier",
       websocket_mode: false,

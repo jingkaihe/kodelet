@@ -30,6 +30,7 @@ import (
 	"github.com/jingkaihe/kodelet/pkg/db"
 	"github.com/jingkaihe/kodelet/pkg/extensions"
 	"github.com/jingkaihe/kodelet/pkg/llm"
+	"github.com/jingkaihe/kodelet/pkg/llm/google"
 	openairesponses "github.com/jingkaihe/kodelet/pkg/llm/openai/responses"
 	"github.com/jingkaihe/kodelet/pkg/logger"
 	"github.com/jingkaihe/kodelet/pkg/presenter"
@@ -1530,6 +1531,8 @@ func displayProviderName(provider string) string {
 		return "Anthropic"
 	case "openai", "openai-responses":
 		return "OpenAI"
+	case "google":
+		return "Google"
 	default:
 		return provider
 	}
@@ -1925,6 +1928,9 @@ func (s *Server) convertToWebMessages(rawMessages json.RawMessage, provider stri
 	if provider == "openai-responses" {
 		return s.convertOpenAIResponsesToWebMessages(rawMessages, metadata, toolResults)
 	}
+	if provider == google.ProviderName {
+		return s.convertGoogleToWebMessages(rawMessages, metadata, toolResults)
+	}
 
 	var messages []WebMessage
 
@@ -1999,10 +2005,36 @@ func (s *Server) convertOpenAIResponsesToWebMessages(rawMessages json.RawMessage
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to parse OpenAI Responses messages")
 	}
+	entries := make([]conversations.StreamableMessage, len(streamableMessages))
+	for i, msg := range streamableMessages {
+		entries[i] = conversations.StreamableMessage{
+			Kind:       msg.Kind,
+			Role:       msg.Role,
+			Content:    msg.Content,
+			RawItem:    msg.RawItem,
+			ToolName:   msg.ToolName,
+			ToolCallID: msg.ToolCallID,
+			Input:      msg.Input,
+		}
+	}
+	return s.streamableToWebMessages(entries, metadata), nil
+}
 
-	messages := make([]WebMessage, 0, len(streamableMessages))
+// convertGoogleToWebMessages converts stored Gemini contents into web messages.
+func (s *Server) convertGoogleToWebMessages(rawMessages json.RawMessage, metadata map[string]any, toolResults map[string]tooltypes.StructuredToolResult) ([]WebMessage, error) {
+	streamableMessages, err := google.StreamMessages(rawMessages, toolResults)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to parse Gemini messages")
+	}
+	return s.streamableToWebMessages(google.ToConversationEntries(streamableMessages), metadata), nil
+}
 
-	for _, msg := range streamableMessages {
+// streamableToWebMessages renders normalized transcript entries. Text entries
+// may carry mixed text and image input in the Responses input item shape.
+func (s *Server) streamableToWebMessages(entries []conversations.StreamableMessage, metadata map[string]any) []WebMessage {
+	messages := make([]WebMessage, 0, len(entries))
+
+	for _, msg := range entries {
 		webMsg := WebMessage{
 			Role:      msg.Role,
 			Content:   "",
@@ -2058,7 +2090,7 @@ func (s *Server) convertOpenAIResponsesToWebMessages(rawMessages json.RawMessage
 		messages = append(messages, webMsg)
 	}
 
-	return messages, nil
+	return messages
 }
 
 func (s *Server) extractOpenAIResponsesInputContent(rawMessage json.RawMessage) (any, error) {

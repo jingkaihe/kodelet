@@ -128,6 +128,8 @@ func ProviderDisplayName(provider string) string {
 		return "Anthropic"
 	case "openai", "openai-responses":
 		return "OpenAI"
+	case "google":
+		return "Google"
 	default:
 		return provider
 	}

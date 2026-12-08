@@ -158,6 +158,10 @@ func ProviderPlatform(config llmtypes.Config, provider string) string {
 		if config.Anthropic != nil {
 			platform = config.Anthropic.Platform
 		}
+	case "google":
+		if config.Google != nil {
+			platform = config.Google.Platform
+		}
 	}
 	if platform = strings.ToLower(strings.TrimSpace(platform)); platform == "" {
 		return provider
@@ -205,10 +209,10 @@ func validateModelIdentity(settings map[string]any) error {
 		}
 	}
 	switch strings.ToLower(strings.TrimSpace(settings["provider"].(string))) {
-	case "openai", "anthropic":
+	case "openai", "anthropic", "google":
 		return nil
 	default:
-		return errors.Errorf("unsupported provider %q; supported providers are openai and anthropic", settings["provider"])
+		return errors.Errorf("unsupported provider %q; supported providers are openai, anthropic and google", settings["provider"])
 	}
 }
 

@@ -26,6 +26,7 @@ type ConversationConfigSnapshot struct {
 	CompactRatio         float64                        `json:"compact_ratio,omitempty" yaml:"compact_ratio,omitempty"`
 	OpenAI               *ConversationOpenAISnapshot    `json:"openai,omitempty" yaml:"openai,omitempty"`
 	Anthropic            *ConversationAnthropicSnapshot `json:"anthropic,omitempty" yaml:"anthropic,omitempty"`
+	Google               *ConversationGoogleSnapshot    `json:"google,omitempty" yaml:"google,omitempty"`
 }
 
 // ConversationOpenAISnapshot captures OpenAI request semantics that must remain
@@ -48,6 +49,12 @@ type ConversationAnthropicSnapshot struct {
 	Platform         string             `json:"platform,omitempty" yaml:"platform,omitempty"`
 	APIAccess        AnthropicAPIAccess `json:"api_access,omitempty" yaml:"api_access,omitempty"`
 	AdaptiveThinking bool               `json:"adaptive_thinking,omitempty" yaml:"adaptive_thinking,omitempty"`
+}
+
+// ConversationGoogleSnapshot captures the Google Gen AI wire format. Thought
+// signatures are only meaningful to the platform that issued them.
+type ConversationGoogleSnapshot struct {
+	Platform string `json:"platform,omitempty" yaml:"platform,omitempty"`
 }
 
 // NewConversationConfigSnapshot creates a safe, versioned snapshot from the
@@ -99,6 +106,11 @@ func NewConversationConfigSnapshot(config Config) (*ConversationConfigSnapshot, 
 			snapshot.Anthropic.Platform = strings.TrimSpace(config.Anthropic.Platform)
 			snapshot.Anthropic.AdaptiveThinking = config.Anthropic.AdaptiveThinking
 		}
+	case "google":
+		snapshot.Google = &ConversationGoogleSnapshot{}
+		if config.Google != nil {
+			snapshot.Google.Platform = strings.TrimSpace(config.Google.Platform)
+		}
 	}
 	if err := snapshot.Validate(); err != nil {
 		return nil, err
@@ -118,7 +130,7 @@ func (s *ConversationConfigSnapshot) Validate() error {
 		return errors.New("conversation config snapshot provider is required")
 	}
 	switch strings.ToLower(strings.TrimSpace(s.Provider)) {
-	case "anthropic", "openai":
+	case "anthropic", "openai", "google":
 	default:
 		return errors.Errorf("unsupported conversation config snapshot provider %q", s.Provider)
 	}
@@ -192,6 +204,7 @@ func (s *ConversationConfigSnapshot) Apply(config Config) (Config, error) {
 	switch strings.ToLower(strings.TrimSpace(s.Provider)) {
 	case "openai":
 		config.Anthropic = nil
+		config.Google = nil
 		openAI := s.OpenAI
 		if openAI == nil {
 			openAI = &ConversationOpenAISnapshot{}
@@ -213,6 +226,7 @@ func (s *ConversationConfigSnapshot) Apply(config Config) (Config, error) {
 		config.OpenAI.Pricing = cloneModelPricing(openAI.Pricing)
 	case "anthropic":
 		config.OpenAI = nil
+		config.Google = nil
 		anthropic := s.Anthropic
 		if anthropic == nil {
 			anthropic = &ConversationAnthropicSnapshot{}
@@ -225,6 +239,17 @@ func (s *ConversationConfigSnapshot) Apply(config Config) (Config, error) {
 			config.AnthropicAPIAccess = anthropic.APIAccess
 		}
 		config.Anthropic.AdaptiveThinking = anthropic.AdaptiveThinking
+	case "google":
+		config.OpenAI = nil
+		config.Anthropic = nil
+		google := s.Google
+		if google == nil {
+			google = &ConversationGoogleSnapshot{}
+		}
+		if config.Google == nil {
+			config.Google = &GoogleConfig{}
+		}
+		config.Google.Platform = strings.TrimSpace(google.Platform)
 	}
 	return config, nil
 }
@@ -247,6 +272,10 @@ func CloneConversationConfigSnapshot(snapshot *ConversationConfigSnapshot) *Conv
 	if snapshot.Anthropic != nil {
 		anthropic := *snapshot.Anthropic
 		cloned.Anthropic = &anthropic
+	}
+	if snapshot.Google != nil {
+		google := *snapshot.Google
+		cloned.Google = &google
 	}
 	return &cloned
 }

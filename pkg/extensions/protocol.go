@@ -145,7 +145,7 @@ func (p ProfileRegistration) Validate() error {
 			return errors.Errorf("extension profile option %s must be a nonempty string containing no NUL", name)
 		}
 	}
-	if provider := p.Options["provider"].(string); provider != "openai" && provider != "anthropic" {
+	if provider := p.Options["provider"].(string); provider != "openai" && provider != "anthropic" && provider != "google" {
 		return errors.Errorf("unsupported extension profile provider %q", provider)
 	}
 	return nil

@@ -110,6 +110,7 @@ type Config struct {
 	// Provider-specific configurations
 	OpenAI    *OpenAIConfig    `mapstructure:"openai" json:"openai,omitempty" yaml:"openai,omitempty"`          // OpenAI-specific configuration including compatible providers
 	Anthropic *AnthropicConfig `mapstructure:"anthropic" json:"anthropic,omitempty" yaml:"anthropic,omitempty"` // Anthropic-specific configuration including compatible providers
+	Google    *GoogleConfig    `mapstructure:"google" json:"google,omitempty" yaml:"google,omitempty"`          // Google Gen AI configuration for the Gemini API and Vertex AI
 
 	// Skills configuration
 	Skills *SkillsConfig `mapstructure:"skills" json:"skills,omitempty" yaml:"skills,omitempty"` // Skills configuration for agentic skills system
@@ -149,6 +150,11 @@ func (c Config) Clone() Config {
 		c.OpenAI = &openAI
 	}
 	c.Anthropic = cloneOption(c.Anthropic)
+	if c.Google != nil {
+		google := *c.Google
+		google.Pricing = cloneModelPricing(google.Pricing)
+		c.Google = &google
+	}
 	c.Bash = cloneOption(c.Bash)
 	if c.Skills != nil {
 		skills := *c.Skills
@@ -433,6 +439,18 @@ type AnthropicConfig struct {
 	Platform         string `mapstructure:"platform" json:"platform" yaml:"platform"`                                                // Canonical platform name for Anthropic-compatible APIs (e.g., anthropic, copilot)
 	BaseURL          string `mapstructure:"base_url" json:"base_url" yaml:"base_url"`                                                // Custom API base URL (overrides platform defaults)
 	AdaptiveThinking bool   `mapstructure:"adaptive_thinking" json:"adaptive_thinking,omitempty" yaml:"adaptive_thinking,omitempty"` // Forces Anthropic adaptive-thinking request plumbing for the configured custom model ID when true
+}
+
+// GoogleConfig holds Google Gen AI configuration for the Gemini API, Vertex AI,
+// and third-party endpoints that serve either wire format.
+type GoogleConfig struct {
+	Platform     string                  `mapstructure:"platform" json:"platform" yaml:"platform"`                      // Wire format and default endpoint: gemini (Gemini API) or vertex (Vertex AI)
+	BaseURL      string                  `mapstructure:"base_url" json:"base_url" yaml:"base_url"`                      // Custom API base URL (overrides the platform default)
+	APIKeyEnvVar string                  `mapstructure:"api_key_env_var" json:"api_key_env_var" yaml:"api_key_env_var"` // Environment variable holding the API key; Vertex AI uses Application Default Credentials when unset
+	APIVersion   string                  `mapstructure:"api_version" json:"api_version" yaml:"api_version"`             // Optional API version override, such as v1beta
+	Project      string                  `mapstructure:"project" json:"project" yaml:"project"`                         // Google Cloud project for Vertex AI (defaults to GOOGLE_CLOUD_PROJECT)
+	Location     string                  `mapstructure:"location" json:"location" yaml:"location"`                      // Vertex AI location such as global, us or eu (defaults to GOOGLE_CLOUD_LOCATION, then global)
+	Pricing      map[string]ModelPricing `mapstructure:"pricing" json:"pricing,omitempty" yaml:"pricing,omitempty"`     // Custom pricing, which takes precedence over built-in prices
 }
 
 // CustomModels holds model categorization for custom configurations

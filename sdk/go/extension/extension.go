@@ -316,8 +316,8 @@ func profileOptions(profile ProfileRegistration) (map[string]any, error) {
 	if !profileNamePattern.MatchString(profile.Name) {
 		return nil, errors.New("profile names must be ASCII slugs matching [A-Za-z0-9][A-Za-z0-9._-]* (1-128 characters)")
 	}
-	if profile.Provider != "openai" && profile.Provider != "anthropic" {
-		return nil, fmt.Errorf("profile %s provider must be openai or anthropic", profile.Name)
+	if profile.Provider != "openai" && profile.Provider != "anthropic" && profile.Provider != "google" {
+		return nil, fmt.Errorf("profile %s provider must be openai, anthropic or google", profile.Name)
 	}
 	if strings.TrimSpace(profile.Model) == "" || strings.ContainsRune(profile.Model, 0) {
 		return nil, fmt.Errorf("profile %s model must be nonempty and contain no NUL", profile.Name)

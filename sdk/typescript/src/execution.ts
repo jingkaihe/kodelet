@@ -2,7 +2,7 @@ import { z } from "zod";
 
 /** Credential-free options for daemon-backed ACP sessions. */
 export const executionOptionsSchema = z.strictObject({
-  provider: z.enum(["openai", "anthropic"]).optional(),
+  provider: z.enum(["openai", "anthropic", "google"]).optional(),
   model: z.string().min(1).optional(),
   weakModel: z.string().min(1).optional(),
   maxTokens: z.number().int().positive().optional(),
@@ -24,7 +24,7 @@ export type ExecutionOptions = z.infer<typeof executionOptionsSchema>;
 
 /** @internal Ordinary profile JSON; the daemon owns configuration decoding and validation. */
 export const extensionProfileOptionsSchema = z.object({
-  provider: z.enum(["openai", "anthropic"]),
+  provider: z.enum(["openai", "anthropic", "google"]),
   model: z.string().refine((value) => value.trim().length > 0 && !value.includes("\0"), {
     message: "Profile model must be nonempty and contain no NUL",
   }),
