@@ -169,7 +169,7 @@ If acquisition fails, ordinary runner startup exits before registration and repo
 
 Provider requests, provider-native messages, reasoning streams, tool-continuation decisions, auto-compaction, steering, extension follow-up continuation, usage aggregation, and final conversation persistence remain in the control plane.
 
-The runner never needs OpenAI or Anthropic credentials for centrally operated runs.
+The runner never needs OpenAI, Anthropic or Google credentials for centrally operated runs.
 
 ### The runner owns the agent environment
 

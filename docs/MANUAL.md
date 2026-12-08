@@ -658,7 +658,7 @@ Steering uses the daemon and uploads client image attachments. `--follow` requir
 - **Multiple Images**: Up to 10 images per message
 - **Size Limits**: Maximum 5MB per image file
 - **Steering**: `kodelet steer --image/-I` supports text + images; image-only steering is not supported.
-- **Provider Support**: Anthropic Claude models (OpenAI support planned)
+- **Provider Support**: Anthropic Claude and Google Gemini models (OpenAI support planned)
 
 ### Conversation Continuation
 
@@ -890,7 +890,7 @@ Configure models and credentials on the daemon, workspace tools on the runner, a
 
 Kodelet settings use the `KODELET_` prefix; provider keys keep their provider-specific names. Set environment variables before starting the daemon or runner that uses them:
 
-Model-valued environment variables such as `KODELET_PROVIDER`, `KODELET_MODEL`, `KODELET_WEAK_MODEL`, `KODELET_MAX_TOKENS`, `KODELET_REASONING_EFFORT`, and `KODELET_OPENAI_API_MODE` have been removed and are rejected at daemon startup. Define those values inside named profiles instead. `KODELET_PROFILE` remains supported to select a configured profile, as do provider credential variables such as `OPENAI_API_KEY` and `ANTHROPIC_API_KEY`.
+Model-valued environment variables such as `KODELET_PROVIDER`, `KODELET_MODEL`, `KODELET_WEAK_MODEL`, `KODELET_MAX_TOKENS`, `KODELET_REASONING_EFFORT`, and `KODELET_OPENAI_API_MODE` have been removed and are rejected at daemon startup. Define those values inside named profiles instead. `KODELET_PROFILE` remains supported to select a configured profile, as do provider credential variables such as `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY` and `GOOGLE_CLOUD_PROJECT`.
 
 ```bash
 # Logging configuration
@@ -899,6 +899,8 @@ export KODELET_LOG_LEVEL="info"  # panic, fatal, error, warn, info, debug, trace
 # Provider credentials stay on the daemon host.
 export ANTHROPIC_API_KEY="sk-ant-api..."
 export OPENAI_API_KEY="sk-..."
+export GEMINI_API_KEY="..."                # Gemini API
+export GOOGLE_CLOUD_PROJECT="my-project"    # Vertex AI, with Application Default Credentials
 
 # Model configuration is defined under profiles, not top-level model variables.
 export KODELET_PROFILE="anthropic"  # Select a configured named profile
@@ -1234,6 +1236,61 @@ profiles:
       api_mode: responses
       text_verbosity: low
 ```
+
+### Google Gemini
+
+Kodelet uses the Google Gen AI SDK for the Gemini API and Vertex AI with `provider: google`. Built-in pricing covers `gemini-4-neon` ($3 input, $0.15 cached input and $15 output per million tokens, with a shared 1,048,576-token input and output budget). Other Gemini models work too, and report zero cost unless `google.pricing` configures them.
+
+```yaml
+profiles:
+  neon:
+    provider: google
+    model: gemini-4-neon
+    reasoning_effort: high
+    google:
+      platform: vertex
+      project: my-gcp-project
+      location: global
+  neon-gemini-api:
+    provider: google
+    model: gemini-4-neon
+    google:
+      platform: gemini
+```
+
+`google.platform` is `gemini` for the Gemini API or `vertex` for Vertex AI. When it is omitted, a configured `google.project` or `google.location`, or `GOOGLE_GENAI_USE_VERTEXAI=true`, selects Vertex AI; otherwise Kodelet uses the Gemini API. A conversation keeps the platform it started with, because Gemini thought signatures are only valid on the platform that issued them.
+
+Credentials stay on the daemon host:
+
+- **Gemini API:** `GEMINI_API_KEY` or `GOOGLE_API_KEY`, or the variable named by `google.api_key_env_var`.
+- **Vertex AI:** Application Default Credentials, such as `gcloud auth application-default login` or a service account, with `google.project` or `GOOGLE_CLOUD_PROJECT`. `google.location` defaults to `GOOGLE_CLOUD_LOCATION` and then `global`; Gemini 4 Neon is served from `global`, `us` and `eu`. Setting `google.api_key_env_var` on Vertex AI uses express mode, which cannot be combined with a project or location.
+
+To use a gateway, proxy or other third-party endpoint that serves the Gemini API or Vertex AI wire format, set `google.base_url`, plus `google.api_key_env_var` for its key and optionally `google.api_version`. A Vertex AI endpoint without a project receives requests without Google credentials, so the proxy can authenticate them. `GOOGLE_GEMINI_BASE_URL` and `GOOGLE_VERTEX_BASE_URL` also override the endpoint. With a custom endpoint, model selection lists only the profile's models and `google.pricing` entries. The endpoint must return thought signatures unchanged, or Gemini rejects later tool calls.
+
+```yaml
+profiles:
+  gateway:
+    provider: google
+    model: gemini-4-neon
+    google:
+      platform: gemini
+      base_url: https://gateway.example.com/google
+      api_key_env_var: GATEWAY_API_KEY
+      pricing:
+        gemini-4-neon:
+          input: 0.000003
+          cached_input: 0.00000015
+          output: 0.000015
+          context_window: 1048576
+```
+
+Features:
+- Thinking levels through `reasoning_effort: low|medium|high|xhigh` (default `medium`). `minimal` is sent as configured for models that accept it; Gemini 4 Neon rejects it. `none` and `max` are not supported, and `thinking_budget_tokens` is ignored.
+- Thought summaries stream as thinking. Thought signatures are saved with the conversation and returned with every request, as Gemini requires for function calling.
+- Parallel function calls, image results from tools such as `view_image`, and image input.
+- Implicit context caching, reported as cached input.
+
+Kodelet does not send `max_tokens` to Gemini, because Gemini counts thinking against the output limit; the model's own output limit applies.
 
 ## OpenAI Codex Authentication
 
@@ -2057,8 +2114,8 @@ For detailed skill creation guide, see [docs/SKILLS.md](SKILLS.md).
 - **Continuous Code Intelligence**: Analyzes, understands, and improves your codebase while answering technical questions in context.
 - **Agent Context Files**: Automatic loading of project-specific context from `AGENTS.md` files for enhanced project understanding.
 - **Extensions**: Extend Kodelet with long-running tools, prompt commands, dynamic recipes, native TUI shortcuts, and lifecycle event handlers over stdio JSON-RPC.
-- **Vision Capabilities**: Support for image inputs including screenshots, diagrams, and mockups (Anthropic Claude models).
-- **Multiple LLM Providers**: Supports both Anthropic Claude and OpenAI models, giving you flexibility in choosing the best model for your needs.
+- **Vision Capabilities**: Support for image inputs including screenshots, diagrams, and mockups (Anthropic Claude and Google Gemini models).
+- **Multiple LLM Providers**: Supports Anthropic Claude, OpenAI and Google Gemini models, giving you flexibility in choosing the best model for your needs.
 
 ## Security & Limitations
 

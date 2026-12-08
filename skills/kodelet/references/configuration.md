@@ -86,6 +86,29 @@ profiles:
       text_verbosity: high
 ```
 
+### Google Gemini
+
+`provider: google` uses the Google Gen AI SDK for the Gemini API (`google.platform: gemini`) and Vertex AI (`google.platform: vertex`). The Gemini API reads `GEMINI_API_KEY` or `GOOGLE_API_KEY`. Vertex AI uses Application Default Credentials with `google.project` or `GOOGLE_CLOUD_PROJECT`, and `google.location` defaults to `GOOGLE_CLOUD_LOCATION` and then `global`. Without an explicit platform, a project or location selects Vertex AI.
+
+```bash
+gcloud auth application-default login
+kodelet run --profile neon "query"
+```
+
+```yaml
+profiles:
+  neon:
+    provider: google
+    model: gemini-4-neon
+    reasoning_effort: high
+    google:
+      platform: vertex
+      project: my-gcp-project
+      location: global
+```
+
+Reasoning effort maps to Gemini thinking levels `low`, `medium`, `high` and `xhigh`; `minimal` is passed through for models that accept it, and `none` and `max` are rejected. Third-party endpoints that serve either wire format use `google.base_url`, `google.api_key_env_var`, an optional `google.api_version`, and `google.pricing` for cost reporting; they must return thought signatures unchanged.
+
 ## Example config
 
 ```yaml
@@ -136,6 +159,16 @@ profiles:
     openai:
       platform: codex
       api_mode: responses
+
+  neon:
+    provider: google
+    model: gemini-4-neon
+    reasoning_effort: high
+    allowed_reasoning_efforts: [low, medium, high, xhigh]
+    google:
+      platform: vertex
+      project: my-gcp-project
+      location: global
 
 ```
 

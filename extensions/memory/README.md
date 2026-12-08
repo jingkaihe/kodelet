@@ -54,7 +54,7 @@ extensions:
         reasoning_effort: low
 ```
 
-`profile` is optional and requires `recall: true`. `provider` and `model` are required; other keys are profile settings such as `reasoning_effort`, `max_tokens`, or an `openai` or `anthropic` block. The recall agent's tools are fixed to `memory_search` and `memory_query`.
+`profile` is optional and requires `recall: true`. `provider` and `model` are required; other keys are profile settings such as `reasoning_effort`, `max_tokens`, or an `openai`, `anthropic` or `google` block. The recall agent's tools are fixed to `memory_search` and `memory_query`.
 
 Disable any tool with `extensions.tools`, for example `memory_query: {enabled: false}`.
 

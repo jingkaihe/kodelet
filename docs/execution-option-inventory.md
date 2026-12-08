@@ -22,7 +22,7 @@ For example, `{"options":{"noTools":false,"allowedTools":[],"maxTurns":0}}` is t
 
 | CLI option | Disposition and wire | Owner | Omitted/default | Persistence | Policy and error behavior |
 |---|---|---|---|---|---|
-| `--provider` | Supported: `options.provider` | Daemon | Effective daemon profile's provider | Snapshot | Only `openai` or `anthropic`; must equal the selected daemon profile's provider. Select another named daemon profile to change provider. A mismatch is rejected before runner opening. |
+| `--provider` | Supported: `options.provider` | Daemon | Effective daemon profile's provider | Snapshot | Only `openai`, `anthropic` or `google`; must equal the selected daemon profile's provider. Select another named daemon profile to change provider. A mismatch is rejected before runner opening. |
 | `--model` | Supported: `options.model` | Daemon | Effective profile model | Snapshot | Resolve daemon aliases, then allow the selected model/weak model, alias targets, or the permitted provider catalog/configured model entries described below. Unknown selections are rejected. Changed resumed-conversation values are rejected. |
 | `--weak-model` | Supported: `options.weakModel` | Daemon | Effective profile weak model | Snapshot | Same model policy as `model`; an empty string is invalid, not a request to remove the weak model. Both choices are validated against the original configuration, so swapping two configured custom models is allowed. |
 | `--max-tokens` | Supported: `options.maxTokens` | Daemon | Effective profile output limit, not the client's printed flag default | Snapshot | Must be a positive integer. Anthropic manual thinking budget must remain below the main output limit. Invalid combinations are rejected before execution. |

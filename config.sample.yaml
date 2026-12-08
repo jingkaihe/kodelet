@@ -263,6 +263,20 @@ profiles:
       platform: "codex"
       api_mode: "responses"
 
+  gemini:
+    provider: "google"
+    model: "gemini-4-neon"
+    # Gemini thinking levels: low, medium, high or xhigh. Kodelet does not send
+    # max_tokens to Gemini because thinking counts against the output limit.
+    reasoning_effort: "high"
+    google:
+      # gemini (Gemini API, GEMINI_API_KEY or GOOGLE_API_KEY) or vertex
+      # (Vertex AI, Application Default Credentials).
+      platform: "vertex"
+      project: "my-gcp-project"
+      # Gemini 4 Neon is served from global, us and eu (default: global).
+      location: "global"
+
 # Runner environment profiles are separate from model profiles; select with --runner-profile.
 # Supported by both embedded and standalone runners. Define in user configuration,
 # not repository files; profiles cannot relax daemon permission restrictions.
@@ -284,26 +298,45 @@ anthropic:
   # Custom Anthropic-compatible base URL (overrides platform defaults)
   # base_url: "https://proxy.example"
 
+# Shared Google Gen AI connection settings, which profiles can override.
+# google:
+#   platform: "vertex"
+#   project: "my-gcp-project"
+#   location: "global"
+#   # Endpoint serving the Gemini API or Vertex AI wire format, such as a gateway.
+#   base_url: "https://gateway.example.com/google"
+#   # Environment variable holding the API key; on Vertex AI this selects express mode.
+#   api_key_env_var: "GATEWAY_API_KEY"
+#   api_version: "v1beta"
+#   # Per-token prices for models without built-in pricing (gemini-4-neon has it).
+#   pricing:
+#     "example-model.v1":
+#       input: 0.000001
+#       cached_input: 0.0000001
+#       output: 0.000004
+#       context_window: 1048576
+
 # API Retry Configuration
 # Controls retry behavior for API calls
 # - Anthropic: Only 'attempts' is used (relies on SDK's built-in retry)
 # - OpenAI Chat Completions: All fields are used (custom retry implementation)
 # - OpenAI Responses API: Not used; see openai.stream_max_retries
+# - Google: All fields are used, but only before any output has streamed
 retry:
   # Maximum number of retry attempts (default: 3)
-  # Used by both Anthropic and OpenAI
+  # Used by Anthropic, OpenAI and Google
   attempts: 3
 
   # Initial delay in milliseconds before first retry (default: 1000)
-  # Used by OpenAI only
+  # Used by OpenAI Chat Completions and Google
   initial_delay: 1000
 
   # Maximum delay in milliseconds between retries (default: 10000)
-  # Used by OpenAI only
+  # Used by OpenAI Chat Completions and Google
   max_delay: 10000
 
   # Backoff strategy: "fixed" or "exponential" (default: "exponential")
-  # Used by OpenAI only
+  # Used by OpenAI Chat Completions and Google
   backoff_type: "exponential"
 
 # Bash tool configuration
