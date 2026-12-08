@@ -254,7 +254,7 @@ func GetConfigFromProfile(settings llmtypes.ProfileConfig) (llmtypes.Config, err
 func settingsFromViper() map[string]any {
 	settings := cloneSettings(viper.AllSettings())
 	// Read these maps directly: AllSettings splits literal dots in model IDs.
-	for _, path := range []string{"aliases", "openai.pricing", "profiles", "environment_profiles"} {
+	for _, path := range []string{"aliases", "openai.pricing", "google.pricing", "profiles", "environment_profiles"} {
 		if value := viper.Get(path); value != nil {
 			setSetting(settings, path, value)
 		}
@@ -353,6 +353,9 @@ func loadConfigFromSettings(settings map[string]any) (llmtypes.Config, error) {
 		if err := llmtypes.ValidateOpenAIStreamSettings(config.OpenAI); err != nil {
 			return config, err
 		}
+	}
+	if err := llmtypes.NormalizeGoogleConfig(&config); err != nil {
+		return config, err
 	}
 
 	if config.Bash == nil {

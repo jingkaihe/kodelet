@@ -250,6 +250,38 @@ func TestGetConfigFromProfileIsolatedConfiguration(t *testing.T) {
 	assert.Equal(t, before, map[string]any(profile))
 }
 
+func TestSharedGoogleSettingsPreserveDottedModelIDs(t *testing.T) {
+	viper.Reset()
+	t.Cleanup(viper.Reset)
+	viper.SetConfigType("yaml")
+	require.NoError(t, viper.ReadConfig(strings.NewReader(`
+profile: neon
+google:
+  platform: Vertex
+  project: shared-project
+  pricing:
+    gemini-3.8-flash:
+      input: 0.000001
+      context_window: 262144
+profiles:
+  neon:
+    provider: google
+    model: gemini-4-neon
+    google:
+      location: eu
+`)))
+
+	config, err := GetConfigFromViper()
+	require.NoError(t, err)
+	require.NotNil(t, config.Google)
+	assert.Equal(t, "vertex", config.Google.Platform, "platform spelling is normalized")
+	assert.Equal(t, "shared-project", config.Google.Project)
+	assert.Equal(t, "eu", config.Google.Location, "profiles override shared connection settings")
+	assert.Equal(t, map[string]llmtypes.ModelPricing{
+		"gemini-3.8-flash": {Input: 0.000001, ContextWindow: 262144},
+	}, config.Google.Pricing)
+}
+
 func TestGoogleProfileDecodesConnectionSettings(t *testing.T) {
 	config, err := GetConfigFromProfile(llmtypes.ProfileConfig{
 		"provider":         "google",
@@ -301,6 +333,8 @@ func TestModelProfileValidation(t *testing.T) {
 		{key: "reasoning_effort", value: "invalid", wantErr: "invalid reasoning_effort"},
 		{key: "openai.text_verbosity", value: "invalid", wantErr: "invalid openai.text_verbosity"},
 		{key: "openai.pricing", value: map[string]any{"invalid-entry": "not-a-map"}, wantErr: "failed to unmarshal"},
+		{key: "google.platform", value: "copilot", wantErr: "invalid google.platform"},
+		{key: "google.pricing", value: map[string]any{"invalid-entry": "not-a-map"}, wantErr: "failed to unmarshal"},
 		{key: "bash.timeout", value: "5s", wantErr: "bash.timeout must be at least"},
 		{key: "openai.stream_idle_timeout", value: 300, wantErr: "openai.stream_idle_timeout must be at least 1s"},
 		{key: "openai.stream_idle_timeout", value: "-1m", wantErr: "openai.stream_idle_timeout must be at least 1s"},

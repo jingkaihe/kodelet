@@ -453,6 +453,22 @@ type GoogleConfig struct {
 	Pricing      map[string]ModelPricing `mapstructure:"pricing" json:"pricing,omitempty" yaml:"pricing,omitempty"`     // Custom pricing, which takes precedence over built-in prices
 }
 
+// NormalizeGoogleConfig validates google.platform and normalizes its spelling.
+// An empty platform is resolved when the thread is created.
+func NormalizeGoogleConfig(config *Config) error {
+	if config == nil || config.Google == nil {
+		return nil
+	}
+	platform := strings.ToLower(strings.TrimSpace(config.Google.Platform))
+	switch platform {
+	case "", "gemini", "vertex":
+		config.Google.Platform = platform
+		return nil
+	default:
+		return errors.Errorf("invalid google.platform %q; valid values are: gemini, vertex", config.Google.Platform)
+	}
+}
+
 // CustomModels holds model categorization for custom configurations
 type CustomModels struct {
 	Reasoning    []string `mapstructure:"reasoning" json:"reasoning" yaml:"reasoning"`             // Models that support reasoning (o1, o3, etc.)
