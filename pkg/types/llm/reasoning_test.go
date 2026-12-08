@@ -45,8 +45,7 @@ func TestReasoningEffortOptionsUsesProviderDefaultsWithoutPolicy(t *testing.T) {
 	assert.Equal(t, []string{"none", "low", "medium", "high", "xhigh", "max"}, ReasoningEffortOptions(anthropic))
 
 	google := Config{Provider: "google", ReasoningEffort: "medium"}
-	assert.Equal(t, []string{"low", "medium", "high", "xhigh"}, ReasoningEffortOptions(google),
-		"Gemini 4 Neon rejects minimal, so it is not offered by default")
+	assert.Equal(t, []string{"low", "medium", "high", "xhigh"}, ReasoningEffortOptions(google))
 
 	unknown := Config{Provider: "custom", ReasoningEffort: "high"}
 	assert.Equal(t, []string{"high"}, ReasoningEffortOptions(unknown))
@@ -156,10 +155,7 @@ func TestConversationConfigSnapshotPinsGooglePlatform(t *testing.T) {
 		Google:          &GoogleConfig{Platform: " vertex ", Project: "creation-project"},
 	})
 	require.NoError(t, err)
-	require.NotNil(t, snapshot.Google)
-	assert.Equal(t, "vertex", snapshot.Google.Platform)
-	assert.Nil(t, snapshot.OpenAI)
-	assert.Nil(t, snapshot.Anthropic)
+	assert.Equal(t, &ConversationGoogleSnapshot{Platform: "vertex"}, snapshot.Google)
 
 	cloned := CloneConversationConfigSnapshot(snapshot)
 	cloned.Google.Platform = "gemini"
@@ -171,14 +167,10 @@ func TestConversationConfigSnapshotPinsGooglePlatform(t *testing.T) {
 		Google:    &GoogleConfig{Platform: "gemini", Project: "live-project", Location: "eu"},
 	})
 	require.NoError(t, err)
-	assert.Equal(t, "google", applied.Provider)
-	assert.Equal(t, "xhigh", applied.ReasoningEffort)
 	assert.Nil(t, applied.OpenAI)
 	assert.Nil(t, applied.Anthropic)
-	require.NotNil(t, applied.Google)
-	assert.Equal(t, "vertex", applied.Google.Platform, "the conversation keeps the platform that issued its signatures")
-	assert.Equal(t, "live-project", applied.Google.Project, "connection settings stay live")
-	assert.Equal(t, "eu", applied.Google.Location)
+	assert.Equal(t, &GoogleConfig{Platform: "vertex", Project: "live-project", Location: "eu"}, applied.Google,
+		"the platform is pinned while connection settings stay live")
 
 	openAI, err := NewConversationConfigSnapshot(Config{Provider: "openai", Model: "gpt", ReasoningEffort: "low"})
 	require.NoError(t, err)

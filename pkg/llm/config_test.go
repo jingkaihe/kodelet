@@ -250,7 +250,7 @@ func TestGetConfigFromProfileIsolatedConfiguration(t *testing.T) {
 	assert.Equal(t, before, map[string]any(profile))
 }
 
-func TestSharedGoogleSettingsPreserveDottedModelIDs(t *testing.T) {
+func TestGoogleSettingsMergeAndKeepDottedModelIDs(t *testing.T) {
 	viper.Reset()
 	t.Cleanup(viper.Reset)
 	viper.SetConfigType("yaml")
@@ -262,58 +262,28 @@ google:
   pricing:
     gemini-3.8-flash:
       input: 0.000001
-      context_window: 262144
 profiles:
   neon:
     provider: google
     model: gemini-4-neon
     google:
       location: eu
+      base_url: https://vertex.example.com
+      api_key_env_var: VERTEX_KEY
+      api_version: v1
 `)))
 
 	config, err := GetConfigFromViper()
 	require.NoError(t, err)
-	require.NotNil(t, config.Google)
-	assert.Equal(t, "vertex", config.Google.Platform, "platform spelling is normalized")
-	assert.Equal(t, "shared-project", config.Google.Project)
-	assert.Equal(t, "eu", config.Google.Location, "profiles override shared connection settings")
-	assert.Equal(t, map[string]llmtypes.ModelPricing{
-		"gemini-3.8-flash": {Input: 0.000001, ContextWindow: 262144},
-	}, config.Google.Pricing)
-}
-
-func TestGoogleProfileDecodesConnectionSettings(t *testing.T) {
-	config, err := GetConfigFromProfile(llmtypes.ProfileConfig{
-		"provider":         "google",
-		"model":            "gemini-4-neon",
-		"reasoning_effort": "xhigh",
-		"google": map[string]any{
-			"platform":        "vertex",
-			"project":         "demo-project",
-			"location":        "global",
-			"base_url":        "https://vertex.example.com",
-			"api_key_env_var": "VERTEX_KEY",
-			"api_version":     "v1",
-			"pricing": map[string]any{
-				"gemini-4-neon": map[string]any{"input": 0.000003, "output": 0.000015, "context_window": 1048576},
-			},
-		},
-	})
-	require.NoError(t, err)
-	assert.Equal(t, "google", config.Provider)
-	assert.Equal(t, "xhigh", config.ReasoningEffort)
-	require.NotNil(t, config.Google)
-	assert.Equal(t, llmtypes.GoogleConfig{
+	assert.Equal(t, &llmtypes.GoogleConfig{
 		Platform:     "vertex",
-		Project:      "demo-project",
-		Location:     "global",
+		Project:      "shared-project",
+		Location:     "eu",
 		BaseURL:      "https://vertex.example.com",
 		APIKeyEnvVar: "VERTEX_KEY",
 		APIVersion:   "v1",
-		Pricing: map[string]llmtypes.ModelPricing{
-			"gemini-4-neon": {Input: 0.000003, Output: 0.000015, ContextWindow: 1048576},
-		},
-	}, *config.Google)
+		Pricing:      map[string]llmtypes.ModelPricing{"gemini-3.8-flash": {Input: 0.000001}},
+	}, config.Google)
 	assert.Equal(t, "vertex", ProviderPlatform(config, "google"))
 	assert.Equal(t, "google", ProviderPlatform(llmtypes.Config{}, "google"))
 }

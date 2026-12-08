@@ -37,8 +37,7 @@ var providerReasoningEfforts = map[string][]string{
 		"xhigh",
 		"max",
 	},
-	// Gemini 4 thinking levels. Gemini 4 Neon rejects minimal, so it is not
-	// offered by default; profiles may still configure it for models that accept it.
+	// Gemini thinking levels; minimal is not offered because Gemini 4 Neon rejects it.
 	"google": {
 		"low",
 		"medium",

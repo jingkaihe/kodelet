@@ -28,9 +28,8 @@ const (
 	blockText
 )
 
-// streamAccumulator rebuilds the model content exactly as it must be replayed.
-// Thought signatures stay on the part that carried them: Gemini rejects function
-// calls whose signature is missing, and only the first parallel call has one.
+// streamAccumulator rebuilds the model content for replay, keeping each thought
+// signature on the part that carried it.
 type streamAccumulator struct {
 	response modelResponse
 	handler  llmtypes.StreamingMessageHandler // nil when the caller does not stream
@@ -92,8 +91,7 @@ func (a *streamAccumulator) addPart(part *genai.Part) {
 		a.endBlock()
 		call := *part.FunctionCall
 		if strings.TrimSpace(call.ID) == "" {
-			// Gemini accepts client-assigned IDs; Kodelet needs one to pair
-			// results, structured output, and display entries.
+			// Results are paired by ID; Gemini accepts client-assigned ones.
 			call.ID = newToolCallID()
 		}
 		clone := *part
@@ -113,9 +111,7 @@ func (a *streamAccumulator) addPart(part *genai.Part) {
 		clone := *part
 		*parts = append(*parts, &clone)
 	case len(part.ThoughtSignature) > 0:
-		// Streams can end with an empty part that only carries the signature
-		// for the preceding text. The Go SDK omits empty text when encoding, so
-		// replaying that part would fail; keep the signature on the text instead.
+		// The SDK drops empty text when encoding, so move a trailing signature onto the text.
 		if last := lastPart(*parts); isTextOnlyPart(last) && len(last.ThoughtSignature) == 0 {
 			last.ThoughtSignature = part.ThoughtSignature
 		}
@@ -181,8 +177,7 @@ func isTextOnlyPart(part *genai.Part) bool {
 	return part != nil && part.Text != "" && part.FunctionCall == nil && !hasPartData(part)
 }
 
-// hasPartData reports whether a part has a non-text payload. Gemini rejects
-// parts without any payload, which includes text parts with empty text.
+// hasPartData reports whether a part has a non-text payload.
 func hasPartData(part *genai.Part) bool {
 	return part.InlineData != nil ||
 		part.FileData != nil ||
@@ -197,8 +192,7 @@ func isReplayablePart(part *genai.Part) bool {
 	return part != nil && (part.Text != "" || part.FunctionCall != nil || hasPartData(part))
 }
 
-// requestContents omits parts and contents the API cannot accept without
-// changing the stored history, whose indexes anchor display metadata.
+// requestContents drops parts the API rejects without changing stored history.
 func requestContents(messages []*genai.Content) []*genai.Content {
 	contents := make([]*genai.Content, 0, len(messages))
 	for _, message := range messages {

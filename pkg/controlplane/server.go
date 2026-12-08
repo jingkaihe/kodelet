@@ -2029,8 +2029,7 @@ func (s *Server) convertGoogleToWebMessages(rawMessages json.RawMessage, metadat
 	return s.streamableToWebMessages(google.ToConversationEntries(streamableMessages), metadata), nil
 }
 
-// streamableToWebMessages renders normalized transcript entries. Text entries
-// may carry mixed text and image input in the Responses input item shape.
+// streamableToWebMessages renders normalized transcript entries.
 func (s *Server) streamableToWebMessages(entries []conversations.StreamableMessage, metadata map[string]any) []WebMessage {
 	messages := make([]WebMessage, 0, len(entries))
 

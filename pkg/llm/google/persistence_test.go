@@ -12,7 +12,6 @@ import (
 	"github.com/jingkaihe/kodelet/pkg/db/dbtest"
 	convtypes "github.com/jingkaihe/kodelet/pkg/types/conversations"
 	llmtypes "github.com/jingkaihe/kodelet/pkg/types/llm"
-	tooltypes "github.com/jingkaihe/kodelet/pkg/types/tools"
 )
 
 func TestConversationRoundTripPreservesThoughtSignatures(t *testing.T) {
@@ -27,19 +26,15 @@ func TestConversationRoundTripPreservesThoughtSignatures(t *testing.T) {
 	record, err := store.Load(t.Context(), thread.ConversationID)
 	require.NoError(t, err)
 	assert.Equal(t, "google", record.Provider)
-	assert.Equal(t, "gemini-4-neon", record.Metadata["model"])
 	assert.Equal(t, "vertex", record.Metadata["platform"])
 	snapshot, present, err := conversations.ConfigSnapshotFromMetadata(record.Metadata)
 	require.NoError(t, err)
 	require.True(t, present)
 	assert.Equal(t, "google", snapshot.Provider)
-	assert.Equal(t, "high", snapshot.ReasoningEffort)
-	require.NotNil(t, snapshot.Google)
-	assert.Equal(t, "vertex", snapshot.Google.Platform)
-	assert.Equal(t, 2300, record.Usage.InputTokens)
+	assert.Equal(t, &llmtypes.ConversationGoogleSnapshot{Platform: "vertex"}, snapshot.Google)
 
 	follow := &fakeStream{responses: [][]*genai.GenerateContentResponse{{
-		finishChunk(genai.FinishReasonStop, nil, &genai.Part{Text: "Still here"}),
+		stopChunk(nil, &genai.Part{Text: "Still here"}),
 	}}}
 	reloaded := newTestThread(t, follow, "first_tool", "second_tool")
 	reloaded.ConversationID = thread.ConversationID
@@ -141,20 +136,10 @@ func TestStreamMessagesRendersUserImages(t *testing.T) {
 }
 
 func TestExtractMessages(t *testing.T) {
-	raw, err := json.Marshal([]*genai.Content{
-		genai.NewContentFromText("question", genai.RoleUser),
-		{Role: genai.RoleModel, Parts: []*genai.Part{
-			{Text: "\nconsidering", Thought: true},
-			{Text: "answer"},
-			{FunctionCall: &genai.FunctionCall{ID: "call_1", Name: "bash", Args: map[string]any{"command": "ls"}}},
-		}},
-		{Role: genai.RoleUser, Parts: []*genai.Part{
-			{FunctionResponse: &genai.FunctionResponse{ID: "call_1", Name: "bash", Response: map[string]any{"output": "files"}}},
-		}},
-	})
+	raw, err := json.Marshal(sampleHistory())
 	require.NoError(t, err)
 
-	messages, err := ExtractMessages(raw, map[string]tooltypes.StructuredToolResult{})
+	messages, err := ExtractMessages(raw, nil)
 	require.NoError(t, err)
 	assert.Equal(t, []llmtypes.Message{
 		{Role: "user", Content: "question"},

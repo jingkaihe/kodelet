@@ -27,9 +27,8 @@ func googleConfig(config llmtypes.Config) llmtypes.GoogleConfig {
 	return *config.Google
 }
 
-// ResolvePlatform returns the wire format for a profile. An explicit platform
-// wins. Otherwise a configured project or location selects Vertex AI, as does
-// GOOGLE_GENAI_USE_VERTEXAI, and the Gemini API is the default.
+// ResolvePlatform returns the configured platform. Otherwise a project, location
+// or GOOGLE_GENAI_USE_VERTEXAI selects Vertex AI, and the Gemini API is the default.
 func ResolvePlatform(config llmtypes.Config) (string, error) {
 	google := googleConfig(config)
 	switch platform := strings.ToLower(strings.TrimSpace(google.Platform)); platform {
@@ -49,8 +48,7 @@ func ResolvePlatform(config llmtypes.Config) (string, error) {
 	return PlatformGemini, nil
 }
 
-// GetConfiguredBaseURL returns an explicit endpoint override from configuration
-// or the Google Gen AI SDK environment variable for the resolved platform.
+// GetConfiguredBaseURL returns the endpoint override from configuration or the SDK environment.
 func GetConfiguredBaseURL(config llmtypes.Config) string {
 	if baseURL := strings.TrimSpace(googleConfig(config).BaseURL); baseURL != "" {
 		return baseURL
@@ -65,8 +63,7 @@ func GetConfiguredBaseURL(config llmtypes.Config) string {
 	return strings.TrimSpace(os.Getenv("GOOGLE_GEMINI_BASE_URL"))
 }
 
-// resolveAPIKey returns the API key for the configured platform. Vertex AI
-// uses Application Default Credentials unless api_key_env_var is configured.
+// resolveAPIKey returns "" for Vertex AI, which uses ADC unless api_key_env_var is set.
 func resolveAPIKey(config llmtypes.Config, platform string) (string, error) {
 	if envVar := strings.TrimSpace(googleConfig(config).APIKeyEnvVar); envVar != "" {
 		key := strings.TrimSpace(os.Getenv(envVar))
@@ -95,8 +92,7 @@ func firstNonEmpty(values ...string) string {
 	return ""
 }
 
-// clientConfig resolves explicit SDK settings so credentials, project, and
-// endpoint selection do not depend on the SDK's implicit environment fallbacks.
+// clientConfig sets credentials and project explicitly instead of relying on SDK environment fallbacks.
 func clientConfig(config llmtypes.Config) (*genai.ClientConfig, string, error) {
 	platform, err := ResolvePlatform(config)
 	if err != nil {
@@ -125,8 +121,7 @@ func clientConfig(config llmtypes.Config) (*genai.ClientConfig, string, error) {
 	case PlatformVertex:
 		cc.Backend = genai.BackendVertexAI
 		if apiKey != "" {
-			// Vertex AI express mode authenticates with an API key and cannot be
-			// combined with a project or location.
+			// Express mode authenticates with the key alone.
 			if strings.TrimSpace(google.Project) != "" || strings.TrimSpace(google.Location) != "" {
 				return nil, "", errors.New("google.project and google.location cannot be combined with google.api_key_env_var on Vertex AI")
 			}

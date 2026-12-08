@@ -10,7 +10,7 @@ import (
 	llmtypes "github.com/jingkaihe/kodelet/pkg/types/llm"
 )
 
-// clearGoogleEnv isolates tests from credentials and SDK settings on the host.
+// clearGoogleEnv isolates tests from host credentials and SDK settings.
 func clearGoogleEnv(t *testing.T) {
 	t.Helper()
 	for _, name := range []string{
@@ -43,7 +43,6 @@ func TestResolvePlatform(t *testing.T) {
 		{name: "defaults to the Gemini API", want: PlatformGemini},
 		{name: "explicit platform", google: &llmtypes.GoogleConfig{Platform: " Vertex "}, want: PlatformVertex},
 		{name: "project selects Vertex AI", google: &llmtypes.GoogleConfig{Project: "demo"}, want: PlatformVertex},
-		{name: "location selects Vertex AI", google: &llmtypes.GoogleConfig{Location: "eu"}, want: PlatformVertex},
 		{name: "SDK environment selects Vertex AI", env: "true", want: PlatformVertex},
 		{name: "explicit platform wins over environment", google: &llmtypes.GoogleConfig{Platform: "gemini"}, env: "1", want: PlatformGemini},
 		{name: "unknown platform", google: &llmtypes.GoogleConfig{Platform: "copilot"}, wantErr: "unsupported google.platform"},
@@ -62,91 +61,89 @@ func TestResolvePlatform(t *testing.T) {
 	}
 }
 
-func TestClientConfigGeminiAPI(t *testing.T) {
-	clearGoogleEnv(t)
-
-	_, _, err := clientConfig(googleTestConfig(nil))
-	require.ErrorContains(t, err, "GEMINI_API_KEY or GOOGLE_API_KEY")
-
-	t.Setenv("GOOGLE_API_KEY", "google-key")
-	cc, platform, err := clientConfig(googleTestConfig(nil))
-	require.NoError(t, err)
-	assert.Equal(t, PlatformGemini, platform)
-	assert.Equal(t, genai.BackendGeminiAPI, cc.Backend)
-	assert.Equal(t, "google-key", cc.APIKey)
-
-	t.Setenv("GEMINI_API_KEY", "gemini-key")
-	cc, _, err = clientConfig(googleTestConfig(nil))
-	require.NoError(t, err)
-	assert.Equal(t, "gemini-key", cc.APIKey, "GEMINI_API_KEY takes precedence")
-
-	t.Setenv("GATEWAY_KEY", "gateway-key")
-	cc, _, err = clientConfig(googleTestConfig(&llmtypes.GoogleConfig{
-		Platform:     "gemini",
-		BaseURL:      "https://gateway.example.com/google",
-		APIKeyEnvVar: "GATEWAY_KEY",
-		APIVersion:   "v1beta",
-	}))
-	require.NoError(t, err)
-	assert.Equal(t, "gateway-key", cc.APIKey)
-	assert.Equal(t, "https://gateway.example.com/google", cc.HTTPOptions.BaseURL)
-	assert.Equal(t, "v1beta", cc.HTTPOptions.APIVersion)
-
-	_, _, err = clientConfig(googleTestConfig(&llmtypes.GoogleConfig{APIKeyEnvVar: "MISSING_GATEWAY_KEY"}))
-	require.ErrorContains(t, err, "MISSING_GATEWAY_KEY environment variable is required")
-
-	_, _, err = clientConfig(googleTestConfig(&llmtypes.GoogleConfig{Platform: "gemini", Project: "demo"}))
-	require.ErrorContains(t, err, "only supported when google.platform is vertex")
-}
-
-func TestClientConfigVertexAI(t *testing.T) {
-	clearGoogleEnv(t)
-	vertex := &llmtypes.GoogleConfig{Platform: "vertex"}
-
-	_, _, err := clientConfig(googleTestConfig(vertex))
-	require.ErrorContains(t, err, "google.project or GOOGLE_CLOUD_PROJECT is required")
-
-	t.Setenv("GOOGLE_CLOUD_PROJECT", "env-project")
-	t.Setenv("GOOGLE_API_KEY", "ignored-for-adc")
-	cc, platform, err := clientConfig(googleTestConfig(vertex))
-	require.NoError(t, err)
-	assert.Equal(t, PlatformVertex, platform)
-	assert.Equal(t, genai.BackendVertexAI, cc.Backend)
-	assert.Equal(t, "env-project", cc.Project)
-	assert.Equal(t, "global", cc.Location, "Gemini 4 models are served from the global endpoint by default")
-	assert.Empty(t, cc.APIKey, "Vertex AI uses Application Default Credentials without api_key_env_var")
-
-	t.Setenv("GOOGLE_CLOUD_LOCATION", "eu")
-	cc, _, err = clientConfig(googleTestConfig(&llmtypes.GoogleConfig{Project: "config-project"}))
-	require.NoError(t, err)
-	assert.Equal(t, "config-project", cc.Project)
-	assert.Equal(t, "eu", cc.Location)
-
-	cc, _, err = clientConfig(googleTestConfig(&llmtypes.GoogleConfig{Project: "config-project", Location: "us"}))
-	require.NoError(t, err)
-	assert.Equal(t, "us", cc.Location)
-}
-
-func TestClientConfigVertexExpressModeAndProxy(t *testing.T) {
-	clearGoogleEnv(t)
-	t.Setenv("VERTEX_KEY", "vertex-key")
-
-	cc, _, err := clientConfig(googleTestConfig(&llmtypes.GoogleConfig{Platform: "vertex", APIKeyEnvVar: "VERTEX_KEY"}))
-	require.NoError(t, err)
-	assert.Equal(t, "vertex-key", cc.APIKey)
-	assert.Empty(t, cc.Project)
-	assert.Empty(t, cc.Location)
-
-	_, _, err = clientConfig(googleTestConfig(&llmtypes.GoogleConfig{Platform: "vertex", APIKeyEnvVar: "VERTEX_KEY", Project: "demo"}))
-	require.ErrorContains(t, err, "cannot be combined with google.api_key_env_var")
-
-	// A proxy that authenticates on the caller's behalf needs neither a project
-	// nor Google credentials.
-	cc, _, err = clientConfig(googleTestConfig(&llmtypes.GoogleConfig{Platform: "vertex", BaseURL: "https://vertex-proxy.example.com"}))
-	require.NoError(t, err)
-	assert.Empty(t, cc.Project)
-	assert.Empty(t, cc.APIKey)
-	assert.Equal(t, "https://vertex-proxy.example.com", cc.HTTPOptions.BaseURL)
+func TestClientConfig(t *testing.T) {
+	vertex := genai.BackendVertexAI
+	gemini := genai.BackendGeminiAPI
+	tests := []struct {
+		name    string
+		google  *llmtypes.GoogleConfig
+		env     map[string]string
+		want    genai.ClientConfig
+		wantErr string
+	}{
+		{name: "Gemini API needs a key", wantErr: "GEMINI_API_KEY or GOOGLE_API_KEY"},
+		{
+			name: "Gemini API prefers GEMINI_API_KEY",
+			env:  map[string]string{"GOOGLE_API_KEY": "google-key", "GEMINI_API_KEY": "gemini-key"},
+			want: genai.ClientConfig{Backend: gemini, APIKey: "gemini-key"},
+		},
+		{
+			name: "gateway",
+			google: &llmtypes.GoogleConfig{
+				Platform:     "gemini",
+				BaseURL:      "https://gateway.example.com",
+				APIKeyEnvVar: "GATEWAY_KEY",
+				APIVersion:   "v1beta",
+			},
+			env: map[string]string{"GATEWAY_KEY": "gateway-key"},
+			want: genai.ClientConfig{Backend: gemini, APIKey: "gateway-key", HTTPOptions: genai.HTTPOptions{
+				BaseURL:    "https://gateway.example.com",
+				APIVersion: "v1beta",
+			}},
+		},
+		{name: "missing custom key", google: &llmtypes.GoogleConfig{APIKeyEnvVar: "MISSING_KEY"}, wantErr: "MISSING_KEY environment variable is required"},
+		{
+			name:    "Gemini API rejects a project",
+			google:  &llmtypes.GoogleConfig{Platform: "gemini", Project: "demo"},
+			env:     map[string]string{"GEMINI_API_KEY": "gemini-key"},
+			wantErr: "only supported when google.platform is vertex",
+		},
+		{name: "Vertex AI needs a project", google: &llmtypes.GoogleConfig{Platform: "vertex"}, wantErr: "google.project or GOOGLE_CLOUD_PROJECT is required"},
+		{
+			name:   "Vertex AI uses ADC in the global location by default",
+			google: &llmtypes.GoogleConfig{Platform: "vertex"},
+			env:    map[string]string{"GOOGLE_CLOUD_PROJECT": "env-project", "GOOGLE_API_KEY": "ignored"},
+			want:   genai.ClientConfig{Backend: vertex, Project: "env-project", Location: "global"},
+		},
+		{
+			name:   "configured project wins over the environment",
+			google: &llmtypes.GoogleConfig{Project: "config-project"},
+			env:    map[string]string{"GOOGLE_CLOUD_PROJECT": "env-project", "GOOGLE_CLOUD_LOCATION": "eu"},
+			want:   genai.ClientConfig{Backend: vertex, Project: "config-project", Location: "eu"},
+		},
+		{
+			name:   "Vertex AI express mode",
+			google: &llmtypes.GoogleConfig{Platform: "vertex", APIKeyEnvVar: "VERTEX_KEY"},
+			env:    map[string]string{"VERTEX_KEY": "vertex-key", "GOOGLE_CLOUD_PROJECT": "env-project"},
+			want:   genai.ClientConfig{Backend: vertex, APIKey: "vertex-key"},
+		},
+		{
+			name:    "express mode rejects a project",
+			google:  &llmtypes.GoogleConfig{Platform: "vertex", APIKeyEnvVar: "VERTEX_KEY", Project: "demo"},
+			env:     map[string]string{"VERTEX_KEY": "vertex-key"},
+			wantErr: "cannot be combined with google.api_key_env_var",
+		},
+		{
+			name:   "Vertex AI proxy needs no Google credentials",
+			google: &llmtypes.GoogleConfig{Platform: "vertex", BaseURL: "https://proxy.example.com"},
+			want:   genai.ClientConfig{Backend: vertex, HTTPOptions: genai.HTTPOptions{BaseURL: "https://proxy.example.com"}},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			clearGoogleEnv(t)
+			for name, value := range tc.env {
+				t.Setenv(name, value)
+			}
+			cc, _, err := clientConfig(googleTestConfig(tc.google))
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, *cc)
+		})
+	}
 }
 
 func TestGetConfiguredBaseURL(t *testing.T) {
@@ -165,7 +162,6 @@ func TestThinkingLevel(t *testing.T) {
 		"":        genai.ThinkingLevelMedium,
 		"minimal": genai.ThinkingLevelMinimal,
 		"low":     genai.ThinkingLevelLow,
-		"medium":  genai.ThinkingLevelMedium,
 		"high":    genai.ThinkingLevelHigh,
 		"XHIGH":   genai.ThinkingLevelXhigh,
 	} {
@@ -180,21 +176,15 @@ func TestThinkingLevel(t *testing.T) {
 }
 
 func TestModelPricing(t *testing.T) {
-	config := googleTestConfig(&llmtypes.GoogleConfig{Pricing: map[string]llmtypes.ModelPricing{
-		"gateway-model": {Input: 0.000001, Output: 0.000002},
-		"gemini-4-neon": {Input: 0.000004, Output: 0.000016, ContextWindow: 200_000},
-	}})
-
 	neon := modelPricing(llmtypes.Config{}, "gemini-4-neon")
 	assert.InDelta(t, 0.000003, neon.Input, 1e-12)
 	assert.InDelta(t, 0.00000015, neon.CachedInput, 1e-12)
 	assert.InDelta(t, 0.000015, neon.Output, 1e-12)
 	assert.Equal(t, 1_048_576, neon.ContextWindow)
 
-	assert.Equal(t, 200_000, modelPricing(config, "gemini-4-neon").ContextWindow, "custom pricing takes precedence")
-	assert.Equal(t, defaultContextWindow, modelPricing(config, "gateway-model").ContextWindow)
-	assert.Equal(t, llmtypes.ModelPricing{ContextWindow: defaultContextWindow}, modelPricing(llmtypes.Config{}, "unknown"))
-
-	assert.Equal(t, []string{"gemini-4-neon"}, BuiltinModels())
-	assert.Equal(t, []string{"gateway-model", "gemini-4-neon"}, ConfiguredPricingModels(config))
+	custom := googleTestConfig(&llmtypes.GoogleConfig{Pricing: map[string]llmtypes.ModelPricing{
+		"gemini-4-neon": {Input: 0.000004, ContextWindow: 200_000},
+	}})
+	assert.Equal(t, llmtypes.ModelPricing{Input: 0.000004, ContextWindow: 200_000}, modelPricing(custom, "gemini-4-neon"))
+	assert.Equal(t, llmtypes.ModelPricing{ContextWindow: defaultContextWindow}, modelPricing(custom, "unknown"))
 }

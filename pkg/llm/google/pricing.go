@@ -7,16 +7,13 @@ import (
 	llmtypes "github.com/jingkaihe/kodelet/pkg/types/llm"
 )
 
-// defaultContextWindow is the shared input and output token budget of current
-// Gemini models. It keeps auto-compaction active for models without built-in
-// pricing.
+// defaultContextWindow keeps auto-compaction active for models without pricing.
 const defaultContextWindow = 1_048_576
 
-// builtinPricing lists verified per-token list prices. Other models can still
-// be used; their cost is reported as zero unless google.pricing configures it.
+// builtinPricing holds verified list prices; other models report zero cost.
 var builtinPricing = map[string]llmtypes.ModelPricing{
 	"gemini-4-neon": {
-		// List price at release (November 2026); Neon has no free tier.
+		// List price at release, November 2026.
 		Input:         0.000003,   // $3.00 per million tokens
 		CachedInput:   0.00000015, // $0.15 per million tokens
 		Output:        0.000015,   // $15.00 per million tokens, including thinking
@@ -47,8 +44,7 @@ func ConfiguredPricingModels(config llmtypes.Config) []string {
 	return models
 }
 
-// modelPricing returns custom pricing first, then built-in pricing. Unknown
-// models cost nothing but keep the default context window.
+// modelPricing prefers configured prices over built-in ones.
 func modelPricing(config llmtypes.Config, model string) llmtypes.ModelPricing {
 	pricing, ok := googleConfig(config).Pricing[model]
 	if !ok {

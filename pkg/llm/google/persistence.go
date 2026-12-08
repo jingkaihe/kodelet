@@ -48,8 +48,7 @@ func hasReplayableParts(content *genai.Content) bool {
 	return false
 }
 
-// cleanedMessages removes trailing content that cannot be replayed: empty
-// contents and function calls that never received results.
+// cleanedMessages drops trailing empty contents and unanswered function calls.
 func cleanedMessages(messages []*genai.Content) []*genai.Content {
 	cleaned := append([]*genai.Content(nil), messages...)
 	for len(cleaned) > 0 {
@@ -215,8 +214,7 @@ func (t *Thread) buildConversationRecord(ctx context.Context, messages []*genai.
 	}, nil
 }
 
-// loadConversation loads a conversation from the store. It is called by
-// base.Thread.EnablePersistence, which holds ConversationMu.
+// loadConversation is called by EnablePersistence with ConversationMu held.
 func (t *Thread) loadConversation(ctx context.Context) error {
 	if !t.Persisted || t.Store == nil {
 		return nil
@@ -249,9 +247,8 @@ func (t *Thread) loadConversation(ctx context.Context) error {
 	return nil
 }
 
-// contextHistory projects Gemini contents onto the provider-neutral shape the
-// context estimator reads. Thought summaries and media are omitted, as for
-// other providers; reported thinking tokens are recorded separately.
+// contextHistory maps contents to the shape the context estimator reads,
+// omitting thought summaries and media as for other providers.
 func contextHistory(messages []*genai.Content) []map[string]any {
 	history := make([]map[string]any, 0, len(messages))
 	for _, content := range messages {
@@ -404,14 +401,11 @@ func userEntries(content *genai.Content, toolResults map[string]tooltypes.Struct
 	}
 	entry := StreamableMessage{Kind: "text", Role: "user", Content: strings.Join(texts, "\n\n")}
 	if hasImage {
-		// The Responses input shape is what display consumers already read for
-		// mixed text and image user input.
+		// Display consumers read mixed text and image input in the Responses shape.
 		if raw, err := json.Marshal(map[string]any{"role": "user", "content": rawContent}); err == nil {
 			entry.RawItem = raw
 		}
 	}
-	// User input precedes any results in the same content, matching the order
-	// in which display consumers expect them.
 	return append([]StreamableMessage{entry}, entries...)
 }
 

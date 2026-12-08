@@ -21,8 +21,7 @@ import (
 	"github.com/jingkaihe/kodelet/pkg/version"
 )
 
-// toFunctionDeclarations passes tool schemas through parametersJsonSchema,
-// which accepts JSON Schema rather than the OpenAPI subset in parameters.
+// toFunctionDeclarations sends JSON Schema through parametersJsonSchema.
 func toFunctionDeclarations(tools []tooltypes.Tool) []*genai.FunctionDeclaration {
 	declarations := make([]*genai.FunctionDeclaration, 0, len(tools))
 	for _, tool := range tools {
@@ -84,8 +83,7 @@ func functionCallArguments(call *genai.FunctionCall) string {
 	return string(raw)
 }
 
-// functionResponsePart reports a tool result. Gemini reads "output" for
-// success and "error" for failures; images travel as multimodal response parts.
+// functionResponsePart uses Gemini's output and error keys and attaches images as response parts.
 func functionResponsePart(call toolCall, result tooltypes.ToolResult) *genai.Part {
 	text := result.AssistantFacing()
 	response := &genai.FunctionResponse{ID: call.id, Name: call.name}
@@ -186,8 +184,7 @@ func processImage(ctx context.Context, imagePath string) (*genai.Part, error) {
 	)
 }
 
-// processImageURL downloads an HTTPS image, because Gemini only reads
-// file URIs it hosts or that belong to the caller's cloud storage.
+// processImageURL inlines HTTPS images, which Gemini cannot fetch itself.
 func processImageURL(ctx context.Context, imageURL string) (*genai.Part, error) {
 	if err := base.ValidateHTTPSImageURL(imageURL); err != nil {
 		return nil, err

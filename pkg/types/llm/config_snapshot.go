@@ -51,8 +51,8 @@ type ConversationAnthropicSnapshot struct {
 	AdaptiveThinking bool               `json:"adaptive_thinking,omitempty" yaml:"adaptive_thinking,omitempty"`
 }
 
-// ConversationGoogleSnapshot captures the Google Gen AI wire format. Thought
-// signatures are only meaningful to the platform that issued them.
+// ConversationGoogleSnapshot pins the platform, because thought signatures
+// are only valid on the platform that issued them.
 type ConversationGoogleSnapshot struct {
 	Platform string `json:"platform,omitempty" yaml:"platform,omitempty"`
 }

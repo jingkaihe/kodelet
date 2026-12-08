@@ -1,6 +1,5 @@
-// Package google implements the LLM Thread interface with the Google Gen AI
-// SDK. It supports the Gemini API, Vertex AI, and third-party endpoints that
-// serve either wire format.
+// Package google implements the LLM Thread interface with the Google Gen AI SDK
+// for the Gemini API, Vertex AI and compatible endpoints.
 package google
 
 import (
@@ -41,7 +40,6 @@ type generateStreamFunc func(
 ) iter.Seq2[*genai.GenerateContentResponse, error]
 
 // Thread implements the Thread interface using the Google Gen AI API.
-// It embeds base.Thread to inherit common functionality.
 type Thread struct {
 	*base.Thread
 	platform       string
@@ -316,8 +314,7 @@ OUTER:
 func (t *Thread) generateConfig(systemPrompt string, declarations []*genai.FunctionDeclaration) *genai.GenerateContentConfig {
 	// normalizeConfig validated the effort when the thread was created.
 	level, _ := thinkingLevel(t.Config.ReasoningEffort)
-	// Gemini counts thinking against max_output_tokens, so Kodelet leaves the
-	// model's own output limit in place rather than truncating reasoning.
+	// max_output_tokens is not sent: Gemini counts thinking against it.
 	config := &genai.GenerateContentConfig{
 		ThinkingConfig: &genai.ThinkingConfig{IncludeThoughts: true, ThinkingLevel: level},
 	}
@@ -349,8 +346,7 @@ func (t *Thread) processMessageExchange(
 	refreshContext := func(response *modelResponse) {
 		breakdown := base.EstimateContextBreakdown(systemPrompt, declarations, contextHistory(t.messages), t.Config.EffectiveCodeMode())
 		if response != nil && response.usage != nil {
-			// The same response is refreshed after tool results. Keying by ID
-			// preserves accumulation without counting that response twice.
+			// Keyed by response ID, so refreshing after tool results does not double count.
 			t.RecordContextThinking(response.responseID, int(response.usage.ThoughtsTokenCount))
 		}
 		t.SetContextBreakdown(breakdown)
@@ -446,8 +442,7 @@ func (t *Thread) processMessageExchange(
 	return finalOutput.String(), true, nil
 }
 
-// finishError reports turns that ended without usable output for a reason
-// other than completing normally, such as safety filtering or malformed calls.
+// finishError reports turns that ended without output for an abnormal reason.
 func finishError(response *modelResponse, hasText bool) error {
 	switch response.finishReason {
 	case "", genai.FinishReasonStop, genai.FinishReasonUnspecified:
@@ -587,8 +582,7 @@ type toolExecResult struct {
 	structured tooltypes.StructuredToolResult
 }
 
-// executeToolsParallel runs function calls concurrently and streams results as
-// they complete, returning them in call order.
+// executeToolsParallel streams results as calls complete and returns them in call order.
 func (t *Thread) executeToolsParallel(ctx context.Context, handler llmtypes.MessageHandler, calls []toolCall) ([]toolExecResult, error) {
 	for _, call := range calls {
 		handler.HandleToolUse(call.id, call.name, call.input)
@@ -708,8 +702,7 @@ func (t *Thread) updateUsage(metadata *genai.GenerateContentResponseUsageMetadat
 	t.Usage.CacheReadCost += cacheReadCost
 	t.Usage.OutputCost += outputCost
 
-	// Accounting has no request context. Emit per-response increments only;
-	// cached input is a separate category, not part of the input metric.
+	// Per-response increments; cached input is reported separately.
 	ctx := context.Background()
 	telemetry.RecordTokenUsage(ctx, ProviderName, model, "input", int64(inputTokens))
 	telemetry.RecordTokenUsage(ctx, ProviderName, model, "output", int64(outputTokens))

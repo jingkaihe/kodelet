@@ -441,8 +441,7 @@ type AnthropicConfig struct {
 	AdaptiveThinking bool   `mapstructure:"adaptive_thinking" json:"adaptive_thinking,omitempty" yaml:"adaptive_thinking,omitempty"` // Forces Anthropic adaptive-thinking request plumbing for the configured custom model ID when true
 }
 
-// GoogleConfig holds Google Gen AI configuration for the Gemini API, Vertex AI,
-// and third-party endpoints that serve either wire format.
+// GoogleConfig holds Google Gen AI connection settings.
 type GoogleConfig struct {
 	Platform     string                  `mapstructure:"platform" json:"platform" yaml:"platform"`                      // Wire format and default endpoint: gemini (Gemini API) or vertex (Vertex AI)
 	BaseURL      string                  `mapstructure:"base_url" json:"base_url" yaml:"base_url"`                      // Custom API base URL (overrides the platform default)
