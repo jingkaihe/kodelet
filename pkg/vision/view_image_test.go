@@ -407,6 +407,19 @@ func TestMakeViewImageResultSupportsJPEGAndGIF(t *testing.T) {
 	assert.Equal(t, "image/gif", gifResult.MimeType)
 	assert.Equal(t, 2, gifResult.Width)
 	assert.Equal(t, 3, gifResult.Height)
+
+	// Gemini does not accept GIF, so it gets the first frame as PNG.
+	geminiResult, err := MakeViewImageResult(gifPath, "", "gemini-3.8-flash", "google")
+	require.NoError(t, err)
+	assert.Equal(t, "image/png", geminiResult.MimeType)
+	assert.Contains(t, geminiResult.Assistant, "(2x3, image/png)")
+	encoded, ok := strings.CutPrefix(geminiResult.ImageURL, "data:image/png;base64,")
+	require.True(t, ok)
+	data, err := base64.StdEncoding.DecodeString(encoded)
+	require.NoError(t, err)
+	decoded, err := png.Decode(bytes.NewReader(data))
+	require.NoError(t, err)
+	assert.Equal(t, image.Rect(0, 0, 2, 3), decoded.Bounds())
 }
 
 func writeVisionPNG(t *testing.T, path string, width, height int) {

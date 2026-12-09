@@ -226,8 +226,13 @@ func MakeViewImageResultBytes(fileBytes []byte, label, detail, model, provider s
 	if strings.EqualFold(strings.TrimSpace(provider), "anthropic") {
 		maxBase64Size = MaxAnthropicImageBase64Size
 	}
+	// Gemini does not accept GIF, so it receives the decoded first frame as PNG.
+	needsPNG := mimeType == "image/gif" && strings.EqualFold(strings.TrimSpace(provider), "google")
+	if needsPNG {
+		mimeType = "image/png"
+	}
 	needsResize := outputWidth != originalWidth || outputHeight != originalHeight
-	if needsResize || !fitsBase64Size(base64.StdEncoding.EncodedLen(len(outputBytes)), maxBase64Size) {
+	if needsResize || needsPNG || !fitsBase64Size(base64.StdEncoding.EncodedLen(len(outputBytes)), maxBase64Size) {
 		// Re-encoding strips padding/metadata and converts to eight bits per
 		// channel without losing transparency.
 		output, err := encodeResized(img, outputWidth, outputHeight, mimeType, maxBase64Size)
