@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"iter"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -377,21 +379,27 @@ func TestFunctionResponsePartCarriesImages(t *testing.T) {
 		InlineData: &genai.FunctionResponseBlob{MIMEType: "image/png", Data: []byte("\x89PNG\r\n\x1a\n")},
 	}}, response.Parts)
 	assert.Contains(t, response.Response["output"], "Image artifact: chart")
-	assert.Contains(t, response.Response["output"], "An image could not be delivered to the model.")
+	assert.Contains(t, response.Response["output"], "An image could not be delivered to the model: invalid data URL")
 }
 
 func TestGIFImagesAreRejected(t *testing.T) {
 	const gif = "data:image/gif;base64,R0lGODlh"
+	file := filepath.Join(t.TempDir(), "demo.gif")
+	require.NoError(t, os.WriteFile(file, []byte("GIF89a"), 0o600))
 
 	thread := newTestThread(t, &fakeStream{})
-	thread.AddUserMessage(t.Context(), "look", gif)
-	assert.Equal(t, []*genai.Part{{Text: "look"}}, thread.messages[0].Parts, "a GIF is never stored for replay")
+	thread.AddUserMessage(t.Context(), "look", gif, file)
+	assert.Equal(t, []*genai.Part{
+		{Text: "An image could not be delivered to the model: Gemini does not accept GIF images."},
+		{Text: "Image " + file + " could not be delivered to the model: Gemini does not accept GIF images."},
+		{Text: "look"},
+	}, thread.messages[0].Parts, "the model learns why, and no GIF is stored for replay")
 
 	response := functionResponsePart(toolCall{id: "call_1", name: "view_image"}, imageToolResult{
 		parts: []tooltypes.ToolResultContentPart{{Type: tooltypes.ToolResultContentPartTypeImage, ImageURL: gif}},
 	}).FunctionResponse
 	assert.Empty(t, response.Parts)
-	assert.Contains(t, response.Response["output"], "An image could not be delivered to the model.")
+	assert.Contains(t, response.Response["output"], "An image could not be delivered to the model: Gemini does not accept GIF images.")
 }
 
 func TestSwapContextArchivesHistory(t *testing.T) {

@@ -10,6 +10,7 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/pkg/errors"
@@ -94,7 +95,7 @@ func functionResponsePart(call toolCall, result tooltypes.ToolResult) *genai.Par
 			blob, err := imageBlobFromDataURL(part.ImageURL)
 			if err != nil {
 				if notice := base.UndeliveredImageNotice(part); notice != "" {
-					text += "\n\n" + notice
+					text += "\n\n" + withReason(notice, err)
 				}
 				continue
 			}
@@ -147,6 +148,11 @@ func imageBlobFromDataURL(dataURL string) (*genai.Blob, error) {
 		return nil, errors.Wrap(err, "failed to decode image data")
 	}
 	return imageBlob(mimeType, data)
+}
+
+// withReason says why an image was dropped, so the model can choose another way to view it.
+func withReason(notice string, err error) string {
+	return strings.TrimSuffix(notice, ".") + ": " + err.Error() + "."
 }
 
 // imageBlob builds inline image data. Gemini does not accept GIF, and a stored

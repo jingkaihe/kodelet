@@ -125,6 +125,11 @@ func (t *Thread) userImageParts(ctx context.Context, imagePaths []string) []*gen
 		part, err := processImage(ctx, imagePath)
 		if err != nil {
 			logger.G(ctx).WithError(err).WithField("image_path", imagePath).Warn("failed to process image")
+			notice := "An image could not be delivered to the model."
+			if kind, path := base.ResolveImageInputPath(imagePath); kind != base.ImageInputDataURL {
+				notice = "Image " + path + " could not be delivered to the model."
+			}
+			parts = append(parts, &genai.Part{Text: withReason(notice, err)})
 			continue
 		}
 		parts = append(parts, part)
