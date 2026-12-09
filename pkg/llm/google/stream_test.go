@@ -1,12 +1,14 @@
 package google
 
 import (
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/genai"
 
+	llmtypes "github.com/jingkaihe/kodelet/pkg/types/llm"
 	tooltypes "github.com/jingkaihe/kodelet/pkg/types/tools"
 )
 
@@ -43,6 +45,10 @@ func (h *recordingStreamHandler) HandleThinkingDelta(delta string) {
 func (h *recordingStreamHandler) HandleThinkingBlockEnd() { h.record("thinking-end") }
 
 func (h *recordingStreamHandler) HandleContentBlockEnd() { h.record("content-end") }
+
+func (h *recordingStreamHandler) HandleCompaction(_ llmtypes.CompactionMarker, beforeCurrentUser bool) {
+	h.record("compaction:before-current-user=" + strconv.FormatBool(beforeCurrentUser))
+}
 
 func chunkOf(parts ...*genai.Part) *genai.GenerateContentResponse {
 	return &genai.GenerateContentResponse{

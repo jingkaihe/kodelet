@@ -250,6 +250,34 @@ func TestGenerateRetriesOnlyBeforeOutput(t *testing.T) {
 	}
 }
 
+func TestPreTurnCompactionKeepsIncomingMessage(t *testing.T) {
+	stream := &fakeStream{responses: [][]*genai.GenerateContentResponse{
+		{stopChunk(nil, &genai.Part{Text: "summary of earlier work"})},
+		{stopChunk(nil, &genai.Part{Text: "answer"})},
+	}}
+	thread := newTestThread(t, stream)
+	thread.messages = sampleHistory()
+	thread.Usage.CurrentContextWindow, thread.Usage.MaxContextWindow = 900, 1000
+	handler := &recordingStreamHandler{}
+
+	_, err := thread.SendMessage(t.Context(), "new question", handler, llmtypes.MessageOpt{
+		NoToolUse: true, CompactRatio: 0.8, DisableUsageLog: true,
+		Images: []string{"data:image/png;base64,iVBORw0KGgo="},
+	})
+	require.NoError(t, err)
+
+	require.Len(t, stream.requests, 2)
+	assert.NotContains(t, string(stream.requests[0]), "new question", "compaction summarizes only earlier history")
+	answer := stream.request(t, 1)
+	require.Len(t, answer, 2)
+	assert.Equal(t, "summary of earlier work", answer[0].Parts[0].Text)
+	assert.Equal(t, []*genai.Part{
+		{InlineData: &genai.Blob{MIMEType: "image/png", Data: []byte("\x89PNG\r\n\x1a\n")}},
+		{Text: "new question"},
+	}, answer[1].Parts)
+	assert.Contains(t, handler.events, "compaction:before-current-user=true")
+}
+
 func TestIsRetryableError(t *testing.T) {
 	assert.True(t, isRetryableError(genai.APIError{Code: 429}))
 	assert.True(t, isRetryableError(errors.Wrap(genai.APIError{Code: 500}, "wrapped")))

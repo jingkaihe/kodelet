@@ -191,7 +191,6 @@ func (t *Thread) SendMessage(
 	if err != nil {
 		return "", err
 	}
-	t.AddUserMessage(llmtypes.WithUserMessageSource(ctx, opt.UserMessageSource), message, opt.Images...)
 
 	model := t.Config.Model
 	if opt.UseWeakModel && t.Config.WeakModel != "" {
@@ -199,6 +198,7 @@ func (t *Thread) SendMessage(
 	}
 
 	turnCount := 0
+	incomingUserAppended := false
 	maxTurns := max(opt.MaxTurns, 0)
 	if err := base.DispatchAgentStart(ctx, t); err != nil {
 		return "", errors.Wrap(err, "failed to dispatch agent start")
@@ -233,10 +233,17 @@ OUTER:
 				return "", errors.Wrap(err, "failed to process agent initialization")
 			}
 
+			// Pre-turn compaction excludes the incoming message, which is appended
+			// once afterwards so the request keeps its text and images intact.
 			previousMarkerID := t.CompactionMarkerID()
+			beforeCurrentUser := !incomingUserAppended
 			t.TryAutoCompact(ctx, t.CompactRatioOrDefault(opt.CompactRatio), t.CompactContext)
+			if !incomingUserAppended {
+				t.AddUserMessage(llmtypes.WithUserMessageSource(ctx, opt.UserMessageSource), message, opt.Images...)
+				incomingUserAppended = true
+			}
 			if !opt.NoSaveConversation {
-				t.PublishCompaction(ctx, t, handler, previousMarkerID, false)
+				t.PublishCompaction(ctx, t, handler, previousMarkerID, beforeCurrentUser)
 			}
 
 			exchangeOutput, toolsUsed, err := t.processMessageExchange(ctx, handler, model, systemPrompt, opt.WithTurnInitiator(turnCount))
@@ -303,7 +310,8 @@ OUTER:
 	if opt.NoSaveConversation {
 		t.messages = originalMessages
 	}
-	if t.Persisted && t.Store != nil && !opt.NoSaveConversation {
+	// Input not yet appended survives only in the admission checkpoint; keep it.
+	if incomingUserAppended && t.Persisted && t.Store != nil && !opt.NoSaveConversation {
 		t.SaveConversation(context.Background())
 	}
 
@@ -717,7 +725,7 @@ func (t *Thread) updateUsage(metadata *genai.GenerateContentResponseUsageMetadat
 func (t *Thread) runUtilityPrompt(ctx context.Context, prompt string, useWeakModel bool) (string, error) {
 	return base.RunUtilityPrompt(ctx,
 		func() (*Thread, error) {
-			return NewThread(t.GetConfig())
+			return newThread(t.GetConfig(), t.platform, t.generateStream), nil
 		},
 		func(helper *Thread) {
 			helper.messages = append([]*genai.Content(nil), t.messages...)
