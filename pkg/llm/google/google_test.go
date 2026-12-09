@@ -217,16 +217,35 @@ func TestSendMessageWithoutStreamingHandler(t *testing.T) {
 }
 
 func TestSendMessageReportsUnusableFinishReasons(t *testing.T) {
-	for reason, expect := range map[genai.FinishReason]string{
-		genai.FinishReasonSafety:    "finish reason SAFETY: blocked",
-		genai.FinishReasonMaxTokens: "output token limit",
+	text := &genai.Part{Text: "partial"}
+	call := &genai.Part{FunctionCall: &genai.FunctionCall{ID: "call_1", Name: "first_tool"}}
+	for _, tc := range []struct {
+		name   string
+		reason genai.FinishReason
+		parts  []*genai.Part
+		expect string
+	}{
+		{name: "safety", reason: genai.FinishReasonSafety, expect: "finish reason SAFETY: blocked"},
+		{name: "token limit without text", reason: genai.FinishReasonMaxTokens, expect: "output token limit"},
+		{name: "token limit with a call", reason: genai.FinishReasonMaxTokens, parts: []*genai.Part{text, call}, expect: "output token limit"},
+		{name: "token limit after text", reason: genai.FinishReasonMaxTokens, parts: []*genai.Part{text}},
+		{name: "unexpected tool call", reason: genai.FinishReasonUnexpectedToolCall, parts: []*genai.Part{call}, expect: "UNEXPECTED_TOOL_CALL"},
+		{name: "malformed call after text", reason: genai.FinishReasonMalformedFunctionCall, parts: []*genai.Part{text}, expect: "MALFORMED_FUNCTION_CALL"},
 	} {
-		t.Run(string(reason), func(t *testing.T) {
-			stream := &fakeStream{responses: [][]*genai.GenerateContentResponse{{{
-				Candidates: []*genai.Candidate{{FinishReason: reason, FinishMessage: "blocked"}},
-			}}}}
-			_, err := newTestThread(t, stream).SendMessage(t.Context(), "hi", &llmtypes.StringCollectorHandler{Silent: true}, llmtypes.MessageOpt{DisableUsageLog: true})
-			require.ErrorContains(t, err, expect)
+		t.Run(tc.name, func(t *testing.T) {
+			chunk := chunkOf(tc.parts...)
+			chunk.Candidates[0].FinishReason, chunk.Candidates[0].FinishMessage = tc.reason, "blocked"
+			stream := &fakeStream{responses: [][]*genai.GenerateContentResponse{{chunk}}}
+			handler := &recordingStreamHandler{}
+
+			output, err := newTestThread(t, stream, "first_tool").SendMessage(t.Context(), "hi", handler, llmtypes.MessageOpt{DisableUsageLog: true})
+			assert.NotContains(t, strings.Join(handler.events, "\n"), "tool-use:", "calls from an unfinished turn never run")
+			if tc.expect == "" {
+				require.NoError(t, err)
+				assert.Equal(t, "partial", output)
+				return
+			}
+			require.ErrorContains(t, err, tc.expect)
 		})
 	}
 }

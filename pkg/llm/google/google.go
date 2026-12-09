@@ -408,10 +408,10 @@ func (t *Thread) processMessageExchange(
 	}
 
 	calls := toolCallsFromContent(response.content)
+	if err := finishError(response, finalOutput.Len() > 0, len(calls) > 0); err != nil {
+		return "", false, err
+	}
 	if len(calls) == 0 {
-		if err := finishError(response, finalOutput.Len() > 0); err != nil {
-			return "", false, err
-		}
 		if !opt.DisableUsageLog {
 			usage.LogLLMUsage(ctx, t.GetUsage(), model, apiStartTime, outputTokens)
 		}
@@ -447,19 +447,17 @@ func (t *Thread) processMessageExchange(
 	return finalOutput.String(), true, nil
 }
 
-// finishError reports turns that ended without output for an abnormal reason.
-func finishError(response *modelResponse, hasText bool) error {
+// finishError rejects turns Gemini did not finish normally, so their function
+// calls never run. Only a text answer cut short by the token limit is kept.
+func finishError(response *modelResponse, hasText, hasCalls bool) error {
 	switch response.finishReason {
 	case genai.FinishReasonStop:
 		return nil
 	case genai.FinishReasonMaxTokens:
-		if hasText {
+		if hasText && !hasCalls {
 			return nil
 		}
-		return errors.New("Gemini reached its output token limit before producing a response")
-	}
-	if hasText {
-		return nil
+		return errors.New("Gemini reached its output token limit before finishing its response")
 	}
 	if message := strings.TrimSpace(response.finishMessage); message != "" {
 		return errors.Errorf("Gemini stopped with finish reason %s: %s", response.finishReason, message)
