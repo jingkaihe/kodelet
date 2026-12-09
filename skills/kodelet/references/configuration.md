@@ -92,22 +92,21 @@ profiles:
 
 ```bash
 gcloud auth application-default login
-kodelet run --profile neon "query"
+kodelet run --profile gemini "query"
 ```
 
 ```yaml
 profiles:
-  neon:
+  gemini:
     provider: google
-    model: gemini-4-neon
-    reasoning_effort: high
+    model: gemini-3.8-flash
     google:
       platform: vertex
       project: my-gcp-project
       location: global
 ```
 
-Reasoning effort maps to Gemini thinking levels `low`, `medium`, `high` and `xhigh`; `minimal` is passed through for models that accept it, and `none` and `max` are rejected. Third-party endpoints that serve either wire format use `google.base_url`, `google.api_key_env_var`, an optional `google.api_version`, and `google.pricing` for cost reporting; they must return thought signatures unchanged.
+Built-in pricing covers `gemini-3.8-flash` (the default), `gemini-4-hydrogen`, `gemini-4-neon` and `gemini-4-carbon`. Reasoning effort maps to Gemini thinking levels `low`, `medium`, `high` and `xhigh`; Carbon and 3.8 Flash stop at `high`, so `xhigh` uses `high` there and the effort picker hides it. `minimal`, `none` and `max` are rejected. Third-party endpoints that serve either wire format use `google.base_url`, `google.api_key_env_var`, an optional `google.api_version`, and `google.pricing` for cost reporting; they must return thought signatures unchanged.
 
 ## Example config
 
@@ -163,6 +162,7 @@ profiles:
   neon:
     provider: google
     model: gemini-4-neon
+    weak_model: gemini-3.8-flash
     reasoning_effort: high
     allowed_reasoning_efforts: [low, medium, high, xhigh]
     google:

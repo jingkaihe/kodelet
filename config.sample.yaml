@@ -265,16 +265,18 @@ profiles:
 
   gemini:
     provider: "google"
-    model: "gemini-4-neon"
-    # Gemini thinking levels: low, medium, high or xhigh. Kodelet does not send
-    # max_tokens to Gemini because thinking counts against the output limit.
-    reasoning_effort: "high"
+    # Built-in: gemini-3.8-flash (default), gemini-4-hydrogen, gemini-4-neon, gemini-4-carbon.
+    model: "gemini-3.8-flash"
+    # Gemini thinking levels: low, medium or high; Neon and Hydrogen also accept
+    # xhigh. Kodelet does not send max_tokens to Gemini because thinking counts
+    # against the output limit.
+    reasoning_effort: "medium"
     google:
       # gemini (Gemini API, GEMINI_API_KEY or GOOGLE_API_KEY) or vertex
       # (Vertex AI, Application Default Credentials).
       platform: "vertex"
       project: "my-gcp-project"
-      # Gemini 4 Neon is served from global, us and eu (default: global).
+      # Default: GOOGLE_CLOUD_LOCATION, then global.
       location: "global"
 
 # Runner environment profiles are separate from model profiles; select with --runner-profile.
@@ -308,7 +310,7 @@ anthropic:
 #   # Environment variable holding the API key; on Vertex AI this selects express mode.
 #   api_key_env_var: "GATEWAY_API_KEY"
 #   api_version: "v1beta"
-#   # Per-token prices for models without built-in pricing (gemini-4-neon has it).
+#   # Per-token prices for models without built-in pricing.
 #   pricing:
 #     "example-model.v1":
 #       input: 0.000001

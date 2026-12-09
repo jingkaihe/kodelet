@@ -1239,21 +1239,31 @@ profiles:
 
 ### Google Gemini
 
-Kodelet uses the Google Gen AI SDK for the Gemini API and Vertex AI with `provider: google`. Built-in pricing covers `gemini-4-neon` ($3 input, $0.15 cached input and $15 output per million tokens, with a shared 1,048,576-token input and output budget). Other Gemini models work too, and report zero cost unless `google.pricing` configures them.
+Kodelet uses the Google Gen AI SDK for the Gemini API and Vertex AI with `provider: google`. These models have built-in pricing, per million tokens, and a 1,048,576-token context window:
+
+| Model | Use | Input / cached / output | Thinking levels |
+| --- | --- | --- | --- |
+| `gemini-3.8-flash` | Default; fast and lowest cost | $0.75 / $0.075 / $3.75 until 31 December 2026, then $1.50 / $0.15 / $7.50 | low, medium, high |
+| `gemini-4-hydrogen` | Efficient everyday coding and agentic work | $1.50 / $0.075 / $7.50 | low, medium, high, xhigh |
+| `gemini-4-neon` | Frontier coding and agentic work | $3 / $0.15 / $15 | low, medium, high, xhigh |
+| `gemini-4-carbon` | Strongest reasoning | $4 / $0.20 / $20 | low, medium, high |
+
+Other Gemini models work too, and report zero cost unless `google.pricing` configures them.
 
 ```yaml
 profiles:
-  neon:
+  gemini:
     provider: google
-    model: gemini-4-neon
-    reasoning_effort: high
+    model: gemini-3.8-flash
     google:
       platform: vertex
       project: my-gcp-project
       location: global
-  neon-gemini-api:
+  neon:
     provider: google
     model: gemini-4-neon
+    weak_model: gemini-3.8-flash
+    reasoning_effort: high
     google:
       platform: gemini
 ```
@@ -1263,7 +1273,7 @@ profiles:
 Credentials stay on the daemon host:
 
 - **Gemini API:** `GEMINI_API_KEY` or `GOOGLE_API_KEY`, or the variable named by `google.api_key_env_var`.
-- **Vertex AI:** Application Default Credentials, such as `gcloud auth application-default login` or a service account, with `google.project` or `GOOGLE_CLOUD_PROJECT`. `google.location` defaults to `GOOGLE_CLOUD_LOCATION` and then `global`; Gemini 4 Neon is served from `global`, `us` and `eu`. Setting `google.api_key_env_var` on Vertex AI uses express mode, which cannot be combined with a project or location.
+- **Vertex AI:** Application Default Credentials, such as `gcloud auth application-default login` or a service account, with `google.project` or `GOOGLE_CLOUD_PROJECT`. `google.location` defaults to `GOOGLE_CLOUD_LOCATION` and then `global`, where all the models above are available. Setting `google.api_key_env_var` on Vertex AI uses express mode, which cannot be combined with a project or location.
 
 To use a gateway, proxy or other third-party endpoint that serves the Gemini API or Vertex AI wire format, set `google.base_url`, plus `google.api_key_env_var` for its key and optionally `google.api_version`. A Vertex AI endpoint without a project receives requests without Google credentials, so the proxy can authenticate them. `GOOGLE_GEMINI_BASE_URL` and `GOOGLE_VERTEX_BASE_URL` also override the endpoint. With a custom endpoint, model selection lists only the profile's models and `google.pricing` entries. The endpoint must return thought signatures unchanged, or Gemini rejects later tool calls.
 
@@ -1285,7 +1295,7 @@ profiles:
 ```
 
 Features:
-- Thinking levels through `reasoning_effort: low|medium|high|xhigh` (default `medium`). `minimal` is sent as configured for models that accept it; Gemini 4 Neon rejects it. `none` and `max` are not supported, and `thinking_budget_tokens` is ignored.
+- Thinking levels through `reasoning_effort: low|medium|high|xhigh` (default `medium`). The effort picker offers only the levels the profile's model accepts, and requests to models without `xhigh` use `high`. `minimal`, `none` and `max` are rejected, and `thinking_budget_tokens` is ignored.
 - Thought summaries stream as thinking. Thought signatures are saved with the conversation and returned with every request, as Gemini requires for function calling.
 - Parallel function calls, image results from tools such as `view_image`, and image input.
 - Implicit context caching, reported as cached input.
