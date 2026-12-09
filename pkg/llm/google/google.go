@@ -8,6 +8,7 @@ import (
 	"iter"
 	"net"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -382,12 +383,20 @@ func (t *Thread) processMessageExchange(
 	)
 
 	t.updateUsage(response.usage, model)
-	if len(response.content.Parts) > 0 {
-		t.messages = append(t.messages, response.content)
+	calls := toolCallsFromContent(response.content)
+	// A rejected turn stays out of history, so its text and calls are never replayed.
+	finishErr := finishError(response, hasAnswerText(response.content), len(calls) > 0)
+	if finishErr == nil {
+		if len(response.content.Parts) > 0 {
+			t.messages = append(t.messages, response.content)
+		}
+		refreshContext(response)
 	}
-	refreshContext(response)
 	if usageHandler, ok := handler.(llmtypes.UsageMessageHandler); ok {
 		usageHandler.HandleUsage(t.GetUsage())
+	}
+	if finishErr != nil {
+		return "", false, finishErr
 	}
 
 	var finalOutput strings.Builder
@@ -407,10 +416,6 @@ func (t *Thread) processMessageExchange(
 		finalOutput.WriteString(part.Text)
 	}
 
-	calls := toolCallsFromContent(response.content)
-	if err := finishError(response, finalOutput.Len() > 0, len(calls) > 0); err != nil {
-		return "", false, err
-	}
 	if len(calls) == 0 {
 		if !opt.DisableUsageLog {
 			usage.LogLLMUsage(ctx, t.GetUsage(), model, apiStartTime, outputTokens)
@@ -445,6 +450,12 @@ func (t *Thread) processMessageExchange(
 		t.SaveConversation(ctx)
 	}
 	return finalOutput.String(), true, nil
+}
+
+func hasAnswerText(content *genai.Content) bool {
+	return slices.ContainsFunc(content.Parts, func(part *genai.Part) bool {
+		return part.Text != "" && !part.Thought && part.FunctionCall == nil
+	})
 }
 
 // finishError rejects turns Gemini did not finish normally, so their function

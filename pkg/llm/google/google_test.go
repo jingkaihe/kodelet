@@ -237,8 +237,9 @@ func TestSendMessageReportsUnusableFinishReasons(t *testing.T) {
 			chunk.Candidates[0].FinishReason, chunk.Candidates[0].FinishMessage = tc.reason, "blocked"
 			stream := &fakeStream{responses: [][]*genai.GenerateContentResponse{{chunk}}}
 			handler := &recordingStreamHandler{}
+			thread := newTestThread(t, stream, "first_tool")
 
-			output, err := newTestThread(t, stream, "first_tool").SendMessage(t.Context(), "hi", handler, llmtypes.MessageOpt{DisableUsageLog: true})
+			output, err := thread.SendMessage(t.Context(), "hi", handler, llmtypes.MessageOpt{DisableUsageLog: true})
 			assert.NotContains(t, strings.Join(handler.events, "\n"), "tool-use:", "calls from an unfinished turn never run")
 			if tc.expect == "" {
 				require.NoError(t, err)
@@ -246,6 +247,8 @@ func TestSendMessageReportsUnusableFinishReasons(t *testing.T) {
 				return
 			}
 			require.ErrorContains(t, err, tc.expect)
+			require.Len(t, thread.messages, 1, "a rejected turn is not replayed")
+			assert.Equal(t, genai.RoleUser, thread.messages[0].Role)
 		})
 	}
 }
