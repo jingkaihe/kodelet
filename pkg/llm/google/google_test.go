@@ -192,7 +192,8 @@ func TestSendMessageWithoutStreamingHandler(t *testing.T) {
 		stopChunk(nil, &genai.Part{Text: "Answer"}),
 	}}}
 	thread := newTestThread(t, stream)
-	thread.Config.WeakModel = "gemini-4-hydrogen"
+	thread.Config.ReasoningEffort = "xhigh"
+	thread.Config.WeakModel = "gemini-3.8-flash"
 	handler := &llmtypes.StringCollectorHandler{Silent: true}
 
 	output, err := thread.SendMessage(t.Context(), "question", handler, llmtypes.MessageOpt{
@@ -202,7 +203,9 @@ func TestSendMessageWithoutStreamingHandler(t *testing.T) {
 	assert.Equal(t, "Answer", output)
 	assert.Equal(t, "Answer", handler.CollectedText())
 	assert.Nil(t, stream.configs[0].Tools)
-	assert.Equal(t, []string{"gemini-4-hydrogen"}, stream.models)
+	assert.Equal(t, []string{"gemini-3.8-flash"}, stream.models)
+	assert.Equal(t, genai.ThinkingLevelHigh, stream.configs[0].ThinkingConfig.ThinkingLevel,
+		"the level follows the requested model, not the main one")
 }
 
 func TestSendMessageReportsUnusableFinishReasons(t *testing.T) {
@@ -299,7 +302,7 @@ func TestNormalizeConfigDefaults(t *testing.T) {
 	config, err := normalizeConfig(llmtypes.Config{})
 	require.NoError(t, err)
 	assert.Equal(t, "google", config.Provider)
-	assert.Equal(t, "gemini-4-neon", config.Model)
+	assert.Equal(t, "gemini-3.8-flash", config.Model)
 	assert.Equal(t, "medium", config.ReasoningEffort)
 }
 

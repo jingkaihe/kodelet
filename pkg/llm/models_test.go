@@ -177,7 +177,7 @@ func TestModelOptionsScopedCatalogs(t *testing.T) {
 				Google: &llmtypes.GoogleConfig{Platform: "vertex", Pricing: map[string]llmtypes.ModelPricing{"gemini-priced": {}}},
 				OpenAI: &llmtypes.OpenAIConfig{Pricing: llmtypes.CustomPricing{"priced-openai": {}}},
 			},
-			want: []string{"gemini-custom", "gemini-4-neon", "gemini-priced"},
+			want: []string{"gemini-custom", "gemini-3.8-flash", "gemini-4-carbon", "gemini-4-hydrogen", "gemini-4-neon", "gemini-priced"},
 		},
 		{
 			name: "google endpoint override lists only configured models",

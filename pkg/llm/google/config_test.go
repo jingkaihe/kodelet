@@ -2,6 +2,7 @@ package google
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -158,33 +159,52 @@ func TestGetConfiguredBaseURL(t *testing.T) {
 }
 
 func TestThinkingLevel(t *testing.T) {
-	for effort, want := range map[string]genai.ThinkingLevel{
-		"":        genai.ThinkingLevelMedium,
-		"minimal": genai.ThinkingLevelMinimal,
-		"low":     genai.ThinkingLevelLow,
-		"high":    genai.ThinkingLevelHigh,
-		"XHIGH":   genai.ThinkingLevelXhigh,
+	for _, tc := range []struct {
+		effort, model string
+		want          genai.ThinkingLevel
+	}{
+		{effort: "", model: "gemini-4-neon", want: genai.ThinkingLevelMedium},
+		{effort: "low", model: "gemini-4-neon", want: genai.ThinkingLevelLow},
+		{effort: "high", model: "gemini-3.8-flash", want: genai.ThinkingLevelHigh},
+		{effort: "XHIGH", model: "gemini-4-hydrogen", want: genai.ThinkingLevelXhigh},
+		{effort: "xhigh", model: "gateway-model", want: genai.ThinkingLevelXhigh},
+		{effort: "xhigh", model: "gemini-4-carbon", want: genai.ThinkingLevelHigh},
+		{effort: "xhigh", model: "gemini-3.8-flash", want: genai.ThinkingLevelHigh},
 	} {
-		level, err := thinkingLevel(effort)
-		require.NoError(t, err, effort)
-		assert.Equal(t, want, level, effort)
+		level, err := thinkingLevel(tc.effort, tc.model)
+		require.NoError(t, err, tc)
+		assert.Equal(t, tc.want, level, tc)
 	}
-	for _, effort := range []string{"none", "max"} {
-		_, err := thinkingLevel(effort)
+	for _, effort := range []string{"none", "minimal", "max"} {
+		_, err := thinkingLevel(effort, "gemini-4-neon")
 		require.ErrorContains(t, err, "not supported by the google provider", effort)
 	}
 }
 
 func TestModelPricing(t *testing.T) {
-	neon := modelPricing(llmtypes.Config{}, "gemini-4-neon")
-	assert.InDelta(t, 0.000003, neon.Input, 1e-12)
-	assert.InDelta(t, 0.00000015, neon.CachedInput, 1e-12)
-	assert.InDelta(t, 0.000015, neon.Output, 1e-12)
-	assert.Equal(t, 1_048_576, neon.ContextWindow)
+	december := time.Date(2026, time.December, 9, 0, 0, 0, 0, time.UTC)
+	january := time.Date(2027, time.January, 1, 0, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		model                 string
+		at                    time.Time
+		input, cached, output float64 // dollars per million tokens
+	}{
+		{model: "gemini-4-neon", at: december, input: 3, cached: 0.15, output: 15},
+		{model: "gemini-4-hydrogen", at: december, input: 1.5, cached: 0.075, output: 7.5},
+		{model: "gemini-4-carbon", at: december, input: 4, cached: 0.2, output: 20},
+		{model: "gemini-3.8-flash", at: december, input: 0.75, cached: 0.075, output: 3.75},
+		{model: "gemini-3.8-flash", at: january, input: 1.5, cached: 0.15, output: 7.5},
+	} {
+		pricing := modelPricing(llmtypes.Config{}, tc.model, tc.at)
+		assert.InDelta(t, tc.input/1e6, pricing.Input, 1e-15, tc.model)
+		assert.InDelta(t, tc.cached/1e6, pricing.CachedInput, 1e-15, tc.model)
+		assert.InDelta(t, tc.output/1e6, pricing.Output, 1e-15, tc.model)
+		assert.Equal(t, 1_048_576, pricing.ContextWindow, tc.model)
+	}
 
 	custom := googleTestConfig(&llmtypes.GoogleConfig{Pricing: map[string]llmtypes.ModelPricing{
-		"gemini-4-neon": {Input: 0.000004, ContextWindow: 200_000},
+		"gemini-3.8-flash": {Input: 0.000004, ContextWindow: 200_000},
 	}})
-	assert.Equal(t, llmtypes.ModelPricing{Input: 0.000004, ContextWindow: 200_000}, modelPricing(custom, "gemini-4-neon"))
-	assert.Equal(t, llmtypes.ModelPricing{ContextWindow: defaultContextWindow}, modelPricing(custom, "unknown"))
+	assert.Equal(t, llmtypes.ModelPricing{Input: 0.000004, ContextWindow: 200_000}, modelPricing(custom, "gemini-3.8-flash", december))
+	assert.Equal(t, llmtypes.ModelPricing{ContextWindow: defaultContextWindow}, modelPricing(custom, "unknown", december))
 }

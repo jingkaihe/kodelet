@@ -79,7 +79,7 @@ func normalizeConfig(config llmtypes.Config) (llmtypes.Config, error) {
 	if config.Model == "" {
 		config.Model = defaultModel
 	}
-	if _, err := thinkingLevel(config.ReasoningEffort); err != nil {
+	if _, err := thinkingLevel(config.ReasoningEffort, config.Model); err != nil {
 		return llmtypes.Config{}, err
 	}
 	return config, nil
@@ -311,9 +311,9 @@ OUTER:
 	return finalOutput, nil
 }
 
-func (t *Thread) generateConfig(systemPrompt string, declarations []*genai.FunctionDeclaration) *genai.GenerateContentConfig {
+func (t *Thread) generateConfig(model, systemPrompt string, declarations []*genai.FunctionDeclaration) *genai.GenerateContentConfig {
 	// normalizeConfig validated the effort when the thread was created.
-	level, _ := thinkingLevel(t.Config.ReasoningEffort)
+	level, _ := thinkingLevel(t.Config.ReasoningEffort, model)
 	// max_output_tokens is not sent: Gemini counts thinking against it.
 	config := &genai.GenerateContentConfig{
 		ThinkingConfig: &genai.ThinkingConfig{IncludeThoughts: true, ThinkingLevel: level},
@@ -342,7 +342,7 @@ func (t *Thread) processMessageExchange(
 	if err := t.processPendingSteer(ctx, handler); err != nil {
 		return "", false, errors.Wrap(err, "failed to process pending steer")
 	}
-	config := t.generateConfig(systemPrompt, declarations)
+	config := t.generateConfig(model, systemPrompt, declarations)
 	refreshContext := func(response *modelResponse) {
 		breakdown := base.EstimateContextBreakdown(systemPrompt, declarations, contextHistory(t.messages), t.Config.EffectiveCodeMode())
 		if response != nil && response.usage != nil {
@@ -688,7 +688,7 @@ func (t *Thread) updateUsage(metadata *genai.GenerateContentResponseUsageMetadat
 	inputTokens := promptTokens - cachedTokens
 	// Thinking is billed as output.
 	outputTokens := int(metadata.CandidatesTokenCount + metadata.ThoughtsTokenCount)
-	pricing := modelPricing(t.Config, model).ForPromptTokens(promptTokens)
+	pricing := modelPricing(t.Config, model, time.Now()).ForPromptTokens(promptTokens)
 	inputCost := float64(inputTokens) * pricing.Input
 	cacheReadCost := float64(cachedTokens) * pricing.CachedInput
 	outputCost := float64(outputTokens) * pricing.Output

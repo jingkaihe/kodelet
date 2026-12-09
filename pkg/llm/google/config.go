@@ -2,6 +2,7 @@ package google
 
 import (
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/pkg/errors"
@@ -16,7 +17,7 @@ const (
 	// PlatformVertex selects the Vertex AI wire format and default endpoint.
 	PlatformVertex = "vertex"
 
-	defaultModel          = "gemini-4-neon"
+	defaultModel          = "gemini-3.8-flash"
 	defaultVertexLocation = "global"
 )
 
@@ -138,20 +139,22 @@ func clientConfig(config llmtypes.Config) (*genai.ClientConfig, string, error) {
 	return cc, platform, nil
 }
 
-// thinkingLevel maps Kodelet reasoning effort to a Gemini thinking level.
-func thinkingLevel(effort string) (genai.ThinkingLevel, error) {
+// thinkingLevel maps reasoning effort to a Gemini thinking level, using high
+// for models without xhigh.
+func thinkingLevel(effort, model string) (genai.ThinkingLevel, error) {
 	switch strings.ToLower(strings.TrimSpace(effort)) {
 	case "", "medium":
 		return genai.ThinkingLevelMedium, nil
-	case "minimal":
-		return genai.ThinkingLevelMinimal, nil
 	case "low":
 		return genai.ThinkingLevelLow, nil
 	case "high":
 		return genai.ThinkingLevelHigh, nil
 	case "xhigh":
-		return genai.ThinkingLevelXhigh, nil
+		if slices.Contains(llmtypes.ModelReasoningEfforts(ProviderName, model), "xhigh") {
+			return genai.ThinkingLevelXhigh, nil
+		}
+		return genai.ThinkingLevelHigh, nil
 	default:
-		return "", errors.Errorf("reasoning_effort %q is not supported by the google provider; use minimal, low, medium, high or xhigh", effort)
+		return "", errors.Errorf("reasoning_effort %q is not supported by the google provider; use low, medium, high or xhigh", effort)
 	}
 }

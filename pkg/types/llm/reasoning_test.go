@@ -44,8 +44,11 @@ func TestReasoningEffortOptionsUsesProviderDefaultsWithoutPolicy(t *testing.T) {
 	anthropic.ReasoningEffort = "minimal"
 	assert.Equal(t, []string{"none", "low", "medium", "high", "xhigh", "max"}, ReasoningEffortOptions(anthropic))
 
-	google := Config{Provider: "google", ReasoningEffort: "medium"}
+	google := Config{Provider: "google", Model: "gemini-4-neon", ReasoningEffort: "medium"}
 	assert.Equal(t, []string{"low", "medium", "high", "xhigh"}, ReasoningEffortOptions(google))
+
+	google.Model = "gemini-4-carbon"
+	assert.Equal(t, []string{"low", "medium", "high"}, ReasoningEffortOptions(google))
 
 	unknown := Config{Provider: "custom", ReasoningEffort: "high"}
 	assert.Equal(t, []string{"high"}, ReasoningEffortOptions(unknown))
@@ -304,9 +307,11 @@ func TestConversationConfigSnapshotPreservesUnsetOpenAITextVerbosity(t *testing.
 }
 
 func TestResumeReasoningEffortOptions(t *testing.T) {
-	assert.Equal(t, []string{"none", "low", "medium", "high", "xhigh", "max"}, ResumeReasoningEffortOptions("anthropic", "medium", nil))
-	assert.Equal(t, []string{"high", "low", "max"}, ResumeReasoningEffortOptions("anthropic", "max", []string{"HIGH", "minimal", "low"}),
+	assert.Equal(t, []string{"none", "low", "medium", "high", "xhigh", "max"}, ResumeReasoningEffortOptions("anthropic", "", "medium", nil))
+	assert.Equal(t, []string{"high", "low", "max"}, ResumeReasoningEffortOptions("anthropic", "", "max", []string{"HIGH", "minimal", "low"}),
 		"policy keeps its order, is filtered to provider support, and keeps the current effort")
-	assert.Equal(t, []string{"none", "low", "medium", "high", "xhigh", "max"}, ResumeReasoningEffortOptions("anthropic", "low", []string{"minimal"}),
+	assert.Equal(t, []string{"none", "low", "medium", "high", "xhigh", "max"}, ResumeReasoningEffortOptions("anthropic", "", "low", []string{"minimal"}),
 		"a policy with no supported efforts falls back to the provider's")
+	assert.Equal(t, []string{"low", "high"}, ResumeReasoningEffortOptions("google", "gemini-4-carbon", "low", []string{"low", "high", "xhigh"}),
+		"policy is filtered to model support")
 }

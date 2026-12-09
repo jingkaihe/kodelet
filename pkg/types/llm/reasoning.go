@@ -37,13 +37,30 @@ var providerReasoningEfforts = map[string][]string{
 		"xhigh",
 		"max",
 	},
-	// Gemini thinking levels; minimal is not offered because Gemini 4 Neon rejects it.
 	"google": {
 		"low",
 		"medium",
 		"high",
 		"xhigh",
 	},
+}
+
+// modelReasoningEfforts narrows a provider's efforts for models that accept fewer.
+var modelReasoningEfforts = map[string]map[string][]string{
+	"google": {
+		"gemini-4-carbon":  {"low", "medium", "high"},
+		"gemini-3.8-flash": {"low", "medium", "high"},
+	},
+}
+
+// ModelReasoningEfforts returns the efforts a provider supports for a model,
+// or nil for an unknown provider.
+func ModelReasoningEfforts(provider, model string) []string {
+	provider = strings.ToLower(strings.TrimSpace(provider))
+	if efforts, ok := modelReasoningEfforts[provider][strings.TrimSpace(model)]; ok {
+		return slices.Clone(efforts)
+	}
+	return slices.Clone(providerReasoningEfforts[provider])
 }
 
 // NormalizeReasoningEffort normalizes and validates a reasoning effort value.
@@ -101,8 +118,8 @@ func NormalizeReasoningConfig(config *Config) error {
 
 // ReasoningEffortOptions returns the selectable efforts for a new conversation.
 // An explicit policy is authoritative. Without one, all efforts supported by
-// the configured provider are exposed; unknown providers fall back to the
-// configured value.
+// the configured provider and model are exposed; unknown providers fall back
+// to the configured value.
 func ReasoningEffortOptions(config Config) []string {
 	if len(config.AllowedReasoningEfforts) > 0 {
 		return append([]string(nil), config.AllowedReasoningEfforts...)
@@ -116,18 +133,18 @@ func ReasoningEffortOptions(config Config) []string {
 		effort = DefaultReasoningEffort
 	}
 
-	options, ok := providerReasoningEfforts[strings.ToLower(strings.TrimSpace(config.Provider))]
-	if !ok {
+	options := ModelReasoningEfforts(config.Provider, config.Model)
+	if options == nil {
 		return []string{effort}
 	}
-	return append([]string(nil), options...)
+	return options
 }
 
 // ResumeReasoningEffortOptions lists efforts a persisted conversation may switch
 // to: the live allowed policy if any, else every provider-supported effort,
 // always including the current one.
-func ResumeReasoningEffortOptions(provider, current string, allowed []string) []string {
-	supported := ReasoningEffortOptions(Config{Provider: provider, ReasoningEffort: current})
+func ResumeReasoningEffortOptions(provider, model, current string, allowed []string) []string {
+	supported := ReasoningEffortOptions(Config{Provider: provider, Model: model, ReasoningEffort: current})
 	var options []string
 	for _, raw := range allowed {
 		effort, err := NormalizeReasoningEffort(raw)

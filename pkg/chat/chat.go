@@ -1289,7 +1289,7 @@ func resolveConfigForExistingConversation(ctx context.Context, record *conversat
 			}
 			// Effort may change between turns; the next save updates the snapshot.
 			if requested != "" && requested != config.ReasoningEffort {
-				options := llmtypes.ResumeReasoningEffortOptions(snapshot.Provider, snapshot.ReasoningEffort, allowed)
+				options := llmtypes.ResumeReasoningEffortOptions(snapshot.Provider, snapshot.Model, snapshot.ReasoningEffort, allowed)
 				if !slices.Contains(options, requested) {
 					return llmtypes.Config{}, errors.Errorf("reasoning effort %q is not available for this conversation; choose one of: %s", requested, strings.Join(options, ", "))
 				}
@@ -1397,7 +1397,7 @@ func ConversationReasoningEffortOptions(ctx context.Context, record *conversatio
 	if policy {
 		allowed = base.AllowedReasoningEfforts
 	}
-	return llmtypes.ResumeReasoningEffortOptions(snapshot.Provider, snapshot.ReasoningEffort, allowed)
+	return llmtypes.ResumeReasoningEffortOptions(snapshot.Provider, snapshot.Model, snapshot.ReasoningEffort, allowed)
 }
 
 func NormalizeRequest(req ChatRequest) (string, []string, error) {
