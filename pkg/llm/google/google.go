@@ -453,7 +453,7 @@ func (t *Thread) processMessageExchange(
 // finishError reports turns that ended without output for an abnormal reason.
 func finishError(response *modelResponse, hasText bool) error {
 	switch response.finishReason {
-	case "", genai.FinishReasonStop, genai.FinishReasonUnspecified:
+	case genai.FinishReasonStop:
 		return nil
 	case genai.FinishReasonMaxTokens:
 		if hasText {
@@ -562,12 +562,25 @@ func (t *Thread) consumeStream(
 			return err
 		}
 	}
-	return ctx.Err()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if reason := accumulator.response.finishReason; reason == "" || reason == genai.FinishReasonUnspecified {
+		accumulator.finish()
+		return errIncompleteStream
+	}
+	return nil
 }
+
+// errIncompleteStream reports a stream that closed before the turn finished.
+var errIncompleteStream = errors.New("Gemini stream ended before a finish reason")
 
 func isRetryableError(err error) bool {
 	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return false
+	}
+	if errors.Is(err, errIncompleteStream) {
+		return true
 	}
 	var apiErr genai.APIError
 	if errors.As(err, &apiErr) {

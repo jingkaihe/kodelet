@@ -224,22 +224,33 @@ func TestSendMessageReportsUnusableFinishReasons(t *testing.T) {
 }
 
 func TestGenerateRetriesOnlyBeforeOutput(t *testing.T) {
+	overloaded := genai.APIError{Code: 503, Message: "overloaded"}
+	partial := []*genai.GenerateContentResponse{chunkOf(&genai.Part{Text: "partial"})}
 	for _, tc := range []struct {
 		name         string
 		firstAttempt []*genai.GenerateContentResponse
+		firstErr     error
 		wantRequests int
 		wantErr      string
 	}{
-		{name: "before output", wantRequests: 2},
-		{name: "after output", firstAttempt: []*genai.GenerateContentResponse{chunkOf(&genai.Part{Text: "partial"})}, wantRequests: 1, wantErr: "overloaded"},
+		{name: "error before output", firstErr: overloaded, wantRequests: 2},
+		{name: "error after output", firstAttempt: partial, firstErr: overloaded, wantRequests: 1, wantErr: "overloaded"},
+		{
+			name:         "truncated before output",
+			firstAttempt: []*genai.GenerateContentResponse{chunkOf(&genai.Part{FunctionCall: &genai.FunctionCall{ID: "call_1", Name: "bash"}})},
+			wantRequests: 2,
+		},
+		{name: "truncated after output", firstAttempt: partial, wantRequests: 1, wantErr: "ended before a finish reason"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			stream := &fakeStream{
 				responses: [][]*genai.GenerateContentResponse{tc.firstAttempt, {stopChunk(nil, &genai.Part{Text: "recovered"})}},
-				errs:      []error{genai.APIError{Code: 503, Message: "overloaded"}},
+				errs:      []error{tc.firstErr},
 			}
-			output, err := newTestThread(t, stream).SendMessage(t.Context(), "hi", &recordingStreamHandler{}, llmtypes.MessageOpt{NoToolUse: true, DisableUsageLog: true})
+			handler := &recordingStreamHandler{}
+			output, err := newTestThread(t, stream).SendMessage(t.Context(), "hi", handler, llmtypes.MessageOpt{DisableUsageLog: true})
 			assert.Len(t, stream.requests, tc.wantRequests)
+			assert.NotContains(t, strings.Join(handler.events, "\n"), "tool-use:", "calls from an unfinished turn never run")
 			if tc.wantErr != "" {
 				require.ErrorContains(t, err, tc.wantErr)
 				return
@@ -281,6 +292,7 @@ func TestPreTurnCompactionKeepsIncomingMessage(t *testing.T) {
 func TestIsRetryableError(t *testing.T) {
 	assert.True(t, isRetryableError(genai.APIError{Code: 429}))
 	assert.True(t, isRetryableError(errors.Wrap(genai.APIError{Code: 500}, "wrapped")))
+	assert.True(t, isRetryableError(errIncompleteStream))
 	assert.False(t, isRetryableError(genai.APIError{Code: 400}))
 	assert.False(t, isRetryableError(context.Canceled))
 	assert.False(t, isRetryableError(errors.New("plain")))
