@@ -1262,7 +1262,7 @@ profiles:
   neon:
     provider: google
     model: gemini-4-neon
-    weak_model: gemini-3.8-flash
+    weak_model: gemini-4-hydrogen
     reasoning_effort: high
     google:
       platform: gemini
