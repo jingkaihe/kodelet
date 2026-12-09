@@ -1,6 +1,8 @@
 package google
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -124,11 +126,6 @@ func TestClientConfig(t *testing.T) {
 			env:     map[string]string{"VERTEX_KEY": "vertex-key"},
 			wantErr: "cannot be combined with google.api_key_env_var",
 		},
-		{
-			name:   "Vertex AI proxy needs no Google credentials",
-			google: &llmtypes.GoogleConfig{Platform: "vertex", BaseURL: "https://proxy.example.com"},
-			want:   genai.ClientConfig{Backend: vertex, HTTPOptions: genai.HTTPOptions{BaseURL: "https://proxy.example.com"}},
-		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -143,6 +140,40 @@ func TestClientConfig(t *testing.T) {
 			}
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, *cc)
+		})
+	}
+}
+
+func TestClientSendsOnlyConfiguredAPIKey(t *testing.T) {
+	var gotKey, gotPath string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotKey, gotPath = r.Header.Get("x-goog-api-key"), r.URL.Path
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"candidates":[{"content":{"role":"model","parts":[{"text":"ok"}]}}]}`))
+	}))
+	t.Cleanup(server.Close)
+
+	for _, tc := range []struct {
+		name    string
+		google  llmtypes.GoogleConfig
+		wantKey string
+	}{
+		{name: "Vertex AI proxy", google: llmtypes.GoogleConfig{Platform: "vertex", BaseURL: server.URL}},
+		{name: "Gemini API gateway", google: llmtypes.GoogleConfig{Platform: "gemini", BaseURL: server.URL, APIKeyEnvVar: "GATEWAY_KEY"}, wantKey: "gateway-key"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clearGoogleEnv(t)
+			t.Setenv("GEMINI_API_KEY", "environment-key")
+			t.Setenv("GATEWAY_KEY", "gateway-key")
+			cc, _, err := clientConfig(googleTestConfig(&tc.google))
+			require.NoError(t, err)
+			client, err := genai.NewClient(t.Context(), cc)
+			require.NoError(t, err)
+
+			_, err = client.Models.GenerateContent(t.Context(), "gemini-4-neon", genai.Text("hi"), nil)
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantKey, gotKey)
+			assert.NotContains(t, gotPath, "projects/")
 		})
 	}
 }

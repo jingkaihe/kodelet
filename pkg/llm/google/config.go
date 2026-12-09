@@ -1,6 +1,7 @@
 package google
 
 import (
+	"net/http"
 	"os"
 	"slices"
 	"strings"
@@ -129,14 +130,29 @@ func clientConfig(config llmtypes.Config) (*genai.ClientConfig, string, error) {
 			break
 		}
 		cc.Project = firstNonEmpty(google.Project, os.Getenv("GOOGLE_CLOUD_PROJECT"))
-		if cc.Project == "" && GetConfiguredBaseURL(config) == "" {
-			return nil, "", errors.New("google.project or GOOGLE_CLOUD_PROJECT is required for Vertex AI")
-		}
-		if cc.Project != "" {
+		switch {
+		case cc.Project != "":
 			cc.Location = firstNonEmpty(google.Location, os.Getenv("GOOGLE_CLOUD_LOCATION"), os.Getenv("GOOGLE_CLOUD_REGION"), defaultVertexLocation)
+		case GetConfiguredBaseURL(config) != "":
+			// The proxy authenticates requests, but the SDK would send it
+			// GEMINI_API_KEY or GOOGLE_API_KEY from the environment.
+			cc.HTTPClient = &http.Client{Transport: withoutAPIKey{base: http.DefaultTransport}}
+		default:
+			return nil, "", errors.New("google.project or GOOGLE_CLOUD_PROJECT is required for Vertex AI")
 		}
 	}
 	return cc, platform, nil
+}
+
+// withoutAPIKey removes the API key header from requests.
+type withoutAPIKey struct{ base http.RoundTripper }
+
+func (t withoutAPIKey) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.Header.Get("x-goog-api-key") != "" {
+		req = req.Clone(req.Context())
+		req.Header.Del("x-goog-api-key")
+	}
+	return t.base.RoundTrip(req)
 }
 
 // thinkingLevel maps reasoning effort to a Gemini thinking level, using high
