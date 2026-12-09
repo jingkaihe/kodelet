@@ -1248,7 +1248,7 @@ Kodelet uses the Google Gen AI SDK for the Gemini API and Vertex AI with `provid
 | `gemini-4-neon` | Frontier coding and agentic work | $3 / $0.15 / $15 | low, medium, high, xhigh |
 | `gemini-4-carbon` | Strongest reasoning | $4 / $0.20 / $20 | low, medium, high |
 
-Other Gemini models work too, and report zero cost unless `google.pricing` configures them.
+Other Gemini 3 and later models work too, and report zero cost unless `google.pricing` configures them. Gemini 2.5 and earlier models are not supported: they reject the `thinkingLevel` setting that Kodelet sends with every request.
 
 ```yaml
 profiles:

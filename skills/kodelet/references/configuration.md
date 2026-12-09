@@ -106,7 +106,7 @@ profiles:
       location: global
 ```
 
-Built-in pricing covers `gemini-3.8-flash` (the default), `gemini-4-hydrogen`, `gemini-4-neon` and `gemini-4-carbon`. Reasoning effort maps to Gemini thinking levels `low`, `medium`, `high` and `xhigh`; Carbon and 3.8 Flash stop at `high`, so `xhigh` uses `high` there and the effort picker hides it. `minimal`, `none` and `max` are rejected. Third-party endpoints that serve either wire format use `google.base_url`, `google.api_key_env_var`, an optional `google.api_version`, and `google.pricing` for cost reporting; they must return thought signatures unchanged.
+Built-in pricing covers `gemini-3.8-flash` (the default), `gemini-4-hydrogen`, `gemini-4-neon` and `gemini-4-carbon`. Reasoning effort maps to Gemini thinking levels `low`, `medium`, `high` and `xhigh`; Carbon and 3.8 Flash stop at `high`, so `xhigh` uses `high` there and the effort picker hides it. `minimal`, `none` and `max` are rejected. Other Gemini 3 and later models work; Gemini 2.5 and earlier reject thinking levels and are not supported. Third-party endpoints that serve either wire format use `google.base_url`, `google.api_key_env_var`, an optional `google.api_version`, and `google.pricing` for cost reporting; they must return thought signatures unchanged.
 
 ## Example config
 
