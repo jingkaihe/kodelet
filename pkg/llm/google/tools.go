@@ -10,7 +10,6 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
-	"strings"
 	"time"
 
 	"github.com/pkg/errors"
@@ -143,12 +142,22 @@ func imageBlobFromDataURL(dataURL string) (*genai.Blob, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := base.Base64ImageSourceMediaType(mimeType); err != nil {
-		return nil, err
-	}
 	data, err := base64.StdEncoding.DecodeString(encoded)
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to decode image data")
+	}
+	return imageBlob(mimeType, data)
+}
+
+// imageBlob builds inline image data. Gemini does not accept GIF, and a stored
+// GIF would be replayed and rejected on every later request.
+func imageBlob(mimeType string, data []byte) (*genai.Blob, error) {
+	mimeType, err := base.Base64ImageSourceMediaType(mimeType)
+	if err != nil {
+		return nil, err
+	}
+	if mimeType == "image/gif" {
+		return nil, errors.New("Gemini does not accept GIF images")
 	}
 	return &genai.Blob{MIMEType: mimeType, Data: data}, nil
 }
@@ -179,7 +188,11 @@ func processImage(ctx context.Context, imagePath string) (*genai.Part, error) {
 			if err != nil {
 				return nil, errors.Wrap(err, "failed to decode image data")
 			}
-			return &genai.Part{InlineData: &genai.Blob{MIMEType: mimeType, Data: data}}, nil
+			blob, err := imageBlob(mimeType, data)
+			if err != nil {
+				return nil, err
+			}
+			return &genai.Part{InlineData: blob}, nil
 		},
 	)
 }
@@ -233,5 +246,9 @@ func processImageURL(ctx context.Context, imageURL string) (*genai.Part, error) 
 	if len(data) > base.MaxImageFileSize {
 		return nil, errors.Errorf("image from URL %s exceeds the %d byte limit", imageURL, base.MaxImageFileSize)
 	}
-	return &genai.Part{InlineData: &genai.Blob{MIMEType: strings.ToLower(mimeType), Data: data}}, nil
+	blob, err := imageBlob(mimeType, data)
+	if err != nil {
+		return nil, err
+	}
+	return &genai.Part{InlineData: blob}, nil
 }

@@ -653,7 +653,7 @@ kodelet steer --server https://kodelet.example --conversation-id CONVERSATION_ID
 Steering uses the daemon and uploads client image attachments. `--follow` requires `--runner` or `--cwd`; failed requests are not automatically retried.
 
 **Supported Features:**
-- **Local Images**: JPEG, PNG, GIF, and WebP formats
+- **Local Images**: JPEG, PNG, GIF, and WebP formats; Gemini does not accept GIF, so the Google provider skips GIF images
 - **Remote Images**: HTTPS URLs only (for security)
 - **Multiple Images**: Up to 10 images per message
 - **Size Limits**: Maximum 5MB per image file

@@ -380,6 +380,20 @@ func TestFunctionResponsePartCarriesImages(t *testing.T) {
 	assert.Contains(t, response.Response["output"], "An image could not be delivered to the model.")
 }
 
+func TestGIFImagesAreRejected(t *testing.T) {
+	const gif = "data:image/gif;base64,R0lGODlh"
+
+	thread := newTestThread(t, &fakeStream{})
+	thread.AddUserMessage(t.Context(), "look", gif)
+	assert.Equal(t, []*genai.Part{{Text: "look"}}, thread.messages[0].Parts, "a GIF is never stored for replay")
+
+	response := functionResponsePart(toolCall{id: "call_1", name: "view_image"}, imageToolResult{
+		parts: []tooltypes.ToolResultContentPart{{Type: tooltypes.ToolResultContentPartTypeImage, ImageURL: gif}},
+	}).FunctionResponse
+	assert.Empty(t, response.Parts)
+	assert.Contains(t, response.Response["output"], "An image could not be delivered to the model.")
+}
+
 func TestSwapContextArchivesHistory(t *testing.T) {
 	thread := newTestThread(t, &fakeStream{})
 	thread.messages = sampleHistory()
