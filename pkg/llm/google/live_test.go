@@ -18,7 +18,7 @@ import (
 	llmtypes "github.com/jingkaihe/kodelet/pkg/types/llm"
 )
 
-func liveThread(t *testing.T, dir string) *Thread {
+func liveThread(t *testing.T, dir, platform string) *Thread {
 	t.Helper()
 	config := llmtypes.Config{
 		Provider:         "google",
@@ -26,7 +26,7 @@ func liveThread(t *testing.T, dir string) *Thread {
 		ReasoningEffort:  "low",
 		WorkingDirectory: dir,
 		Retry:            llmtypes.DefaultRetryConfig,
-		Google:           &llmtypes.GoogleConfig{Platform: "vertex"},
+		Google:           &llmtypes.GoogleConfig{Platform: platform},
 	}
 	thread, err := NewThread(config)
 	require.NoError(t, err)
@@ -34,12 +34,23 @@ func liveThread(t *testing.T, dir string) *Thread {
 	return thread
 }
 
-// TestLiveVertexToolLoop exercises real thought signatures, multimodal tool
-// results, persistence and compaction against Vertex AI.
-func TestLiveVertexToolLoop(t *testing.T) {
+// TestLiveToolLoop exercises real thought signatures, multimodal tool results,
+// persistence and compaction on each platform with credentials.
+func TestLiveToolLoop(t *testing.T) {
 	if os.Getenv("KODELET_GOOGLE_INTEGRATION_TESTS") != "1" {
-		t.Skip("set KODELET_GOOGLE_INTEGRATION_TESTS=1 with Vertex AI Application Default Credentials and GOOGLE_CLOUD_PROJECT to run live Google tests")
+		t.Skip("set KODELET_GOOGLE_INTEGRATION_TESTS=1 with GOOGLE_CLOUD_PROJECT and Application Default Credentials for Vertex AI, or GEMINI_API_KEY for the Gemini API")
 	}
+	for platform, credential := range map[string]string{PlatformVertex: "GOOGLE_CLOUD_PROJECT", PlatformGemini: "GEMINI_API_KEY"} {
+		t.Run(platform, func(t *testing.T) {
+			if os.Getenv(credential) == "" {
+				t.Skipf("%s is not set", credential)
+			}
+			runLiveToolLoop(t, platform)
+		})
+	}
+}
+
+func runLiveToolLoop(t *testing.T, platform string) {
 	dir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("the secret word is pineapple\n"), 0o600))
 	img := image.NewRGBA(image.Rect(0, 0, 64, 64))
@@ -55,12 +66,12 @@ func TestLiveVertexToolLoop(t *testing.T) {
 	require.NoError(t, file.Close())
 
 	store := conversations.NewConversationStore(dbtest.OpenDefault(t))
-	thread := liveThread(t, dir)
+	thread := liveThread(t, dir, platform)
 	thread.Store, thread.Persisted = store, true
 	handler := &llmtypes.StringCollectorHandler{Silent: true}
 
 	output, err := thread.SendMessage(t.Context(),
-		"In parallel: use file_read on "+filepath.Join(dir, "notes.txt")+" and use bash to run `echo hello`. Then tell me the secret word and the bash output.",
+		"Make two bash calls in parallel: `cat "+filepath.Join(dir, "notes.txt")+"` and `echo hello`. Then tell me the secret word and the echo output.",
 		handler, llmtypes.MessageOpt{DisableUsageLog: true})
 	require.NoError(t, err)
 	t.Logf("turn 1: %s", output)
@@ -70,7 +81,7 @@ func TestLiveVertexToolLoop(t *testing.T) {
 		usage.InputTokens, usage.CacheReadInputTokens, usage.OutputTokens, usage.TotalCost(), usage.CurrentContextWindow, usage.MaxContextWindow)
 
 	// Reload from SQLite so the next turn replays persisted signatures.
-	reloaded := liveThread(t, dir)
+	reloaded := liveThread(t, dir, platform)
 	reloaded.ConversationID = thread.ConversationID
 	reloaded.Store, reloaded.Persisted = store, true
 	require.NoError(t, reloaded.loadConversation(t.Context()))
