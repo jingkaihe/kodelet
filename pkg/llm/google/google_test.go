@@ -389,17 +389,18 @@ func TestGIFImagesAreRejected(t *testing.T) {
 
 	thread := newTestThread(t, &fakeStream{})
 	thread.AddUserMessage(t.Context(), "look", gif, file)
+	const reason = "Gemini does not accept GIF images; use PNG, JPEG or WebP."
 	assert.Equal(t, []*genai.Part{
-		{Text: "An image could not be delivered to the model: Gemini does not accept GIF images."},
-		{Text: "Image " + file + " could not be delivered to the model: Gemini does not accept GIF images."},
 		{Text: "look"},
-	}, thread.messages[0].Parts, "the model learns why, and no GIF is stored for replay")
+		{Text: "An image could not be delivered to the model: " + reason},
+		{Text: "Image " + file + " could not be delivered to the model: " + reason},
+	}, thread.messages[0].Parts, "the model learns why after the user's words, and no GIF is stored for replay")
 
 	response := functionResponsePart(toolCall{id: "call_1", name: "view_image"}, imageToolResult{
 		parts: []tooltypes.ToolResultContentPart{{Type: tooltypes.ToolResultContentPartTypeImage, ImageURL: gif}},
 	}).FunctionResponse
 	assert.Empty(t, response.Parts)
-	assert.Contains(t, response.Response["output"], "An image could not be delivered to the model: Gemini does not accept GIF images.")
+	assert.Contains(t, response.Response["output"], "An image could not be delivered to the model: Gemini does not accept GIF images; use PNG, JPEG or WebP.")
 }
 
 func TestSwapContextArchivesHistory(t *testing.T) {

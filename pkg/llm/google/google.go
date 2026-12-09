@@ -100,9 +100,7 @@ func newThread(config llmtypes.Config, platform string, generate generateStreamF
 // AddUserMessage adds a user message with optional images to the thread.
 func (t *Thread) AddUserMessage(ctx context.Context, message string, imagePaths ...string) {
 	t.SetContextBreakdown(nil)
-	parts := t.userImageParts(ctx, imagePaths)
-	parts = append(parts, &genai.Part{Text: message})
-	t.messages = append(t.messages, &genai.Content{Role: genai.RoleUser, Parts: parts})
+	t.messages = append(t.messages, t.userContent(ctx, message, imagePaths))
 	t.RecordUserMessageSource(ctx, llmtypes.UserMessageSource(ctx), t.messages)
 }
 
@@ -112,7 +110,15 @@ func (t *Thread) AddAssistantMessage(_ context.Context, message string) {
 	t.messages = append(t.messages, genai.NewContentFromText(message, genai.RoleModel))
 }
 
-func (t *Thread) userImageParts(ctx context.Context, imagePaths []string) []*genai.Part {
+// userContent sends the images Gemini accepts, then the text, then a notice for
+// each image it cannot take, so titles and previews start with the user's words.
+func (t *Thread) userContent(ctx context.Context, text string, imagePaths []string) *genai.Content {
+	parts, notices := t.userImageParts(ctx, imagePaths)
+	parts = append(parts, &genai.Part{Text: text})
+	return &genai.Content{Role: genai.RoleUser, Parts: append(parts, notices...)}
+}
+
+func (t *Thread) userImageParts(ctx context.Context, imagePaths []string) (parts, notices []*genai.Part) {
 	if len(imagePaths) > base.MaxImageCount {
 		logger.G(ctx).
 			WithField("image_count", len(imagePaths)).
@@ -120,7 +126,6 @@ func (t *Thread) userImageParts(ctx context.Context, imagePaths []string) []*gen
 			Warn("too many images provided; truncating")
 		imagePaths = imagePaths[:base.MaxImageCount]
 	}
-	parts := make([]*genai.Part, 0, len(imagePaths)+1)
 	for _, imagePath := range imagePaths {
 		part, err := processImage(ctx, imagePath)
 		if err != nil {
@@ -129,12 +134,12 @@ func (t *Thread) userImageParts(ctx context.Context, imagePaths []string) []*gen
 			if kind, path := base.ResolveImageInputPath(imagePath); kind != base.ImageInputDataURL {
 				notice = "Image " + path + " could not be delivered to the model."
 			}
-			parts = append(parts, &genai.Part{Text: withReason(notice, err)})
+			notices = append(notices, &genai.Part{Text: withReason(notice, err)})
 			continue
 		}
 		parts = append(parts, part)
 	}
-	return parts
+	return parts, notices
 }
 
 // SendMessage sends a message to the model and runs tool calls until the turn ends.
@@ -702,9 +707,7 @@ func (t *Thread) processPendingSteer(ctx context.Context, handler llmtypes.Messa
 }
 
 func (t *Thread) pendingSteerContent(ctx context.Context, steerMsg steer.Message) *genai.Content {
-	parts := t.userImageParts(ctx, steerMsg.Images)
-	parts = append(parts, &genai.Part{Text: steerMsg.Content})
-	return &genai.Content{Role: genai.RoleUser, Parts: parts}
+	return t.userContent(ctx, steerMsg.Content, steerMsg.Images)
 }
 
 func (t *Thread) tools(opt llmtypes.MessageOpt) []tooltypes.Tool {

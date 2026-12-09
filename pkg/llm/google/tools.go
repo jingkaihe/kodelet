@@ -163,7 +163,7 @@ func imageBlob(mimeType string, data []byte) (*genai.Blob, error) {
 		return nil, err
 	}
 	if mimeType == "image/gif" {
-		return nil, errors.New("Gemini does not accept GIF images")
+		return nil, errors.New("Gemini does not accept GIF images; use PNG, JPEG or WebP")
 	}
 	return &genai.Blob{MIMEType: mimeType, Data: data}, nil
 }
