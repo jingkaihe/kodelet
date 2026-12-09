@@ -62,6 +62,13 @@ func cleanedMessages(messages []*genai.Content) []*genai.Content {
 	return cleaned
 }
 
+func (t *Thread) dropUnansweredCalls() {
+	if cleaned := cleanedMessages(t.messages); len(cleaned) != len(t.messages) {
+		t.messages = cleaned
+		t.SetContextBreakdown(nil)
+	}
+}
+
 // cleanedMessagesForFork keeps text produced before unanswered function calls.
 func cleanedMessagesForFork(messages []*genai.Content) []*genai.Content {
 	cleaned := append([]*genai.Content(nil), messages...)

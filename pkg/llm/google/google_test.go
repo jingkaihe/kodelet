@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/invopop/jsonschema"
 	"github.com/pkg/errors"
@@ -76,7 +77,14 @@ func (e echoTool) Description() string { return "echo " + e.name }
 
 func (e echoTool) ValidateInput(tooltypes.State, string) error { return nil }
 
-func (e echoTool) Execute(_ context.Context, _ tooltypes.State, input string) tooltypes.ToolResult {
+func (e echoTool) Execute(ctx context.Context, _ tooltypes.State, input string) tooltypes.ToolResult {
+	if strings.Contains(input, "wait") {
+		select {
+		case <-ctx.Done():
+		case <-time.After(5 * time.Second):
+		}
+		return tooltypes.BaseToolResult{Error: e.name + " timed out"}
+	}
 	if strings.Contains(input, "fail") {
 		return tooltypes.BaseToolResult{Error: e.name + " failed"}
 	}
@@ -287,6 +295,33 @@ func TestPreTurnCompactionKeepsIncomingMessage(t *testing.T) {
 		{Text: "new question"},
 	}, answer[1].Parts)
 	assert.Contains(t, handler.events, "compaction:before-current-user=true")
+}
+
+func TestFailedExchangeLeavesReplayableHistory(t *testing.T) {
+	stream := &fakeStream{responses: [][]*genai.GenerateContentResponse{
+		{stopChunk(nil, &genai.Part{
+			FunctionCall:     &genai.FunctionCall{ID: "call_1", Name: "first_tool", Args: map[string]any{"path": "wait"}},
+			ThoughtSignature: []byte("signature"),
+		})},
+		{stopChunk(nil, &genai.Part{Text: "recovered"})},
+	}}
+	thread := newTestThread(t, stream, "first_tool")
+	handler := &llmtypes.StringCollectorHandler{Silent: true}
+	opt := llmtypes.MessageOpt{DisableUsageLog: true}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	_, err := thread.SendMessage(ctx, "first", handler, opt)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+
+	output, err := thread.SendMessage(t.Context(), "second", handler, opt)
+	require.NoError(t, err)
+	assert.Equal(t, "recovered", output)
+	for _, content := range stream.request(t, 1) {
+		for _, part := range content.Parts {
+			assert.Nil(t, part.FunctionCall, "a call without a result is not replayed")
+		}
+	}
 }
 
 func TestIsRetryableError(t *testing.T) {

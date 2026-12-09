@@ -248,14 +248,11 @@ OUTER:
 
 			exchangeOutput, toolsUsed, err := t.processMessageExchange(ctx, handler, model, systemPrompt, opt.WithTurnInitiator(turnCount))
 			if err != nil {
+				// Sessions reuse the thread, and later requests cannot replay calls without results.
+				t.dropUnansweredCalls()
 				if errors.Is(err, context.Canceled) {
 					stoppedErr = err
 					logger.G(ctx).Info("request to Google cancelled, stopping kodelet.llm.google")
-					// Calls without results cannot be replayed.
-					if n := len(t.messages); n > 0 && len(toolCallsFromContent(t.messages[n-1])) > 0 {
-						t.messages = t.messages[:n-1]
-						t.SetContextBreakdown(nil)
-					}
 					break OUTER
 				}
 				return "", err
