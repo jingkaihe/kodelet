@@ -155,6 +155,22 @@ func withReason(notice string, err error) string {
 	return strings.TrimSuffix(notice, ".") + ": " + err.Error() + "."
 }
 
+// undeliveredUserImageNotice explains a dropped user image to the model. Only
+// problems with inline data are described: errors from fetching a URL or reading
+// a file would reveal the daemon's network and filesystem, so they stay in the log.
+func undeliveredUserImageNotice(imagePath string, err error) string {
+	kind, label := base.ResolveImageInputPath(imagePath)
+	if kind == base.ImageInputDataURL {
+		return withReason("An image could not be delivered to the model.", err)
+	}
+	if parsed, parseErr := url.Parse(label); parseErr == nil && parsed.Host != "" {
+		// Query strings often carry signed-URL tokens.
+		parsed.User, parsed.RawQuery, parsed.Fragment = nil, "", ""
+		label = parsed.String()
+	}
+	return "Image " + label + " could not be delivered to the model: it could not be loaded, or is not a PNG, JPEG or WebP image."
+}
+
 // imageBlob builds inline image data. Gemini does not accept GIF, and a stored
 // GIF would be replayed and rejected on every later request.
 func imageBlob(mimeType string, data []byte) (*genai.Blob, error) {

@@ -382,18 +382,23 @@ func TestFunctionResponsePartCarriesImages(t *testing.T) {
 	assert.Contains(t, response.Response["output"], "An image could not be delivered to the model: invalid data URL")
 }
 
-func TestGIFImagesAreRejected(t *testing.T) {
+func TestUndeliveredImageNotices(t *testing.T) {
 	const gif = "data:image/gif;base64,R0lGODlh"
 	file := filepath.Join(t.TempDir(), "demo.gif")
 	require.NoError(t, os.WriteFile(file, []byte("GIF89a"), 0o600))
+	missing := filepath.Join(t.TempDir(), "missing.png")
+	const refused = "https://user:pass@127.0.0.1:1/metrics.png?X-Amz-Signature=secret#frag"
 
 	thread := newTestThread(t, &fakeStream{})
-	thread.AddUserMessage(t.Context(), "look", gif, file)
-	const reason = "Gemini does not accept GIF images; use PNG, JPEG or WebP."
+	thread.AddUserMessage(t.Context(), "look", gif, file, missing, refused)
+	// Inline data gets the exact reason; fetch and file errors would reveal the host.
+	const generic = " could not be delivered to the model: it could not be loaded, or is not a PNG, JPEG or WebP image."
 	assert.Equal(t, []*genai.Part{
 		{Text: "look"},
-		{Text: "An image could not be delivered to the model: " + reason},
-		{Text: "Image " + file + " could not be delivered to the model: " + reason},
+		{Text: "An image could not be delivered to the model: Gemini does not accept GIF images; use PNG, JPEG or WebP."},
+		{Text: "Image " + file + generic},
+		{Text: "Image " + missing + generic},
+		{Text: "Image https://127.0.0.1:1/metrics.png" + generic},
 	}, thread.messages[0].Parts, "the model learns why after the user's words, and no GIF is stored for replay")
 
 	response := functionResponsePart(toolCall{id: "call_1", name: "view_image"}, imageToolResult{
