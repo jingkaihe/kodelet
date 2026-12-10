@@ -62,6 +62,15 @@ const basename = (cwd?: string): string => {
   return path.slice(path.lastIndexOf('/') + 1) || path;
 };
 
+// A path has no spaces, so offer line breaks after its separators rather than mid-name.
+const pathWithBreaks = (path: string): ReactNode[] =>
+  path.split('/').flatMap((part, index, parts) => {
+    if (index === parts.length - 1) return [part];
+    // Each prefix of the path is unique, so it keys its break.
+    const prefix = parts.slice(0, index + 1).join('/');
+    return part ? [`${part}/`, <wbr key={prefix} />] : ['/'];
+  });
+
 const tabTooltip = (tab: ConversationTab): string =>
   [tab.title, STATUS_LABELS[tab.status ?? 'idle'], tab.cwd].filter(Boolean).join('\n');
 
@@ -395,7 +404,7 @@ const ConversationTabs = ({
           {menuTab.cwd ? (
             <span className="chat-tab-menu-path">
               <FolderOpen aria-hidden="true" size={12} strokeWidth={1.6} />
-              {menuTab.cwd}
+              <span>{pathWithBreaks(menuTab.cwd)}</span>
             </span>
           ) : null}
         </div>

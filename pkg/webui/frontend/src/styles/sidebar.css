@@ -429,6 +429,8 @@
   top: calc(100% + 0.35rem);
   right: 0;
   z-index: 20;
+  /* Anchored to the small ••• button, so size to the longest action instead of wrapping it. */
+  width: max-content;
   min-width: 9rem;
   padding: 0.35rem;
   border: 1px solid var(--sidebar-stroke-strong);
@@ -449,6 +451,7 @@
   font-weight: 400;
   padding: 0.6rem 0.75rem;
   text-align: left;
+  white-space: nowrap;
 }
 
 .conversation-action-menu-item:hover {

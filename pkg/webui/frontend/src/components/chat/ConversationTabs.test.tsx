@@ -218,6 +218,18 @@ describe('ConversationTabs', () => {
     ).not.toBeInTheDocument();
   });
 
+  it('wraps the menu path between directories rather than inside a name', async () => {
+    const user = userEvent.setup();
+    renderTabs({ tabs: [{ id: 'conv-a', title: 'Alpha', cwd: '/home/me/workspace/kodelet' }] });
+
+    await user.click(screen.getByRole('button', { name: 'Alpha actions' }));
+    const path = screen
+      .getByRole('menu', { name: 'Alpha actions' })
+      .querySelector('.chat-tab-menu-path > span');
+    expect(path).toHaveTextContent('/home/me/workspace/kodelet');
+    expect(path?.innerHTML).toBe('/home/<wbr>me/<wbr>workspace/<wbr>kodelet');
+  });
+
   it('opens the menu from the keyboard or right-click and closes it with Escape', async () => {
     const user = userEvent.setup();
     renderTabs();
