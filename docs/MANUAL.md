@@ -1264,9 +1264,12 @@ profiles:
     model: gemini-4-neon
     weak_model: gemini-4-hydrogen
     reasoning_effort: high
+    tool_mode: full
     google:
       platform: gemini
 ```
+
+A profile without `tool_mode` inherits the top-level setting, which defaults to `patch`. Set `tool_mode: full` on the profile, as `neon` does, to give Gemini the direct file tools instead of `apply_patch`. The filesystem search tools (`glob_tool` and `grep_tool`) stay disabled unless `enable_fs_search_tools: true` is set.
 
 `google.platform` is `gemini` for the Gemini API or `vertex` for Vertex AI. When it is omitted, a configured `google.project` or `google.location`, or `GOOGLE_GENAI_USE_VERTEXAI=true`, selects Vertex AI; otherwise Kodelet uses the Gemini API. A conversation keeps the platform it started with, because Gemini thought signatures are only valid on the platform that issued them.
 
