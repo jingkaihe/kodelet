@@ -314,7 +314,7 @@ OUTER:
 	if opt.NoSaveConversation {
 		t.messages = originalMessages
 	}
-	// Input not yet appended survives only in the admission checkpoint; keep it.
+	// Saving before the message was appended would drop it from the admission checkpoint.
 	if incomingUserAppended && t.Persisted && t.Store != nil && !opt.NoSaveConversation {
 		t.SaveConversation(context.Background())
 	}

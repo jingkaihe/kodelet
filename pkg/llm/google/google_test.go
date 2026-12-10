@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"iter"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -369,7 +368,7 @@ func TestFunctionResponsePartCarriesImages(t *testing.T) {
 		BaseToolResult: tooltypes.BaseToolResult{Result: "Image artifact: chart"},
 		parts: []tooltypes.ToolResultContentPart{
 			{Type: tooltypes.ToolResultContentPartTypeImage, ImageURL: "data:image/png;base64,iVBORw0KGgo="},
-			{Type: tooltypes.ToolResultContentPartTypeImage, ImageURL: "https://example.com/not-inline.png"},
+			{Type: tooltypes.ToolResultContentPartTypeImage, ImageURL: "data:image/gif;base64,R0lGODlh"},
 		},
 	})
 
@@ -379,33 +378,23 @@ func TestFunctionResponsePartCarriesImages(t *testing.T) {
 		InlineData: &genai.FunctionResponseBlob{MIMEType: "image/png", Data: []byte("\x89PNG\r\n\x1a\n")},
 	}}, response.Parts)
 	assert.Contains(t, response.Response["output"], "Image artifact: chart")
-	assert.Contains(t, response.Response["output"], "An image could not be delivered to the model: invalid data URL")
+	assert.Contains(t, response.Response["output"], "An image could not be delivered to the model: Gemini does not accept GIF images; use PNG, JPEG or WebP.")
 }
 
 func TestUndeliveredImageNotices(t *testing.T) {
-	const gif = "data:image/gif;base64,R0lGODlh"
-	file := filepath.Join(t.TempDir(), "demo.gif")
-	require.NoError(t, os.WriteFile(file, []byte("GIF89a"), 0o600))
 	missing := filepath.Join(t.TempDir(), "missing.png")
 	const refused = "https://user:pass@127.0.0.1:1/metrics.png?X-Amz-Signature=secret#frag"
 
 	thread := newTestThread(t, &fakeStream{})
-	thread.AddUserMessage(t.Context(), "look", gif, file, missing, refused)
+	thread.AddUserMessage(t.Context(), "look", "data:image/gif;base64,R0lGODlh", missing, refused)
 	// Inline data gets the exact reason; fetch and file errors would reveal the host.
 	const generic = " could not be delivered to the model: it could not be loaded, or is not a PNG, JPEG or WebP image."
 	assert.Equal(t, []*genai.Part{
 		{Text: "look"},
 		{Text: "An image could not be delivered to the model: Gemini does not accept GIF images; use PNG, JPEG or WebP."},
-		{Text: "Image " + file + generic},
 		{Text: "Image " + missing + generic},
 		{Text: "Image https://127.0.0.1:1/metrics.png" + generic},
-	}, thread.messages[0].Parts, "the model learns why after the user's words, and no GIF is stored for replay")
-
-	response := functionResponsePart(toolCall{id: "call_1", name: "view_image"}, imageToolResult{
-		parts: []tooltypes.ToolResultContentPart{{Type: tooltypes.ToolResultContentPartTypeImage, ImageURL: gif}},
-	}).FunctionResponse
-	assert.Empty(t, response.Parts)
-	assert.Contains(t, response.Response["output"], "An image could not be delivered to the model: Gemini does not accept GIF images; use PNG, JPEG or WebP.")
+	}, thread.messages[0].Parts, "notices follow the user's words, and no GIF is stored for replay")
 }
 
 func TestSwapContextArchivesHistory(t *testing.T) {

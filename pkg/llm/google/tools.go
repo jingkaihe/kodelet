@@ -155,9 +155,8 @@ func withReason(notice string, err error) string {
 	return strings.TrimSuffix(notice, ".") + ": " + err.Error() + "."
 }
 
-// undeliveredUserImageNotice explains a dropped user image to the model. Only
-// problems with inline data are described: errors from fetching a URL or reading
-// a file would reveal the daemon's network and filesystem, so they stay in the log.
+// undeliveredUserImageNotice explains a dropped user image. Fetch and file errors
+// stay in the log, since they would reveal the daemon's network and filesystem.
 func undeliveredUserImageNotice(imagePath string, err error) string {
 	kind, label := base.ResolveImageInputPath(imagePath)
 	if kind == base.ImageInputDataURL {
