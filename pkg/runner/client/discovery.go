@@ -1,10 +1,11 @@
 package client
 
 import (
+	"cmp"
 	"context"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/jingkaihe/kodelet/pkg/runner/protocol"
@@ -52,7 +53,7 @@ func (s *Service) workspaceCWDHints(ctx context.Context, params protocol.Workspa
 		bases = append(bases, filepath.Dir(base))
 	}
 	filter = strings.ToLower(filter)
-	hints := []protocol.DirectoryHint{}
+	matches := []directoryMatch{}
 	seen := map[string]bool{}
 	for _, directory := range bases {
 		entries, err := os.ReadDir(directory)
@@ -66,27 +67,82 @@ func (s *Service) workspaceCWDHints(ctx context.Context, params protocol.Workspa
 			if err := ctx.Err(); err != nil {
 				return protocol.WorkspaceCWDHintsResult{}, err
 			}
-			if !entry.IsDir() || !matchesDirectoryQuery(entry.Name(), filter) {
+			if !entry.IsDir() {
+				continue
+			}
+			rank, ok := directoryMatchRank(entry.Name(), filter)
+			if !ok {
 				continue
 			}
 			resolved, err := s.instanceProvider.ResolveWorkingDirectory(ctx, filepath.Join(directory, entry.Name()))
 			if err == nil && !seen[resolved] {
 				seen[resolved] = true
-				hints = append(hints, protocol.DirectoryHint{Path: resolved})
+				matches = append(matches, directoryMatch{
+					path:   resolved,
+					name:   strings.ToLower(entry.Name()),
+					rank:   rank,
+					hidden: strings.HasPrefix(entry.Name(), ".") && !strings.HasPrefix(filter, "."),
+				})
 			}
 		}
 	}
-	sort.Slice(hints, func(i, j int) bool {
-		left, right := strings.ToLower(filepath.Base(hints[i].Path)), strings.ToLower(filepath.Base(hints[j].Path))
-		if left == right {
-			return hints[i].Path < hints[j].Path
-		}
-		return left < right
-	})
-	if len(hints) > 20 {
-		hints = hints[:20]
+	slices.SortFunc(matches, compareDirectoryMatches)
+	hints := []protocol.DirectoryHint{}
+	for _, match := range matches[:min(len(matches), 20)] {
+		hints = append(hints, protocol.DirectoryHint{Path: match.path})
 	}
 	return protocol.WorkspaceCWDHintsResult{BaseDir: searchBase, Query: query, Hints: hints}, nil
+}
+
+// Directory match ranks, best first. A bare name still finds hidden
+// directories, but below visible ones: "kode" prefers kodelet to .kodelet.
+const (
+	directoryMatchExact = iota
+	directoryMatchPrefix
+	directoryMatchHiddenPrefix
+	directoryMatchSubstring
+	directoryMatchSubsequence
+)
+
+type directoryMatch struct {
+	path   string
+	name   string
+	rank   int
+	hidden bool
+}
+
+// compareDirectoryMatches orders by rank, then visible before hidden, then name.
+func compareDirectoryMatches(a, b directoryMatch) int {
+	hidden := func(match directoryMatch) int {
+		if match.hidden {
+			return 1
+		}
+		return 0
+	}
+	return cmp.Or(
+		cmp.Compare(a.rank, b.rank),
+		cmp.Compare(hidden(a), hidden(b)),
+		cmp.Compare(a.name, b.name),
+		cmp.Compare(a.path, b.path),
+	)
+}
+
+// directoryMatchRank reports whether name matches the lower-case filter and how closely.
+func directoryMatchRank(name, filter string) (int, bool) {
+	name = strings.ToLower(name)
+	switch {
+	case name == filter:
+		return directoryMatchExact, true
+	case strings.HasPrefix(name, filter):
+		return directoryMatchPrefix, true
+	case strings.HasPrefix(strings.TrimPrefix(name, "."), filter):
+		return directoryMatchHiddenPrefix, true
+	case strings.Contains(name, filter):
+		return directoryMatchSubstring, true
+	case matchesDirectoryQuery(name, filter):
+		return directoryMatchSubsequence, true
+	}
+	return 0, false
 }
 
 func matchesDirectoryQuery(name, filter string) bool {

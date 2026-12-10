@@ -15,8 +15,42 @@ interface CWDSuggestionsOptions {
   onCommit: (path: string) => void;
 }
 
+interface CWDHintsResult {
+  query: string;
+  hints: CWDHint[];
+}
+
+// Mirror the runner: the directory part picks what is listed, the last segment filters names.
+const splitDirectoryQuery = (value: string) => {
+  const query = value.trim();
+  if (query === '~') return { directory: '~/', filter: '' };
+  const slash = query.lastIndexOf('/');
+  return { directory: query.slice(0, slash + 1), filter: query.slice(slash + 1).toLowerCase() };
+};
+
+// The runner's subsequence match, so local narrowing keeps every hint it would return.
+const matchesDirectoryFilter = (path: string, filter: string[]) => {
+  let next = 0;
+  for (const char of path.slice(path.lastIndexOf('/') + 1).toLowerCase()) {
+    if (next === filter.length) break;
+    if (char === filter[next]) next += 1;
+  }
+  return next === filter.length;
+};
+
+// Narrow the last response to the current query while its own request is pending, so
+// typing never blanks the list and Tab always takes what is shown.
+export const visibleCWDHints = (result: CWDHintsResult | null, query: string): CWDHint[] => {
+  if (!result || !query.trim()) return [];
+  if (result.query.trim() === query.trim()) return result.hints;
+  const current = splitDirectoryQuery(query);
+  if (current.directory !== splitDirectoryQuery(result.query).directory) return [];
+  const filter = Array.from(current.filter);
+  return result.hints.filter((hint) => matchesDirectoryFilter(hint.path, filter));
+};
+
 // Own the query, keyboard selection, and request lifetime together: a change of
-// runner/profile, dialog lifetime, or conversation must invalidate old suggestions.
+// runner, dialog lifetime, or conversation must invalidate old suggestions.
 export const useCWDSuggestions = ({
   conversationId,
   viewedConversationIdRef,
@@ -28,17 +62,35 @@ export const useCWDSuggestions = ({
   onCommit,
 }: CWDSuggestionsOptions) => {
   const [query, setQuery] = useState('');
-  const [suggestions, setSuggestions] = useState<CWDHint[]>([]);
+  const [result, setResult] = useState<CWDHintsResult | null>(null);
   const [suggestionsOpen, setSuggestionsOpen] = useState(false);
-  const [index, setIndex] = useState(-1);
+  // Track the highlighted path, not its index, so refreshed results keep the selection.
+  const [activePath, setActivePath] = useState<string | null>(null);
   const requestRef = useRef(0);
-  const focusedRef = useRef(false);
+  const blurTimerRef = useRef<number | undefined>(undefined);
   const skipQueryRef = useRef<string | null>(null);
 
+  // Depend on availability rather than the polled runner list, whose refreshes
+  // would otherwise reset the open list every few seconds.
+  const runner = runners.find((candidate) => candidate.id === runnerId);
+  const enabled = Boolean(
+    open &&
+      !conversationId &&
+      runnerId &&
+      runner?.connected &&
+      runner.workspaceDiscovery &&
+      (runner.status === 'idle' || runner.status === 'busy')
+  );
+  const suggestions = useMemo(() => visibleCWDHints(result, query), [result, query]);
+  const index = activePath
+    ? suggestions.findIndex((suggestion) => suggestion.path === activePath)
+    : -1;
+  const listOpen = suggestionsOpen && suggestions.length > 0;
+
   const clearSuggestions = useCallback(() => {
-    setSuggestions([]);
+    setResult(null);
     setSuggestionsOpen(false);
-    setIndex(-1);
+    setActivePath(null);
   }, []);
 
   const requestSuggestions = useMemo(
@@ -49,15 +101,12 @@ export const useCWDSuggestions = ({
           .getCWDHints(value, { runnerId, environmentProfile, profile })
           .then((response) => {
             if (requestRef.current !== requestId || viewedConversationIdRef.current) return;
-            setSuggestions(response.hints || []);
-            setSuggestionsOpen(focusedRef.current && (response.hints || []).length > 0);
-            setIndex(-1);
+            setResult({ query: value, hints: response.hints || [] });
           })
           .catch((error) => {
             if (requestRef.current !== requestId || viewedConversationIdRef.current) return;
             console.error('Failed to load cwd suggestions', error);
-            setSuggestions([]);
-            setSuggestionsOpen(false);
+            setResult(null);
           });
       }, 150),
     [runnerId, environmentProfile, profile, viewedConversationIdRef]
@@ -76,25 +125,18 @@ export const useCWDSuggestions = ({
     };
   }, [requestSuggestions]);
 
-  useEffect(() => {
-    if (conversationId) requestRef.current += 1;
-  }, [conversationId]);
+  useEffect(() => () => window.clearTimeout(blurTimerRef.current), []);
 
+  // Another runner, environment, dialog, or conversation lists different
+  // directories. A profile change re-requests below but keeps the visible list.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: The runner and environment are clear triggers.
   useEffect(() => {
     requestRef.current += 1;
     clearSuggestions();
-    const runner = runners.find((candidate) => candidate.id === runnerId);
-    const discoveryAvailable =
-      runnerId &&
-      runner?.connected &&
-      runner.workspaceDiscovery &&
-      (runner.status === 'idle' || runner.status === 'busy');
-    if (!open || conversationId || !discoveryAvailable) {
-      requestSuggestions.cancel();
-      focusedRef.current = false;
-      return;
-    }
-    if (!query.trim() || skipQueryRef.current === query) {
+  }, [enabled, runnerId, environmentProfile, clearSuggestions]);
+
+  useEffect(() => {
+    if (!enabled || !query.trim() || skipQueryRef.current === query) {
       if (!query.trim()) skipQueryRef.current = null;
       requestSuggestions.cancel();
       requestRef.current += 1;
@@ -102,7 +144,7 @@ export const useCWDSuggestions = ({
     }
     skipQueryRef.current = null;
     requestSuggestions(query);
-  }, [conversationId, query, runnerId, open, runners, requestSuggestions, clearSuggestions]);
+  }, [enabled, query, requestSuggestions]);
 
   const reset = (value: string, skipQuery: string | null = null) => {
     skipQueryRef.current = skipQuery;
@@ -116,24 +158,24 @@ export const useCWDSuggestions = ({
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (suggestionsOpen && suggestions.length > 0) {
+    if (listOpen) {
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         event.preventDefault();
-        setIndex((current) =>
+        const last = suggestions.length - 1;
+        const next =
           event.key === 'ArrowDown'
-            ? current >= suggestions.length - 1
+            ? index >= last
               ? 0
-              : current + 1
-            : current <= 0
-              ? suggestions.length - 1
-              : current - 1
-        );
+              : index + 1
+            : index <= 0
+              ? last
+              : index - 1;
+        setActivePath(suggestions[next].path);
         return;
       }
       if (!event.shiftKey && event.key === 'Tab') {
         event.preventDefault();
-        const suggestion = suggestions[index >= 0 ? index : 0];
-        if (suggestion) selectSuggestion(suggestion.path);
+        selectSuggestion(suggestions[index >= 0 ? index : 0].path);
         return;
       }
       if (event.key === 'Enter' && index >= 0) {
@@ -145,9 +187,9 @@ export const useCWDSuggestions = ({
     if (event.key === 'Enter') {
       event.preventDefault();
       selectSuggestion(query.trim());
-    } else if (event.key === 'Escape' && suggestionsOpen) {
+    } else if (event.key === 'Escape' && listOpen) {
       setSuggestionsOpen(false);
-      setIndex(-1);
+      setActivePath(null);
     }
   };
 
@@ -160,26 +202,27 @@ export const useCWDSuggestions = ({
     props: {
       cwdQuery: query,
       cwdSuggestions: suggestions,
-      cwdSuggestionsOpen: suggestionsOpen,
+      cwdSuggestionsOpen: listOpen,
       cwdSuggestionIndex: index,
       onSelectCwdSuggestion: selectSuggestion,
       onCwdInputKeyDown: onKeyDown,
       onCwdInputChange: (value: string) => {
         skipQueryRef.current = null;
         setQuery(value);
-        setSuggestionsOpen(false);
-        setIndex(-1);
+        setSuggestionsOpen(true);
+        setActivePath(null);
       },
       onCwdInputFocus: () => {
-        focusedRef.current = true;
-        setSuggestionsOpen(query.trim().length > 0 && suggestions.length > 0);
+        // Refocusing soon after a blur must not let the pending close hide the list.
+        window.clearTimeout(blurTimerRef.current);
+        setSuggestionsOpen(true);
       },
       onCwdInputBlur: () => {
-        focusedRef.current = false;
         onCommit(query.trim());
-        window.setTimeout(() => {
+        window.clearTimeout(blurTimerRef.current);
+        blurTimerRef.current = window.setTimeout(() => {
           setSuggestionsOpen(false);
-          setIndex(-1);
+          setActivePath(null);
         }, 120);
       },
     },

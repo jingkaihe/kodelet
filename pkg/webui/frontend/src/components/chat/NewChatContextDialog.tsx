@@ -168,10 +168,12 @@ const NewChatContextDialog = React.forwardRef<HTMLDivElement, NewChatContextDial
       };
       const handleKeyDown = (event: KeyboardEvent) => {
         if (event.key === 'Escape') {
-          // An expanded select gets the first Escape; the next dismisses the dialog.
+          // An expanded select or directory list gets the first Escape; the next dismisses the dialog.
           if (
             event.target instanceof Element &&
-            event.target.closest('.new-chat-select-trigger[aria-expanded="true"]')
+            event.target.closest(
+              '.new-chat-select-trigger[aria-expanded="true"], #new-chat-cwd[aria-expanded="true"]'
+            )
           )
             return;
           event.preventDefault();

@@ -163,6 +163,90 @@ describe('ChatPage working directories and runner selection', () => {
     }
   });
 
+  it('narrows open cwd suggestions while typing and tabs to the visible top match', async () => {
+    vi.useFakeTimers();
+    mockGetCWDHints.mockImplementation((query: string) =>
+      Promise.resolve({
+        hints:
+          query === 'ko'
+            ? [{ path: '/workspace/koala' }, { path: '/workspace/kodelet' }, { path: '/.kodelet' }]
+            : [],
+      })
+    );
+
+    try {
+      render(<ChatPage />);
+      await flushAsyncUpdates();
+      fireEvent.click(screen.getByTestId('sidebar-new-chat-button'));
+      selectWorkspaceRunner();
+      const cwdInput = screen.getByLabelText('Working directory');
+      fireEvent.focus(cwdInput);
+      fireEvent.change(cwdInput, { target: { value: 'ko' } });
+      await runCwdSuggestionDebounce();
+      expect(screen.getAllByRole('option')).toHaveLength(3);
+
+      // The list stays open and narrows before the debounced request for 'kode' runs.
+      fireEvent.change(cwdInput, { target: { value: 'kode' } });
+      expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual([
+        '/workspace/kodelet',
+        '/.kodelet',
+      ]);
+      fireEvent.keyDown(cwdInput, { key: 'Tab' });
+      expect(cwdInput).toHaveValue('/workspace/kodelet');
+      expect(screen.queryByTestId('cwd-suggestions')).not.toBeInTheDocument();
+      await runCwdSuggestionDebounce();
+      expect(mockGetCWDHints).not.toHaveBeenCalledWith('kode', expect.anything());
+      await flushCwdBlurTimer();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps open cwd suggestions and their highlight across runner refreshes', async () => {
+    vi.useFakeTimers();
+    mockGetRunners.mockImplementation(() =>
+      Promise.resolve({ runners: [makeRunner({ workspaceDiscovery: true })] })
+    );
+    mockGetCWDHints.mockResolvedValue({
+      hints: [{ path: '/workspace/kodelet' }, { path: '/workspace/koala' }],
+    });
+
+    try {
+      render(<ChatPage />);
+      await flushAsyncUpdates();
+      fireEvent.click(screen.getByTestId('sidebar-new-chat-button'));
+      selectWorkspaceRunner();
+      const cwdInput = screen.getByLabelText('Working directory');
+      fireEvent.focus(cwdInput);
+      fireEvent.change(cwdInput, { target: { value: '/workspace/ko' } });
+      await runCwdSuggestionDebounce();
+      fireEvent.keyDown(cwdInput, { key: 'ArrowDown' });
+      fireEvent.keyDown(cwdInput, { key: 'ArrowDown' });
+      const runnerRequests = mockGetRunners.mock.calls.length;
+      const hintRequests = mockGetCWDHints.mock.calls.length;
+
+      await act(async () => {
+        vi.advanceTimersByTime(5000);
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      await runCwdSuggestionDebounce();
+
+      expect(mockGetRunners.mock.calls.length).toBeGreaterThan(runnerRequests);
+      expect(mockGetCWDHints).toHaveBeenCalledTimes(hintRequests);
+      expect(screen.getByTestId('cwd-suggestion-1')).toHaveAttribute('aria-selected', 'true');
+
+      // Escape closes the list first and leaves the dialog open.
+      fireEvent.keyDown(cwdInput, { key: 'Escape' });
+      expect(screen.queryByTestId('cwd-suggestions')).not.toBeInTheDocument();
+      expect(screen.getByTestId('new-chat-dialog')).toBeInTheDocument();
+      fireEvent.keyDown(cwdInput, { key: 'Escape' });
+      expect(screen.queryByTestId('new-chat-dialog')).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('keeps the latest cwd suggestions when earlier requests resolve later', async () => {
     vi.useFakeTimers();
 

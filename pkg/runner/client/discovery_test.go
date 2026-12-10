@@ -80,6 +80,48 @@ func TestRunnerDirectoryHintsResolveOnRunnerHost(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 }
 
+func TestRunnerDirectoryHintsRankClosestMatchesFirst(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("HOME", root)
+	parent := filepath.Join(root, "workspace")
+	workspace := filepath.Join(parent, "kodelet")
+	for _, directory := range []string{
+		filepath.Join(workspace, ".kodelet"),
+		filepath.Join(workspace, "pkg"),
+		filepath.Join(parent, ".kodelet"),
+		filepath.Join(parent, "homebrew-kodelet"),
+		filepath.Join(parent, "kodelet-dictate"),
+		filepath.Join(parent, "kxoxdxe"),
+	} {
+		require.NoError(t, os.MkdirAll(directory, 0o700))
+	}
+	service, err := NewService(t.Context(), workspace, ServiceOptions{ConfigLoader: func(string) (llmtypes.Config, error) { return llmtypes.Config{}, nil }})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, service.Close()) })
+
+	result := callService[protocol.WorkspaceCWDHintsResult](t, service, protocol.MethodWorkspaceCWDHints, protocol.WorkspaceCWDHintsParams{Query: "kode"})
+	assert.Equal(t, []protocol.DirectoryHint{
+		{Path: workspace},
+		{Path: filepath.Join(parent, "kodelet-dictate")},
+		{Path: filepath.Join(parent, ".kodelet")},
+		{Path: filepath.Join(workspace, ".kodelet")},
+		{Path: filepath.Join(parent, "homebrew-kodelet")},
+		{Path: filepath.Join(parent, "kxoxdxe")},
+	}, result.Hints)
+
+	result = callService[protocol.WorkspaceCWDHintsResult](t, service, protocol.MethodWorkspaceCWDHints, protocol.WorkspaceCWDHintsParams{Query: "~/workspace/"})
+	assert.Equal(t, []protocol.DirectoryHint{
+		{Path: filepath.Join(parent, "homebrew-kodelet")},
+		{Path: workspace},
+		{Path: filepath.Join(parent, "kodelet-dictate")},
+		{Path: filepath.Join(parent, "kxoxdxe")},
+		{Path: filepath.Join(parent, ".kodelet")},
+	}, result.Hints)
+
+	result = callService[protocol.WorkspaceCWDHintsResult](t, service, protocol.MethodWorkspaceCWDHints, protocol.WorkspaceCWDHintsParams{Query: "~/workspace/.k"})
+	assert.Equal(t, []protocol.DirectoryHint{{Path: filepath.Join(parent, ".kodelet")}}, result.Hints)
+}
+
 func TestRunnerDiscoveryRestrictionsPreventExtensionStartup(t *testing.T) {
 	service, workspace := newBackgroundTestService(t, "profiles")
 	service.configLoader = func(string) (llmtypes.Config, error) {
