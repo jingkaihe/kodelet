@@ -1,5 +1,15 @@
 # Kodelet
 
+## 0.9.0
+
+Added **Start fresh chat** to the Web UI's sidebar **•••** and tab **▾** menus. It opens an empty chat with that conversation's runner, runner profile, [working directory](docs/MANUAL.md#workspace-bound-runners), model profile, model, and reasoning effort, ready to adjust before you select **Start**. Unlike **Copy**, it does not bring the transcript along. If the runner no longer exists, the new chat uses the default runner and leaves the directory blank.
+
+Working directory suggestions now rank exact and prefix matches above substring and fuzzy ones, and list visible directories before hidden ones, so `kode` suggests `kodelet` before `.kodelet`. The list stays open and keeps its highlighted entry while you type instead of blanking until the next response, and the first Escape closes the list rather than the dialog.
+
+Conversation menu items no longer wrap, and the tab menu drops the repeated title and breaks long paths between directories.
+
+**Upgrade:** The new suggestion ranking requires updated runners.
+
 ## 0.8.42-beta
 
 Added the [Google Gemini provider](docs/MANUAL.md#google-gemini) (`provider: google`) for the Gemini API, Vertex AI, and compatible gateways, with built-in pricing for `gemini-3.8-flash` (default), `gemini-4-hydrogen`, `gemini-4-neon`, and `gemini-4-carbon`. Other Gemini 3 and later models also work; Gemini 2.5 and earlier are not supported.
