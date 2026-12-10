@@ -1,5 +1,11 @@
 # Kodelet
 
+## 0.8.42-beta
+
+Added the [Google Gemini provider](docs/MANUAL.md#google-gemini) (`provider: google`) for the Gemini API, Vertex AI, and compatible gateways, with built-in pricing for `gemini-3.8-flash` (default), `gemini-4-hydrogen`, `gemini-4-neon`, and `gemini-4-carbon`. Other Gemini 3 and later models also work; Gemini 2.5 and earlier are not supported.
+
+Supports `reasoning_effort` thinking levels (`low`, `medium`, `high`, plus `xhigh` on Neon and Hydrogen), thought summaries, parallel tool calls, image input (converting GIFs to PNG in `view_image`), and `google` provider support across the CLI, Web UI, extensions, and SDKs.
+
 ## 0.8.41-beta
 
 Added the [memory extension](extensions/memory/README.md) so agents can recall past work from saved conversations, including tool output, errors, and history compacted out of context. `memory_search` returns ranked matches with excerpts and transcript positions, `memory_query` runs read-only SQL, and the opt-in `memory_recall` delegates broader questions to an agent that cites its sources. The standalone installer and Linux packages include the extension.
