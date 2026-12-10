@@ -397,17 +397,15 @@ const ConversationTabs = ({
         role="menu"
         style={{ left: menuLeft }}
       >
-        <div className="chat-tab-menu-header" role="none">
-          <span className="chat-tab-menu-title" title={menuTab.title}>
-            {menuTab.title}
-          </span>
-          {menuTab.cwd ? (
+        {/* The tab already shows the title (in full on hover), so only add where it runs. */}
+        {menuTab.cwd ? (
+          <div className="chat-tab-menu-header" role="none">
             <span className="chat-tab-menu-path">
               <FolderOpen aria-hidden="true" size={12} strokeWidth={1.6} />
               <span>{pathWithBreaks(menuTab.cwd)}</span>
             </span>
-          ) : null}
-        </div>
+          </div>
+        ) : null}
         {menuTab.draft ? (
           onConfigOpen ? (
             menuItem(

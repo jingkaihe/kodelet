@@ -246,18 +246,6 @@
   padding: 0.4rem 0.55rem 0.55rem;
 }
 
-/* A new conversation's title is its whole first prompt until it is named. */
-.chat-tab-menu-title {
-  display: -webkit-box;
-  overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-  color: var(--kodelet-dark);
-  font-size: 0.74rem;
-  line-height: 1.4;
-  overflow-wrap: anywhere;
-}
-
 .chat-tab-menu-path {
   display: flex;
   align-items: flex-start;

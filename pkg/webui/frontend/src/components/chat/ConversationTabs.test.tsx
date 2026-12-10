@@ -101,7 +101,7 @@ describe('ConversationTabs', () => {
     expect(tab('Beta')).toHaveAttribute('title', 'Beta\nRunning\n/work/beta');
   });
 
-  it('keeps a long title from pushing the tab actions out of view', async () => {
+  it('shows where a conversation runs, not the title its tab already shows', async () => {
     const user = userEvent.setup();
     const title = 'Investigate the flaky integration test and summarise the cause. '
       .repeat(20)
@@ -109,8 +109,9 @@ describe('ConversationTabs', () => {
     renderTabs({ tabs: [{ id: 'conv-a', title, cwd: '/work/alpha' }] });
     await user.click(screen.getByRole('button', { name: `${title} actions` }));
     const menu = screen.getByRole('menu', { name: `${title} actions` });
-    // The clamped title stays available in full on hover.
-    expect(within(menu).getByText(title)).toHaveAttribute('title', title);
+    expect(menu).not.toHaveTextContent('Investigate');
+    expect(menu).toHaveTextContent('/work/alpha');
+    expect(tab('Investigate')).toHaveAttribute('title', `${title}\n/work/alpha`);
     expect(within(menu).getByRole('menuitem', { name: /Close tab/ })).toBeInTheDocument();
 
     const declarations = (selector: string) => {
@@ -125,10 +126,6 @@ describe('ConversationTabs', () => {
     expect(declarations('.chat-tab-menu')).toMatchObject({
       'max-height': expect.any(String),
       'overflow-y': 'auto',
-    });
-    expect(declarations('.chat-tab-menu-title')).toMatchObject({
-      overflow: 'hidden',
-      '-webkit-line-clamp': '3',
     });
   });
 
@@ -169,7 +166,7 @@ describe('ConversationTabs', () => {
 
     await user.click(screen.getByRole('button', { name: 'Beta actions' }));
     const menu = screen.getByRole('menu', { name: 'Beta actions' });
-    expect(menu).toHaveTextContent('Beta/work/beta');
+    expect(menu).toHaveTextContent(/^\/work\/beta/);
     expect(
       within(menu)
         .getAllByRole('menuitem')
