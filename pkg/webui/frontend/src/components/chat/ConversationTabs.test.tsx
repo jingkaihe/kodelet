@@ -191,6 +191,33 @@ describe('ConversationTabs', () => {
     expect(onClose).toHaveBeenCalledExactlyOnceWith('conv-b');
   });
 
+  it('offers Start fresh chat for saved conversations when the page supports it', async () => {
+    const user = userEvent.setup();
+    const onNewChatFrom = vi.fn();
+    renderTabs({
+      onNewChatFrom,
+      tabs: [...tabs, { id: 'draft-1', title: 'New chat', draft: true }],
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Beta actions' }));
+    const menu = screen.getByRole('menu', { name: 'Beta actions' });
+    expect(
+      within(menu)
+        .getAllByRole('menuitem')
+        .map((item) => item.textContent)
+    ).toEqual(['Start fresh chat', 'Copy conversation ID', 'Close tab']);
+    await user.click(within(menu).getByRole('menuitem', { name: 'Start fresh chat' }));
+    expect(onNewChatFrom).toHaveBeenCalledExactlyOnceWith('conv-b');
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'New chat actions' }));
+    expect(
+      within(screen.getByRole('menu', { name: 'New chat actions' })).queryByRole('menuitem', {
+        name: 'Start fresh chat',
+      })
+    ).not.toBeInTheDocument();
+  });
+
   it('opens the menu from the keyboard or right-click and closes it with Escape', async () => {
     const user = userEvent.setup();
     renderTabs();

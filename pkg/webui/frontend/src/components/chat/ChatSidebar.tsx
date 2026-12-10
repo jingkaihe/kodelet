@@ -41,6 +41,8 @@ interface ChatSidebarProps {
   onSearch: () => void;
   onSelectConversation: (conversationId: string) => void;
   onForkConversation: (conversationId: string) => void;
+  /** Starts a new chat with the conversation's workspace and model settings. */
+  onNewChatFromConversation?: (conversationId: string) => void;
   onDeleteConversation: (conversationId: string) => void;
   searchActive?: boolean;
 }
@@ -648,6 +650,7 @@ const ChatSidebar: React.FC<ChatSidebarProps> = ({
   onSearch,
   onSelectConversation,
   onForkConversation,
+  onNewChatFromConversation,
   onDeleteConversation,
   searchActive = false,
 }) => {
@@ -993,6 +996,19 @@ const ChatSidebar: React.FC<ChatSidebarProps> = ({
 
                                 {isMenuOpen ? (
                                   <div className="conversation-action-menu" role="menu">
+                                    {onNewChatFromConversation ? (
+                                      <button
+                                        className="conversation-action-menu-item"
+                                        onClick={() => {
+                                          setOpenMenuConversationId(null);
+                                          onNewChatFromConversation(conversation.id);
+                                        }}
+                                        role="menuitem"
+                                        type="button"
+                                      >
+                                        Start fresh chat
+                                      </button>
+                                    ) : null}
                                     <button
                                       className="conversation-action-menu-item"
                                       onClick={() => {

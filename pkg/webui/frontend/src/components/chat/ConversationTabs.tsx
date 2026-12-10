@@ -112,6 +112,8 @@ interface ConversationTabsProps {
   onReorder?: (ids: string[]) => void;
   /** Opens the new chat settings (profile, runner and workspace) for a draft tab. */
   onConfigOpen?: (id: string) => void;
+  /** Starts a new chat with a saved conversation's workspace and model settings. */
+  onNewChatFrom?: (id: string) => void;
 }
 
 const ConversationTabs = ({
@@ -123,6 +125,7 @@ const ConversationTabs = ({
   onNew,
   onReorder,
   onConfigOpen,
+  onNewChatFrom,
 }: ConversationTabsProps) => {
   const [listOpen, setListOpen] = useState(false);
   const [tabMenu, setTabMenu] = useState<TabMenuState | null>(null);
@@ -396,22 +399,34 @@ const ConversationTabs = ({
             </span>
           ) : null}
         </div>
-        {menuTab.draft
-          ? onConfigOpen
-            ? menuItem(
-                'Config',
-                <SlidersHorizontal aria-hidden="true" size={14} strokeWidth={1.7} />,
-                // Focus returns to the tab first, so the dialog restores it on close.
-                () => onConfigOpen(menuTab.id)
-              )
-            : null
-          : menuItem(
+        {menuTab.draft ? (
+          onConfigOpen ? (
+            menuItem(
+              'Config',
+              <SlidersHorizontal aria-hidden="true" size={14} strokeWidth={1.7} />,
+              // Focus returns to the tab first, so the dialog restores it on close.
+              () => onConfigOpen(menuTab.id)
+            )
+          ) : null
+        ) : (
+          <>
+            {onNewChatFrom
+              ? menuItem(
+                  'Start fresh chat',
+                  <MessageSquarePlus aria-hidden="true" size={14} strokeWidth={1.7} />,
+                  // Focus returns to the tab first, so the dialog restores it on close.
+                  () => onNewChatFrom(menuTab.id)
+                )
+              : null}
+            {menuItem(
               'Copy conversation ID',
               <Copy aria-hidden="true" size={14} strokeWidth={1.7} />,
               () => {
                 void copyToClipboard(menuTab.id);
               }
             )}
+          </>
+        )}
         <hr className="chat-tab-menu-separator" />
         {menuItem('Close tab', <X aria-hidden="true" size={14} />, () => closeTab(menuTab.id), {
           restoreFocus: false,

@@ -61,6 +61,48 @@ const defaultContext = (settings: Partial<ChatSettings>, runnerId = ''): ChatCon
   cwd: '',
 });
 
+/** Settings a new chat carries over from a saved conversation. */
+export interface ChatContextSeed {
+  runnerId?: string;
+  environmentProfile?: string;
+  cwd?: string;
+  profile?: string;
+  model?: string;
+  reasoningEffort?: string;
+}
+
+// Seeded choices are explicit, so discovery keeps each one the runner still offers.
+// A runner that no longer exists falls back to the default one, without the
+// directory: paths belong to the runner's host.
+const seedContext = (
+  context: ChatContextSettings,
+  seed: ChatContextSeed,
+  runners: Runner[]
+): ChatContextSettings => {
+  const runnerId = seed.runnerId?.trim() || '';
+  const runnerKnown = runners.some((runner) => runner.id === runnerId);
+  const profile = seed.profile?.trim() || '';
+  const model = seed.model?.trim() || '';
+  const reasoningEffort = seed.reasoningEffort?.trim().toLowerCase() || '';
+  return {
+    ...context,
+    runnerId: runnerKnown ? runnerId : context.runnerId,
+    environmentProfile: runnerKnown ? seed.environmentProfile?.trim() || '' : '',
+    cwd: !runnerId || runnerKnown ? seed.cwd?.trim() || '' : '',
+    ...(profile ? { profile, profileExplicit: true } : {}),
+    ...(model ? { model, modelOptions: [model] } : {}),
+    ...(reasoningEffort
+      ? {
+          reasoningEffort,
+          reasoningEffortOptions: Array.from(
+            new Set([...context.reasoningEffortOptions, reasoningEffort])
+          ),
+          reasoningEffortExplicit: true,
+        }
+      : {}),
+  };
+};
+
 const preserveReasoningEffort = (previous: ModelSettings, next: ModelSettings) => {
   const explicit =
     previous.reasoningEffortExplicit &&
@@ -322,15 +364,17 @@ export const useChatSettings = ({
     returnFocusRef.current =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
   };
-  const resetForNewChat = () => {
+  const resetForNewChat = (seed?: ChatContextSeed) => {
     rememberFocus();
-    const context = defaultContext(settings, defaultRunnerId);
+    const defaults = defaultContext(settings, defaultRunnerId);
+    const context = seed ? seedContext(defaults, seed, runners) : defaults;
     setSelected(context);
     setDraft(context);
     invalidateDiscovery();
     resolvedDiscoveryKeyRef.current = '';
     discoveryRef.current = null;
-    cwd.reset('', '');
+    // A seeded directory is already chosen; do not pop up suggestions for it.
+    cwd.reset(context.cwd, context.cwd);
     setDialogOpen(true);
   };
   const openDialog = (profile = selected.profile) => {

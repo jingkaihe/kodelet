@@ -8,15 +8,19 @@ import {
   getActiveTab,
   makeRunner,
   mockGetChatSettings,
+  mockGetConversation,
   mockGetConversations,
   mockGetCWDHints,
   mockGetRunners,
   mockGetSlashCommands,
+  mockNavigate,
   mockStreamChat,
+  openActiveTabMenu,
   openNewChatSettings,
   runCwdSuggestionDebounce,
   selectNewChatOption,
   selectWorkspaceRunner,
+  setRouteParams,
   setupChatPageTests,
   waitForTerminalAccess,
 } from './ChatPage.testSupport';
@@ -764,5 +768,147 @@ describe('ChatPage working directories and runner selection', () => {
     expect(screen.getByLabelText('Working directory')).toHaveValue('');
     expect(screen.queryByTestId('recent-workspaces')).not.toBeInTheDocument();
     expect(mockGetCWDHints).not.toHaveBeenCalled();
+  });
+
+  describe('Start fresh chat', () => {
+    const source = {
+      id: 'conv-source',
+      createdAt: '2026-05-01T00:00:00Z',
+      updatedAt: '2026-05-02T00:00:00Z',
+      messageCount: 1,
+      summary: 'Earlier work',
+      runnerId: 'runner-1',
+      environmentProfile: 'review',
+      cwd: '/runner/project',
+      profile: 'anthropic',
+      model: 'claude-pinned',
+      reasoningEffort: 'high',
+      messages: [{ role: 'user', content: 'hello' }],
+      toolResults: {},
+    };
+    const listSource = () =>
+      mockGetConversations.mockResolvedValue({
+        conversations: [{ ...source, messages: undefined, toolResults: undefined }],
+        hasMore: false,
+        total: 1,
+        limit: 10,
+        offset: 0,
+      });
+    const withSettings = (extra: Partial<ChatSettings>) => {
+      const settings = mockGetChatSettings.getMockImplementation();
+      mockGetChatSettings.mockImplementation(async (...args: unknown[]) => ({
+        ...(await settings?.(...args)),
+        ...extra,
+      }));
+    };
+
+    beforeEach(() => {
+      withSettings({ model: 'claude-default', modelOptions: ['claude-default', 'claude-pinned'] });
+    });
+
+    it("starts an empty chat with the open conversation's runner, directory and model", async () => {
+      setRouteParams({ id: 'conv-source' });
+      mockGetConversation.mockResolvedValue(source);
+      mockStreamChat.mockResolvedValue(undefined);
+      const { rerender } = render(<ChatPage />);
+      await waitFor(() => expect(mockGetConversation).toHaveBeenCalledWith('conv-source'));
+      await flushAsyncUpdates();
+      const conversationRequests = mockGetConversation.mock.calls.length;
+
+      openActiveTabMenu();
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Start fresh chat' }));
+      await flushAsyncUpdates();
+
+      // The open conversation is reused rather than fetched again.
+      expect(mockGetConversation).toHaveBeenCalledTimes(conversationRequests);
+      expect(mockNavigate).toHaveBeenLastCalledWith('/');
+      expect(screen.getByTestId('new-chat-dialog')).toBeInTheDocument();
+      expect(screen.getByLabelText('Working directory')).toHaveValue('/runner/project');
+      expect(screen.getByLabelText('Runner profile')).toHaveValue('review');
+      expect(screen.queryByTestId('cwd-suggestions')).not.toBeInTheDocument();
+      expect(mockGetChatSettings).toHaveBeenLastCalledWith('anthropic', 'runner-1', {
+        cwd: '/runner/project',
+        environmentProfile: 'review',
+      });
+      expect(screen.getByLabelText('Profile')).toHaveTextContent('anthropic');
+      expect(screen.getByLabelText('Model')).toHaveTextContent('claude-pinned');
+      expect(screen.getByLabelText('Reasoning effort')).toHaveTextContent('high');
+      fireEvent.click(screen.getByRole('button', { name: 'Start' }));
+      await flushAsyncUpdates();
+      expect(screen.queryByTestId('new-chat-dialog')).not.toBeInTheDocument();
+
+      setRouteParams({});
+      rerender(<ChatPage />);
+      await flushAsyncUpdates();
+      fireEvent.change(screen.getByPlaceholderText('Ask kodelet...'), {
+        target: { value: 'next task' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+      await waitFor(() => expect(mockStreamChat).toHaveBeenCalledTimes(1));
+      const request = mockStreamChat.mock.calls[0][0];
+      expect(request).toMatchObject({
+        message: 'next task',
+        runnerId: 'runner-1',
+        environmentProfile: 'review',
+        cwd: '/runner/project',
+        profile: 'anthropic',
+        options: { model: 'claude-pinned' },
+        reasoningEffort: 'high',
+      });
+      expect(request.conversationId).not.toBe('conv-source');
+    });
+
+    it('loads a conversation that is not open before starting from it', async () => {
+      listSource();
+      mockGetConversation.mockResolvedValue(source);
+      render(<ChatPage />);
+      await flushAsyncUpdates();
+      expect(mockGetConversation).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByRole('button', { name: 'More actions for Earlier work' }));
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Start fresh chat' }));
+      await flushAsyncUpdates();
+
+      expect(mockGetConversation).toHaveBeenCalledExactlyOnceWith('conv-source');
+      expect(screen.getByLabelText('Working directory')).toHaveValue('/runner/project');
+      expect(mockGetChatSettings).toHaveBeenLastCalledWith('anthropic', 'runner-1', {
+        cwd: '/runner/project',
+        environmentProfile: 'review',
+      });
+    });
+
+    it('falls back to the default runner without the directory when the runner is gone', async () => {
+      withSettings({ defaultRunnerId: 'runner-1', defaultRunnerReady: true });
+      setRouteParams({ id: 'conv-source' });
+      mockGetConversation.mockResolvedValue({ ...source, runnerId: 'runner-gone' });
+      render(<ChatPage />);
+      await waitFor(() => expect(mockGetConversation).toHaveBeenCalledWith('conv-source'));
+      await flushAsyncUpdates();
+
+      openActiveTabMenu();
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Start fresh chat' }));
+      await flushAsyncUpdates();
+
+      expect(screen.getByLabelText('Working directory')).toHaveValue('');
+      expect(screen.getByLabelText('Runner profile')).toHaveValue('');
+      expect(mockGetChatSettings).toHaveBeenLastCalledWith('anthropic', 'runner-1', {
+        cwd: '',
+        environmentProfile: '',
+      });
+    });
+
+    it('reports a conversation that cannot be loaded', async () => {
+      listSource();
+      mockGetConversation.mockRejectedValue(new Error('conversation not found'));
+      render(<ChatPage />);
+      await flushAsyncUpdates();
+
+      fireEvent.click(screen.getByRole('button', { name: 'More actions for Earlier work' }));
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Start fresh chat' }));
+      await flushAsyncUpdates();
+
+      expect(screen.getByText('conversation not found')).toBeInTheDocument();
+      expect(screen.queryByTestId('new-chat-dialog')).not.toBeInTheDocument();
+    });
   });
 });

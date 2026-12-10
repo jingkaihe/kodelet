@@ -49,7 +49,7 @@ import {
   MIN_SIDEBAR_WIDTH,
   useChatLayout,
 } from '../features/chat/useChatLayout';
-import { useChatSettings } from '../features/chat/useChatSettings';
+import { type ChatContextSeed, useChatSettings } from '../features/chat/useChatSettings';
 import {
   SIDEBAR_CONVERSATION_LIMIT,
   upsertConversationSummary,
@@ -674,12 +674,14 @@ const ChatPage: React.FC = () => {
     });
   };
 
-  const handleNewChat = () => {
+  const startNewChat = (seed?: ChatContextSeed) => {
     if (conversationId && conversationTabs.tabs.some((tab) => tab.id === NEW_CHAT_TAB_ID)) {
-      // One new chat at a time: return to it with its settings and unsent text.
+      // One new chat at a time: return to it with its unsent text, and its
+      // settings unless a conversation seeds new ones.
       closeMobileSidebar();
       setStreamError(null);
       navigateToTab(NEW_CHAT_TAB_ID);
+      if (seed) contextSettings.resetForNewChat(seed);
       return;
     }
     discardDraftWorkspace();
@@ -692,11 +694,50 @@ const ChatPage: React.FC = () => {
     resetExtensionWidgets();
     setConversationError(null);
     setStreamError(null);
-    contextSettings.resetForNewChat();
+    contextSettings.resetForNewChat(seed);
     startTransition(() => {
       navigate('/');
     });
   };
+
+  // Click handlers pass their event, so never forward arguments as a seed.
+  const handleNewChat = () => startNewChat();
+
+  // Starts an empty chat on a saved conversation's runner, directory and model
+  // settings. The seed is applied by an effect so a fetched conversation
+  // starts from the current page state.
+  const [newChatSeed, setNewChatSeed] = useState<ChatContextSeed | null>(null);
+  const startFreshChatRequestRef = useRef(0);
+  const handleStartFreshChat = async (sourceConversationId: string) => {
+    const requestId = ++startFreshChatRequestRef.current;
+    try {
+      const source =
+        conversation?.id === sourceConversationId
+          ? conversation
+          : normalizeConversation(await apiService.getConversation(sourceConversationId));
+      if (requestId !== startFreshChatRequestRef.current) return;
+      setNewChatSeed({
+        runnerId: source.runnerId,
+        environmentProfile: source.environmentProfile,
+        cwd: source.cwd,
+        profile: source.profile,
+        model: source.model,
+        reasoningEffort: source.reasoningEffort,
+      });
+    } catch (error) {
+      if (requestId !== startFreshChatRequestRef.current) return;
+      showToast(
+        error instanceof Error ? error.message : 'Failed to load the conversation settings',
+        'error'
+      );
+    }
+  };
+  const startSeededNewChat = useEffectEvent((seed: ChatContextSeed) => startNewChat(seed));
+  useEffect(() => {
+    if (!newChatSeed) return;
+    setNewChatSeed(null);
+    startSeededNewChat(newChatSeed);
+  }, [newChatSeed]);
 
   const handleSelectConversation = (nextConversationId: string) => {
     closeMobileSidebar();
@@ -1904,6 +1945,7 @@ const ChatPage: React.FC = () => {
               loading={sidebarLoading}
               onDeleteConversation={handleDeleteConversation}
               onForkConversation={handleForkConversation}
+              onNewChatFromConversation={handleStartFreshChat}
               onHide={handleSidebarToggle}
               onNewChat={handleNewChat}
               onOpenAbout={() => setInfoDialog('about')}
@@ -1963,6 +2005,7 @@ const ChatPage: React.FC = () => {
             onClose={handleCloseTab}
             onConfigOpen={handleOpenTabConfig}
             onNew={handleNewChat}
+            onNewChatFrom={handleStartFreshChat}
             onReorder={conversationTabs.reorder}
             onSelect={handleSelectTab}
             tabs={conversationTabItems}

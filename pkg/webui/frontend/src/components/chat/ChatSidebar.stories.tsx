@@ -37,6 +37,7 @@ const meta = {
     loading: false,
     onDeleteConversation: fn(),
     onForkConversation: fn(),
+    onNewChatFromConversation: fn(),
     onHide: fn(),
     onNewChat: fn(),
     onOpenAbout: fn(),
@@ -94,6 +95,20 @@ export const GroupedConversations: Story = {};
 export const ThemeMenuOpen: Story = {
   play: async ({ canvasElement }) => {
     await userEvent.click(within(canvasElement).getByRole('button', { name: 'Choose theme' }));
+  },
+};
+
+/**
+ * Start fresh chat opens an empty chat with this conversation's runner, directory and model
+ * settings; Copy forks it with its transcript and a fresh usage tally.
+ */
+export const ConversationActionsMenuOpen: Story = {
+  play: async ({ canvasElement }) => {
+    await userEvent.click(
+      within(canvasElement).getByRole('button', {
+        name: 'More actions for Extract chat UI into stories',
+      })
+    );
   },
 };
 

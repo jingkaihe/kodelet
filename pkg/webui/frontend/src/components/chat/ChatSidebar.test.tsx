@@ -92,6 +92,37 @@ describe('ChatSidebar hierarchy', () => {
     expect(rows[1999].depth).toBe(1999);
   });
 
+  it('offers Start fresh chat only when the page supports it', () => {
+    const props = callbacks();
+    const onNewChatFromConversation = vi.fn();
+    const conversations = [conversation('saved')];
+    const { rerender } = render(
+      <ChatSidebar {...props} activeConversationId={null} conversations={conversations} />
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'More actions for saved' }));
+    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
+      'Copy',
+      'Delete',
+    ]);
+
+    rerender(
+      <ChatSidebar
+        {...props}
+        activeConversationId={null}
+        conversations={conversations}
+        onNewChatFromConversation={onNewChatFromConversation}
+      />
+    );
+    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
+      'Start fresh chat',
+      'Copy',
+      'Delete',
+    ]);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Start fresh chat' }));
+    expect(onNewChatFromConversation).toHaveBeenCalledExactlyOnceWith('saved');
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+  });
+
   it('preserves child selection, running indicators and per-conversation actions', () => {
     const props = callbacks();
     render(
