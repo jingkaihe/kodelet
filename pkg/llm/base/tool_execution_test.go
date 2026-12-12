@@ -451,13 +451,10 @@ func TestAgentInitPermissionsGateInProcessCalls(t *testing.T) {
 	registry := renderers.NewRendererRegistry()
 	for _, allowed := range []any{[]string{"other"}, []any{}} {
 		thread.SetMetadataValue(extensionAllowedToolsMetadataKey, allowed)
-		direct := ExecuteToolWithHandler(t.Context(), thread, state, registry, tool.Name(), `{}`, "direct", handler)
-		fallback := ExecuteEnvironmentToolWithHandler(t.Context(), thread, registry, tool.Name(), `{}`, "fallback", handler)
-		for _, out := range []ToolExecution{direct, fallback} {
-			require.NoError(t, out.Err)
-			assert.IsType(t, tooltypes.BlockedToolResult{}, out.Result)
-			assert.Contains(t, out.StructuredResult.Error, "not allowed")
-		}
+		out := ExecuteEnvironmentToolWithHandler(t.Context(), thread, registry, tool.Name(), `{}`, "fallback", handler)
+		require.NoError(t, out.Err)
+		assert.IsType(t, tooltypes.BlockedToolResult{}, out.Result)
+		assert.Contains(t, out.StructuredResult.Error, "not allowed")
 	}
 	thread.config.ExecutionOptions = &llmtypes.ExecutionOptions{AllowedTools: new([]string{})}
 	thread.SetMetadataValue(extensionAllowedToolsMetadataKey, []string{tool.Name()})
@@ -478,29 +475,6 @@ func TestToolDenialRequiresActiveRecipeRestriction(t *testing.T) {
 	assert.Equal(t, tooltypes.OutcomeBlockedByRecipe, toolDenialForThread(thread, "file_read"))
 	thread.config.ExecutionOptions = &llmtypes.ExecutionOptions{AllowedTools: new([]string{"bash"})}
 	assert.Equal(t, tooltypes.OutcomeBlocked, toolDenialForThread(thread, "file_read"))
-}
-
-func TestAgentInitPermissionsPreserveLegacyFilesystemSearch(t *testing.T) {
-	for _, name := range []string{"grep_tool", "glob_tool"} {
-		state := &toolState{tools: []tooltypes.Tool{namedTool(name)}}
-		thread := &threadStub{state: state, config: llmtypes.Config{
-			AllowedTools: []string{"file_read"}, EnableFSSearchTools: true,
-		}}
-		call := func() bool {
-			out := ExecuteTool(t.Context(), thread, state, renderers.NewRendererRegistry(), name, `{}`, "search")
-			return !out.Result.IsError()
-		}
-		assert.True(t, call(), "legacy search tools are additive")
-		assert.Equal(t, []string{name}, toolNames(AvailableToolsForThread(thread, state, false)))
-		thread.SetMetadataValue(extensionAllowedToolsMetadataKey, []string{"file_read"})
-		assert.False(t, call(), "turn restrictions still apply")
-		thread.SetMetadataValue(extensionAllowedToolsMetadataKey, []string{name})
-		thread.config.ExecutionOptions = &llmtypes.ExecutionOptions{EnableFSSearchTools: new(false)}
-		assert.False(t, call(), "explicit search disable wins")
-		thread.config.ExecutionOptions = &llmtypes.ExecutionOptions{AllowedTools: new([]string{name})}
-		assert.False(t, call(), "explicit selection intersects the legacy ceiling")
-		assert.Empty(t, AvailableToolsForThread(thread, state, false))
-	}
 }
 
 func TestCodeExecutionSnapshotsEffectiveCallableSet(t *testing.T) {

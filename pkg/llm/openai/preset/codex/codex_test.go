@@ -56,15 +56,8 @@ func TestPricing(t *testing.T) {
 	assert.Equal(t, 0.00005, gpt6Astra.Output)
 	assert.Equal(t, 272_000, gpt6Astra.ContextWindow)
 
-	gpt63Astra := Pricing["gpt-6.3-astra"]
-	assert.Equal(t, 0.000008, gpt63Astra.Input)
-	assert.Equal(t, 0.0000004, gpt63Astra.CachedInput)
-	assert.Zero(t, gpt63Astra.CacheWriteInput)
-	assert.Equal(t, 0.00004, gpt63Astra.Output)
-	assert.Zero(t, gpt63Astra.LongContextThreshold)
-	assert.Equal(t, 272_000, gpt63Astra.ContextWindow)
-
 	gpt62Astra := Pricing["gpt-6.2-astra"]
+	assert.Equal(t, gpt62Astra, Pricing["gpt-6.3-astra"])
 	assert.Equal(t, 0.000008, gpt62Astra.Input)
 	assert.Equal(t, 0.0000004, gpt62Astra.CachedInput)
 	assert.Zero(t, gpt62Astra.CacheWriteInput)
@@ -160,11 +153,7 @@ func TestPricingForServiceTier(t *testing.T) {
 
 	require.Equal(t, priority["gpt-6.3-astra"], fast["gpt-6.3-astra"])
 	require.Equal(t, standard["gpt-6.3-astra"], flex["gpt-6.3-astra"])
-	assert.Equal(t, 0.000016, priority["gpt-6.3-astra"].Input)
-	assert.Equal(t, 0.0000008, priority["gpt-6.3-astra"].CachedInput)
-	assert.Zero(t, priority["gpt-6.3-astra"].CacheWriteInput)
-	assert.Equal(t, 0.00008, priority["gpt-6.3-astra"].Output)
-	assert.Equal(t, 272_000, priority["gpt-6.3-astra"].ContextWindow)
+	assert.Equal(t, priority["gpt-6.2-astra"], priority["gpt-6.3-astra"])
 
 	require.Equal(t, priority["gpt-6.2-astra"], fast["gpt-6.2-astra"])
 	require.Equal(t, standard["gpt-6.2-astra"], flex["gpt-6.2-astra"])

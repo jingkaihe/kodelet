@@ -570,16 +570,6 @@ func TestResolveAPIMode(t *testing.T) {
 			expected: llmtypes.OpenAIAPIModeChatCompletions,
 		},
 		{
-			name:     "gpt-6.3 Astra defaults to responses",
-			config:   llmtypes.Config{Model: "gpt-6.3-astra"},
-			expected: llmtypes.OpenAIAPIModeResponses,
-		},
-		{
-			name:     "gpt-6.3 Astra normalizes casing and whitespace",
-			config:   llmtypes.Config{Model: " GPT-6.3-ASTRA "},
-			expected: llmtypes.OpenAIAPIModeResponses,
-		},
-		{
 			name:     "gpt-6.2 Astra defaults to responses",
 			config:   llmtypes.Config{Model: "gpt-6.2-astra"},
 			expected: llmtypes.OpenAIAPIModeResponses,

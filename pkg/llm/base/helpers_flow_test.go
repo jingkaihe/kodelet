@@ -222,14 +222,15 @@ func TestAvailableTools(t *testing.T) {
 	assert.Equal(t, tools, AvailableTools(state, false))
 }
 
-func TestAvailableToolsForThreadHonorsExtensionAllowedTools(t *testing.T) {
+func TestAvailableToolsForThreadIntersectsExtensionAndRecipePermissions(t *testing.T) {
 	tools := []tooltypes.Tool{namedTool("file_read"), namedTool("bash"), namedTool("file_write")}
 	state := &toolState{tools: tools}
 	thread := &threadStub{metadata: map[string]any{"allowed_tools": []string{"file_read", "file_write"}}}
 
-	available := AvailableToolsForThread(thread, state, false)
-
-	assert.Equal(t, []tooltypes.Tool{tools[0], tools[2]}, available)
+	assert.Equal(t, []tooltypes.Tool{tools[0], tools[2]}, AvailableToolsForThread(thread, state, false))
+	thread.config.AllowedTools = []string{"bash", "file_read"}
+	thread.config.RecipeToolRestriction = true
+	assert.Equal(t, []string{"file_read"}, toolNames(AvailableToolsForThread(thread, state, false)))
 }
 
 type groupedTool struct{ namedTool }

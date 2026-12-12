@@ -99,6 +99,7 @@ func TestResponsesWebSocketSDKHandshake(t *testing.T) {
 				assert.Empty(t, req.Header.Get("Authorization"))
 				req.Header.Set("Authorization", "Bearer profile-token")
 				req.Header.Set("ChatGPT-Account-ID", "account")
+				req.Header.Set("OpenAI-Beta", "responses=experimental") // The transport must override this.
 				return nil
 			})
 			_, err := transport.connectionLocked(t.Context(), nil, authorize)
@@ -196,38 +197,6 @@ func TestParseResponsesWebSocketEventErrorSupportsStandardAndWrappedFields(t *te
 	}
 }
 
-func TestResponsesWebSocketTransportSetsBetaHeader(t *testing.T) {
-	tests := []struct {
-		name       string
-		authorizer auth.HTTPAuthorizer
-	}{
-		{name: "without authorizer"},
-		{
-			name: "after authorizer override",
-			authorizer: auth.AuthorizerFunc(func(req *http.Request) error {
-				req.Header.Set("OpenAI-Beta", "responses=experimental")
-				return nil
-			}),
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			headerSeen := make(chan string, 1)
-			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				headerSeen <- r.Header.Get("OpenAI-Beta")
-				http.Error(w, "stop after handshake headers", http.StatusUpgradeRequired)
-			}))
-			defer server.Close()
-
-			transport := testWebSocketTransport(server, llmtypes.DefaultOpenAIStreamIdleTimeout)
-			_, err := transport.connectionLocked(context.Background(), nil, tt.authorizer)
-			require.Error(t, err)
-			assert.Equal(t, responsesWebSocketBetaHeaderValue, <-headerSeen)
-		})
-	}
-}
-
 func TestResponsesWebSocketTransportReusesConnectionWithStableCodexHeaders(t *testing.T) {
 	var handshakes atomic.Int32
 	handshakeHeaders := make(chan http.Header, 1)
@@ -281,6 +250,7 @@ func TestResponsesWebSocketTransportReusesConnectionWithStableCodexHeaders(t *te
 	require.NoError(t, second.Close())
 
 	seen := <-handshakeHeaders
+	assert.Equal(t, responsesWebSocketBetaHeaderValue, seen.Get("OpenAI-Beta"))
 	assert.Equal(t, auth.CodexBetaFeatures, seen.Get(auth.CodexBetaFeaturesHeader))
 	assert.Equal(t, "conv-test", seen.Get("session-id"))
 	assert.Equal(t, "conv-test", seen.Get("thread-id"))

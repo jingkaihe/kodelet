@@ -17,6 +17,7 @@ import (
 	"github.com/jingkaihe/kodelet/pkg/conversations"
 	"github.com/jingkaihe/kodelet/pkg/db/dbtest"
 	"github.com/jingkaihe/kodelet/pkg/llm/base"
+	"github.com/jingkaihe/kodelet/pkg/steer"
 	"github.com/jingkaihe/kodelet/pkg/telemetry/telemetrytest"
 	"github.com/jingkaihe/kodelet/pkg/tools"
 	llmtypes "github.com/jingkaihe/kodelet/pkg/types/llm"
@@ -174,6 +175,17 @@ func responseStreamFromMaps(t *testing.T, events []map[string]any) *ssestream.St
 	}
 
 	return ssestream.NewStream[responses.ResponseStreamEventUnion](&fakeDecoder{events: streamEvents}, nil)
+}
+
+func completedResponseStream(t *testing.T) *ssestream.Stream[responses.ResponseStreamEventUnion] {
+	t.Helper()
+	return responseStreamFromMaps(t, []map[string]any{
+		{"type": "response.output_item.done", "item": map[string]any{
+			"type": "message", "role": "assistant",
+			"content": []map[string]any{{"type": "output_text", "text": "done"}},
+		}},
+		{"type": "response.completed", "response": map[string]any{"id": "done", "status": "completed"}},
+	})
 }
 
 func TestResponsesTracing(t *testing.T) {
@@ -923,19 +935,76 @@ func TestProcessStreamExecutesFunctionCallsInParallelAndStreamsUpdates(t *testin
 	assert.Contains(t, structuredResults, "call_2")
 }
 
-type interruptedBatchEnvironment struct {
+// Both interruption paths run the same two calls. Control the order at the
+// environment boundary so neither test depends on goroutine scheduling.
+type clockBatchEnvironment struct {
 	*agentenv.LocalEnvironment
-	started chan struct{}
-	fail    func() error
+	before func(context.Context, string) error
 }
 
-func (e *interruptedBatchEnvironment) ExecuteTool(ctx context.Context, req agentenv.ToolRequest, sink agentenv.ToolUpdateSink) (agentenv.ToolExecution, error) {
-	if req.Name == "clock_sleep" {
-		close(e.started)
-		return agentenv.ToolExecution{}, e.fail()
+func (e *clockBatchEnvironment) ExecuteTool(ctx context.Context, req agentenv.ToolRequest, sink agentenv.ToolUpdateSink) (agentenv.ToolExecution, error) {
+	if err := e.before(ctx, req.Name); err != nil {
+		return agentenv.ToolExecution{}, err
 	}
-	<-e.started
 	return e.LocalEnvironment.ExecuteTool(ctx, req, sink)
+}
+
+func clockBatchStream(t *testing.T) *ssestream.Stream[responses.ResponseStreamEventUnion] {
+	t.Helper()
+	return responseStreamFromMaps(t, []map[string]any{
+		{"type": "response.output_item.done", "output_index": 0, "item": map[string]any{
+			"type": "function_call", "call_id": "wait", "name": "clock_sleep", "arguments": `{"seconds":600}`,
+		}},
+		{"type": "response.output_item.done", "output_index": 1, "item": map[string]any{
+			"type": "function_call", "call_id": "now", "name": "clock_now", "arguments": "{}",
+		}},
+		{"type": "response.completed", "response": map[string]any{"id": "done", "status": "completed"}},
+	})
+}
+
+func TestSteeringWakesOnlyClockSleep(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	thread := persistentTestThread(t)
+	store := steer.NewStore(dbtest.OpenTemp(t))
+	thread.SetStorage(base.Storage{Steering: store})
+	handler := &parallelToolCaptureHandler{results: make(chan string, 2)}
+	thread.SetEnvironment(&clockBatchEnvironment{
+		LocalEnvironment: agentenv.NewLocalEnvironmentFromState(thread.GetState(), nil),
+		before: func(ctx context.Context, name string) error {
+			if name != "clock_now" {
+				return nil
+			}
+			// Only let the sibling run after steering has interrupted the wait.
+			if _, err := store.Enqueue(ctx, thread.ConversationID, "change direction", nil); err != nil {
+				return err
+			}
+			select {
+			case id := <-handler.results:
+				assert.Equal(t, "wait", id)
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		},
+	})
+	requests := 0
+	thread.newStreamingFunc = func(_ context.Context, params responses.ResponseNewParams, _ ...option.RequestOption) *ssestream.Stream[responses.ResponseStreamEventUnion] {
+		requests++
+		if requests == 1 {
+			return clockBatchStream(t)
+		}
+		items := params.Input.OfInputItemList
+		assert.Equal(t, "change direction", extractInputItemText(items[len(items)-1]))
+		return completedResponseStream(t)
+	}
+	_, err := thread.SendMessage(ctx, "begin", handler, llmtypes.MessageOpt{DisableUsageLog: true, MaxTurns: 2})
+	require.NoError(t, err)
+	require.NoError(t, ctx.Err())
+	assert.Equal(t, 2, requests)
+	results := thread.GetStructuredToolResults()
+	assert.Equal(t, tooltypes.OutcomeInterruptedByUser, results["wait"].Outcome)
+	assert.True(t, results["now"].Success)
 }
 
 func TestInterruptedParallelBatchSurvivesSQLiteResume(t *testing.T) {
@@ -953,10 +1022,12 @@ func TestInterruptedParallelBatchSurvivesSQLiteResume(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			handler := &parallelToolCaptureHandler{results: make(chan string, 2)}
-			thread.SetEnvironment(&interruptedBatchEnvironment{
+			thread.SetEnvironment(&clockBatchEnvironment{
 				LocalEnvironment: agentenv.NewLocalEnvironmentFromState(thread.GetState(), nil),
-				started:          make(chan struct{}),
-				fail: func() error {
+				before: func(ctx context.Context, name string) error {
+					if name != "clock_sleep" {
+						return nil
+					}
 					select {
 					case id := <-handler.results:
 						assert.Equal(t, "now", id)
@@ -974,15 +1045,7 @@ func TestInterruptedParallelBatchSurvivesSQLiteResume(t *testing.T) {
 			thread.newStreamingFunc = func(context.Context, responses.ResponseNewParams, ...option.RequestOption) *ssestream.Stream[responses.ResponseStreamEventUnion] {
 				requests++
 				require.Equal(t, 1, requests, "never retry a batch after dispatch")
-				return responseStreamFromMaps(t, []map[string]any{
-					{"type": "response.output_item.done", "output_index": 0, "item": map[string]any{
-						"type": "function_call", "call_id": "wait", "name": "clock_sleep", "arguments": `{"seconds":600}`,
-					}},
-					{"type": "response.output_item.done", "output_index": 1, "item": map[string]any{
-						"type": "function_call", "call_id": "now", "name": "clock_now", "arguments": "{}",
-					}},
-					{"type": "response.completed", "response": map[string]any{"id": "done", "status": "completed"}},
-				})
+				return clockBatchStream(t)
 			}
 			_, err := thread.SendMessage(ctx, "start", handler, llmtypes.MessageOpt{DisableUsageLog: true})
 			if failure == context.Canceled {

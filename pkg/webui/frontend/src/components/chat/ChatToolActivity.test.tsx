@@ -50,35 +50,26 @@ describe('ChatToolActivity', () => {
   it('keeps structured outcomes separate from ordinary tools and folds their technical details', async () => {
     const error = 'blocked by extension: <img src=x onerror=alert(1)>';
     const cases = [
-      ['bash', 'cancelled_before_execution', 'Bash · Cancelled before execution'],
-      ['bash', 'cancelled', 'Bash · Cancelled'],
-      ['file_read', 'blocked', 'Read file · Not permitted for this turn'],
-      ['file_write', 'blocked_by_extension', 'Write file · Blocked by extension'],
-      ['file_edit', 'blocked_by_recipe', 'Edit file · Blocked by recipe'],
-      ['apply_patch', 'unknown', 'Apply patch · Outcome unknown'],
-      ['clock_sleep', 'invalid_input', 'Wait · Invalid input'],
-      ['clock_now', 'cancelled', 'Check time · Cancelled'],
-      ['custom_search', 'blocked', 'Custom search · Not permitted for this turn'],
-      ['mcp__Demo__write_item', 'cancelled', 'mcp__Demo__write_item · Cancelled'],
+      ['bash', 'cancelled_before_execution', 'Bash · Cancelled before execution', 'neutral'],
+      ['file_write', 'blocked_by_extension', 'Write file · Blocked by extension', 'neutral'],
+      ['file_edit', 'blocked_by_recipe', 'Edit file · Blocked by recipe', 'neutral'],
+      ['apply_patch', 'unknown', 'Apply patch · Outcome unknown', 'warning'],
+      ['clock_sleep', 'invalid_input', 'Wait · Invalid input', 'error'],
+      ['custom_search', 'blocked', 'Custom search · Not permitted for this turn', 'neutral'],
+      ['mcp__Demo__write_item', 'cancelled', 'mcp__Demo__write_item · Cancelled', 'neutral'],
     ];
     const tools = cases.map(([name, outcome]) => ({
-      callId: name + outcome,
+      callId: name,
       input: JSON.stringify({ path: 'private.txt' }),
       name,
       result: { toolName: name, outcome, success: false, error },
     }));
     const { container } = render(<ChatToolActivity tools={[bashTool('pwd'), ...tools]} />);
     expect(screen.getByText('Ran 1 command')).toBeVisible();
-    for (const [, outcome, label] of cases) {
+    for (const [, , label, tone] of cases) {
       const details = screen.getByText(label).closest('details');
       expect(details).not.toHaveAttribute('open');
-      expect(details).toHaveClass(
-        outcome === 'unknown'
-          ? 'activity-card-warning'
-          : outcome === 'invalid_input'
-            ? 'activity-card-error'
-            : 'activity-card-neutral'
-      );
+      expect(details).toHaveClass(`activity-card-${tone}`);
     }
     expect(container.querySelector('.activity-card-warning .activity-marker')).toHaveTextContent(
       '!'

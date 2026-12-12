@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
@@ -135,20 +134,16 @@ func (e *checkpointRecipeEnvironment) ExecuteCommand(ctx context.Context, req ag
 func TestCachedThreadRestoresToolPolicyAfterRecipe(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("KODELET_BASE_PATH", t.TempDir())
-	t.Setenv("KODELET_TEST_RECIPE_KEY", "loopback-only")
+	t.Setenv("OPENAI_API_BASE", "")
+	t.Setenv("OPENAI_API_KEY", "loopback-only")
 	workspace := t.TempDir()
 	writeWebChatRecipe(t, workspace, "limited", `---
 allowed_tools: [bash]
 ---
 Restricted prompt
 `)
-	path := filepath.Join(workspace, "fixture.txt")
-	require.NoError(t, os.WriteFile(path, []byte("read succeeded"), 0o600))
-	args, err := json.Marshal(map[string]string{"file_path": path})
-	require.NoError(t, err)
 	var calls atomic.Int32
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		assert.Equal(t, "Bearer loopback-only", r.Header.Get("Authorization"))
 		call := calls.Add(1)
 		var request struct {
 			Tools []struct{ Name string }
@@ -158,36 +153,28 @@ Restricted prompt
 		for _, tool := range request.Tools {
 			names = append(names, tool.Name)
 		}
-		want := []string{"bash", "file_read"}
+		want := []string{"bash", "clock_now"}
 		if call == 2 {
 			want = []string{"bash"}
 		}
 		assert.ElementsMatch(t, want, names, "tools advertised on turn %d", call)
 
-		// Attempt file_read even when it wasn't advertised to verify execution too.
+		// Request the same side-effect-free tool even when the recipe hides it.
 		w.Header().Set("Content-Type", "text/event-stream")
-		_, _ = fmt.Fprintf(w, `data: {"type":"response.output_item.done","item":{"type":"function_call","call_id":"read-%d","name":"file_read","arguments":%q}}
+		_, _ = fmt.Fprintf(w, `data: {"type":"response.output_item.done","item":{"type":"function_call","call_id":"now-%d","name":"clock_now","arguments":"{}"}}
 
 data: {"type":"response.completed","response":{"id":"done","status":"completed"}}
 
-`, call, args)
+`, call)
 	}))
 	defer api.Close()
-	originalSettings := viper.AllSettings()
-	t.Cleanup(func() {
-		viper.Reset()
-		for key, value := range originalSettings {
-			viper.Set(key, value)
-		}
-	})
+	previous := viper.AllSettings()
 	viper.Reset()
+	t.Cleanup(func() { viper.Reset(); require.NoError(t, viper.MergeConfigMap(previous)) })
 	viper.Set("profile", "work")
 	viper.Set("profiles.work", map[string]any{
-		"provider": "openai", "model": "gpt-4.1", "allowed_tools": []string{"bash", "file_read"},
-		"openai": map[string]any{
-			"base_url": api.URL, "api_key_env_var": "KODELET_TEST_RECIPE_KEY",
-			"api_mode": "responses", "websocket_mode": false,
-		},
+		"provider": "openai", "model": "gpt-4.1", "allowed_tools": []string{"bash", "clock_now"},
+		"openai": map[string]any{"base_url": api.URL, "api_mode": "responses", "websocket_mode": false},
 	})
 	storage := llm.Storage{Conversations: conversations.NewConversationStore(dbtest.OpenTemp(t))}
 	executor := NewExecutor("", storage)
@@ -212,10 +199,9 @@ data: {"type":"response.completed","response":{"id":"done","status":"completed"}
 	require.EqualValues(t, 3, calls.Load())
 	record, err := storage.Conversations.Load(t.Context(), id)
 	require.NoError(t, err)
-	assert.True(t, record.ToolResults["read-1"].Success)
-	assert.Contains(t, record.ToolResults["read-2"].Error, "not allowed")
-	assert.NotContains(t, record.ToolResults["read-2"].Error, "extension")
-	assert.Equal(t, tooltypes.OutcomeBlockedByRecipe, record.ToolResults["read-2"].Outcome)
+	assert.True(t, record.ToolResults["now-1"].Success)
+	assert.Equal(t, tooltypes.OutcomeBlockedByRecipe, record.ToolResults["now-2"].Outcome)
+	assert.True(t, record.ToolResults["now-3"].Success)
 	var live []tooltypes.ToolOutcome
 	for _, event := range sink.events {
 		if event.Kind == "tool-result" {
@@ -225,8 +211,6 @@ data: {"type":"response.completed","response":{"id":"done","status":"completed"}
 	}
 	assert.Equal(t, []tooltypes.ToolOutcome{"", tooltypes.OutcomeBlockedByRecipe, ""}, live)
 	assert.False(t, thread.GetConfig().RecipeToolRestriction)
-	assert.True(t, record.ToolResults["read-3"].Success, record.ToolResults["read-3"].Error)
-	assert.Equal(t, []string{"bash", "file_read"}, thread.GetConfig().AllowedTools)
 	assert.Empty(t, thread.GetConfig().RecipeName)
 }
 

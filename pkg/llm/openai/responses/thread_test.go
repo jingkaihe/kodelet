@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/avast/retry-go/v4"
-	"github.com/jingkaihe/kodelet/pkg/agentenv"
 	"github.com/jingkaihe/kodelet/pkg/db/dbtest"
 	"github.com/jingkaihe/kodelet/pkg/llm/base"
 	"github.com/jingkaihe/kodelet/pkg/steer"
@@ -156,6 +155,10 @@ func TestRequestToolsNativeSearch(t *testing.T) {
 				for _, toolDef := range toolDefs {
 					require.NotNil(t, toolDef.OfFunction)
 					names = append(names, toolDef.OfFunction.Name)
+					if toolDef.OfFunction.Name == "code_execute" {
+						assert.Contains(t, toolDef.OfFunction.Description.Value, "clock_now")
+						assert.NotContains(t, toolDef.OfFunction.Description.Value, "clock_sleep")
+					}
 				}
 				assert.ElementsMatch(t, []string{"code_execute", "skill", "clock_sleep"}, names, "only mode keeps model-only tools declared")
 			}
@@ -168,56 +171,6 @@ func TestRequestToolsNativeSearch(t *testing.T) {
 					assert.Nil(t, toolDef.OfWebSearch)
 				}
 			}
-		})
-	}
-}
-
-type searchPolicyEnvironment struct {
-	*agentenv.LocalEnvironment
-	decision agentenv.AgentInitDecision
-}
-
-func (e *searchPolicyEnvironment) ProcessAgentInit(_ context.Context, prompt string, _ []string) (agentenv.AgentInitDecision, error) {
-	decision := e.decision
-	decision.SystemPrompt = prompt
-	return decision, nil
-}
-
-func TestNativeSearchHonorsAgentInitDenyAll(t *testing.T) {
-	thread := persistentTestThread(t)
-	environment := &searchPolicyEnvironment{LocalEnvironment: agentenv.NewLocalEnvironmentFromState(thread.GetState(), nil)}
-	thread.SetEnvironment(environment)
-	for _, tc := range []struct {
-		name       string
-		decision   agentenv.AgentInitDecision
-		wantSearch bool
-	}{
-		{name: "inherit", wantSearch: true},
-		{name: "disable all", decision: agentenv.AgentInitDecision{ToolsModified: true, AllowedTools: []string{}}},
-		{name: "older runner omits empty array", decision: agentenv.AgentInitDecision{ToolsModified: true}},
-		{name: "restore defaults", wantSearch: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			environment.decision = tc.decision
-			var body map[string]any
-			thread.newStreamingFunc = func(_ context.Context, params openairesponses.ResponseNewParams, _ ...option.RequestOption) *ssestream.Stream[openairesponses.ResponseStreamEventUnion] {
-				body = responseParamsBody(t, params)
-				return responseStreamFromMaps(t, []map[string]any{
-					{"type": "response.completed", "response": map[string]any{"id": "done", "status": "completed"}},
-				})
-			}
-			_, err := thread.SendMessage(t.Context(), tc.name, &llmtypes.StringCollectorHandler{Silent: true}, llmtypes.MessageOpt{DisableUsageLog: true})
-			require.NoError(t, err)
-			require.NotNil(t, body)
-			if !tc.wantSearch {
-				assert.Empty(t, body["tools"], "deny-all includes provider-executed tools")
-				return
-			}
-			var names []string
-			for _, tool := range body["tools"].([]any) {
-				names = append(names, tool.(map[string]any)["type"].(string))
-			}
-			assert.Contains(t, names, "web_search")
 		})
 	}
 }
@@ -248,6 +201,9 @@ func TestRequestToolsHonorsExtensionAllowedTools(t *testing.T) {
 	}
 	thread := &Thread{Thread: base.NewThread(config, "conv-tools")}
 	thread.SetState(tools.NewBasicState(t.Context(), tools.WithLLMConfig(config)))
+	thread.SetMetadataValue("allowed_tools", []string{})
+	assert.Empty(t, thread.requestTools(false), "deny-all includes provider-native search")
+
 	thread.SetMetadataValue("allowed_tools", []string{"file_write"})
 
 	toolDefs := thread.requestTools(false)

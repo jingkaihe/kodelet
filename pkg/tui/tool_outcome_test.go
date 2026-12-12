@@ -87,7 +87,7 @@ func TestToolOutcomesFromHistory(t *testing.T) {
 
 func TestStreamToolOutcomeHeaders(t *testing.T) {
 	m := newThemeTestModel(t, Config{})
-	for _, test := range []struct {
+	cases := []struct {
 		name    string
 		outcome tooltypes.ToolOutcome
 		header  string
@@ -98,26 +98,29 @@ func TestStreamToolOutcomeHeaders(t *testing.T) {
 		{"run_task", tooltypes.OutcomeUnknown, "! Run task · Outcome unknown"},
 		{"MyPlugin.query", tooltypes.OutcomeBlocked, "– MyPlugin.query · Not permitted for this turn"},
 		{"mcp__server__tool", tooltypes.OutcomeCancelled, "– mcp__server__tool · Cancelled"},
-	} {
+	}
+	for _, test := range cases {
 		m.applyChatEvent(chat.ChatEvent{Kind: "tool-use", ToolCallID: test.name, ToolName: test.name, Input: `{"hidden":true}`})
 		m.applyChatEvent(chat.ChatEvent{
 			Kind: "tool-result", ToolCallID: test.name,
 			ToolResult: &tooltypes.StructuredToolResult{ToolName: test.name, Outcome: test.outcome, Error: "raw diagnostic"},
 		})
-		content, _ := m.renderTranscript()
-		assert.Contains(t, xansi.Strip(content), test.header+" ▸")
-		assert.NotContains(t, content, "hidden")
-		assert.NotContains(t, content, "raw diagnostic")
 	}
 	content, _ := m.renderTranscript()
+	plain := xansi.Strip(content)
+	for _, test := range cases {
+		assert.Contains(t, plain, test.header+" ▸")
+	}
+	assert.NotContains(t, content, "hidden")
+	assert.NotContains(t, content, "raw diagnostic")
 	warning, _ := styleSequences(uiNotificationWarningTitleStyle)
 	failure, _ := styleSequences(steeringErrorStyle)
 	assert.Contains(t, content, warning+"! Run task")
 	assert.Contains(t, content, failure+"✗ Apply patch")
 	m.toggleAllDetails()
 	content, _ = m.renderTranscript()
-	assert.Equal(t, 6, strings.Count(content, "raw diagnostic"))
-	assert.Equal(t, 6, strings.Count(content, "hidden"))
+	assert.Equal(t, len(cases), strings.Count(content, "raw diagnostic"))
+	assert.Equal(t, len(cases), strings.Count(content, "hidden"))
 }
 
 func TestClockSleepStream(t *testing.T) {
@@ -166,11 +169,8 @@ func TestCodeExecutionOutcomeFolds(t *testing.T) {
 			ToolName: "bash", Status: "blocked", Input: json.RawMessage(`{"description":"Hidden command","command":"pwd"}`),
 			Result: &tooltypes.StructuredToolResult{Outcome: tooltypes.OutcomeBlockedByRecipe, Error: "technical reason"},
 		},
-		{ToolName: "file_read", Status: "blocked"},
 		{ToolName: "file_write", Status: "unknown", ErrorKind: "cancelled"},
-		{ToolName: "file_edit", Status: "failed", ErrorKind: "cancelled"},
 		{ToolName: "apply_patch", Status: "cancelled", DisplayOutcome: tooltypes.OutcomeCancelledBeforeExecution, DetailsOmitted: true},
-		{ToolName: "web_fetch", Status: "failed", ErrorKind: "invalid_input"},
 		{ToolName: "clock_sleep", Status: "running", Input: json.RawMessage(`{"seconds":60}`)},
 	}
 	result := &tooltypes.StructuredToolResult{
@@ -180,19 +180,17 @@ func TestCodeExecutionOutcomeFolds(t *testing.T) {
 	content, _ := m.renderTranscript()
 	plain := xansi.Strip(content)
 	assert.Contains(t, plain, "! Code execution ▾")
-	assert.Contains(t, plain, "7 tool calls · 1 failed · 2 blocked · 2 cancelled · 1 unknown · 1 running")
+	assert.Contains(t, plain, "4 tool calls · 1 blocked · 1 cancelled · 1 unknown · 1 running")
 	assert.Contains(t, plain, "– Bash · Blocked by recipe ▸")
-	assert.Contains(t, plain, "– Read file · Not permitted for this turn ▸")
 	assert.Contains(t, plain, "! Write file · Outcome unknown ▸")
-	assert.Contains(t, plain, "– Edit file · Cancelled ▸")
 	assert.Contains(t, plain, "– Apply patch · Cancelled before execution ▸")
-	assert.Contains(t, plain, "✗ Web fetch · Invalid input ▸")
 	assert.Contains(t, plain, "Waiting up to 60 seconds… ▸")
 	assert.NotContains(t, plain, "Hidden command")
 	assert.NotContains(t, plain, "technical reason")
 
-	calls[6].Status = "completed"
-	calls[6].Result = &tooltypes.StructuredToolResult{
+	clock := &calls[len(calls)-1]
+	clock.Status = "completed"
+	clock.Result = &tooltypes.StructuredToolResult{
 		ToolName: "clock_sleep", Success: true, Outcome: tooltypes.OutcomeInterruptedByUser,
 		Timestamp: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
 	}

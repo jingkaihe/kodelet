@@ -298,16 +298,6 @@ func TestEmbeddedRunnerSteeringWakesClockSleep(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	// An outdated host cannot make the model-only wait callable from scripts.
-	_, err = registry.ExecuteTool(ctx, runnerpayload.ToolExecuteParams{
-		RunID: "run", ToolCallID: "parent", Name: "code_execute",
-		EnvironmentRevision: manifest.EnvironmentRevision,
-		ManifestDigest:      manifest.Digest,
-		CallableTools:       new([]string{"clock_now", "clock_sleep"}),
-		Input:               json.RawMessage(`{"code":"return await tools.clock_sleep({seconds: 1})"}`),
-	}, nil)
-	require.ErrorContains(t, err, "callable set exceeds the pinned manifest")
-
 	// Steering queued during inference must also interrupt a new direct sleep.
 	_, err = server.steer.Enqueue(ctx, "saved", "new instruction", nil)
 	require.NoError(t, err)

@@ -398,31 +398,6 @@ func TestRemoteEnvironmentSendsResolvedProfile(t *testing.T) {
 	}
 }
 
-func TestRemoteEnvironmentSendsClockRestrictionsWithoutModelSettings(t *testing.T) {
-	controller := &fakeRemoteController{manifest: runnerpayload.Manifest{
-		ProtocolVersion: protocol.Version, RunnerID: "runner", RunID: "run",
-		Generation: 1, WorkingDirectory: "/runner/workspace",
-	}}
-	environment := NewRemoteEnvironment(controller, "runner", WithRemoteRunIDGenerator(func() (string, error) { return "run", nil }))
-	_, err := environment.Open(t.Context(), RunSpec{
-		ConversationID: "saved",
-		Config: llmtypes.Config{
-			Provider:        "anthropic",
-			ReasoningEffort: "high",
-			ExecutionOptions: &llmtypes.ExecutionOptions{
-				AllowedTools: new([]string{"clock_sleep"}),
-				UseWeakModel: new(true),
-			},
-		},
-	})
-	require.NoError(t, err)
-	require.NoError(t, controller.openParams.Validate())
-	assert.False(t, controller.openParams.Options.HasModelOptions())
-	assert.True(t, controller.openParams.Options.ToolAllowed("clock_sleep"))
-	assert.False(t, controller.openParams.Options.ToolAllowed("clock_now"))
-	require.NoError(t, environment.Close(t.Context()))
-}
-
 func TestRemoteEnvironmentSendsFilesystemSearchSelection(t *testing.T) {
 	for _, tt := range []struct {
 		name   string
@@ -458,9 +433,18 @@ func TestRemoteEnvironmentAgentInitTurnPermissions(t *testing.T) {
 		Tools:        []runnerpayload.ToolDefinition{{Name: "clock_now"}, {Name: "code_execute"}},
 	}}
 	environment := NewRemoteEnvironment(controller, "runner")
-	manifest, err := environment.Open(t.Context(), RunSpec{ConversationID: "saved"})
+	manifest, err := environment.Open(t.Context(), RunSpec{
+		ConversationID: "saved",
+		Config: llmtypes.Config{ExecutionOptions: &llmtypes.ExecutionOptions{
+			AllowedTools: new([]string{"clock_now", "code_execute"}),
+			UseWeakModel: new(true),
+		}},
+	})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, environment.Close(t.Context())) })
+	assert.False(t, controller.openParams.Options.HasModelOptions())
+	assert.Equal(t, new([]string{"clock_now", "code_execute"}), controller.openParams.Options.AllowedTools)
+
 	initTurn := func(result runnerpayload.LifecycleDispatchResult) AgentInitDecision {
 		t.Helper()
 		controller.lifecycleReply = result // The fake controller round-trips the response through JSON.

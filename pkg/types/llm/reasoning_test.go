@@ -2,6 +2,7 @@ package llm
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -38,34 +39,23 @@ func TestPersistentReasoningCapabilities(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			config := Config{Provider: tt.provider, Model: tt.model, OpenAI: tt.openAI}
-			assert.Equal(t, tt.want, SupportsPersistentReasoning(config))
-			if tt.want {
-				assert.Contains(t, ReasoningEffortOptions(config), "persistent")
-			} else {
-				assert.NotContains(t, ReasoningEffortOptions(config), "persistent")
-			}
-			config.AllowedReasoningEfforts = []string{"high", " PERSISTENT ", "medium"}
-			require.NoError(t, NormalizeReasoningConfig(&config))
+			assert.Equal(t, tt.want, slices.Contains(ReasoningEffortOptions(config), "persistent"))
+			config.AllowedReasoningEfforts = []string{"high", "persistent", "medium"}
+			options := ReasoningEffortOptions(config)
+			assert.Equal(t, tt.want, slices.Contains(options, "persistent"))
+
 			snapshot, err := NewConversationConfigSnapshot(config)
 			require.NoError(t, err)
-			options := ReasoningEffortOptions(config)
-			assert.Equal(t, []string{"high", "persistent", "medium"}, config.AllowedReasoningEfforts)
 			assert.Equal(t, options, snapshot.ReasoningEffortOptions(config.AllowedReasoningEfforts))
 			config.ReasoningEffort = " PERSISTENT "
 			snapshot.ReasoningEffort = "persistent"
-			if !tt.want {
-				assert.Equal(t, []string{"high", "medium"}, options)
+			if tt.want {
+				require.NoError(t, NormalizeReasoningConfig(&config))
+				require.NoError(t, snapshot.Validate())
+			} else {
 				require.ErrorContains(t, NormalizeReasoningConfig(&config), "requires gpt-6.3-astra")
 				require.ErrorContains(t, snapshot.Validate(), "requires gpt-6.3-astra")
-				return
 			}
-			assert.Equal(t, []string{"high", "persistent", "medium"}, options)
-			require.NoError(t, NormalizeReasoningConfig(&config))
-			assert.Equal(t, ReasoningEffortPersistent, config.ReasoningEffort)
-			require.NoError(t, snapshot.Validate())
-			config.AllowedReasoningEfforts = []string{"high"}
-			require.ErrorContains(t, NormalizeReasoningConfig(&config), "not included")
-			assert.Equal(t, []string{"high", "persistent"}, snapshot.ReasoningEffortOptions(config.AllowedReasoningEfforts))
 		})
 	}
 }

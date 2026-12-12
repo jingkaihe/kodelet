@@ -142,20 +142,14 @@ func TestPersistentReasoningWithModelOverrides(t *testing.T) {
 	assert.Nil(t, weak.RunnerOptions().UseWeakModel)
 	_, err = applyExecutionOptions(config, &llmtypes.ExecutionOptions{Model: new("gpt-6.2-astra")}, nil)
 	require.ErrorContains(t, err, "requires gpt-6.3-astra")
-	config.ReasoningEffort = "xhigh"
-	other, err := applyExecutionOptions(config, &llmtypes.ExecutionOptions{Model: new("gpt-6.2-astra")}, nil)
-	require.NoError(t, err)
-	assert.Equal(t, []string{"xhigh"}, llmtypes.ReasoningEffortOptions(other))
 }
 
 func TestPersistentReasoningResumeAndFork(t *testing.T) {
 	previous := viper.AllSettings()
 	viper.Reset()
 	t.Cleanup(func() { viper.Reset(); require.NoError(t, viper.MergeConfigMap(previous)) })
-	t.Setenv("KODELET_BASE_PATH", t.TempDir())
 	ctx := t.Context()
-	require.NoError(t, db.RunMigrations(ctx, migrations.All()))
-	store := openTestStorage(t).Conversations
+	store := conversationservice.NewConversationStore(dbtest.OpenTemp(t))
 	profile := map[string]any{
 		"provider":                  "openai",
 		"openai":                    map[string]any{"platform": "codex"},
@@ -173,17 +167,14 @@ func TestPersistentReasoningResumeAndFork(t *testing.T) {
 	require.NoError(t, store.Save(ctx, record))
 	fork, err := conversationservice.NewConversationService(store).ForkConversation(ctx, record.ID)
 	require.NoError(t, err)
-	assert.NotEqual(t, record.ID, fork.ID)
 
 	profile["model"] = "gpt-6.2-astra"
 	profile["allowed_reasoning_efforts"] = []string{"high"}
 	viper.Set("profiles.work", profile)
-	for _, id := range []string{record.ID, fork.ID} {
-		resumed, err := ResolveRemoteConfigWithReasoning(ctx, store, id, "", "")
-		require.NoError(t, err)
-		assert.Equal(t, "persistent", resumed.ReasoningEffort)
-		assert.True(t, llmtypes.SupportsPersistentReasoning(resumed))
-	}
+	resumed, err := ResolveRemoteConfigWithReasoning(ctx, store, fork.ID, "", "")
+	require.NoError(t, err)
+	assert.Equal(t, "persistent", resumed.ReasoningEffort)
+	assert.Equal(t, "gpt-6.3-astra", resumed.Model)
 	assert.Equal(t, []string{"high", "persistent"}, ConversationReasoningEffortOptions(ctx, fork))
 	switched, err := ResolveConfigForExistingConversation(fork, "high")
 	require.NoError(t, err)

@@ -34,32 +34,13 @@ describe('ChatTranscript', () => {
       metadataType: 'blocked',
       error: 'blocked by extension: policy',
     };
-    let messages = applyChatStreamEvent([], {
-      kind: 'tool-use',
-      tool_name: 'clock_sleep',
-      tool_call_id: 'sleep',
-      input,
-    });
-    const { rerender } = render(<ChatTranscript isStreaming messages={messages} />);
-    expect(screen.getByText('Waiting up to 60 seconds').closest('details')).not.toHaveAttribute(
-      'open'
-    );
-    messages = applyChatStreamEvent(messages, {
-      kind: 'tool-result',
-      tool_call_id: 'sleep',
-      tool_result: sleep,
-    });
-    messages = applyChatStreamEvent(messages, {
-      kind: 'tool-use',
-      tool_call_id: 'read',
-      tool_name: 'file_read',
-      input: '{}',
-    });
-    messages = applyChatStreamEvent(messages, {
-      kind: 'tool-result',
-      tool_call_id: 'read',
-      tool_result: legacy,
-    });
+    const events: ChatStreamEvent[] = [
+      { kind: 'tool-use', tool_name: 'clock_sleep', tool_call_id: 'sleep', input },
+      { kind: 'tool-result', tool_call_id: 'sleep', tool_result: sleep },
+      { kind: 'tool-use', tool_name: 'file_read', tool_call_id: 'read', input: '{}' },
+      { kind: 'tool-result', tool_call_id: 'read', tool_result: legacy },
+    ];
+    const live = events.reduce<ChatRenderMessage[]>(applyChatStreamEvent, []);
     const saved = conversationToChatMessages({
       id: 'outcomes',
       createdAt: '',
@@ -77,22 +58,22 @@ describe('ChatTranscript', () => {
       ],
       toolResults: { sleep, read: legacy },
     });
-    for (const transcript of [messages, saved]) {
-      rerender(<ChatTranscript isStreaming={false} messages={transcript} />);
+    for (const messages of [live, saved]) {
+      const { unmount } = render(<ChatTranscript isStreaming={false} messages={messages} />);
       for (const title of [
         'Wait interrupted by user message',
         'Read file · Not permitted for this turn',
       ]) {
-        const row = screen.getByText(title);
-        expect(row).toBeVisible();
-        expect(row.closest('details')).not.toHaveAttribute('open');
-        expect(row.closest('details')).not.toHaveClass('activity-card-error');
+        const details = screen.getByText(title).closest('details');
+        expect(details).not.toHaveAttribute('open');
+        expect(details).not.toHaveClass('activity-card-error');
       }
       expect(screen.queryByText(/blocked by extension/i)).not.toBeInTheDocument();
       expect(screen.queryByText(time)).not.toBeInTheDocument();
+      await userEvent.click(screen.getByText('Wait interrupted by user message'));
+      expect(screen.getByText(time)).toBeVisible();
+      unmount();
     }
-    await userEvent.click(screen.getByText('Wait interrupted by user message'));
-    expect(screen.getByText(time)).toBeVisible();
   });
 
   it('labels live extension input exactly as history without attributing identical human text to it', () => {

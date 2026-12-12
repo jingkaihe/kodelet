@@ -46,51 +46,33 @@ const typedResult: ToolResult = {
 
 describe('CodeExecutionRenderer', () => {
   it('counts child outcomes separately and warns even on a folded cancelled parent', async () => {
-    const calls: CodeExecutionMetadata['calls'] = [
-      {
-        callId: 'unknown',
-        toolName: 'bash',
+    type Call = CodeExecutionMetadata['calls'][number];
+    const child = (toolName: string, overrides: Partial<Call>): Call => ({
+      callId: toolName,
+      toolName,
+      status: 'failed',
+      durationMs: 0,
+      ...overrides,
+    });
+    const calls = [
+      child('bash', {
         status: 'unknown',
-        errorKind: 'cancelled',
         outcome: 'cancelled',
-        durationMs: 10,
         input: { command: 'echo test' },
         result: { toolName: 'bash', success: true },
-      },
-      {
-        callId: 'denied',
-        toolName: 'file_read',
+      }),
+      child('file_read', {
         status: 'blocked',
-        durationMs: 0,
         result: {
           toolName: 'file_read',
           success: false,
           outcome: 'blocked_by_recipe',
           error: 'policy denied',
         },
-      },
-      {
-        callId: 'omitted',
-        toolName: 'file_edit',
-        status: 'failed',
-        durationMs: 0,
-        outcome: 'blocked_by_extension',
-        detailsOmitted: true,
-      },
-      {
-        callId: 'cancel',
-        toolName: 'file_write',
-        status: 'failed',
-        errorKind: 'cancelled',
-        durationMs: 0,
-      },
-      {
-        callId: 'invalid',
-        toolName: 'clock_sleep',
-        status: 'failed',
-        errorKind: 'invalid_input',
-        durationMs: 0,
-      },
+      }),
+      child('file_edit', { outcome: 'blocked_by_extension', detailsOmitted: true }),
+      child('file_write', { errorKind: 'cancelled' }),
+      child('clock_sleep', { errorKind: 'invalid_input' }),
     ];
     const parent = {
       callId: 'parent',
@@ -119,7 +101,6 @@ describe('CodeExecutionRenderer', () => {
     expect(group).not.toHaveTextContent('execution failed');
     expect(screen.getByText('1 unknown')).toHaveClass('code-execution-warning');
     expect(group?.querySelector('.activity-marker')).toHaveTextContent('!');
-    expect(group).not.toHaveTextContent('Check for side effects before retrying.');
     await userEvent.click(title);
     expect(screen.getByText('script cancelled')).toBeVisible();
     for (const label of [

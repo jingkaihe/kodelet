@@ -534,6 +534,14 @@ func TestEnvironmentToolAllowed(t *testing.T) {
 	assert.True(t, environmentToolAllowed(llmtypes.Config{}, "bash"))
 	assert.True(t, environmentToolAllowed(llmtypes.Config{AllowedTools: []string{" file_read "}}, "file_read"))
 	assert.False(t, environmentToolAllowed(llmtypes.Config{AllowedTools: []string{"file_read"}}, "grep_tool"))
-	assert.True(t, environmentToolAllowed(llmtypes.Config{AllowedTools: []string{"file_read"}, EnableFSSearchTools: true}, "grep_tool"))
-	assert.True(t, environmentToolAllowed(llmtypes.Config{AllowedTools: []string{"file_read"}, EnableFSSearchTools: true}, "glob_tool"))
+	for _, name := range []string{"grep_tool", "glob_tool"} {
+		config := llmtypes.Config{AllowedTools: []string{"file_read"}, EnableFSSearchTools: true}
+		assert.True(t, environmentToolAllowed(config, name), "legacy search tools are additive")
+		assert.Equal(t, tooltypes.OutcomeBlockedByExtension, TurnTools{"file_read"}.Denial(config, name))
+
+		config.ExecutionOptions = &llmtypes.ExecutionOptions{EnableFSSearchTools: new(false)}
+		assert.False(t, environmentToolAllowed(config, name), "explicit search disable wins")
+		config.ExecutionOptions = &llmtypes.ExecutionOptions{AllowedTools: new([]string{name})}
+		assert.False(t, environmentToolAllowed(config, name), "explicit selection intersects the legacy ceiling")
+	}
 }

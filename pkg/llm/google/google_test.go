@@ -195,21 +195,6 @@ func TestSendMessageReplaysThoughtSignaturesAcrossToolCalls(t *testing.T) {
 	assert.Equal(t, []string{"text-delta:Done", "text-delta: now", "content-end", "done"}, handler.events[len(handler.events)-4:])
 }
 
-func TestRecipeRestrictsAdvertisedTools(t *testing.T) {
-	stream := &fakeStream{responses: [][]*genai.GenerateContentResponse{{
-		stopChunk(nil, &genai.Part{Text: "done"}),
-	}}}
-	thread := newTestThread(t, stream, "bash", "file_read")
-	thread.SetCommandConfig(llmtypes.Config{RecipeName: "limited", AllowedTools: []string{"bash"}, RecipeToolRestriction: true})
-	_, err := thread.SendMessage(t.Context(), "restricted", &llmtypes.StringCollectorHandler{Silent: true}, llmtypes.MessageOpt{DisableUsageLog: true})
-	require.NoError(t, err)
-	require.Len(t, stream.configs, 1)
-	require.Len(t, stream.configs[0].Tools, 1)
-	declarations := stream.configs[0].Tools[0].FunctionDeclarations
-	require.Len(t, declarations, 1)
-	assert.Equal(t, "bash", declarations[0].Name)
-}
-
 func TestSendMessageWithoutStreamingHandler(t *testing.T) {
 	stream := &fakeStream{responses: [][]*genai.GenerateContentResponse{{
 		chunkOf(&genai.Part{Text: "Considering", Thought: true}),

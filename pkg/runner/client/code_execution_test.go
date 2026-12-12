@@ -254,6 +254,41 @@ func TestRunnerMachineDataStaysRunnerLocal(t *testing.T) {
 	assert.Contains(t, string(encoded), "one row")
 }
 
+func TestRunnerClockToolsInCodeMode(t *testing.T) {
+	service, _ := newSessionTestService(t, llmtypes.Config{CodeMode: "only"})
+	require.NoError(t, service.SetRegistration(protocol.RegisterResult{RunnerID: "runner-1", Generation: 1, CodeExecution: true}))
+	manifest, err := service.openRun(t.Context(), protocol.RunOpenParams{
+		RunID: "run", ConversationID: "saved", CodeExecution: true,
+	})
+	require.NoError(t, err)
+	params := runnerpayload.ToolExecuteParams{
+		RunID: "run", ToolCallID: "parent", Name: "code_execute", ManifestDigest: manifest.Digest,
+		CallableTools: new([]string{"clock_now", "clock_sleep"}),
+		Input: mustJSON(t, map[string]string{"code": `
+const now = await tools.clock_now({});
+if (now.data !== now.text) throw new Error("clock data not available");
+const kind = await tools.clock_sleep({seconds: 1}).catch(e => e.kind);
+if (kind !== "blocked") throw new Error("clock_sleep should be model-only");
+return now.data;`}),
+	}
+	// A stale host cannot grant access to a model-only tool.
+	_, err = service.executeTool(t.Context(), params)
+	require.ErrorContains(t, err, "callable set exceeds the pinned manifest")
+
+	params.CallableTools = new([]string{"clock_now"})
+	result, err := service.executeTool(t.Context(), params)
+	require.NoError(t, err)
+	require.True(t, result.Result.Structured.Success, result.Result.Error)
+	var meta tooltypes.CodeExecutionMetadata
+	require.True(t, tooltypes.ExtractMetadata(result.Result.Structured.Metadata, &meta))
+	require.Len(t, meta.Calls, 2)
+	assert.Equal(t, tooltypes.OutcomeBlocked, meta.Calls[1].Outcome())
+	require.Len(t, meta.Items, 1)
+	var now time.Time
+	require.NoError(t, json.Unmarshal(meta.Items[0].Value, &now))
+	assert.False(t, now.IsZero())
+}
+
 func TestRunnerAgentInitTurnPermissions(t *testing.T) {
 	names := []string{"code_execute", "clock_now", "clock_sleep"}
 	service, peer := newSessionTestService(t, llmtypes.Config{CodeMode: "only", AllowedTools: names})
@@ -288,8 +323,9 @@ func TestRunnerAgentInitTurnPermissions(t *testing.T) {
 	}
 	direct := runnerpayload.ToolExecuteParams{RunID: open.RunID, ToolCallID: "direct", Name: "clock_now", Input: json.RawMessage(`{}`)}
 	parent := runnerpayload.ToolExecuteParams{
-		RunID: open.RunID, ToolCallID: "parent", Name: "code_execute", Input: json.RawMessage(`{}`),
+		RunID: open.RunID, ToolCallID: "parent", Name: "code_execute",
 		ManifestDigest: manifest.Digest, CallableTools: new([]string{"clock_now"}),
+		Input: json.RawMessage(`{"code":"return tools.clock_now({}).then(() => 'clock available', e => e.kind)"}`),
 	}
 	assert.Equal(t, []string{"code_execute"}, initTurn("no clocks").AllowedTools)
 	local, err := run.environment.ExecuteTool(t.Context(), agentenv.ToolRequest{Name: "clock_now", Input: `{}`}, nil)
@@ -301,17 +337,8 @@ func TestRunnerAgentInitTurnPermissions(t *testing.T) {
 	assert.Equal(t, "not_started", blocked.FailureOutcome)
 	assert.Equal(t, tooltypes.OutcomeBlockedByExtension, blocked.Result.Structured.Outcome)
 	assert.Equal(t, "blocked", blocked.Metrics.Outcome)
-	authority, err := service.codeExecutionContext(t.Context(), run, parent)
-	require.NoError(t, err)
-	assert.Empty(t, authority.Definitions, "a stale callable set cannot restore a disabled clock")
-	_, err = authority.Call(t.Context(), "clock_now", `{}`, "denied-child", nil)
-	var denied *tools.CodeToolError
-	require.ErrorAs(t, err, &denied)
-	assert.Equal(t, "blocked", denied.Kind)
-	assert.Equal(t, "not_started", denied.Outcome)
-	// Even a guessed name outside the callable set has an attributable UI
-	// outcome, without exposing the policy or input to the script.
-	parent.Input = json.RawMessage(`{"code":"try { await tools.clock_now({}); } catch (e) { return e.kind; }"}`)
+
+	// The runner must recheck even a stale callable set, without exposing the policy to the script.
 	result := callService[runnerpayload.ToolExecuteResult](t, service, protocol.MethodToolExecute, parent)
 	require.True(t, result.Result.Structured.Success, result.Result.Error)
 	var meta tooltypes.CodeExecutionMetadata
@@ -330,11 +357,9 @@ func TestRunnerAgentInitTurnPermissions(t *testing.T) {
 	assert.False(t, initTurn("no patch").ToolsModified)
 	allowed := callService[runnerpayload.ToolExecuteResult](t, service, protocol.MethodToolExecute, direct)
 	assert.True(t, allowed.Result.Structured.Success, allowed.Result.Error)
-	authority, err = service.codeExecutionContext(t.Context(), run, parent)
-	require.NoError(t, err)
-	require.Len(t, authority.Definitions, 1)
-	_, err = authority.Call(t.Context(), "clock_now", `{}`, "allowed-child", nil)
-	require.NoError(t, err)
+	result = callService[runnerpayload.ToolExecuteResult](t, service, protocol.MethodToolExecute, parent)
+	require.True(t, result.Result.Structured.Success, result.Result.Error)
+	assert.Contains(t, result.Result.AssistantFacing, "clock available")
 }
 
 func TestRunnerCodeAuthorization(t *testing.T) {
