@@ -2,8 +2,8 @@ package responses
 
 import (
 	"slices"
-	"strings"
 
+	"github.com/jingkaihe/kodelet/pkg/agentenv"
 	"github.com/jingkaihe/kodelet/pkg/llm/base"
 	llmtypes "github.com/jingkaihe/kodelet/pkg/types/llm"
 	tooltypes "github.com/jingkaihe/kodelet/pkg/types/tools"
@@ -43,7 +43,7 @@ func buildToolsWithAllowed(state tooltypes.State, noToolUse bool, extensionAllow
 	return buildToolsFromConfig(config, availableTools, noToolUse, extensionAllowedTools)
 }
 
-func buildToolsFromConfig(config llmtypes.Config, availableTools []tooltypes.Tool, noToolUse bool, extensionAllowedTools []string) []responses.ToolUnionParam {
+func buildToolsFromConfig(config llmtypes.Config, availableTools []tooltypes.Tool, noToolUse bool, extensionAllowedTools agentenv.TurnTools) []responses.ToolUnionParam {
 	if noToolUse || config.ExecutionOptions.ToolsDisabled() {
 		return nil
 	}
@@ -58,19 +58,14 @@ func buildToolsFromConfig(config llmtypes.Config, availableTools []tooltypes.Too
 	if config.OpenAI != nil {
 		llmConfig.enableSearch = config.OpenAI.EnableSearch
 	}
-	if len(config.AllowedTools) > 0 {
-		llmConfig.allowedTools = append([]string(nil), config.AllowedTools...)
-	}
-
 	if extensionAllowedTools != nil {
 		availableTools = filterAvailableTools(availableTools, extensionAllowedTools)
-		llmConfig.allowedTools = extensionAllowedTools
 	}
 
 	result := make([]responses.ToolUnionParam, 0, len(availableTools)+1)
 	codeOnly := config.EffectiveCodeMode() == "only"
-	if !codeOnly && shouldEnableNativeOpenAISearch(llmConfig) &&
-		nativeOpenAISearchAllowed(llmConfig.allowedTools) && config.EnvironmentOptions().ToolAllowed(openAISearchToolName) {
+	// Native search runs at the provider, so enforce the turn policy before advertising it.
+	if !codeOnly && shouldEnableNativeOpenAISearch(llmConfig) && extensionAllowedTools.ToolAllowed(config, openAISearchToolName) {
 		result = append(result, buildNativeOpenAISearchTool(llmConfig))
 	}
 
@@ -126,20 +121,6 @@ func currentAllowedTools(thread llmtypes.Thread) []string {
 		}
 	}
 	return converted
-}
-
-func nativeOpenAISearchAllowed(allowedTools []string) bool {
-	if len(allowedTools) == 0 {
-		return true
-	}
-
-	for _, toolName := range allowedTools {
-		if strings.EqualFold(strings.TrimSpace(toolName), openAISearchToolName) {
-			return true
-		}
-	}
-
-	return false
 }
 
 // toResponsesAPITools converts internal tool definitions to Responses API format.

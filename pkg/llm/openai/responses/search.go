@@ -95,7 +95,6 @@ type llmtypesConfig struct {
 	useCopilot   bool
 	enableSearch *bool
 	allowedFile  string
-	allowedTools []string
 }
 
 func normalizeSearchPlatformName(platform string) string {
