@@ -17,7 +17,13 @@ import {
   type OptimisticRemoteConversation,
   reconcileStreamCWDForDisplay,
 } from './conversationModel';
-import { isBlockingUIRequestEvent, type QueuedCommand, type RunStreams } from './runStreams';
+import {
+  isBlockingUIRequestEvent,
+  type QueuedCommand,
+  type RunStreams,
+  type StreamError,
+  streamErrorFromEvent,
+} from './runStreams';
 import { applyChatStreamEvent } from './state';
 import { buildUserContent } from './useChatAttachments';
 import { upsertConversationSummary } from './useConversationList';
@@ -78,7 +84,7 @@ export interface MessageSenderOptions {
   setConversation: Dispatch<SetStateAction<Conversation | null>>;
   setConversations: Dispatch<SetStateAction<Conversation[]>>;
   setMessages: Dispatch<SetStateAction<ChatRenderMessage[]>>;
-  setStreamError: Dispatch<SetStateAction<string | null>>;
+  setStreamError: Dispatch<SetStateAction<StreamError | null>>;
   setAttachments: Dispatch<SetStateAction<PendingImageAttachment[]>>;
   setConversationStreamVersion: Dispatch<SetStateAction<number>>;
   refreshConversations: () => Promise<unknown>;
@@ -402,9 +408,10 @@ export const createMessageSender = ({
 
             if (event.kind === 'error') {
               successful = false;
-              streamedError = event.error || 'Chat request failed';
+              const error = streamErrorFromEvent(event);
+              streamedError = error.message;
               if (shouldUpdateCurrentView) {
-                setStreamError(streamedError);
+                setStreamError(error);
               }
               return;
             }
@@ -509,7 +516,7 @@ export const createMessageSender = ({
       ) {
         conversationPathOverrideRef.current = null;
         if (!queuedConversationId) setAttachments(attachmentsForSend);
-        setStreamError(message);
+        setStreamError({ message });
         showToast(message, 'error');
       }
     } finally {

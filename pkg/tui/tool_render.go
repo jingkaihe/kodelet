@@ -18,7 +18,10 @@ type toolRenderGroup struct {
 	changeIndex  int
 	label        string
 	labelParts   []toolRenderLabelPart
-	statusParts  []toolRenderLabelPart
+	statusParts  []string
+	outcome      tooltypes.ToolOutcome
+	clock        bool
+	hasUnknown   bool
 	indent       int
 	runningLabel string
 	body         string
@@ -47,14 +50,23 @@ func (m *model) toolRenderGroups(block assistantBlock) []toolRenderGroup {
 
 	for idx := 0; idx < len(block.tools); {
 		tool := block.tools[idx]
+		outcome := toolOutcome(tool)
 		switch {
 		case normalizedToolName(tool) == "code_execute":
 			end := idx + 1
-			for end < len(block.tools) && normalizedToolName(block.tools[end]) == "code_execute" {
+			for outcome == "" && end < len(block.tools) &&
+				normalizedToolName(block.tools[end]) == "code_execute" && toolOutcome(block.tools[end]) == "" {
 				end++
 			}
 			groups = append(groups, m.buildCodeExecutionRun(block, idx, end)...)
 			idx = end
+
+		case outcomeLabels[outcome] != "" || isClockTool(tool):
+			group := buildOutcomeGroup(tool, outcome)
+			group.toolStart, group.toolEnd = idx, idx
+			group.expanded = block.expanded || tool.expanded
+			groups = append(groups, group)
+			idx++
 
 		case normalizedToolName(tool) == "browser":
 			groups = append(groups, m.buildBrowserToolGroup(block, idx))
@@ -66,7 +78,8 @@ func (m *model) toolRenderGroups(block assistantBlock) []toolRenderGroup {
 
 		case isBashTool(tool):
 			end := idx + 1
-			for end < len(block.tools) && isBashTool(block.tools[end]) && !isImageAttachmentTool(block.tools[end]) {
+			for end < len(block.tools) && isBashTool(block.tools[end]) &&
+				!isImageAttachmentTool(block.tools[end]) && toolOutcome(block.tools[end]) == "" {
 				end++
 			}
 			groups = append(groups, m.buildBashToolGroup(block, idx, end))
@@ -111,7 +124,7 @@ func (m *model) buildCodeExecutionRun(block assistantBlock, start, end int) []to
 		toolStart: start, toolEnd: end - 1, changeIndex: -1, codeParent: true,
 		label: fmt.Sprintf("%d code executions", end-start), failed: true,
 	}
-	total, failed, running, executionFailures := 0, 0, 0, 0
+	var total, failed, blocked, cancelled, unknown, running, executionFailures int
 	var durationMs int64
 	timed, hasCalls, hasMedia := true, false, false
 	for _, tool := range block.tools[start:end] {
@@ -128,42 +141,53 @@ func (m *model) buildCodeExecutionRun(block assistantBlock, start, end int) []to
 				hasMedia = hasMedia || item.Type == "image" || item.Type == "artifact"
 			}
 		}
-		callCount, callFailures, callRunning := renderers.CodeExecutionCallCounts(meta.Calls)
-		total += callCount
-		failed += callFailures
-		running += callRunning
-		if tool.failed && callFailures == 0 {
+		counts := renderers.CodeExecutionOutcomes(meta.Calls)
+		total += counts.Total
+		failed += counts.Failed
+		blocked += counts.Blocked
+		cancelled += counts.Cancelled
+		unknown += counts.Unknown
+		running += counts.Running
+		if tool.failed && toolOutcome(tool) == "" && counts.Failed+counts.Blocked+counts.Cancelled+counts.Unknown == 0 {
 			executionFailures++
 		}
+	}
+	parent.hasUnknown = unknown > 0
+	addStatus := func(style lipgloss.Style, text string) {
+		parent.statusParts = append(parent.statusParts, renderPersistentStyle(style, text))
 	}
 	if timed {
 		duration := (time.Duration(durationMs) * time.Millisecond).String()
 		if durationMs == 0 {
 			duration = "<1ms"
 		}
-		parent.statusParts = append(parent.statusParts, toolRenderLabelPart{text: duration})
+		addStatus(mutedStyle, duration)
 	}
 	if hasCalls {
-		parent.statusParts = append(parent.statusParts, toolRenderLabelPart{
-			text: fmt.Sprintf("%d tool %s", total, pluralize(total, "call", "calls")),
-		})
+		addStatus(mutedStyle, fmt.Sprintf("%d tool %s", total, pluralize(total, "call", "calls")))
 	}
 	if failed > 0 {
-		parent.statusParts = append(parent.statusParts, toolRenderLabelPart{kind: diffview.LineRemoved, text: fmt.Sprintf("%d failed", failed)})
+		addStatus(steeringErrorStyle, fmt.Sprintf("%d failed", failed))
+	}
+	if blocked > 0 {
+		addStatus(mutedStyle, fmt.Sprintf("%d blocked", blocked))
+	}
+	if cancelled > 0 {
+		addStatus(mutedStyle, fmt.Sprintf("%d cancelled", cancelled))
+	}
+	if unknown > 0 {
+		addStatus(uiNotificationWarningTitleStyle, fmt.Sprintf("%d unknown", unknown))
 	}
 	if running > 0 {
-		parent.statusParts = append(parent.statusParts, toolRenderLabelPart{text: fmt.Sprintf("%d running", running)})
+		addStatus(mutedStyle, fmt.Sprintf("%d running", running))
 	}
 	if executionFailures > 0 {
-		parent.statusParts = append(parent.statusParts, toolRenderLabelPart{
-			kind: diffview.LineRemoved,
-			text: fmt.Sprintf("%d %s failed", executionFailures, pluralize(executionFailures, "execution", "executions")),
-		})
+		addStatus(steeringErrorStyle, fmt.Sprintf("%d %s failed", executionFailures, pluralize(executionFailures, "execution", "executions")))
 	}
 	if end-start == 1 {
 		groups := m.buildCodeExecutionToolGroups(block, start, false)
-		groups[0].label = "Code execution"
 		groups[0].statusParts = parent.statusParts
+		groups[0].hasUnknown = parent.hasUnknown
 		return groups
 	}
 	first := block.tools[start]
@@ -193,7 +217,10 @@ func (m *model) buildCodeExecutionToolGroups(block assistantBlock, idx int, grou
 	if tool.structured != nil {
 		tooltypes.ExtractMetadata(tool.structured.Metadata, &meta)
 	}
-	label := renderers.CodeExecutionSummary(meta)
+	label := "Code execution"
+	if grouped {
+		label = renderers.CodeExecutionSummary(meta)
+	}
 	expanded := func(key string) bool {
 		if value, exists := tool.expandedCode[key]; exists {
 			return value
@@ -209,6 +236,14 @@ func (m *model) buildCodeExecutionToolGroups(block assistantBlock, idx int, grou
 	}
 	if tool.failed {
 		parent.body, parent.wrapBody = sanitizeExtensionTranscriptText(fileChangeErrorText(tool)), true
+	}
+	if outcome := toolOutcome(tool); outcomeLabels[outcome] != "" {
+		group := buildOutcomeGroup(tool, outcome)
+		parent.outcome, parent.label, parent.failed = group.outcome, group.label, group.failed
+		if len(meta.Calls) == 0 && len(meta.Items) == 0 && len(meta.Outputs) == 0 {
+			parent.body, parent.wrapBody = group.body, true
+			return []toolRenderGroup{parent}
+		}
 	}
 	groups := []toolRenderGroup{parent}
 	if !parent.expanded {
@@ -246,37 +281,7 @@ func (m *model) buildCodeExecutionToolGroups(block assistantBlock, idx int, grou
 	nested.width = max(1, m.width-2)
 	nested.viewport.SetWidth(max(1, m.viewport.Width()-2))
 	for callIndex, call := range meta.Calls {
-		var children []toolRenderGroup
-		active := call.Status == "running" || call.Status == "queued"
-		failed := !active && (call.Status != "completed" || (call.Result != nil && !call.Result.Success))
-		if call.Result != nil || (call.ToolName == "bash" && len(call.Input) > 0) {
-			childBlock := assistantBlock{tools: []toolCall{{
-				id: call.CallID, name: call.ToolName, input: string(call.Input),
-				done: !active, failed: failed,
-				structured: call.Result, result: structuredToolResultText(call.Result),
-			}}}
-			children = nested.toolRenderGroups(childBlock)
-		} else {
-			note := "Child tool details were not saved for this invocation."
-			if call.DetailsOmitted {
-				note = "Child tool details exceeded the storage limit."
-			} else if !tool.done {
-				note = "Child tool details are available when code execution finishes."
-			}
-			label := sanitizeExtensionUIText(call.ToolName + " · " + call.Status)
-			children = []toolRenderGroup{{
-				label: label, runningLabel: label, body: note, wrapBody: true, changeIndex: -1,
-				active: active,
-			}}
-		}
-		for _, child := range children {
-			child.failed = failed
-			if call.ToolName == "bash" {
-				if description := stringField(toolInputFields(string(call.Input)), "description"); description != "" {
-					child.label = sanitizeExtensionUIText("bash · " + description)
-					child.runningLabel = child.label
-				}
-			}
+		for _, child := range nested.codeExecutionChildGroups(call, tool.done) {
 			child.codeKey = fmt.Sprintf("%s:%d:%d", call.CallID, callIndex, child.changeIndex)
 			child.indent = 2
 			child.toolStart, child.toolEnd, child.changeIndex = idx, idx, -1
@@ -286,6 +291,52 @@ func (m *model) buildCodeExecutionToolGroups(block assistantBlock, idx int, grou
 	}
 	m.transcriptElapsedClocks = nested.transcriptElapsedClocks
 	return groups
+}
+
+func (m *model) codeExecutionChildGroups(call tooltypes.CodeExecutionCall, parentDone bool) []toolRenderGroup {
+	active := call.Status == "running" || call.Status == "queued"
+	tool := toolCall{
+		id: call.CallID, name: call.ToolName, input: string(call.Input), structured: call.Result,
+		done: !active, failed: !active && (call.Status != "completed" || (call.Result != nil && !call.Result.Success)),
+	}
+	var group toolRenderGroup
+	outcome := call.Outcome()
+	switch {
+	case outcomeLabels[outcome] != "" || isClockTool(tool):
+		group = buildOutcomeGroup(tool, outcome)
+		if call.ErrorKind != "" && (call.Result == nil || call.Result.Error == "") {
+			group.body = strings.TrimSpace(group.body + "\nError kind: " + sanitizeExtensionUIText(call.ErrorKind))
+		}
+	case call.Result != nil || (call.ToolName == "bash" && len(call.Input) > 0):
+		tool.result = structuredToolResultText(call.Result)
+		children := m.toolRenderGroups(assistantBlock{tools: []toolCall{tool}})
+		for i := range children {
+			children[i].failed = tool.failed
+			if call.ToolName == "bash" {
+				if description := stringField(toolInputFields(tool.input), "description"); description != "" {
+					children[i].label = sanitizeExtensionUIText("bash · " + description)
+					children[i].runningLabel = children[i].label
+				}
+			}
+		}
+		return children
+	default:
+		label := sanitizeExtensionUIText(call.ToolName + " · " + call.Status)
+		group = toolRenderGroup{
+			label: label, runningLabel: label, wrapBody: true, changeIndex: -1,
+			active: active, failed: tool.failed,
+		}
+	}
+	if call.Result == nil && (group.body == "" || call.DetailsOmitted) {
+		note := "Child tool details were not saved for this invocation."
+		if call.DetailsOmitted {
+			note = "Child tool details exceeded the storage limit."
+		} else if !parentDone {
+			note = "Child tool details are available when code execution finishes."
+		}
+		group.body = strings.TrimSpace(group.body + "\n" + note)
+	}
+	return []toolRenderGroup{group}
 }
 
 func (m model) buildBrowserToolGroup(block assistantBlock, idx int) toolRenderGroup {
@@ -1081,7 +1132,8 @@ func isExtensionPresentationTool(tool toolCall) bool {
 }
 
 func isFallbackAggregateTool(tool toolCall) bool {
-	return normalizedToolName(tool) != "browser" &&
+	return toolOutcome(tool) == "" && !isClockTool(tool) &&
+		normalizedToolName(tool) != "browser" &&
 		normalizedToolName(tool) != "code_execute" &&
 		!isBashTool(tool) &&
 		!isApplyPatchTool(tool) &&

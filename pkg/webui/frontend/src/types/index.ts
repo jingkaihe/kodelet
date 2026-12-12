@@ -48,6 +48,8 @@ export interface ToolResult {
   toolName: string;
   metadataType?: string;
   success: boolean;
+  outcome?: string;
+  data?: unknown;
   error?: string;
   attachments?: ToolAttachment[];
   metadata?:
@@ -692,6 +694,7 @@ export interface ChatStreamEvent {
   ui_widget_revision?: string;
   cancelled?: boolean;
   error?: string;
+  errorCode?: string;
 }
 
 /** A turn's saved status, which outlives the connection that submitted it. */
@@ -703,6 +706,7 @@ export interface TurnReceipt {
   cancelRequested?: boolean;
   result?: string;
   error?: string;
+  errorCode?: string;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -831,6 +835,7 @@ export interface ChatRenderToolCall {
   name: string;
   input: string;
   result?: ToolResult;
+  detailsNote?: string;
   inProgress?: boolean;
 }
 
@@ -1003,6 +1008,7 @@ export interface CodeExecutionMetadata {
     status: string;
     durationMs: number;
     errorKind?: string;
+    outcome?: string;
     input?: Record<string, unknown>;
     result?: ToolResult;
     detailsOmitted?: boolean;

@@ -19,6 +19,7 @@ import (
 	"github.com/jingkaihe/kodelet/pkg/llm"
 	convtypes "github.com/jingkaihe/kodelet/pkg/types/conversations"
 	llmtypes "github.com/jingkaihe/kodelet/pkg/types/llm"
+	tooltypes "github.com/jingkaihe/kodelet/pkg/types/tools"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -195,12 +196,13 @@ data: {"type":"response.completed","response":{"id":"done","status":"completed"}
 		environment: &checkpointRecipeEnvironment{agentenv.NewLocalEnvironment(workspace, nil)},
 	})
 	const id = "recipe-policy"
+	sink := &recordingChatSink{}
 	send := func(message string) llmtypes.Thread {
 		t.Helper()
 		_, err := executor.Run(t.Context(), ChatRequest{
 			ConversationID: id, RunnerID: "runner", Message: message, CWD: workspace,
 			Options: &llmtypes.ExecutionOptions{MaxTurns: new(1)},
-		}, &recordingChatSink{})
+		}, sink)
 		require.NoError(t, err)
 		return executor.sessions[id].thread
 	}
@@ -212,6 +214,17 @@ data: {"type":"response.completed","response":{"id":"done","status":"completed"}
 	require.NoError(t, err)
 	assert.True(t, record.ToolResults["read-1"].Success)
 	assert.Contains(t, record.ToolResults["read-2"].Error, "not allowed")
+	assert.NotContains(t, record.ToolResults["read-2"].Error, "extension")
+	assert.Equal(t, tooltypes.OutcomeBlockedByRecipe, record.ToolResults["read-2"].Outcome)
+	var live []tooltypes.ToolOutcome
+	for _, event := range sink.events {
+		if event.Kind == "tool-result" {
+			require.NotNil(t, event.ToolResult)
+			live = append(live, event.ToolResult.Outcome)
+		}
+	}
+	assert.Equal(t, []tooltypes.ToolOutcome{"", tooltypes.OutcomeBlockedByRecipe, ""}, live)
+	assert.False(t, thread.GetConfig().RecipeToolRestriction)
 	assert.True(t, record.ToolResults["read-3"].Success, record.ToolResults["read-3"].Error)
 	assert.Equal(t, []string{"bash", "file_read"}, thread.GetConfig().AllowedTools)
 	assert.Empty(t, thread.GetConfig().RecipeName)

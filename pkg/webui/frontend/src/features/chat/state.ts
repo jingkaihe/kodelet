@@ -8,6 +8,7 @@ import type {
   Conversation,
   Message,
   RealtimeEvent,
+  ToolResult,
 } from '../../types';
 
 const hasRenderableContent = (content: string | ContentBlock[] | undefined): boolean => {
@@ -197,6 +198,10 @@ const setMostRecentBlockProgress = (
   }
 };
 
+// Base results can have a placeholder name. Keep the invoked tool in that case.
+const resultToolName = (result?: ToolResult) =>
+  result?.toolName === 'unknown' ? undefined : result?.toolName;
+
 const applyToolResultEvent = (
   messages: ChatRenderMessage[],
   event: ChatStreamEvent,
@@ -223,7 +228,7 @@ const applyToolResultEvent = (
         const nextTool = {
           ...tool,
           result: event.tool_result,
-          name: event.tool_result?.toolName || event.tool_name || tool.name,
+          name: resultToolName(event.tool_result) || event.tool_name || tool.name,
         };
         if (inProgress) {
           nextTool.inProgress = true;
@@ -251,7 +256,7 @@ const applyToolResultEvent = (
       : undefined;
   const tool: ChatRenderToolCall = {
     callId: event.tool_call_id || '',
-    name: event.tool_result?.toolName || event.tool_name || 'unknown',
+    name: resultToolName(event.tool_result) || event.tool_name || 'unknown',
     input: event.input || (command ? JSON.stringify({ command }) : '{}'),
     result: event.tool_result,
   };
@@ -330,7 +335,7 @@ export const conversationToChatMessages = (
           // Subscription providers may capitalize names in stored tool calls.
           // The structured result identifies the tool that actually executed.
           name:
-            conversation.toolResults?.[toolCall.id]?.toolName ||
+            resultToolName(conversation.toolResults?.[toolCall.id]) ||
             toolCall.function?.name ||
             'unknown',
           input: toolCall.function?.arguments || '{}',

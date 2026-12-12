@@ -200,7 +200,7 @@ func TestRecipeRestrictsAdvertisedTools(t *testing.T) {
 		stopChunk(nil, &genai.Part{Text: "done"}),
 	}}}
 	thread := newTestThread(t, stream, "bash", "file_read")
-	thread.SetCommandConfig("limited", []string{"bash"})
+	thread.SetCommandConfig(llmtypes.Config{RecipeName: "limited", AllowedTools: []string{"bash"}, RecipeToolRestriction: true})
 	_, err := thread.SendMessage(t.Context(), "restricted", &llmtypes.StringCollectorHandler{Silent: true}, llmtypes.MessageOpt{DisableUsageLog: true})
 	require.NoError(t, err)
 	require.Len(t, stream.configs, 1)

@@ -51,9 +51,12 @@ func reloadResourcesDefinition() ToolDefinition {
 // host-owned request. It must never wait for reload from inside a tool batch.
 func (e *RemoteEnvironment) requestReload(ctx context.Context, request ToolRequest) (ToolExecution, error) {
 	definition, allowed := e.Manifest().ToolDefinition(ReloadResourcesToolName)
-	result := tooltypes.BaseToolResult{}
 	if !allowed || definition.Placement != ToolPlacementControlPlane {
-		result.Error = "resource reload is not available or permitted for this run"
+		result := tooltypes.BaseToolResult{
+			Error:          "resource reload is not available or permitted for this run",
+			FailureKind:    "blocked",
+			FailureOutcome: "not_started",
+		}
 		structured := result.StructuredData()
 		structured.ToolName = ReloadResourcesToolName
 		return ToolExecution{Input: request.Input, Result: result, StructuredResult: structured}, nil
@@ -64,16 +67,24 @@ func (e *RemoteEnvironment) requestReload(ctx context.Context, request ToolReque
 	}
 	request.Input = decision.Input
 	var input map[string]json.RawMessage
+	var result tooltypes.ToolResult
 	switch {
 	case decision.Blocked:
-		result.Error = decision.Reason
-		if result.Error == "" {
-			result.Error = "resource reload blocked by extension policy"
+		reason := decision.Reason
+		if reason == "" {
+			reason = "resource reload is not permitted"
 		}
+		result = tooltypes.NewBlockedToolResult(request.Name, reason)
 	case json.Unmarshal([]byte(request.Input), &input) != nil || input == nil || len(input) != 0:
-		result.Error = "reload_resources expects an empty object"
+		result = tooltypes.BaseToolResult{
+			Error:          "reload_resources expects an empty object",
+			FailureKind:    "invalid_input",
+			FailureOutcome: "not_started",
+		}
 	default:
-		result.Result = "Reload requested. The current tool batch will finish before resources are replaced; the next message will report the outcome."
+		result = tooltypes.BaseToolResult{
+			Result: "Reload requested. The current tool batch will finish before resources are replaced; the next message will report the outcome.",
+		}
 	}
 	structured := result.StructuredData()
 	structured.ToolName = ReloadResourcesToolName

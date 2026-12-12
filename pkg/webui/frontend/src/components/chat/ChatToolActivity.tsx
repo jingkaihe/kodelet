@@ -1,4 +1,4 @@
-import { Check, ChevronRight, X } from 'lucide-react';
+import { Check, ChevronRight, Minus, X } from 'lucide-react';
 import React from 'react';
 import type {
   ApplyPatchChange,
@@ -12,7 +12,7 @@ import ToolRenderer from '../ToolRenderer';
 import { getFileChangeSummary } from '../tool-renderers/ApplyPatchRenderer';
 import BrowserRenderer, { getBrowserMetadata } from '../tool-renderers/BrowserRenderer';
 import CodeExecutionRenderer, {
-  codeExecutionCallCounts,
+  codeExecutionCallDetails,
   codeExecutionSummary,
 } from '../tool-renderers/CodeExecutionRenderer';
 import {
@@ -20,9 +20,12 @@ import {
   normalizeToolName,
   ReferenceCodeBlock,
   ReferenceDiffBlock,
+  ReferenceToolKVGrid,
+  ReferenceToolNote,
 } from '../tool-renderers/reference';
 import { formatTaskRunElapsed, getTaskRunSnapshot } from '../tool-renderers/TaskRunRenderer';
 import ToolImageAttachments, { imageAttachmentURL } from '../tool-renderers/ToolImageAttachments';
+import { codeCallStatus, isClockTool, toolLabel, toolOutcome } from '../tool-renderers/toolOutcome';
 
 interface ChatToolActivityProps {
   tools: ChatRenderToolCall[];
@@ -276,6 +279,8 @@ const getViewImagePath = (tool: ChatRenderToolCall): string | undefined =>
   getStringField(parseToolInput(tool.input), 'path');
 
 export const getToolSummary = (toolCall: ChatRenderToolCall): string => {
+  const outcome = toolOutcome(toolCall.result);
+  if (outcome) return `${toolLabel(toolCall.name)} · ${outcome.label}`;
   const normalizedToolName = normalizeToolName(toolCall.name);
   const input = parseToolInput(toolCall.input);
   const metadata = getMetadataRecord(toolCall.result);
@@ -327,6 +332,21 @@ export const getToolSummary = (toolCall: ChatRenderToolCall): string => {
   }
 
   switch (normalizedToolName) {
+    case 'clock_now':
+      return 'Check time';
+    case 'clock_sleep': {
+      if (!toolCall.inProgress && toolCall.result) {
+        if (!toolCall.result.success) return 'Wait';
+        return toolCall.result.outcome === 'interrupted_by_user'
+          ? 'Wait interrupted by user message'
+          : 'Wait complete';
+      }
+      const seconds = getNumberField(input, 'seconds');
+      return seconds && seconds > 0 && Number.isInteger(seconds)
+        ? `Waiting up to ${seconds} ${seconds === 1 ? 'second' : 'seconds'}`
+        : 'Waiting';
+    }
+
     case 'bash':
       return formatToolSummary(
         'Bash',
@@ -432,13 +452,16 @@ export const getToolActivityStatus = (toolCall: ChatRenderToolCall): string => {
     return 'running';
   }
 
+  const outcome = toolOutcome(toolCall.result);
+  if (outcome) return outcome.status;
+
   if (!toolCall.result.success) {
     return 'failed';
   }
 
   if (normalizedToolName === 'code_execute' || toolCall.result.metadataType === 'code_execute') {
     const calls = (toolCall.result.metadata as CodeExecutionMetadata | undefined)?.calls;
-    if (calls?.some((call) => !['completed', 'queued', 'running'].includes(call.status))) {
+    if (calls?.some((call) => codeCallStatus(call) === 'failed')) {
       return 'failed';
     }
   }
@@ -669,15 +692,46 @@ const builtinToolNames = new Set([
   'web_fetch',
 ]);
 
-const toolGroupKind = (
-  tool: ChatRenderToolCall
-): 'commands' | 'tools' | 'code' | 'file' | 'image' | 'browser' | 'skill' | 'extension' => {
+const OutcomeDetails = ({ tool }: { tool: ChatRenderToolCall }) => {
+  const { result } = tool;
+  const input = tool.input.trim() === '{}' ? '' : tool.input.trim();
+  const time =
+    !tool.inProgress && isClockTool(tool.name) && result?.success
+      ? (typeof result.data === 'string' && result.data) ||
+        result.timestamp?.replace(/\.\d+Z$/, 'Z')
+      : undefined;
+  const error = result?.error || getStringField(getMetadataRecord(result), 'reason');
+  if (!input && !time && !error && !tool.detailsNote) {
+    return (
+      <ReferenceToolNote
+        text={tool.inProgress || !result ? 'Awaiting tool result…' : 'No additional details.'}
+      />
+    );
+  }
+  return (
+    <div className="quiet-tool-detail">
+      {input ? (
+        <>
+          <div className="quiet-tool-line">Input</div>
+          <ReferenceCodeBlock content={formatToolInputPreview(input)} language="json" />
+        </>
+      ) : null}
+      {time ? <ReferenceToolKVGrid items={[{ label: 'Time', value: time }]} /> : null}
+      <ReferenceToolNote text={error} />
+      <ReferenceToolNote text={tool.detailsNote} />
+    </div>
+  );
+};
+
+const toolGroupKind = (tool: ChatRenderToolCall) => {
   const name = normalizeToolName(tool.name);
+  if (toolOutcome(tool.result)) return 'outcome';
   if (name === 'code_execute' || tool.result?.metadataType === 'code_execute') return 'code';
   if (name === 'browser' || tool.result?.metadataType === 'browser') return 'browser';
   if (tool.result?.metadataType === 'extension_tool' || getExtensionToolPresentation(tool.result)) {
     return 'extension';
   }
+  if (isClockTool(name)) return 'outcome';
   if (name === 'bash') return 'commands';
   if (name === 'view_image' || tool.result?.metadataType === 'view_image') return 'image';
   if (['apply_patch', 'file_edit', 'file_read', 'file_write'].includes(name)) return 'file';
@@ -702,24 +756,19 @@ const codeExecutionGroupSummary = (tools: ChatRenderToolCall[]) => {
   const executionFailures = tools.filter(
     (tool, index) =>
       tool.result?.success === false &&
-      !metadata[index]?.calls?.some(
-        (call) => !['completed', 'queued', 'running'].includes(call.status)
-      )
+      !toolOutcome(tool.result) &&
+      !metadata[index]?.calls?.some((call) => !['done', 'running'].includes(codeCallStatus(call)))
   ).length;
-  const { total, failed, running } = codeExecutionCallCounts(calls);
-  const details: Array<{ text: string; failed?: boolean }> = [];
-  if (metadata.some((meta) => Array.isArray(meta?.calls))) {
-    details.push({ text: `${total} tool ${total === 1 ? 'call' : 'calls'}` });
-  }
-  if (failed) details.push({ text: `${failed} failed`, failed: true });
-  if (running) details.push({ text: `${running} running` });
+  const { details, unknown } = metadata.some((meta) => Array.isArray(meta?.calls))
+    ? codeExecutionCallDetails(calls)
+    : { details: [], unknown: false };
   if (executionFailures) {
     details.push({
       text: `${executionFailures} ${executionFailures === 1 ? 'execution' : 'executions'} failed`,
-      failed: true,
+      status: 'failed',
     });
   }
-  return { duration, details };
+  return { duration, details, unknown };
 };
 
 const ChatToolActivity: React.FC<ChatToolActivityProps> = ({ tools, nested = false }) => {
@@ -770,8 +819,17 @@ const ChatToolActivity: React.FC<ChatToolActivityProps> = ({ tools, nested = fal
         const commands = kind === 'commands';
         const browser = kind === 'browser';
         const codeExecution = kind === 'code';
+        const outcome = kind === 'outcome';
+        // An interrupted script can still have child snapshots, including warnings.
+        const script =
+          outcome && normalizeToolName(toolCall.name) === 'code_execute'
+            ? (toolCall.result?.metadata as CodeExecutionMetadata | undefined)
+            : undefined;
         const codeGroup = codeExecution && group.length > 1;
-        const codeSummary = codeExecution ? codeExecutionGroupSummary(group) : undefined;
+        const codeSummary =
+          codeExecution || script?.calls?.length || script?.items?.length || script?.outputs?.length
+            ? codeExecutionGroupSummary(group)
+            : undefined;
         // Code media stays inline with selected text, not in an outside gallery.
         // Open these cards initially so previews remain visible on completion.
         const codeMedia =
@@ -807,23 +865,30 @@ const ChatToolActivity: React.FC<ChatToolActivityProps> = ({ tools, nested = fal
           : failedCount
             ? 'failed'
             : getToolActivityStatus(toolCall);
+        const neutral = activityStatus === 'blocked' || activityStatus === 'cancelled';
+        const warning = activityStatus === 'unknown' || codeSummary?.unknown;
+        const Marker = failed ? X : neutral ? Minus : Check;
 
         return (
           <React.Fragment key={toolCall.callId || `${toolCall.name}-${groupIndex}`}>
             <ActivityDetails
               status={activityStatus}
-              preserveOpen={nested || codeExecution}
+              preserveOpen={nested || !!codeSummary}
               className={cn(
                 'activity-card',
                 commands && 'activity-command-group',
                 kind === 'tools' && 'activity-tool-group',
-                codeExecution && 'activity-code-group',
+                codeSummary && 'activity-code-group',
                 browser && 'activity-browser',
+                outcome && 'activity-outcome',
+                neutral && 'activity-card-neutral',
+                warning && 'activity-card-warning',
                 running && 'activity-card-live',
                 failed && 'activity-card-error'
               )}
               open={
                 !nested &&
+                !outcome &&
                 (running || codeMedia || ((browser || kind === 'skill') && failedCount > 0))
                   ? true
                   : undefined
@@ -831,7 +896,7 @@ const ChatToolActivity: React.FC<ChatToolActivityProps> = ({ tools, nested = fal
               summary={
                 <summary className="tool-summary activity-summary" title={summaryText}>
                   <span className="activity-marker" aria-hidden="true">
-                    {running ? <Spinner /> : failed ? <X size={14} /> : <Check size={14} />}
+                    {warning ? '!' : running ? <Spinner /> : <Marker size={14} />}
                   </span>
                   <ActivitySummaryText summaryText={summaryText} />
                   <span className="tool-summary-chevron" aria-hidden="true">
@@ -850,13 +915,18 @@ const ChatToolActivity: React.FC<ChatToolActivityProps> = ({ tools, nested = fal
                       {codeSummary.details.map((detail, index) => (
                         <React.Fragment key={detail.text}>
                           {codeSummary.duration || index > 0 ? ' · ' : null}
-                          <span className={detail.failed ? 'code-execution-failure' : undefined}>
+                          <span
+                            className={cn(
+                              detail.status === 'failed' && 'code-execution-failure',
+                              detail.status === 'unknown' && 'code-execution-warning'
+                            )}
+                          >
                             {detail.text}
                           </span>
                         </React.Fragment>
                       ))}
                     </span>
-                  ) : builtin ? (
+                  ) : outcome ? null : builtin ? (
                     failedCount > 0 ? (
                       <span className="tool-summary-status">{failedCount} failed</span>
                     ) : null
@@ -911,7 +981,9 @@ const ChatToolActivity: React.FC<ChatToolActivityProps> = ({ tools, nested = fal
                             ) : null}
                           </div>
                         ) : null}
-                        {normalizeToolName(tool.name) === 'code_execute' && !tool.result ? (
+                        {outcome && !codeSummary ? (
+                          <OutcomeDetails tool={tool} />
+                        ) : normalizeToolName(tool.name) === 'code_execute' && !tool.result ? (
                           <CodeExecutionRenderer
                             isPartial
                             toolInput={tool.input}

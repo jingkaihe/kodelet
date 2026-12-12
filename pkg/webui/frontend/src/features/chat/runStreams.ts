@@ -1,6 +1,16 @@
 import { useState } from 'react';
 import type { ChatStreamEvent, PendingImageAttachment } from '../../types';
 
+export interface StreamError {
+  message: string;
+  errorCode?: string;
+}
+
+export const streamErrorFromEvent = (event: ChatStreamEvent): StreamError => ({
+  message: event.error || 'Chat request failed',
+  errorCode: event.errorCode,
+});
+
 /** A slash command waiting for its conversation's run to finish successfully. */
 export interface QueuedCommand {
   prompt: string;

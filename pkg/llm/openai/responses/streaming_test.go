@@ -1002,10 +1002,11 @@ func TestInterruptedParallelBatchSurvivesSQLiteResume(t *testing.T) {
 				require.NotNil(t, batch[i+2].OfFunctionCallOutput)
 				assert.Equal(t, id, batch[i+2].OfFunctionCallOutput.CallID.Value)
 			}
-			assert.Contains(t, batch[2].OfFunctionCallOutput.Output.OfString.Value, "outcome unknown")
+			assert.Contains(t, batch[2].OfFunctionCallOutput.Output.OfString.Value, "Tool outcome unknown. Check for side effects before retrying.")
 			assert.NotContains(t, batch[2].OfFunctionCallOutput.Output.OfString.Value, failure.Error())
 			structured := resumed.GetStructuredToolResults()
-			assert.Contains(t, structured["wait"].Error, "outcome unknown")
+			assert.Equal(t, "Tool outcome unknown.", structured["wait"].Error)
+			assert.Equal(t, tooltypes.OutcomeUnknown, structured["wait"].Outcome)
 			assert.Equal(t, "clock_sleep", structured["wait"].ToolName)
 			assert.True(t, structured["now"].Success)
 			assert.Contains(t, batch[3].OfFunctionCallOutput.Output.OfString.Value, structured["now"].Timestamp.UTC().Format(time.RFC3339))
@@ -1122,6 +1123,7 @@ func TestProcessStreamRechecksCancellationBeforeEachFunctionCall(t *testing.T) {
 	assert.Contains(t, thread.storedItems[1].Output, "not started")
 	structuredResult, ok := thread.GetStructuredToolResults()["call_cancelled_during_launch"]
 	require.True(t, ok)
+	assert.Equal(t, tooltypes.OutcomeCancelledBeforeExecution, structuredResult.Outcome)
 	assert.False(t, structuredResult.Success)
 	assert.Equal(t, "recording_tool", structuredResult.ToolName)
 	select {

@@ -59,6 +59,12 @@ func (s *Service) codeExecutionContext(ctx context.Context, run *activeRun, para
 	}
 	return tools.CodeExecutionContext{
 		Definitions: definitions,
+		Denial: func(name string) tooltypes.ToolOutcome {
+			if _, exists := available[name]; !exists {
+				return tooltypes.OutcomeBlocked
+			}
+			return s.runToolDenial(run, name)
+		},
 		ValidateImage: func(detail string) error {
 			if !allowed["view_image"] || !s.runToolAllowed(run, "view_image") {
 				return errors.New("image emission requires view_image permission")

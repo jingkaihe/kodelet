@@ -267,6 +267,7 @@ type conversationDefaults struct {
 
 type conversationRun struct {
 	conversationKey string
+	streamedError   string
 	turnID          string
 	cancel          context.CancelFunc
 	observed        bool

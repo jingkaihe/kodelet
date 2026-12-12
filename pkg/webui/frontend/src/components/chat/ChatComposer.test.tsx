@@ -168,9 +168,10 @@ describe('ChatComposer', () => {
   });
 
   it('does not offer reload for a notice without a recovery action', () => {
-    renderComposer({ streamError: 'Select a workspace runner to start a chat.' });
+    renderComposer({ workspaceNotice: 'Select a workspace runner to start a chat.' });
 
     expect(screen.getByText('Select a workspace runner to start a chat.')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Reload' })).not.toBeInTheDocument();
   });
 

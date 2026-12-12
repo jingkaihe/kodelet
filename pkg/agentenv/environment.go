@@ -204,7 +204,26 @@ func (allowed TurnTools) Allows(name string) bool {
 
 // ToolAllowed intersects the turn patch with host and request restrictions.
 func (allowed TurnTools) ToolAllowed(config llmtypes.Config, name string) bool {
-	return allowed.Allows(name) && environmentToolAllowed(config, name)
+	return allowed.Denial(config, name) == ""
+}
+
+// Denial identifies the policy that denied a tool, or returns an empty outcome
+// when permitted. Patches start with the already filtered host catalog, so an
+// absent name alone is not evidence that an extension removed it.
+func (allowed TurnTools) Denial(config llmtypes.Config, name string) tooltypes.ToolOutcome {
+	if environmentToolAllowed(config, name) {
+		if !allowed.Allows(name) {
+			return tooltypes.OutcomeBlockedByExtension
+		}
+		return ""
+	}
+	if config.RecipeToolRestriction && len(config.AllowedTools) > 0 {
+		config.AllowedTools = nil
+		if environmentToolAllowed(config, name) {
+			return tooltypes.OutcomeBlockedByRecipe
+		}
+	}
+	return tooltypes.OutcomeBlocked
 }
 
 func environmentToolAllowed(config llmtypes.Config, name string) bool {
@@ -281,8 +300,12 @@ type ToolExecution struct {
 }
 
 // BlockedTurnTool reports a policy denial before hooks or tool execution.
-func BlockedTurnTool(name, input string) ToolExecution {
-	result := tooltypes.NewBlockedToolResult(name, name+" is not allowed for this turn")
+func BlockedTurnTool(name, input string, denial tooltypes.ToolOutcome) ToolExecution {
+	result := tooltypes.BlockedToolResult{
+		ToolName: name,
+		Reason:   name + " is not allowed for this turn",
+		Outcome:  denial,
+	}
 	return ToolExecution{
 		Input:            input,
 		Result:           result,

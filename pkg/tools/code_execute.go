@@ -23,6 +23,8 @@ import (
 // never decoded from tool input and cannot be replaced by an input hook.
 type CodeExecutionContext struct {
 	Definitions []codemode.Definition
+	// Denial is diagnostic only. It never grants access or changes the catalog.
+	Denial func(name string) tooltypes.ToolOutcome
 	// Call's optional callback carries effective UI-only snapshots, never values
 	// exposed to JavaScript. A nil callback disables transient child updates.
 	Call func(context.Context, string, string, string, func(CodeToolReply)) (CodeToolReply, error)
@@ -186,6 +188,7 @@ func (t *CodeExecuteTool) ExecuteStreaming(ctx context.Context, state tooltypes.
 		detailBytes -= detailSizes[index]
 		detailSizes[index] = 0
 		entry.Input, entry.Result, entry.DetailsOmitted = nil, nil, false
+		entry.DisplayOutcome = ""
 		if reply.Result == nil {
 			return
 		}
@@ -195,6 +198,7 @@ func (t *CodeExecuteTool) ExecuteStreaming(ctx context.Context, state tooltypes.
 		size := len(body) + len(reply.Input)
 		if err != nil || detailBytes+size > 512*1024 {
 			entry.DetailsOmitted = true
+			entry.DisplayOutcome = display.EffectiveOutcome()
 			return
 		}
 		entry.Input = slices.Clone(reply.Input)
@@ -286,6 +290,7 @@ func (t *CodeExecuteTool) ExecuteStreaming(ctx context.Context, state tooltypes.
 		callStart := time.Now()
 		var reply CodeToolReply
 		var callErr error
+		var denial tooltypes.ToolOutcome
 		if callCtx.Err() != nil {
 			callErr = &CodeToolError{
 				Kind:    "cancelled",
@@ -295,6 +300,9 @@ func (t *CodeExecuteTool) ExecuteStreaming(ctx context.Context, state tooltypes.
 				Message: callCtx.Err().Error(),
 			}
 		} else if !allowed[request.Name] {
+			if authority.Denial != nil {
+				denial = authority.Denial(request.Name)
+			}
 			callErr = &CodeToolError{
 				Kind:    "blocked",
 				Tool:    request.Name,
@@ -392,8 +400,14 @@ func (t *CodeExecuteTool) ExecuteStreaming(ctx context.Context, state tooltypes.
 				var toolErr *CodeToolError
 				if errors.As(callErr, &toolErr) {
 					entry.ErrorKind = toolErr.Kind
+					if toolErr.Kind == "cancelled" && toolErr.Outcome == "not_started" {
+						entry.DisplayOutcome = tooltypes.OutcomeCancelledBeforeExecution
+					}
 					if toolErr.Kind == "blocked" {
 						entry.Status = "blocked"
+						if denial != "" {
+							entry.DisplayOutcome = denial
+						}
 					}
 					if toolErr.Outcome == "unknown" {
 						entry.Status = "unknown"
@@ -566,8 +580,13 @@ func codeOutputText(value json.RawMessage) string {
 }
 
 func (r CodeExecuteResult) StructuredData() tooltypes.StructuredToolResult {
+	var outcome tooltypes.ToolOutcome
+	if r.Metadata.Status == "cancelled" {
+		outcome = tooltypes.OutcomeCancelled
+	}
 	return tooltypes.StructuredToolResult{
 		ToolName:    "code_execute",
+		Outcome:     outcome,
 		Success:     !r.IsError(),
 		Error:       r.Error,
 		Metadata:    r.Metadata,

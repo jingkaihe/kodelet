@@ -1444,7 +1444,7 @@ func TestRecipeRestrictsAdvertisedTools(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, base.CloseEnvironment(context.Background(), thread)) })
 	require.Contains(t, manifest.ToolNames(), "file_read")
 
-	thread.SetCommandConfig("limited", []string{"bash"})
+	thread.SetCommandConfig(llmtypes.Config{RecipeName: "limited", AllowedTools: []string{"bash"}, RecipeToolRestriction: true})
 	params, err := thread.messageParams("claude-sonnet-4-6", 256, "system", llmtypes.MessageOpt{})
 	require.NoError(t, err)
 	require.Len(t, params.Tools, 1)

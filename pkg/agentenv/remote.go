@@ -251,6 +251,7 @@ func (e *RemoteEnvironment) ExecuteCommand(ctx context.Context, request CommandR
 		e.mu.Lock()
 		e.hostConfig.RecipeName = result.RecipeName
 		e.hostConfig.AllowedTools = slices.Clone(result.AllowedTools)
+		e.hostConfig.RecipeToolRestriction = len(result.AllowedTools) > 0
 		e.mu.Unlock()
 	}
 	return CommandResult{
@@ -436,10 +437,10 @@ func (e *RemoteEnvironment) ExecuteTool(ctx context.Context, request ToolRequest
 		return ToolExecution{}, err
 	}
 	e.mu.RLock()
-	turnTools := e.turnTools
+	turnTools, config := e.turnTools, e.hostConfig
 	e.mu.RUnlock()
 	if !turnTools.Allows(request.Name) {
-		return BlockedTurnTool(request.Name, request.Input), nil
+		return BlockedTurnTool(request.Name, request.Input, turnTools.Denial(config, request.Name)), nil
 	}
 	input, err := rawToolInput(request.Input)
 	if err != nil {

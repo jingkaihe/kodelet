@@ -295,9 +295,11 @@ func TestRunnerAgentInitTurnPermissions(t *testing.T) {
 	local, err := run.environment.ExecuteTool(t.Context(), agentenv.ToolRequest{Name: "clock_now", Input: `{}`}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, "blocked", local.FailureKind, "local execution also enforces the patch without the RPC gate")
+	assert.Equal(t, tooltypes.OutcomeBlockedByExtension, local.StructuredResult.Outcome)
 	blocked := callService[runnerpayload.ToolExecuteResult](t, service, protocol.MethodToolExecute, direct)
 	assert.Equal(t, "blocked", blocked.FailureKind)
 	assert.Equal(t, "not_started", blocked.FailureOutcome)
+	assert.Equal(t, tooltypes.OutcomeBlockedByExtension, blocked.Result.Structured.Outcome)
 	assert.Equal(t, "blocked", blocked.Metrics.Outcome)
 	authority, err := service.codeExecutionContext(t.Context(), run, parent)
 	require.NoError(t, err)
@@ -307,6 +309,17 @@ func TestRunnerAgentInitTurnPermissions(t *testing.T) {
 	require.ErrorAs(t, err, &denied)
 	assert.Equal(t, "blocked", denied.Kind)
 	assert.Equal(t, "not_started", denied.Outcome)
+	// Even a guessed name outside the callable set has an attributable UI
+	// outcome, without exposing the policy or input to the script.
+	parent.Input = json.RawMessage(`{"code":"try { await tools.clock_now({}); } catch (e) { return e.kind; }"}`)
+	result := callService[runnerpayload.ToolExecuteResult](t, service, protocol.MethodToolExecute, parent)
+	require.True(t, result.Result.Structured.Success, result.Result.Error)
+	var meta tooltypes.CodeExecutionMetadata
+	require.True(t, tooltypes.ExtractMetadata(result.Result.Structured.Metadata, &meta))
+	require.Len(t, meta.Calls, 1)
+	assert.Equal(t, tooltypes.OutcomeBlockedByExtension, meta.Calls[0].Outcome())
+	assert.Nil(t, meta.Calls[0].Input)
+	assert.NotContains(t, result.Result.AssistantFacing, "blocked_by_extension")
 
 	all := initTurn("deny all")
 	assert.True(t, all.ToolsModified)

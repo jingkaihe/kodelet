@@ -47,6 +47,96 @@ const codeTool = (id: string, statuses = ['completed'], durationMs = 12): ChatRe
 });
 
 describe('ChatToolActivity', () => {
+  it('keeps structured outcomes separate from ordinary tools and folds their technical details', async () => {
+    const error = 'blocked by extension: <img src=x onerror=alert(1)>';
+    const cases = [
+      ['bash', 'cancelled_before_execution', 'Bash · Cancelled before execution'],
+      ['bash', 'cancelled', 'Bash · Cancelled'],
+      ['file_read', 'blocked', 'Read file · Not permitted for this turn'],
+      ['file_write', 'blocked_by_extension', 'Write file · Blocked by extension'],
+      ['file_edit', 'blocked_by_recipe', 'Edit file · Blocked by recipe'],
+      ['apply_patch', 'unknown', 'Apply patch · Outcome unknown'],
+      ['clock_sleep', 'invalid_input', 'Wait · Invalid input'],
+      ['clock_now', 'cancelled', 'Check time · Cancelled'],
+      ['custom_search', 'blocked', 'Custom search · Not permitted for this turn'],
+      ['mcp__Demo__write_item', 'cancelled', 'mcp__Demo__write_item · Cancelled'],
+    ];
+    const tools = cases.map(([name, outcome]) => ({
+      callId: name + outcome,
+      input: JSON.stringify({ path: 'private.txt' }),
+      name,
+      result: { toolName: name, outcome, success: false, error },
+    }));
+    const { container } = render(<ChatToolActivity tools={[bashTool('pwd'), ...tools]} />);
+    expect(screen.getByText('Ran 1 command')).toBeVisible();
+    for (const [, outcome, label] of cases) {
+      const details = screen.getByText(label).closest('details');
+      expect(details).not.toHaveAttribute('open');
+      expect(details).toHaveClass(
+        outcome === 'unknown'
+          ? 'activity-card-warning'
+          : outcome === 'invalid_input'
+            ? 'activity-card-error'
+            : 'activity-card-neutral'
+      );
+    }
+    expect(container.querySelector('.activity-card-warning .activity-marker')).toHaveTextContent(
+      '!'
+    );
+    expect(container).not.toHaveTextContent('Check for side effects before retrying.');
+    expect(screen.queryByText(error)).not.toBeInTheDocument();
+    await userEvent.click(screen.getByText('Edit file · Blocked by recipe'));
+    expect(screen.getByText(/private.txt/)).toBeVisible();
+    expect(screen.getByText(error)).toBeVisible();
+    expect(container.querySelector('img')).toBeNull();
+  });
+
+  it('does not infer an outcome from an error message', () => {
+    const tool = bashTool('false', {
+      result: { toolName: 'bash', success: false, error: 'blocked by extension: cancelled' },
+    });
+    expect(getToolActivityStatus(tool)).toBe('failed');
+    expect(getToolSummary(tool)).toBe('Bash: false');
+  });
+
+  it('keeps active and completed clocks folded and timestamps in their details', async () => {
+    const sleep = { callId: 'wait', name: 'clock_sleep', input: '{"seconds":1}' };
+    const time = '2026-01-01T10:00:00Z';
+    const result = {
+      toolName: sleep.name,
+      success: true,
+      timestamp: '2026-01-01T10:00:00.123456789Z',
+    };
+    const { rerender } = render(
+      <ChatToolActivity tools={[{ ...sleep, result, inProgress: true }]} />
+    );
+    const pending = screen.getByText('Waiting up to 1 second');
+    expect(pending.closest('details')).not.toHaveAttribute('open');
+    await userEvent.click(pending);
+    expect(screen.getByText(/"seconds": 1/)).toBeVisible();
+    expect(screen.queryByText(/2026-01-01/)).not.toBeInTheDocument();
+    rerender(
+      <ChatToolActivity
+        tools={[
+          { ...sleep, result },
+          {
+            name: 'clock_now',
+            callId: 'now',
+            input: '{}',
+            result: { toolName: 'clock_now', success: true, data: time },
+          },
+        ]}
+      />
+    );
+    for (const label of ['Wait complete', 'Check time']) {
+      const row = screen.getByText(label);
+      const details = row.closest('details') as HTMLDetailsElement;
+      expect(details.open).toBe(false);
+      await userEvent.click(row);
+      expect(within(details).getByText(time)).toBeVisible();
+    }
+  });
+
   it('folds consecutive code executions into one row with ordered details on click', async () => {
     const user = userEvent.setup();
     const tools = Array.from({ length: 6 }, (_, index) => codeTool(`code-${index}`));
@@ -91,7 +181,7 @@ describe('ChatToolActivity', () => {
     expect(screen.getByText('2 code executions')).toBeVisible();
   });
 
-  it('keeps execution errors and handled child failures visible in a folded group', () => {
+  it('keeps execution errors and blocked children visible in a folded group', () => {
     const failed = codeTool('failed');
     if (!failed.result) throw new Error('Missing test result');
     failed.result.success = false;
@@ -103,13 +193,13 @@ describe('ChatToolActivity', () => {
     );
     expect(screen.getByText('3 code executions')).toBeVisible();
     expect(container.querySelector('summary > .tool-summary-status')).toHaveTextContent(
-      '36ms · 4 tool calls · 1 failed · 1 execution failed'
+      '36ms · 4 tool calls · 1 blocked · 1 execution failed'
     );
     expect(screen.getByText('36ms')).toHaveClass('code-execution-duration');
     expect(container.querySelector('details')).not.toHaveAttribute('open');
     expect(container.querySelector('details')).not.toHaveClass('activity-card-error');
     expect(container.querySelector('summary .lucide-check')).toBeInTheDocument();
-    expect(screen.getByText('1 failed')).toHaveClass('code-execution-failure');
+    expect(screen.getByText('1 blocked')).not.toHaveClass('code-execution-failure');
     expect(screen.getByText('1 execution failed')).toHaveClass('code-execution-failure');
     expect(screen.getByText('4 tool calls')).not.toHaveClass('code-execution-failure');
   });
@@ -147,7 +237,7 @@ describe('ChatToolActivity', () => {
     expect(details).toHaveAttribute('open');
     expect(details?.querySelector('summary .spinner-glyph')).toBeInTheDocument();
     expect(container.querySelector('summary > .tool-summary-status')).toHaveTextContent(
-      '1.212s · 4 tool calls · 1 failed · 2 running'
+      '1.212s · 4 tool calls · 1 blocked · 2 running'
     );
     await user.click(screen.getByText('2 code executions'));
     rerender(
@@ -156,7 +246,7 @@ describe('ChatToolActivity', () => {
       />
     );
     expect(container.querySelector('summary > .tool-summary-status')).toHaveTextContent(
-      '2.412s · 4 tool calls · 1 failed'
+      '2.412s · 4 tool calls · 1 blocked'
     );
     expect(container.querySelector('summary')).not.toHaveTextContent('running');
     expect(container.querySelector('details')).toBe(details);

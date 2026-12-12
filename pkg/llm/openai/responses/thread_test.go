@@ -258,7 +258,7 @@ func TestRequestToolsHonorsExtensionAllowedTools(t *testing.T) {
 
 	// Outside an open run (e.g. manual compaction), the state predates the
 	// recipe. Neither a function nor native search can bypass the new policy.
-	thread.SetCommandConfig("limited", []string{"bash"})
+	thread.SetCommandConfig(llmtypes.Config{RecipeName: "limited", AllowedTools: []string{"bash"}, RecipeToolRestriction: true})
 	thread.SetMetadataValue("allowed_tools", []any{"file_write", openAISearchToolName})
 	assert.Empty(t, thread.requestTools(false))
 }

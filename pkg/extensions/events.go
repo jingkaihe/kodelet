@@ -314,6 +314,9 @@ func (r *Runtime) dispatchToolOutput(ctx context.Context, eventName string, call
 		// Legacy hooks may only redact display metadata. Never retain a second
 		// machine-readable copy when any hook replaces the authoritative result.
 		modified.Data = nil
+		// Result hooks may redact diagnostics, but not change whether a call
+		// ran. Older hooks also don't know to round-trip this optional field.
+		modified.Outcome = output.Outcome
 		currentOutput = normalizeStructuredExtensionPresentation(modified, r.config.MaxOutputSize)
 		modifiedOutput = true
 	}

@@ -19,6 +19,82 @@ vi.mock('../../utils', async (importOriginal) => {
 });
 
 describe('ChatTranscript', () => {
+  it('shows the same folded outcomes from live events and saved tool results', async () => {
+    const time = '2026-01-01T12:00:00Z';
+    const input = '{"seconds":60}';
+    const sleep = {
+      toolName: 'clock_sleep',
+      success: true,
+      outcome: 'interrupted_by_user',
+      data: time,
+    };
+    const legacy = {
+      toolName: 'unknown',
+      success: false,
+      metadataType: 'blocked',
+      error: 'blocked by extension: policy',
+    };
+    let messages = applyChatStreamEvent([], {
+      kind: 'tool-use',
+      tool_name: 'clock_sleep',
+      tool_call_id: 'sleep',
+      input,
+    });
+    const { rerender } = render(<ChatTranscript isStreaming messages={messages} />);
+    expect(screen.getByText('Waiting up to 60 seconds').closest('details')).not.toHaveAttribute(
+      'open'
+    );
+    messages = applyChatStreamEvent(messages, {
+      kind: 'tool-result',
+      tool_call_id: 'sleep',
+      tool_result: sleep,
+    });
+    messages = applyChatStreamEvent(messages, {
+      kind: 'tool-use',
+      tool_call_id: 'read',
+      tool_name: 'file_read',
+      input: '{}',
+    });
+    messages = applyChatStreamEvent(messages, {
+      kind: 'tool-result',
+      tool_call_id: 'read',
+      tool_result: legacy,
+    });
+    const saved = conversationToChatMessages({
+      id: 'outcomes',
+      createdAt: '',
+      updatedAt: '',
+      messageCount: 1,
+      messages: [
+        {
+          role: 'assistant',
+          content: '',
+          toolCalls: [
+            { id: 'sleep', function: { name: 'Clock_sleep', arguments: input } },
+            { id: 'read', function: { name: 'file_read', arguments: '{}' } },
+          ],
+        },
+      ],
+      toolResults: { sleep, read: legacy },
+    });
+    for (const transcript of [messages, saved]) {
+      rerender(<ChatTranscript isStreaming={false} messages={transcript} />);
+      for (const title of [
+        'Wait interrupted by user message',
+        'Read file · Not permitted for this turn',
+      ]) {
+        const row = screen.getByText(title);
+        expect(row).toBeVisible();
+        expect(row.closest('details')).not.toHaveAttribute('open');
+        expect(row.closest('details')).not.toHaveClass('activity-card-error');
+      }
+      expect(screen.queryByText(/blocked by extension/i)).not.toBeInTheDocument();
+      expect(screen.queryByText(time)).not.toBeInTheDocument();
+    }
+    await userEvent.click(screen.getByText('Wait interrupted by user message'));
+    expect(screen.getByText(time)).toBeVisible();
+  });
+
   it('labels live extension input exactly as history without attributing identical human text to it', () => {
     const messages = conversationToChatMessages({
       id: 'extensions',

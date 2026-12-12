@@ -1073,7 +1073,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			state.streamConnectedActive = true
 			m.beginObservedConversationRun(state, msg.runID)
 		}
-		if state.runCancelling && (!observed || !terminal) {
+		// Stop transient updates during cancellation, but keep authoritative
+		// tool outcomes: a dispatched action may still have had side effects.
+		if state.runCancelling && (!observed || !terminal) && msg.event.Kind != "tool-result" {
 			return m, waitForMsg(m.runCh)
 		}
 		active := state == m.conversationState
@@ -1098,6 +1100,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		currentState := m.conversationState
 		m.conversationState = state
 		m.applyChatEvent(msg.event)
+		if run != nil && !observed && msg.event.Kind == "error" {
+			run.streamedError = msg.event.Error
+		}
 		m.updatedAt = time.Now()
 		if !active && chatEventMarksConversationUnread(msg.event) {
 			m.unread = true
@@ -1228,8 +1233,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.err != nil && !wasCancelled {
 			m.err = msg.err
 			m.status = "error"
-			idx := m.ensureAssistantEntry()
-			appendTextBlock(&m.entries[idx], fmt.Sprintf("Error: %v", msg.err))
+			// The chat client both streams terminal errors and returns them.
+			if run == nil || run.streamedError != msg.err.Error() {
+				idx := m.ensureAssistantEntry()
+				appendTextBlock(&m.entries[idx], fmt.Sprintf("Error: %v", msg.err))
+			}
 		} else if wasCancelled {
 			m.status = "cancelled"
 		} else {

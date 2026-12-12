@@ -196,6 +196,7 @@ func (e *LocalEnvironment) ApplyCommandResult(result CommandResult) {
 	}
 	if len(result.AllowedTools) > 0 {
 		e.spec.Config.AllowedTools = slices.Clone(result.AllowedTools)
+		e.spec.Config.RecipeToolRestriction = true
 	}
 }
 
@@ -414,8 +415,9 @@ func (e *LocalEnvironment) ExecuteTool(ctx context.Context, request ToolRequest,
 			FailureOutcome:   "not_started",
 		}, nil
 	}
+	denial := turnTools.Denial(config, request.Name)
 	if !turnTools.Allows(request.Name) {
-		return BlockedTurnTool(request.Name, request.Input), nil
+		return BlockedTurnTool(request.Name, request.Input, denial), nil
 	}
 	decision, err := e.DispatchToolCall(ctx, request)
 	if err != nil {
@@ -449,9 +451,9 @@ func (e *LocalEnvironment) ExecuteTool(ctx context.Context, request ToolRequest,
 		result := tooltypes.NewBlockedToolResult(request.Name, decision.Reason)
 		return finish(result, "blocked", "not_started")
 	}
-	if !environmentToolAllowed(config, request.Name) {
-		result := tooltypes.NewBlockedToolResult(request.Name, "tool is not allowed by the active workspace command")
-		return finish(result, "blocked", "not_started")
+	if denial != "" {
+		blocked := BlockedTurnTool(request.Name, effectiveInput, denial)
+		return finish(blocked.Result, blocked.FailureKind, blocked.FailureOutcome)
 	}
 	var onUpdate tooltypes.ToolUpdateCallback
 	if updates != nil && e.CanStreamToolUpdates() {

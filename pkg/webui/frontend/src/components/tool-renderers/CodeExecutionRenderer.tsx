@@ -8,25 +8,33 @@ import ChatToolActivity, { ActivityDetails } from '../chat/ChatToolActivity';
 import Spinner from '../Spinner';
 import { ReferenceCodeBlock, ReferenceToolNote } from './reference';
 import { ImageAttachment } from './ToolImageAttachments';
+import { codeCallResult, codeCallStatus } from './toolOutcome';
 
 export const codeExecutionCallCounts = (calls: CodeExecutionMetadata['calls']) => {
-  const succeeded = calls.filter((call) => call.status === 'completed').length;
-  const running = calls.filter((call) => ['queued', 'running'].includes(call.status)).length;
-  return { total: calls.length, failed: calls.length - succeeded - running, running };
+  const counts = { failed: 0, blocked: 0, cancelled: 0, unknown: 0, running: 0 };
+  for (const call of calls) {
+    const status = codeCallStatus(call);
+    if (status !== 'done') counts[status]++;
+  }
+  return { total: calls.length, ...counts };
+};
+
+export const codeExecutionCallDetails = (calls: CodeExecutionMetadata['calls']) => {
+  const { total, ...counts } = codeExecutionCallCounts(calls);
+  const details: Array<{ text: string; status?: string }> = [
+    { text: `${total} tool ${total === 1 ? 'call' : 'calls'}` },
+  ];
+  for (const [status, count] of Object.entries(counts)) {
+    if (count) details.push({ text: `${count} ${status}`, status });
+  }
+  return { details, unknown: counts.unknown > 0 };
 };
 
 export const codeExecutionSummary = (result?: ToolResult): string => {
   const meta = result?.metadata as CodeExecutionMetadata | undefined;
   if (!Array.isArray(meta?.calls) || !meta.calls.length) return 'Code execution';
-  const { total, failed, running } = codeExecutionCallCounts(meta.calls);
-  return [
-    'Code execution',
-    `${total} tool ${total === 1 ? 'call' : 'calls'}`,
-    failed && `${failed} failed`,
-    running && `${running} running`,
-  ]
-    .filter(Boolean)
-    .join(' · ');
+  const { details } = codeExecutionCallDetails(meta.calls);
+  return ['Code execution', ...details.map(({ text }) => text)].join(' · ');
 };
 
 const Section: React.FC<{
@@ -163,8 +171,12 @@ export default function CodeExecutionRenderer({
         )}
       </Section>
       {meta?.calls?.map((call) => {
-        const running = call.status === 'running' || call.status === 'queued';
-        return call.result || (running && !call.detailsOmitted) ? (
+        const running = codeCallStatus(call) === 'running';
+        const result = codeCallResult(call);
+        const missingDetails = call.detailsOmitted
+          ? 'Child tool details exceeded the storage limit.'
+          : 'Child tool details were not saved for this invocation.';
+        return result || (running && !call.detailsOmitted) ? (
           <ChatToolActivity
             key={call.callId}
             nested
@@ -174,10 +186,8 @@ export default function CodeExecutionRenderer({
                 name: call.toolName,
                 input: JSON.stringify(call.input ?? {}),
                 inProgress: running,
-                result: call.result && {
-                  ...call.result,
-                  success: call.result.success && (running || call.status === 'completed'),
-                },
+                result,
+                detailsNote: !call.result && !running ? missingDetails : undefined,
               },
             ]}
           />
@@ -187,15 +197,7 @@ export default function CodeExecutionRenderer({
             title={`${call.toolName} · ${call.status}`}
             status={call.status}
           >
-            {() => (
-              <ReferenceToolNote
-                text={
-                  call.detailsOmitted
-                    ? 'Child tool details exceeded the storage limit.'
-                    : 'Child tool details were not saved for this invocation.'
-                }
-              />
-            )}
+            {() => <ReferenceToolNote text={missingDetails} />}
           </Section>
         );
       })}

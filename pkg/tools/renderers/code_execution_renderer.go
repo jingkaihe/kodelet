@@ -11,34 +11,58 @@ import (
 // CodeExecutionRenderer renders one parent card and bounded child summaries.
 type CodeExecutionRenderer struct{}
 
-// CodeExecutionCallCounts counts child calls, including unsuccessful attempts.
-func CodeExecutionCallCounts(calls []tools.CodeExecutionCall) (total, failed, running int) {
+// CodeOutcomeCounts keeps policy, cancellation and uncertain calls distinct from failures.
+type CodeOutcomeCounts struct {
+	Total, Failed, Blocked, Cancelled, Unknown, Running int
+}
+
+// CodeExecutionOutcomes counts each child once, even when its details were omitted.
+func CodeExecutionOutcomes(calls []tools.CodeExecutionCall) CodeOutcomeCounts {
+	counts := CodeOutcomeCounts{Total: len(calls)}
 	for _, call := range calls {
-		switch call.Status {
-		case "completed":
-		case "queued", "running":
-			running++
+		switch call.Outcome() {
+		case tools.OutcomeBlocked, tools.OutcomeBlockedByRecipe, tools.OutcomeBlockedByExtension:
+			counts.Blocked++
+		case tools.OutcomeCancelled, tools.OutcomeCancelledBeforeExecution:
+			counts.Cancelled++
+		case tools.OutcomeUnknown:
+			counts.Unknown++
 		default:
-			failed++
+			switch call.Status {
+			case "completed":
+			case "queued", "running":
+				counts.Running++
+			default:
+				counts.Failed++
+			}
 		}
 	}
-	return len(calls), failed, running
+	return counts
 }
 
 // CodeExecutionSummary returns a compact label shared by CLI and TUI.
 func CodeExecutionSummary(meta tools.CodeExecutionMetadata) string {
-	total, failed, running := CodeExecutionCallCounts(meta.Calls)
+	counts := CodeExecutionOutcomes(meta.Calls)
 	parts := []string{"Code execution"}
-	if total > 0 {
+	if total := counts.Total; total > 0 {
 		noun := "tool calls"
 		if total == 1 {
 			noun = "tool call"
 		}
 		parts = append(parts, fmt.Sprintf("%d %s", total, noun))
 	}
-	for i, count := range []int{failed, running} {
-		if count > 0 {
-			parts = append(parts, fmt.Sprintf("%d %s", count, []string{"failed", "running"}[i]))
+	for _, item := range []struct {
+		count int
+		label string
+	}{
+		{counts.Failed, "failed"},
+		{counts.Blocked, "blocked"},
+		{counts.Cancelled, "cancelled"},
+		{counts.Unknown, "unknown"},
+		{counts.Running, "running"},
+	} {
+		if item.count > 0 {
+			parts = append(parts, fmt.Sprintf("%d %s", item.count, item.label))
 		}
 	}
 	return strings.Join(parts, " · ")

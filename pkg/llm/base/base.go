@@ -190,9 +190,10 @@ func (t *Thread) GetConfig() llmtypes.Config {
 
 // SetCommandConfig applies command routing results without replacing provider
 // clients or changing the admitted model policy.
-func (t *Thread) SetCommandConfig(recipe string, allowedTools []string) {
-	t.Config.RecipeName = recipe
-	t.Config.AllowedTools = append([]string(nil), allowedTools...)
+func (t *Thread) SetCommandConfig(config llmtypes.Config) {
+	t.Config.RecipeName = config.RecipeName
+	t.Config.AllowedTools = append([]string(nil), config.AllowedTools...)
+	t.Config.RecipeToolRestriction = config.RecipeToolRestriction
 }
 
 // ApplyEnvironmentConfig applies runner-owned, non-secret configuration pinned at run.open.

@@ -240,7 +240,7 @@ func TestToolOutputHooksClearMachineDataOnReplacement(t *testing.T) {
 				runtime.eventHandlersByName[eventName] = []eventHandler{{process: process}, {process: process}}
 				original := tooltypes.StructuredToolResult{
 					ToolName: "bash",
-					Success:  true,
+					Outcome:  tooltypes.OutcomeUnknown,
 					Data:     map[string]any{"output": "secret"},
 					Metadata: tooltypes.BashMetadata{Output: "secret"},
 				}
@@ -270,6 +270,7 @@ func TestToolOutputHooksClearMachineDataOnReplacement(t *testing.T) {
 					response := EventResult{}
 					if replace && index == 0 {
 						redacted := original
+						redacted.Outcome = tooltypes.OutcomeCancelledBeforeExecution
 						redacted.Metadata = tooltypes.BashMetadata{Output: "redacted"}
 						response.Output, err = json.Marshal(redacted)
 						require.NoError(t, err)
@@ -279,6 +280,7 @@ func TestToolOutputHooksClearMachineDataOnReplacement(t *testing.T) {
 				got := <-completed
 				assert.True(t, got.accepted)
 				assert.Equal(t, replace, got.modified)
+				assert.Equal(t, tooltypes.OutcomeUnknown, got.output.Outcome)
 				if replace {
 					assert.Nil(t, got.output.Data)
 					assert.Equal(t, tooltypes.BashMetadata{Output: "redacted"}, got.output.Metadata)

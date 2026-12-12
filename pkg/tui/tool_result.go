@@ -44,7 +44,7 @@ func parseStructuredToolResult(content string) (*tooltypes.StructuredToolResult,
 	if err := json.Unmarshal(data, &result); err != nil {
 		return nil, false
 	}
-	if result.ToolName == "" && result.Metadata == nil {
+	if result.ToolName == "" && result.Metadata == nil && result.Outcome == "" {
 		return nil, false
 	}
 	return &result, true

@@ -8,7 +8,12 @@ import {
 import apiService from '../../services/api';
 import type { ChatRenderMessage, ChatStreamEvent, Conversation } from '../../types';
 import { mergeConversationUsage } from './conversationModel';
-import { isBlockingUIRequestEvent, type RunStreams } from './runStreams';
+import {
+  isBlockingUIRequestEvent,
+  type RunStreams,
+  type StreamError,
+  streamErrorFromEvent,
+} from './runStreams';
 import { applyChatStreamEvent } from './state';
 
 interface ViewedConversationStreamOptions {
@@ -39,7 +44,7 @@ interface ViewedConversationStreamOptions {
   setActiveConversationId: Dispatch<SetStateAction<string | null>>;
   setConversation: Dispatch<SetStateAction<Conversation | null>>;
   setMessages: Dispatch<SetStateAction<ChatRenderMessage[]>>;
-  setStreamError: Dispatch<SetStateAction<string | null>>;
+  setStreamError: Dispatch<SetStateAction<StreamError | null>>;
 }
 
 /**
@@ -190,7 +195,7 @@ export const useViewedConversationStream = ({
           }
 
           if (event.kind === 'error') {
-            setStreamError(event.error || 'Chat request failed');
+            setStreamError(streamErrorFromEvent(event));
           }
 
           if (event.kind === 'user-message' && !event.extensionId) {
@@ -230,7 +235,7 @@ export const useViewedConversationStream = ({
         }
 
         console.error('Failed to resume conversation stream', error);
-        setStreamError(message);
+        setStreamError({ message });
       })
       .finally(() => {
         if (runStreams.observers[conversationId] === controller) {

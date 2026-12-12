@@ -18,6 +18,17 @@ const (
 // a durable fork, typically because conversation persistence is disabled.
 var ErrConversationForkUnavailable = errors.New("conversation persistence is not enabled")
 
+// ErrPersistentDeadline distinguishes the turn budget from a network timeout.
+var ErrPersistentDeadline = persistentDeadlineError{}
+
+type persistentDeadlineError struct{}
+
+func (persistentDeadlineError) Error() string {
+	return "Persistent reasoning reached its 24-hour limit. Send another message to continue."
+}
+
+func (persistentDeadlineError) Unwrap() error { return context.DeadlineExceeded }
+
 // Message represents a chat message
 type Message struct {
 	Role    string `json:"role"`

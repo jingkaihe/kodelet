@@ -9,12 +9,9 @@ import (
 	"github.com/jingkaihe/kodelet/pkg/sysprompt"
 	"github.com/jingkaihe/kodelet/pkg/tools"
 	"github.com/openai/openai-go/v4/responses"
-	"github.com/pkg/errors"
 )
 
 const persistentTurnBudget = 24 * time.Hour
-
-var errPersistentDeadline = errors.Wrap(context.DeadlineExceeded, "persistent reasoning reached its 24-hour deadline")
 
 // A weak-model or compaction request may share the main run's environment.
 func withoutClockTools(definitions []responses.ToolUnionParam) []responses.ToolUnionParam {

@@ -137,8 +137,8 @@ func (s *turnStore) finish(ctx context.Context, conversationID, turnID, status s
 	}
 	_, err := s.db.Writer.ExecContext(ctx, `UPDATE chat_turns SET
 		status = CASE WHEN cancel_requested THEN 'cancelled' ELSE ? END,
-		result=?, error=?, updated_at=? WHERE conversation_id=? AND turn_id=? AND status IN ('accepted','running')`,
-		status, output, message, time.Now().UTC(), conversationID, turnID)
+		result=?, error=?, error_code=?, updated_at=? WHERE conversation_id=? AND turn_id=? AND status IN ('accepted','running')`,
+		status, output, message, turnErrorCode(runErr), time.Now().UTC(), conversationID, turnID)
 	return errors.Wrap(err, "failed to save the turn's final result")
 }
 

@@ -70,6 +70,7 @@ interface ChatComposerProps {
   slashUsageHint: string;
   stopActionLabel: string;
   streamError: string | null;
+  workspaceNotice?: string | null;
   submitActionLabel: string;
   submitDisabled: boolean;
   textareaDisabled: boolean;
@@ -110,6 +111,7 @@ const ChatComposer: React.FC<ChatComposerProps> = ({
   slashUsageHint,
   stopActionLabel,
   streamError,
+  workspaceNotice,
   submitActionLabel,
   submitDisabled,
   textareaDisabled,
@@ -330,12 +332,12 @@ const ChatComposer: React.FC<ChatComposerProps> = ({
             </button>
           </div>
         ) : null}
-        {streamError ? (
+        {streamError || workspaceNotice ? (
           <div
             className="composer-error flex items-center justify-between gap-3"
-            role={onReload ? 'alert' : undefined}
+            role={streamError ? 'alert' : undefined}
           >
-            <span className="min-w-0">{streamError}</span>
+            <span className="min-w-0">{streamError || workspaceNotice}</span>
             {onReload ? (
               <button
                 className="panel-action-button panel-action-button-reload shrink-0"

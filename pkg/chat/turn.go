@@ -20,6 +20,7 @@ type TurnReceipt struct {
 	CancelRequested bool      `json:"cancelRequested,omitempty" db:"cancel_requested"`
 	Result          *string   `json:"result,omitempty" db:"result"`
 	Error           string    `json:"error,omitempty" db:"error"`
+	ErrorCode       string    `json:"errorCode,omitempty" db:"error_code"`
 	CreatedAt       time.Time `json:"createdAt" db:"created_at"`
 	UpdatedAt       time.Time `json:"updatedAt" db:"updated_at"`
 }

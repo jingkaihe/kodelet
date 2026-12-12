@@ -135,11 +135,19 @@ export const turnReceiptEvents = (receipt: TurnReceipt): ChatStreamEvent[] => {
     case 'cancelled':
       return [{ kind: 'done', cancelled: true, ...scope }];
     case 'interrupted':
-      return [
-        { kind: 'error', error: receipt.error || 'The run stopped before it finished.', ...scope },
-      ];
     case 'failed':
-      return [{ kind: 'error', error: receipt.error || 'The run failed.', ...scope }];
+      return [
+        {
+          kind: 'error',
+          error:
+            receipt.error ||
+            (receipt.status === 'interrupted'
+              ? 'The run stopped before it finished.'
+              : 'The run failed.'),
+          errorCode: receipt.errorCode,
+          ...scope,
+        },
+      ];
     default:
       return [];
   }

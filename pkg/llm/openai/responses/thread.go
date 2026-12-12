@@ -519,14 +519,14 @@ func (t *Thread) SendMessage(
 	userTurn := !opt.UseWeakModel && opt.ResolvedInitiator() == llmtypes.InitiatorUser
 	if t.reasoningEffort == llmtypes.ReasoningEffortPersistent && userTurn {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeoutCause(ctx, persistentTurnBudget, errPersistentDeadline)
+		ctx, cancel = context.WithTimeoutCause(ctx, persistentTurnBudget, llmtypes.ErrPersistentDeadline)
 		deadline, _ := ctx.Deadline()
 		t.persistentTurn = &persistentTurn{deadline: deadline}
 		logger.G(ctx).WithField("deadline", deadline.UTC().Format(time.RFC3339)).Debug("starting persistent Codex turn")
 		defer func() {
 			t.persistentTurn = nil
-			if context.Cause(ctx) == errPersistentDeadline {
-				err = errPersistentDeadline
+			if context.Cause(ctx) == llmtypes.ErrPersistentDeadline {
+				err = llmtypes.ErrPersistentDeadline
 			}
 			cancel()
 		}()

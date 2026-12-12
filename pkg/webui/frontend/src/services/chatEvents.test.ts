@@ -237,6 +237,7 @@ describe('ChatEventSocket', () => {
       turnId,
       status: 'failed',
       error: 'provider failed',
+      errorCode: 'persistent_deadline',
     }));
     const events = createSocket({ getTurnReceipt });
     const socket = await connected(events);
@@ -274,7 +275,13 @@ describe('ChatEventSocket', () => {
     await vi.waitFor(() => expect(onEvent).toHaveBeenCalledTimes(5));
     expect(getTurnReceipt).toHaveBeenCalledWith('conversation', 't1');
     expect(onEvent.mock.calls.slice(3).map(([event]) => event)).toEqual([
-      { kind: 'error', error: 'provider failed', conversation_id: 'conversation', turn_id: 't1' },
+      {
+        kind: 'error',
+        error: 'provider failed',
+        errorCode: 'persistent_deadline',
+        conversation_id: 'conversation',
+        turn_id: 't1',
+      },
       { kind: 'conversation', conversation_id: 'conversation', turn_id: 't2' },
     ]);
   });

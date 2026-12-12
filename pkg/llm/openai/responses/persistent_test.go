@@ -176,6 +176,7 @@ func TestPersistentSteeringWakesOnlyClockSleep(t *testing.T) {
 	require.NoError(t, ctx.Err())
 	assert.Equal(t, 2, requests)
 	assert.True(t, thread.GetStructuredToolResults()["sleep"].Success)
+	assert.Equal(t, tooltypes.OutcomeInterruptedByUser, thread.GetStructuredToolResults()["sleep"].Outcome)
 	assert.True(t, thread.GetStructuredToolResults()["work"].Success)
 	pending, err := store.Peek(ctx, thread.ConversationID)
 	require.NoError(t, err)
@@ -414,7 +415,8 @@ func TestPersistentDeadlineStopsWorkAndRenewsOnlyOnNextMessage(t *testing.T) {
 		handler := &llmtypes.StringCollectorHandler{Silent: true}
 		_, err := thread.SendMessage(t.Context(), "long task", handler, llmtypes.MessageOpt{})
 		require.ErrorIs(t, err, context.DeadlineExceeded)
-		assert.ErrorIs(t, err, errPersistentDeadline)
+		assert.ErrorIs(t, err, llmtypes.ErrPersistentDeadline)
+		assert.EqualError(t, err, "Persistent reasoning reached its 24-hour limit. Send another message to continue.")
 		assert.Equal(t, 24*time.Hour, time.Since(start))
 		assert.Nil(t, thread.persistentTurn)
 		require.NotEmpty(t, store.savedRecords)

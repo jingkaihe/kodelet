@@ -86,36 +86,56 @@ func (t clockTool) ValidateInput(_ tooltypes.State, parameters string) error {
 }
 
 func (t clockTool) Execute(ctx context.Context, _ tooltypes.State, parameters string) tooltypes.ToolResult {
+	return t.ExecuteStreaming(ctx, nil, parameters, nil)
+}
+
+func (t clockTool) ExecuteStreaming(ctx context.Context, _ tooltypes.State, parameters string, update tooltypes.ToolUpdateCallback) tooltypes.ToolResult {
 	delay, err := t.duration(parameters)
 	if err != nil {
 		return tooltypes.BaseToolResult{Error: err.Error(), FailureKind: "invalid_input", FailureOutcome: "not_started"}
 	}
+	var outcome tooltypes.ToolOutcome
 	if delay > 0 {
 		timer := time.NewTimer(delay)
 		defer timer.Stop()
+		// Top-level calls already publish their input at launch. Nested waits
+		// need a post-policy update before the parent can show the duration.
+		if _, nested := ctx.Value(codeExecutionContextKey{}).(CodeExecutionContext); nested && update != nil && ctx.Err() == nil {
+			update(tooltypes.BaseToolResult{})
+		}
 		select {
 		case <-ctx.Done():
 		case <-tooltypes.ClockWakeFromContext(ctx):
+			outcome = tooltypes.OutcomeInterruptedByUser
 		case <-timer.C:
 		}
 	}
 	if err := ctx.Err(); err != nil {
-		return tooltypes.BaseToolResult{Error: err.Error(), FailureKind: "cancelled", FailureOutcome: "unknown"}
+		// Acknowledged cancellation of a read-only wait has no uncertain effects.
+		return tooltypes.BaseToolResult{Error: err.Error(), FailureKind: "cancelled", FailureOutcome: "completed"}
 	}
 	now := time.Now().UTC()
 	return clockResult{
 		BaseToolResult: tooltypes.BaseToolResult{Result: now.Format(time.RFC3339)},
 		tool:           t.Name(),
 		now:            now,
+		outcome:        outcome,
 	}
 }
 
 type clockResult struct {
 	tooltypes.BaseToolResult
-	tool string
-	now  time.Time
+	tool    string
+	now     time.Time
+	outcome tooltypes.ToolOutcome
 }
 
 func (r clockResult) StructuredData() tooltypes.StructuredToolResult {
-	return tooltypes.StructuredToolResult{ToolName: r.tool, Success: true, Timestamp: r.now, Data: r.Result}
+	return tooltypes.StructuredToolResult{
+		ToolName:  r.tool,
+		Success:   true,
+		Timestamp: r.now,
+		Data:      r.Result,
+		Outcome:   r.outcome,
+	}
 }

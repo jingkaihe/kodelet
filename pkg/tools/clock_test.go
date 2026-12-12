@@ -60,6 +60,7 @@ func TestClockToolsUseUTCAndRespectCancellation(t *testing.T) {
 			assert.Equal(t, test.name, result.StructuredData().ToolName)
 			assert.Equal(t, test.want, result.StructuredData().Timestamp)
 			assert.Equal(t, result.GetResult(), result.StructuredData().Data)
+			assert.Empty(t, result.StructuredData().Outcome)
 		}
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
@@ -68,6 +69,7 @@ func TestClockToolsUseUTCAndRespectCancellation(t *testing.T) {
 		result := RunTool(ctx, state, ClockSleepToolName, `{"seconds":600}`)
 		assert.Equal(t, time.Second, time.Since(before))
 		assert.Equal(t, context.Canceled.Error(), result.GetError())
+		assert.Equal(t, tooltypes.OutcomeCancelled, result.StructuredData().Outcome)
 		assert.Empty(t, result.GetResult())
 		assert.True(t, RunTool(ctx, state, ClockNowToolName, `{}`).IsError())
 	})
@@ -78,9 +80,16 @@ func TestClockSleepWakesOnSteeringWithoutCancelling(t *testing.T) {
 		state := NewBasicState(t.Context(), WithClockTools())
 		wake := make(chan struct{})
 		ctx := tooltypes.ContextWithClockWake(t.Context(), wake)
+		ctx = ContextWithCodeExecution(ctx, CodeExecutionContext{})
 		start := time.Now()
 		time.AfterFunc(7*time.Second, func() { close(wake) })
-		result := RunTool(ctx, state, ClockSleepToolName, `{"seconds":600}`)
+		var updates int
+		result := RunToolWithUpdates(ctx, state, ClockSleepToolName, `{"seconds":600}`, func(tooltypes.ToolResult) {
+			updates++
+			assert.Equal(t, start, time.Now())
+		})
+		assert.Equal(t, 1, updates)
+		assert.Equal(t, tooltypes.OutcomeInterruptedByUser, result.StructuredData().Outcome)
 		require.False(t, result.IsError(), result.GetError())
 		assert.Equal(t, 7*time.Second, time.Since(start))
 		assert.Equal(t, time.Now().UTC().Format(time.RFC3339), result.GetResult())
@@ -97,6 +106,8 @@ func TestClockToolsRequirePersistentCodex(t *testing.T) {
 		ReasoningEffort: llmtypes.ReasoningEffortPersistent,
 	}
 	state := NewBasicState(t.Context(), WithLLMConfig(config), WithMainTools())
+	invalid := RunTool(t.Context(), state, ClockSleepToolName, `{"seconds":0}`)
+	assert.Equal(t, tooltypes.OutcomeInvalidInput, invalid.StructuredData().Outcome)
 	for _, name := range []string{"bash", "apply_patch", ClockNowToolName, ClockSleepToolName} {
 		_, err := findTool(name, state)
 		require.NoError(t, err)
@@ -111,4 +122,5 @@ func TestClockToolsRequirePersistentCodex(t *testing.T) {
 	state = NewBasicState(t.Context(), WithLLMConfig(config))
 	blocked := RunTool(t.Context(), state, ClockNowToolName, `{}`)
 	assert.Contains(t, blocked.GetError(), "not found")
+	assert.Equal(t, tooltypes.OutcomeBlocked, blocked.StructuredData().Outcome)
 }

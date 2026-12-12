@@ -1095,6 +1095,27 @@ describe('ChatPage streaming, steering, and navigation', () => {
   });
 
   it.each([
+    ['submitted', 'persistent_deadline'],
+    ['observed', 'persistent_deadline'],
+    ['observed', undefined],
+  ] as const)('keeps the %s error alert, offering reload only for non-deadline codes (%s)', async (source, errorCode) => {
+    const { startRun } = setupCommandQueueStreams();
+    render(<ChatPage />);
+    await screen.findByText('First conversation');
+    const stream = await startRun(source);
+    const error =
+      'Persistent reasoning reached its 24-hour limit. Send another message to continue.';
+    await act(async () => {
+      stream.onEvent({ kind: 'error', conversation_id: 'conv-123', error, errorCode });
+      stream.resolve();
+    });
+    expect(within(screen.getByTestId('chat-layout')).getByRole('alert')).toHaveTextContent(error);
+    const reload = screen.queryByRole('button', { name: 'Reload' });
+    if (errorCode) expect(reload).not.toBeInTheDocument();
+    else expect(reload).toBeVisible();
+  });
+
+  it.each([
     false,
     true,
   ])('offers reload on stream failure (received events: %s)', async (receivedEvents) => {

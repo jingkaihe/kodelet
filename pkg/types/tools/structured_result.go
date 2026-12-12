@@ -10,6 +10,7 @@ import (
 
 // StructuredToolResult represents a tool's execution result with structured metadata
 type StructuredToolResult struct {
+	Outcome     ToolOutcome      `json:"outcome,omitempty"`
 	ToolName    string           `json:"toolName"`
 	Success     bool             `json:"success"`
 	Error       string           `json:"error,omitempty"`
@@ -21,6 +22,7 @@ type StructuredToolResult struct {
 
 // rawStructuredToolResult is used for JSON marshaling/unmarshaling
 type rawStructuredToolResult struct {
+	Outcome      ToolOutcome      `json:"outcome,omitempty"`
 	ToolName     string           `json:"toolName"`
 	Success      bool             `json:"success"`
 	Error        string           `json:"error,omitempty"`
@@ -34,6 +36,7 @@ type rawStructuredToolResult struct {
 // MarshalJSON implements custom JSON marshaling for StructuredToolResult
 func (s StructuredToolResult) MarshalJSON() ([]byte, error) {
 	raw := rawStructuredToolResult{
+		Outcome:     s.Outcome,
 		ToolName:    s.ToolName,
 		Success:     s.Success,
 		Error:       s.Error,
@@ -87,12 +90,16 @@ func (s *StructuredToolResult) UnmarshalJSON(data []byte) error {
 	}
 
 	s.ToolName = raw.ToolName
+	s.Outcome = raw.Outcome
 	s.Success = raw.Success
 	s.Error = raw.Error
 	s.Data = raw.Data
 	s.Timestamp = raw.Timestamp
 	s.Attachments = raw.Attachments
 	s.Metadata = nil
+	if raw.MetadataType == "blocked" && len(raw.Metadata) == 0 && s.Outcome == "" {
+		s.Outcome = OutcomeBlocked
+	}
 
 	// Handle metadata based on type
 	if raw.MetadataType != "" && len(raw.Metadata) > 0 {

@@ -6,6 +6,7 @@ import (
 
 	"charm.land/lipgloss/v2"
 	"github.com/jingkaihe/kodelet/pkg/diffview"
+	tooltypes "github.com/jingkaihe/kodelet/pkg/types/tools"
 )
 
 func (m *model) renderTranscript() (string, []detailRegion) {
@@ -125,7 +126,7 @@ func (m *model) renderTranscript() (string, []detailRegion) {
 						}
 						line += lineCount(header)
 						m.renderTranscriptImages(&b, &line, group.headerImages, indent)
-						if group.expanded || (group.active && !group.codeParent && group.codeKey == "") {
+						if group.expanded || (group.active && !group.clock && !group.codeParent && group.codeKey == "") {
 							body := group.body
 							if group.markdownBody {
 								body = m.renderMarkdown(body, m.transcriptTextWidth()-2-len(indent), markdownAssistant)
@@ -296,12 +297,20 @@ func (m model) renderThoughtHeader(block assistantBlock) string {
 }
 
 func (m model) renderToolGroupHeader(group toolRenderGroup) string {
-	if group.codeParent && !group.plainHeader {
+	if !group.plainHeader && (group.codeParent || group.clock || group.outcome != "") {
 		style, glyph := toolHeaderStyle, "✓ "
-		if group.active {
+		switch {
+		case group.hasUnknown || group.outcome == tooltypes.OutcomeUnknown:
+			style, glyph = uiNotificationWarningTitleStyle, "! "
+		case group.active:
 			glyph = m.spinnerGlyph() + " "
-		} else if group.failed {
+			if group.clock {
+				group.label = group.runningLabel + "…"
+			}
+		case group.failed:
 			style, glyph = steeringErrorStyle, "✗ "
+		case group.outcome != "":
+			style, glyph = mutedStyle, "– "
 		}
 		chevron := " ▸"
 		if group.expanded {
@@ -313,13 +322,9 @@ func (m model) renderToolGroupHeader(group toolRenderGroup) string {
 			if index == 0 {
 				separator = "  "
 			}
-			style := mutedStyle
-			if part.kind == diffview.LineRemoved {
-				style = steeringErrorStyle
-			}
-			header += renderPersistentStyle(mutedStyle, separator) + renderPersistentStyle(style, part.text)
+			header += renderPersistentStyle(mutedStyle, separator) + part
 		}
-		return wrapPreservingWhitespace(header, m.transcriptTextWidth())
+		return wrapPreservingWhitespace(header, m.transcriptTextWidth()-group.indent)
 	}
 	if group.plainHeader {
 		lines := strings.Split(wrapPreservingWhitespace(group.label, m.transcriptTextWidth()), "\n")

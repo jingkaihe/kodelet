@@ -317,6 +317,34 @@ func TestTurnHTTPExactStopAndEarlyFence(t *testing.T) {
 	assert.EqualValues(t, 2, effects.Load())
 }
 
+func TestPersistentDeadlineLiveAndReplayed(t *testing.T) {
+	store := openTurnTestStore(t, filepath.Join(t.TempDir(), "storage.db"))
+	var calls atomic.Int32
+	_, client := serveTurnTestServer(t, store, &mockChatRunner{runFunc: func(_ context.Context, req ChatRequest, _ ChatEventSink) (string, error) {
+		calls.Add(1)
+		return req.ConversationID, llmtypes.ErrPersistentDeadline
+	}})
+	req := chat.ChatRequest{ConversationID: "conversation", TurnID: "turn", Message: "long task"}
+	for range 2 {
+		sink := &recordingChatSink{}
+		_, err := client.Run(t.Context(), req, sink)
+		require.EqualError(t, err, llmtypes.ErrPersistentDeadline.Error())
+		var codes []string
+		for _, event := range sink.Events() {
+			if event.Kind == "error" {
+				codes = append(codes, event.ErrorCode)
+			}
+		}
+		assert.Equal(t, []string{"persistent_deadline"}, codes)
+	}
+	receipt, err := client.GetTurnReceipt(t.Context(), req.ConversationID, req.TurnID)
+	require.NoError(t, err)
+	assert.Equal(t, "persistent_deadline", receipt.ErrorCode)
+	assert.Equal(t, llmtypes.ErrPersistentDeadline.Error(), receipt.Error)
+	assert.EqualValues(t, 1, calls.Load())
+	assert.Empty(t, turnErrorCode(context.DeadlineExceeded))
+}
+
 func TestTurnHTTPTerminalFailureAndClosedStoreFailClosed(t *testing.T) {
 	store := openTurnTestStore(t, filepath.Join(t.TempDir(), "storage.db"))
 	var calls atomic.Int32

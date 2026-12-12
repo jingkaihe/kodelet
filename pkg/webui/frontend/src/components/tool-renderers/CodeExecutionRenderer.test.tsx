@@ -45,6 +45,103 @@ const typedResult: ToolResult = {
 };
 
 describe('CodeExecutionRenderer', () => {
+  it('counts child outcomes separately and warns even on a folded cancelled parent', async () => {
+    const calls: CodeExecutionMetadata['calls'] = [
+      {
+        callId: 'unknown',
+        toolName: 'bash',
+        status: 'unknown',
+        errorKind: 'cancelled',
+        outcome: 'cancelled',
+        durationMs: 10,
+        input: { command: 'echo test' },
+        result: { toolName: 'bash', success: true },
+      },
+      {
+        callId: 'denied',
+        toolName: 'file_read',
+        status: 'blocked',
+        durationMs: 0,
+        result: {
+          toolName: 'file_read',
+          success: false,
+          outcome: 'blocked_by_recipe',
+          error: 'policy denied',
+        },
+      },
+      {
+        callId: 'omitted',
+        toolName: 'file_edit',
+        status: 'failed',
+        durationMs: 0,
+        outcome: 'blocked_by_extension',
+        detailsOmitted: true,
+      },
+      {
+        callId: 'cancel',
+        toolName: 'file_write',
+        status: 'failed',
+        errorKind: 'cancelled',
+        durationMs: 0,
+      },
+      {
+        callId: 'invalid',
+        toolName: 'clock_sleep',
+        status: 'failed',
+        errorKind: 'invalid_input',
+        durationMs: 0,
+      },
+    ];
+    const parent = {
+      callId: 'parent',
+      name: 'code_execute',
+      input: '{}',
+      result: {
+        ...result,
+        success: false,
+        outcome: 'cancelled',
+        error: 'script cancelled',
+        metadata: { status: 'cancelled', durationMs: 12, calls },
+      },
+    };
+    render(
+      <ChatToolActivity
+        tools={[{ callId: 'prev', name: 'code_execute', input: '{}', result }, parent]}
+      />
+    );
+    const title = screen.getByText('Run code · Cancelled');
+    const group = title.closest('details');
+    expect(group).not.toHaveAttribute('open');
+    expect(group).not.toHaveClass('activity-card-error');
+    expect(group).toHaveTextContent(
+      '5 tool calls · 1 failed · 2 blocked · 1 cancelled · 1 unknown'
+    );
+    expect(group).not.toHaveTextContent('execution failed');
+    expect(screen.getByText('1 unknown')).toHaveClass('code-execution-warning');
+    expect(group?.querySelector('.activity-marker')).toHaveTextContent('!');
+    expect(group).not.toHaveTextContent('Check for side effects before retrying.');
+    await userEvent.click(title);
+    expect(screen.getByText('script cancelled')).toBeVisible();
+    for (const label of [
+      'Bash · Outcome unknown',
+      'Read file · Blocked by recipe',
+      'Edit file · Blocked by extension',
+      'Write file · Cancelled',
+      'Wait · Invalid input',
+    ]) {
+      const child = screen.getByText(label);
+      expect(child).toBeVisible();
+      expect(child.closest('details')).not.toHaveAttribute('open');
+    }
+    const unknown = screen.getByText('Bash · Outcome unknown');
+    expect(unknown.closest('summary')?.querySelector('.activity-marker')).toHaveTextContent('!');
+    await userEvent.click(unknown);
+    expect(group).not.toHaveTextContent('Check for side effects before retrying.');
+    expect(screen.getByText(/echo test/)).toBeVisible();
+    await userEvent.click(screen.getByText('Read file · Blocked by recipe'));
+    expect(screen.getByText('policy denied')).toBeVisible();
+  });
+
   it('defers code and output until opened, then preserves nested folds', async () => {
     const user = userEvent.setup();
     const highlight = vi.spyOn(Prism, 'highlight');
@@ -109,20 +206,21 @@ describe('CodeExecutionRenderer', () => {
     await userEvent.click(screen.getByText('Code', { exact: true }));
     expect(screen.getByText('Selected output', { selector: 'code' })).toBeInTheDocument();
     expect(screen.getByText('search · completed')).toBeInTheDocument();
-    expect(screen.getByText('write · blocked')).toBeInTheDocument();
+    expect(screen.getByText('Write · Not permitted for this turn')).toBeInTheDocument();
     await userEvent.click(screen.getByText('search · completed'));
-    await userEvent.click(screen.getByText('write · blocked'));
+    await userEvent.click(screen.getByText('Write · Not permitted for this turn'));
     expect(
       screen.getByText('Child tool details were not saved for this invocation.')
     ).toBeInTheDocument();
     expect(screen.getByText('Child tool details exceeded the storage limit.')).toBeInTheDocument();
-    expect(codeExecutionSummary(restored)).toBe('Code execution · 2 tool calls · 1 failed');
+    expect(codeExecutionSummary(restored)).toBe('Code execution · 2 tool calls · 1 blocked');
   });
 
   it.each([
     [[], 'Code execution'],
     [['completed'], 'Code execution · 1 tool call'],
-    [['blocked'], 'Code execution · 1 tool call · 1 failed'],
+    [['blocked'], 'Code execution · 1 tool call · 1 blocked'],
+    [['unknown', 'cancelled'], 'Code execution · 2 tool calls · 1 cancelled · 1 unknown'],
     [['queued', 'running'], 'Code execution · 2 tool calls · 2 running'],
   ])('omits zero counts for %j', (statuses, expected) => {
     expect(
@@ -149,7 +247,7 @@ describe('CodeExecutionRenderer', () => {
       />
     );
     await userEvent.click(screen.getByText('search · completed'));
-    await userEvent.click(screen.getByText('write · blocked'));
+    await userEvent.click(screen.getByText('Write · Not permitted for this turn'));
     expect(
       screen.getAllByText('Child tool details were not saved for this invocation.')
     ).toHaveLength(2);
@@ -185,7 +283,7 @@ describe('CodeExecutionRenderer', () => {
     rerender(<CodeExecutionRenderer toolResult={result} />);
     expect(container.querySelector('.spinner-glyph')).not.toBeInTheDocument();
     expect(container.querySelectorAll('.lucide-check')).toHaveLength(1);
-    expect(container.querySelectorAll('.lucide-x')).toHaveLength(1);
+    expect(container.querySelectorAll('.lucide-minus')).toHaveLength(1);
   });
 
   it('shows code for a pending invocation without metadata', async () => {
@@ -290,7 +388,7 @@ describe('CodeExecutionRenderer', () => {
     const command = {
       callId: 'command',
       toolName: 'bash',
-      status: 'unknown',
+      status: 'failed',
       durationMs: 4,
       input: { command: 'echo done', description: 'Confirm command' },
       result: {

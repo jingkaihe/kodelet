@@ -754,7 +754,7 @@ func (t *Thread) executeFunctionCallsParallel(
 			// The runner may have already performed side effects before the
 			// transport failed. Keep the original error for the caller only.
 			result.execution = failed(functionCall, tooltypes.BaseToolResult{
-				Error:          "Tool outcome unknown. Check for side effects before retrying.",
+				Error:          "Tool outcome unknown.",
 				FailureKind:    "transport",
 				FailureOutcome: "unknown",
 			}, result.execution.Err)

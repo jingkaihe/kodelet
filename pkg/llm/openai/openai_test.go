@@ -1663,7 +1663,7 @@ func TestRecipeRestrictsAdvertisedTools(t *testing.T) {
 	config := llm.Config{Model: "gpt-4o", AllowedTools: []string{"bash", "file_read"}}
 	thread := newTestOpenAIExchangeThread(client, config)
 	thread.SetState(tools.NewBasicState(t.Context(), tools.WithLLMConfig(config), tools.WithMainTools()))
-	thread.SetCommandConfig("limited", []string{"bash"})
+	thread.SetCommandConfig(llm.Config{RecipeName: "limited", AllowedTools: []string{"bash"}, RecipeToolRestriction: true})
 	_, _, err := thread.processMessageExchange(t.Context(), &captureOpenAIMessageHandler{}, config.Model, 32, llm.MessageOpt{DisableUsageLog: true})
 	require.NoError(t, err)
 	require.Len(t, request.Tools, 1)

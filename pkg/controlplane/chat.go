@@ -683,6 +683,7 @@ func (s *Server) runObservedChat(requestCtx context.Context, req chat.ChatReques
 			TurnID:         req.TurnID,
 			Role:           "assistant",
 			Error:          runErr.Error(),
+			ErrorCode:      turnErrorCode(runErr),
 		}
 		s.broadcastChatEvent(conversationID, failureEvent)
 		_ = sink.Send(failureEvent)

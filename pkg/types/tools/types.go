@@ -181,6 +181,10 @@ func (t BaseToolResult) ToolFailure() (string, string) { return t.FailureKind, t
 func (t BaseToolResult) AssistantFacing() string {
 	out := ""
 	if t.Error != "" {
+		// Retry guidance belongs in model history, not the displayed diagnostic.
+		if t.FailureOutcome == "unknown" {
+			t.Error += " Check for side effects before retrying."
+		}
 		out = fmt.Sprintf(`<error>
 %s
 </error>
@@ -214,6 +218,7 @@ func (t BaseToolResult) GetResult() string {
 func (t BaseToolResult) StructuredData() StructuredToolResult {
 	return StructuredToolResult{
 		ToolName:  "unknown", // This will be overridden by specific tool implementations
+		Outcome:   FailureDisplayOutcome(t.FailureKind, t.FailureOutcome),
 		Success:   !t.IsError(),
 		Error:     t.Error,
 		Timestamp: time.Now(),
@@ -237,19 +242,23 @@ func StringifyToolResult(result, err string) string {
 	return out
 }
 
-// BlockedToolResult represents a tool that was blocked by an extension policy.
+// BlockedToolResult represents a tool denied before execution.
 type BlockedToolResult struct {
-	ToolName string `json:"tool_name"`
-	Reason   string `json:"reason"`
+	Outcome  ToolOutcome `json:"outcome,omitempty"`
+	ToolName string      `json:"tool_name"`
+	Reason   string      `json:"reason"`
 }
 
-// NewBlockedToolResult creates a new BlockedToolResult with the given tool name and reason
+// NewBlockedToolResult records a denial returned by a tool.call extension hook.
 func NewBlockedToolResult(toolName, reason string) BlockedToolResult {
-	return BlockedToolResult{ToolName: toolName, Reason: reason}
+	return BlockedToolResult{ToolName: toolName, Reason: reason, Outcome: OutcomeBlockedByExtension}
 }
 
 // AssistantFacing returns a formatted string representation of the blocked result for the LLM
 func (t BlockedToolResult) AssistantFacing() string {
+	if t.Outcome != OutcomeBlockedByExtension {
+		return fmt.Sprintf("<error>\n%s\n</error>\n", t.GetError())
+	}
 	return fmt.Sprintf(`<error>
 Tool execution was blocked by extension policy: %s
 </error>
@@ -263,7 +272,14 @@ func (t BlockedToolResult) IsError() bool {
 
 // GetError returns the blocked reason as an error message
 func (t BlockedToolResult) GetError() string {
-	return fmt.Sprintf("blocked by extension: %s", t.Reason)
+	switch t.Outcome {
+	case OutcomeBlockedByExtension:
+		return "blocked by extension: " + t.Reason
+	case OutcomeBlockedByRecipe:
+		return "blocked by recipe: " + t.Reason
+	default:
+		return t.Reason
+	}
 }
 
 // GetResult returns an empty string as blocked tools have no result
@@ -278,7 +294,8 @@ func (t BlockedToolResult) StructuredData() StructuredToolResult {
 		Success:   false,
 		Error:     t.GetError(),
 		Timestamp: time.Now(),
-		Metadata:  BlockedMetadata(t),
+		Outcome:   t.Outcome,
+		Metadata:  BlockedMetadata{ToolName: t.ToolName, Reason: t.Reason},
 	}
 }
 

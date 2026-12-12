@@ -128,8 +128,27 @@ try {
 	require.True(t, tooltypes.ExtractMetadata(result.StructuredData().Metadata, &metadata))
 	require.Len(t, metadata.Calls, 1)
 	assert.Equal(t, "blocked", metadata.Calls[0].Status)
+	assert.Equal(t, tooltypes.OutcomeBlocked, metadata.Calls[0].Outcome())
 	assert.Nil(t, metadata.Calls[0].Result)
 	assert.Nil(t, metadata.Calls[0].Input)
+}
+
+func TestCodeExecutionStoresChildCancellationWithoutExposingInputs(t *testing.T) {
+	ctx := ContextWithCodeExecution(t.Context(), CodeExecutionContext{
+		Definitions: []codemode.Definition{{Name: "bash"}},
+		Call: func(_ context.Context, name, _, id string, _ func(CodeToolReply)) (CodeToolReply, error) {
+			return CodeToolReply{}, &CodeToolError{
+				Kind: "cancelled", Outcome: "not_started", Tool: name, CallID: id, Message: "runner stopped",
+			}
+		},
+	})
+	result := (&CodeExecuteTool{}).Execute(ctx, nil, `{"code":"await tools.bash({command: 'sensitive'})"}`)
+	var metadata tooltypes.CodeExecutionMetadata
+	require.True(t, tooltypes.ExtractMetadata(result.StructuredData().Metadata, &metadata))
+	require.Len(t, metadata.Calls, 1)
+	assert.Equal(t, tooltypes.OutcomeCancelledBeforeExecution, metadata.Calls[0].Outcome())
+	assert.Nil(t, metadata.Calls[0].Input)
+	assert.Nil(t, metadata.Calls[0].Result)
 }
 
 func TestCodeExecuteToolRequiresHostAuthority(t *testing.T) {
@@ -629,6 +648,7 @@ func TestCodeExecuteToolCancellationDoesNotWaitForProgressHook(t *testing.T) {
 	case final := <-result:
 		close(release)
 		assert.True(t, final.IsError())
+		assert.Equal(t, tooltypes.OutcomeCancelled, final.StructuredData().Outcome)
 	case <-time.After(500 * time.Millisecond):
 		close(release)
 		select {

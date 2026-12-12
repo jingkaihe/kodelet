@@ -227,6 +227,7 @@ func TestRemoteEnvironmentDeferredReload(t *testing.T) {
 			execution, err := environment.ExecuteTool(ctx, request, nil)
 			require.NoError(t, err)
 			assert.True(t, execution.Result.IsError())
+			assert.Equal(t, tooltypes.OutcomeBlockedByExtension, execution.StructuredResult.Outcome)
 			assert.False(t, environment.HasPendingReload())
 			controller.blocked = false
 			execution, err = environment.ExecuteTool(ctx, request, nil)

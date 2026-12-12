@@ -13,7 +13,14 @@ const extensionAllowedToolsMetadataKey = "allowed_tools"
 // ToolAllowedForThread checks host/request restrictions and extension tool-list patches.
 // Provider-native tools must use this gate because they bypass the runner tool catalog.
 func ToolAllowedForThread(thread llmtypes.Thread, name string) bool {
-	return thread == nil || currentAllowedTools(thread).ToolAllowed(thread.GetConfig(), name)
+	return toolDenialForThread(thread, name) == ""
+}
+
+func toolDenialForThread(thread llmtypes.Thread, name string) tooltypes.ToolOutcome {
+	if thread == nil {
+		return ""
+	}
+	return currentAllowedTools(thread).Denial(thread.GetConfig(), name)
 }
 
 // AvailableTools returns tools from state while handling disabled tool use and nil state.

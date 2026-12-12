@@ -40,7 +40,12 @@ import {
   type OptimisticRemoteConversation,
 } from '../features/chat/conversationModel';
 import { createMessageSender } from '../features/chat/messageSender';
-import { abortRunStreams, type QueuedCommand, useRunStreams } from '../features/chat/runStreams';
+import {
+  abortRunStreams,
+  type QueuedCommand,
+  type StreamError,
+  useRunStreams,
+} from '../features/chat/runStreams';
 import { applyRealtimeTranscript, conversationToChatMessages } from '../features/chat/state';
 import { useBackgroundRunMonitors } from '../features/chat/useBackgroundRunMonitors';
 import { buildUserContent, useChatAttachments } from '../features/chat/useChatAttachments';
@@ -155,7 +160,7 @@ const ChatPage: React.FC = () => {
   }, [sessionConversationId]);
   const [conversationLoading, setConversationLoading] = useState(false);
   const [conversationError, setConversationError] = useState<string | null>(null);
-  const [streamError, setStreamError] = useState<string | null>(null);
+  const [streamError, setStreamError] = useState<StreamError | null>(null);
   const [conversationStreamVersion, setConversationStreamVersion] = useState(0);
   const [steering, setSteering] = useState(false);
   const [reasoningEffortChoices, setReasoningEffortChoices] = useState<Record<string, string>>({});
@@ -1004,7 +1009,7 @@ const ChatPage: React.FC = () => {
         showToast('Steering queued for the active conversation', 'success');
       } catch (error) {
         const message = error instanceof Error ? error.message : 'Failed to steer conversation';
-        setStreamError(message);
+        setStreamError({ message });
         showToast(message, 'error');
       } finally {
         setSteering(false);
@@ -2070,13 +2075,18 @@ const ChatPage: React.FC = () => {
             savedReasoningEffort={composerSavedReasoningEffort}
             showStop={currentConversationIsStreaming}
             stopActionLabel="Stop"
-            streamError={streamError || workspaceExecutionMessage}
+            streamError={streamError?.message ?? null}
+            workspaceNotice={workspaceExecutionMessage}
             submitActionLabel={submitActionLabel}
             submitDisabled={dictation.busy || steering || !canSubmit}
             textareaDisabled={steering || !isRemoteConversation}
             onContextOpen={openChatContext}
             onDraftChange={setDraft}
-            onReload={streamError ? () => window.location.reload() : undefined}
+            onReload={
+              streamError && streamError.errorCode !== 'persistent_deadline'
+                ? () => window.location.reload()
+                : undefined
+            }
             onStop={handleStop}
             onSubmit={handleSubmit}
           />

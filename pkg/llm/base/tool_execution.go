@@ -74,8 +74,8 @@ func executeEnvironmentTool(
 	if rendererRegistry == nil {
 		panic("rendererRegistry must not be nil")
 	}
-	if !ToolAllowedForThread(thread, toolName) {
-		return blockedTurnTool(rendererRegistry, toolName, toolInput)
+	if denial := toolDenialForThread(thread, toolName); denial != "" {
+		return blockedTurnTool(rendererRegistry, toolName, toolInput, denial)
 	}
 	manifest := environment.Manifest()
 
@@ -203,8 +203,8 @@ func executeTool(
 	ctx, span := startToolSpan(ctx, thread, toolName, toolCallID, toolInput)
 	defer func() { finishToolSpan(ctx, span, out) }()
 
-	if !ToolAllowedForThread(thread, toolName) {
-		return blockedTurnTool(rendererRegistry, toolName, toolInput)
+	if denial := toolDenialForThread(thread, toolName); denial != "" {
+		return blockedTurnTool(rendererRegistry, toolName, toolInput, denial)
 	}
 	effectiveInput := toolInput
 	blocked := false
@@ -279,6 +279,9 @@ func executeTool(
 	}
 
 	structuredResult := result.StructuredData()
+	if structuredResult.ToolName == "" || structuredResult.ToolName == "unknown" {
+		structuredResult.ToolName = toolName
+	}
 	if runtime != nil {
 		var modified bool
 		structuredResult, modified = runtime.DispatchToolResult(ctx, callContext, toolName, effectiveInput, toolCallID, structuredResult)
@@ -301,8 +304,8 @@ func executeTool(
 	}
 }
 
-func blockedTurnTool(registry *renderers.RendererRegistry, name, input string) ToolExecution {
-	blocked := agentenv.BlockedTurnTool(name, input)
+func blockedTurnTool(registry *renderers.RendererRegistry, name, input string, denial tooltypes.ToolOutcome) ToolExecution {
+	blocked := agentenv.BlockedTurnTool(name, input, denial)
 	return ToolExecution{
 		Input:            input,
 		Result:           blocked.Result,

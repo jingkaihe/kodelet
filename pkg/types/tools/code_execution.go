@@ -31,6 +31,7 @@ type CodeExecutionCall struct {
 	Status         string                `json:"status"`
 	DurationMs     int64                 `json:"durationMs"`
 	ErrorKind      string                `json:"errorKind,omitempty"`
+	DisplayOutcome ToolOutcome           `json:"outcome,omitempty"`
 	Input          json.RawMessage       `json:"input,omitempty"`
 	Result         *StructuredToolResult `json:"result,omitempty"`
 	DetailsOmitted bool                  `json:"detailsOmitted,omitempty"`

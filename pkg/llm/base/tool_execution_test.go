@@ -424,6 +424,7 @@ func TestAgentInitPermissionsGateDirectCallsAndReset(t *testing.T) {
 	require.NoError(t, blocked.Err)
 	assert.IsType(t, tooltypes.BlockedToolResult{}, blocked.Result)
 	assert.Equal(t, "clock_sleep", blocked.StructuredResult.ToolName)
+	assert.Equal(t, tooltypes.OutcomeBlockedByExtension, blocked.StructuredResult.Outcome)
 
 	// Older runners omit allowedTools when the last tool is disabled.
 	environment.agentInitDecision = agentenv.AgentInitDecision{ToolsModified: true}
@@ -463,8 +464,20 @@ func TestAgentInitPermissionsGateInProcessCalls(t *testing.T) {
 	assert.Empty(t, AvailableToolsForThread(thread, state, false))
 	out := ExecuteToolWithHandler(t.Context(), thread, state, registry, tool.Name(), `{}`, "direct", handler)
 	assert.True(t, out.Result.IsError(), "a patch cannot grant a tool denied by the request")
+	assert.Equal(t, tooltypes.OutcomeBlocked, out.StructuredResult.Outcome)
+	assert.NotContains(t, out.Result.AssistantFacing(), "extension")
 	assert.Empty(t, handler.updates)
 	assert.Nil(t, tool.callback)
+}
+
+func TestToolDenialRequiresActiveRecipeRestriction(t *testing.T) {
+	thread := &threadStub{config: llmtypes.Config{RecipeName: "saved", AllowedTools: []string{"bash"}}}
+	assert.Equal(t, tooltypes.OutcomeBlocked, toolDenialForThread(thread, "file_read"))
+	thread.config.RecipeToolRestriction = true
+	thread.SetMetadataValue(extensionAllowedToolsMetadataKey, []string{"bash"})
+	assert.Equal(t, tooltypes.OutcomeBlockedByRecipe, toolDenialForThread(thread, "file_read"))
+	thread.config.ExecutionOptions = &llmtypes.ExecutionOptions{AllowedTools: new([]string{"bash"})}
+	assert.Equal(t, tooltypes.OutcomeBlocked, toolDenialForThread(thread, "file_read"))
 }
 
 func TestAgentInitPermissionsPreserveLegacyFilesystemSearch(t *testing.T) {

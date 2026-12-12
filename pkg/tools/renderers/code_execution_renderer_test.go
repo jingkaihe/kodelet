@@ -20,18 +20,30 @@ func TestCodeExecutionRenderer(t *testing.T) {
 		},
 	}}
 	output := NewRendererRegistry().Render(result)
-	assert.Contains(t, output, "3 tool calls · 1 failed · 1 running")
+	assert.Contains(t, output, "3 tool calls · 1 blocked · 1 running")
 	assert.Contains(t, output, "Selected text")
 	assert.Contains(t, output, `{"id":1}`)
 	assert.Contains(t, output, "blocked  edit")
 	assert.Contains(t, output, "Stopped")
 	assert.Equal(t, "Code execution: Bad metadata", (&CodeExecutionRenderer{}).RenderCLI(tools.StructuredToolResult{Error: "Bad metadata"}))
 	assert.Equal(t, "Code execution", CodeExecutionSummary(tools.CodeExecutionMetadata{}))
-	for status, label := range map[string]string{"completed": "", "blocked": " · 1 failed", "queued": " · 1 running"} {
+	for status, label := range map[string]string{"completed": "", "blocked": " · 1 blocked", "queued": " · 1 running"} {
 		assert.Equal(t, "Code execution · 1 tool call"+label, CodeExecutionSummary(tools.CodeExecutionMetadata{
 			Calls: []tools.CodeExecutionCall{{Status: status}},
 		}))
 	}
+}
+
+func TestCodeExecutionSummarySeparatesDenialsAndUnknowns(t *testing.T) {
+	meta := tools.CodeExecutionMetadata{Calls: []tools.CodeExecutionCall{
+		{Status: "failed", ErrorKind: "invalid_input"},
+		{Status: "blocked", DetailsOmitted: true},
+		{Status: "failed", DisplayOutcome: tools.OutcomeCancelledBeforeExecution},
+		{Status: "unknown", ErrorKind: "cancelled"},
+		{Status: "completed", Result: &tools.StructuredToolResult{Outcome: tools.OutcomeInterruptedByUser}},
+		{Status: "running"},
+	}}
+	assert.Equal(t, "Code execution · 6 tool calls · 1 failed · 1 blocked · 1 cancelled · 1 unknown · 1 running", CodeExecutionSummary(meta))
 }
 
 func TestCodeExecutionRendererTypedOutputOrder(t *testing.T) {

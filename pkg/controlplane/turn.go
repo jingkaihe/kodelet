@@ -14,6 +14,7 @@ import (
 	"github.com/jingkaihe/kodelet/pkg/runner/protocol"
 	runnerpayload "github.com/jingkaihe/kodelet/pkg/runner/protocol/payload"
 	runnerregistry "github.com/jingkaihe/kodelet/pkg/runner/registry"
+	llmtypes "github.com/jingkaihe/kodelet/pkg/types/llm"
 	"github.com/pkg/errors"
 )
 
@@ -128,9 +129,21 @@ func (s *Server) replyTurnReceipt(w http.ResponseWriter, sink chat.ChatEventSink
 			_ = sink.Send(chat.ChatEvent{Kind: "result", ConversationID: receipt.ConversationID, Result: receipt.Result})
 		}
 	} else if receipt.Status != "cancelled" {
-		_ = sink.Send(chat.ChatEvent{Kind: "error", ConversationID: receipt.ConversationID, Error: receipt.Error})
+		_ = sink.Send(chat.ChatEvent{
+			Kind:           "error",
+			ConversationID: receipt.ConversationID,
+			Error:          receipt.Error,
+			ErrorCode:      receipt.ErrorCode,
+		})
 	}
 	_ = sink.Send(chat.ChatEvent{Kind: "done", ConversationID: receipt.ConversationID, Cancelled: receipt.Status == "cancelled"})
+}
+
+func turnErrorCode(err error) string {
+	if errors.Is(err, llmtypes.ErrPersistentDeadline) {
+		return "persistent_deadline"
+	}
+	return ""
 }
 
 type turnEventSink struct {

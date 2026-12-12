@@ -914,6 +914,7 @@ func (s *Service) reloadRun(ctx context.Context, params protocol.RunReloadParams
 	}
 	if run.commandAllowedTools != nil {
 		config.AllowedTools = slices.Clone(run.commandAllowedTools)
+		config.RecipeToolRestriction = true
 	}
 	if err := operationCtx.Err(); err != nil {
 		return result, err
@@ -1582,6 +1583,7 @@ func (s *Service) executeCommand(ctx context.Context, params runnerpayload.Comma
 	}
 	if len(result.AllowedTools) > 0 {
 		run.config.AllowedTools = append([]string(nil), result.AllowedTools...)
+		run.config.RecipeToolRestriction = true
 		run.commandAllowedTools = slices.Clone(result.AllowedTools)
 	}
 	s.mu.Unlock()
@@ -1699,9 +1701,13 @@ func (s *Service) executeTool(ctx context.Context, params runnerpayload.ToolExec
 }
 
 func (s *Service) runToolAllowed(run *activeRun, name string) bool {
+	return s.runToolDenial(run, name) == ""
+}
+
+func (s *Service) runToolDenial(run *activeRun, name string) tooltypes.ToolOutcome {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return run.turnTools.ToolAllowed(run.config, name)
+	return run.turnTools.Denial(run.config, name)
 }
 
 // executeRunTool is shared by top-level RPCs and runner-local children.
@@ -1737,8 +1743,8 @@ func (s *Service) executeRunTool(
 		}
 	}()
 
-	if !s.runToolAllowed(run, params.Name) {
-		blocked := agentenv.BlockedTurnTool(params.Name, string(params.Input))
+	if denial := s.runToolDenial(run, params.Name); denial != "" {
+		blocked := agentenv.BlockedTurnTool(params.Name, string(params.Input), denial)
 		return runnerpayload.ToolExecuteResult{
 			Input:          params.Input,
 			Result:         serializeToolResult(blocked.Result, blocked.StructuredResult, false),

@@ -15,7 +15,7 @@ import (
 
 func TestAll(t *testing.T) {
 	migrations := All()
-	require.Len(t, migrations, 23)
+	require.Len(t, migrations, 24)
 
 	versions := make([]int64, 0, len(migrations))
 	for _, migration := range migrations {
@@ -48,6 +48,7 @@ func TestAll(t *testing.T) {
 		20261201120000,
 		20261201130000,
 		20261201140000,
+		20261212120000,
 	}, versions)
 }
 
@@ -67,6 +68,7 @@ func TestMigrationsCreateExpectedSchema(t *testing.T) {
 	assertColumnExists(t, database.Writer.DB, "steering_messages", "source_id")
 	assertColumnExists(t, database.Writer.DB, "steering_messages", "run_id")
 	assertTableExists(t, database.Writer.DB, "chat_turns")
+	assertColumnExists(t, database.Writer.DB, "chat_turns", "error_code")
 	assertTableExists(t, database.Writer.DB, "image_artifacts")
 	assertTableExists(t, database.Writer.DB, "conversation_artifacts")
 	assertIndexExists(t, database.Writer.DB, "idx_conversation_artifacts_artifact")
@@ -158,6 +160,7 @@ func TestMigrationsCreateExpectedSchema(t *testing.T) {
 		20261201120000,
 		20261201130000,
 		20261201140000,
+		20261212120000,
 	}, versions)
 }
 
@@ -458,6 +461,8 @@ func TestMigrationFunctionsReturnTransactionErrors(t *testing.T) {
 		{"conversation tool results down", Migration20261201130000CreateConversationToolResults().Down},
 		{"conversation messages up", Migration20261201140000CreateConversationMessages().Up},
 		{"conversation messages down", Migration20261201140000CreateConversationMessages().Down},
+		{"turn error code up", Migration20261212120000AddTurnErrorCode().Up},
+		{"turn error code down", Migration20261212120000AddTurnErrorCode().Down},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			err := tt.run(closedTx(t))
@@ -472,6 +477,11 @@ func TestMigrationsDownFunctions(t *testing.T) {
 	database := openMigrationsTestDB(t)
 	runner := db.NewMigrationRunner(database)
 	require.NoError(t, runner.Run(ctx, All()))
+
+	// Error-code rollback leaves existing receipt diagnostics intact.
+	require.NoError(t, runner.Rollback(ctx, All()))
+	assertColumnMissing(t, database.Writer.DB, "chat_turns", "error_code")
+	assertColumnExists(t, database.Writer.DB, "chat_turns", "error")
 
 	// Message rollback packs rows back into the legacy columns.
 	now := time.Now()

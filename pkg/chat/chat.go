@@ -126,6 +126,7 @@ type ChatEvent struct {
 	UIPersistent      *UIPersistentEvent              `json:"ui_persistent,omitempty"`
 	Cancelled         bool                            `json:"cancelled,omitempty"`
 	Error             string                          `json:"error,omitempty"`
+	ErrorCode         string                          `json:"errorCode,omitempty"`
 	Result            *string                         `json:"result,omitempty"`
 }
 
@@ -706,15 +707,15 @@ func runDefaultChat(
 	}
 	if checkpointSaved && commandResult.Matched {
 		setter, ok := thread.(interface {
-			SetCommandConfig(string, []string)
+			SetCommandConfig(llmtypes.Config)
 		})
 		if !ok {
 			return sessionID, errors.New("conversation provider cannot apply command restrictions")
 		}
 		// The checkpoint cached this thread under the pre-command configuration.
 		// Restore that policy before releasing the thread for the next turn.
-		defer setter.SetCommandConfig(runSpec.Config.RecipeName, runSpec.Config.AllowedTools)
-		setter.SetCommandConfig(llmConfig.RecipeName, llmConfig.AllowedTools)
+		defer setter.SetCommandConfig(runSpec.Config)
+		setter.SetCommandConfig(llmConfig)
 	}
 	if extensionSetter, ok := thread.(interface{ SetExtensions(any) }); ok {
 		extensionSetter.SetExtensions(extensionRuntime)
@@ -767,6 +768,9 @@ func runDefaultChat(
 	messageOpt.Images = imageInputs
 	messageOpt.UserMessageSource = req.UserMessageSource
 	result, err := thread.SendMessage(ctx, message, handler, messageOpt)
+	if errors.Is(err, llmtypes.ErrPersistentDeadline) {
+		return sessionID, llmtypes.ErrPersistentDeadline
+	}
 	if err != nil {
 		return sessionID, errors.Wrap(err, "failed to process chat message")
 	}
@@ -1522,6 +1526,7 @@ func ApplyFragmentRestrictions(ctx context.Context, llmConfig *llmtypes.Config, 
 			logger.G(ctx).WithError(err).Warn("Invalid tools in fragment metadata, ignoring allowed_tools")
 		} else {
 			llmConfig.AllowedTools = fragmentMetadata.AllowedTools
+			llmConfig.RecipeToolRestriction = true
 		}
 	}
 }

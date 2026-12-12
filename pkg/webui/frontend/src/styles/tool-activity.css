@@ -97,6 +97,19 @@
   --activity-color: var(--kodelet-error);
 }
 
+.activity-card-neutral {
+  --activity-color: var(--kodelet-muted);
+}
+
+.activity-card-warning {
+  --activity-color: var(--kodelet-warning);
+}
+
+.activity-outcome > .tool-summary .tool-summary-text {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .activity-detail-content {
   min-width: 0;
   margin: 0.35rem 0 0.8rem 1.5rem;
@@ -241,6 +254,10 @@
 
 .code-execution-failure {
   color: var(--kodelet-error);
+}
+
+.code-execution-warning {
+  color: var(--kodelet-warning);
 }
 
 .command-activity,

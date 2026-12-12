@@ -10,6 +10,25 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestToolOutcomeRoundTripAndLegacyFallback(t *testing.T) {
+	result := NewBlockedToolResult("bash", "restricted").StructuredData()
+	data, err := json.Marshal(result)
+	require.NoError(t, err)
+	assert.Contains(t, string(data), `"outcome":"blocked_by_extension"`)
+	var restored StructuredToolResult
+	require.NoError(t, json.Unmarshal(data, &restored))
+	assert.Equal(t, OutcomeBlockedByExtension, restored.EffectiveOutcome())
+	for _, legacy := range []string{
+		`{"toolName":"bash","metadataType":"blocked","metadata":{},"error":"blocked by extension"}`,
+		`{"toolName":"bash","metadataType":"blocked"}`,
+	} {
+		require.NoError(t, json.Unmarshal([]byte(legacy), &restored))
+		assert.Equal(t, OutcomeBlocked, restored.EffectiveOutcome())
+	}
+	require.NoError(t, json.Unmarshal([]byte(`{"error":"cancelled"}`), &restored))
+	assert.Empty(t, restored.EffectiveOutcome(), "do not infer a status from error text")
+}
+
 func TestStructuredToolResult_JSONMarshaling(t *testing.T) {
 	tests := []struct {
 		name   string

@@ -1413,6 +1413,8 @@ Kodelet asks the model to check its work, retry when necessary and follow throug
 
 The runner offers `clock_now` (UTC) and `clock_sleep` (a cancellable wait of 1–600 seconds) when permitted. Steering wakes `clock_sleep` early, including inside `code_execute`, without cancelling other tools. The model receives your message after the current tool batch finishes. If using an explicit tool allowlist, include these names to enable them. The selected effort survives resume and fork, but each new user message gets a new deadline. This does not schedule background work or restart interrupted tasks.
 
+The TUI and Web UI show how long a wait can last and whether a user message interrupted it. Expand a tool call to see its details. A blocked call or one labelled **Cancelled before execution** did not run. **Outcome unknown** means the tool may have run, but Kodelet could not confirm the result. If the 24-hour limit expires, send another message to continue.
+
 Kodelet saves persistent-mode instructions, deadlines and time reminders as developer messages in the conversation history. They are visible to the model but hidden from the TUI and Web UI transcript. Unchanged instructions are reused across turns. Selecting an ordinary effort appends a notice that the previous instructions and deadline no longer apply. This keeps earlier input intact for prompt caching, though cache hits are not guaranteed. After compaction, Kodelet restores active instructions and the current turn’s original deadline in the new context window.
 
 ## OpenAI Native Web Search
