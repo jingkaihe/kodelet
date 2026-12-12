@@ -711,6 +711,9 @@ func runDefaultChat(
 		if !ok {
 			return sessionID, errors.New("conversation provider cannot apply command restrictions")
 		}
+		// The checkpoint cached this thread under the pre-command configuration.
+		// Restore that policy before releasing the thread for the next turn.
+		defer setter.SetCommandConfig(runSpec.Config.RecipeName, runSpec.Config.AllowedTools)
 		setter.SetCommandConfig(llmConfig.RecipeName, llmConfig.AllowedTools)
 	}
 	if extensionSetter, ok := thread.(interface{ SetExtensions(any) }); ok {

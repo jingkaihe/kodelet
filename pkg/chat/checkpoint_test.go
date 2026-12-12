@@ -3,12 +3,15 @@ package chat
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
 
+	"github.com/jingkaihe/kodelet/pkg/agentenv"
 	"github.com/jingkaihe/kodelet/pkg/conversations"
 	"github.com/jingkaihe/kodelet/pkg/db"
 	"github.com/jingkaihe/kodelet/pkg/db/dbtest"
@@ -106,6 +109,96 @@ func TestPendingUserCheckpointPreservesLiveContextAcrossProviders(t *testing.T) 
 			assert.Zero(t, calls.Load(), "checkpointing must not invoke a model or discover a workspace")
 		})
 	}
+}
+
+type checkpointRecipeEnvironment struct {
+	*agentenv.LocalEnvironment
+}
+
+func (e *checkpointRecipeEnvironment) ExecuteCommand(ctx context.Context, req agentenv.CommandRequest) (agentenv.CommandResult, error) {
+	// Runner-backed turns checkpoint the input before expanding the recipe.
+	manifest, err := e.Open(ctx, req.RunSpec)
+	if err != nil {
+		return agentenv.CommandResult{}, err
+	}
+	if err := agentenv.RunCheckpointFromContext(ctx)(ctx, manifest.WorkingDirectory); err != nil {
+		return agentenv.CommandResult{}, err
+	}
+	result, err := e.LocalEnvironment.ExecuteCommand(ctx, req)
+	if err == nil {
+		e.ApplyCommandResult(result)
+	}
+	return result, err
+}
+
+func TestCachedThreadRestoresToolPolicyAfterRecipe(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("KODELET_BASE_PATH", t.TempDir())
+	t.Setenv("KODELET_TEST_RECIPE_KEY", "loopback-only")
+	workspace := t.TempDir()
+	writeWebChatRecipe(t, workspace, "limited", `---
+allowed_tools: [bash]
+---
+Restricted prompt
+`)
+	path := filepath.Join(workspace, "fixture.txt")
+	require.NoError(t, os.WriteFile(path, []byte("read succeeded"), 0o600))
+	args, err := json.Marshal(map[string]string{"file_path": path})
+	require.NoError(t, err)
+	var calls atomic.Int32
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "Bearer loopback-only", r.Header.Get("Authorization"))
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = fmt.Fprintf(w, `data: {"type":"response.output_item.done","item":{"type":"function_call","call_id":"read-%d","name":"file_read","arguments":%q}}
+
+data: {"type":"response.completed","response":{"id":"done","status":"completed"}}
+
+`, calls.Add(1), args)
+	}))
+	defer api.Close()
+	originalSettings := viper.AllSettings()
+	t.Cleanup(func() {
+		viper.Reset()
+		for key, value := range originalSettings {
+			viper.Set(key, value)
+		}
+	})
+	viper.Reset()
+	viper.Set("profile", "work")
+	viper.Set("profiles.work", map[string]any{
+		"provider": "openai", "model": "gpt-4.1", "allowed_tools": []string{"bash", "file_read"},
+		"openai": map[string]any{
+			"base_url": api.URL, "api_key_env_var": "KODELET_TEST_RECIPE_KEY",
+			"api_mode": "responses", "websocket_mode": false,
+		},
+	})
+	storage := llm.Storage{Conversations: conversations.NewConversationStore(dbtest.OpenTemp(t))}
+	executor := NewExecutor("", storage)
+	t.Cleanup(func() { require.NoError(t, executor.Close()) })
+	executor.SetEnvironmentResolver(&recordingEnvironmentResolver{
+		environment: &checkpointRecipeEnvironment{agentenv.NewLocalEnvironment(workspace, nil)},
+	})
+	const id = "recipe-policy"
+	send := func(message string) llmtypes.Thread {
+		t.Helper()
+		_, err := executor.Run(t.Context(), ChatRequest{
+			ConversationID: id, RunnerID: "runner", Message: message, CWD: workspace,
+			Options: &llmtypes.ExecutionOptions{MaxTurns: new(1)},
+		}, &recordingChatSink{})
+		require.NoError(t, err)
+		return executor.sessions[id].thread
+	}
+	send("start") // Establish the saved profile before exercising the cache.
+	thread := send("/limited")
+	require.Same(t, thread, send("continue"))
+	require.EqualValues(t, 3, calls.Load())
+	record, err := storage.Conversations.Load(t.Context(), id)
+	require.NoError(t, err)
+	assert.True(t, record.ToolResults["read-1"].Success)
+	assert.Contains(t, record.ToolResults["read-2"].Error, "not allowed")
+	assert.True(t, record.ToolResults["read-3"].Success, record.ToolResults["read-3"].Error)
+	assert.Equal(t, []string{"bash", "file_read"}, thread.GetConfig().AllowedTools)
+	assert.Empty(t, thread.GetConfig().RecipeName)
 }
 
 func TestResumeLoadFailurePreservesDurableTranscript(t *testing.T) {
