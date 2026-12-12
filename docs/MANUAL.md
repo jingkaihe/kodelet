@@ -216,10 +216,6 @@ Before the first message, use `Ctrl+T`, `/model`, or click the model name to cho
 
 While a turn is running, `Enter` queues steering. `/sessions`, `/new`, `/stop`, `/theme`, and `/about` run immediately; `/model` reports that the model is locked. Other slash commands are queued for the next turn. `Ctrl+C` exits without stopping the turn. Extension prompts appear only in the submitting client and are dismissed on disconnect, not restored on reconnect. Other clients can watch, steer, and stop.
 
-Across all providers, the agent can check UTC time with `clock_now` and wait up to 10 minutes at a time with `clock_sleep`. Steering interrupts the wait without cancelling other tools. If you use a tool allowlist, include the clocks you want.
-
-The TUI and Web UI show the requested wait and whether you interrupted it. Expand a tool call for details. A blocked call or one labelled **Cancelled before execution** did not run. **Outcome unknown** means the tool may have run, but Kodelet could not confirm the result.
-
 Extension shortcuts use the selected runner. During a turn, only the client handling its extension prompts can invoke them; submitted messages queue like typed input.
 
 Use `/sessions` or `Ctrl+L` to search and switch conversations, or `/new [PATH]` to start one. Drafts and scroll positions are preserved. Different conversations can run in parallel, and the picker highlights those waiting for extension input.
@@ -1395,7 +1391,9 @@ profiles:
 
 ### Persistent reasoning
 
-For a task with a verifiable outcome, such as migrating a codebase and running its tests, select `persistent` with `Ctrl+Y` in the TUI, the Web UI effort picker, or `--reasoning-effort persistent`. This mode requires a Codex subscription login, `gpt-6.3-astra` and the Responses API. It is not available on API-key profiles or Chat Completions.
+Use persistent reasoning for a task with a clear finish line, such as migrating a codebase until its tests pass. Select `persistent` with `Ctrl+Y` in the TUI, in the Web UI effort picker, or with `--reasoning-effort persistent`. It requires `gpt-6.3-astra` with a Codex subscription login and the Responses API; it is not available with API keys or Chat Completions.
+
+If the profile sets `allowed_reasoning_efforts`, include `persistent` to offer it:
 
 ```yaml
 profiles:
@@ -1413,9 +1411,9 @@ profiles:
 kodelet run --profile codex --reasoning-effort persistent --max-turns 20 "Fix the failing tests and verify the fix"
 ```
 
-Kodelet asks the model to check its work, retry when necessary and follow through within the requested scope. Unlike a higher per-response effort, persistent mode gives the model automatic time reminders and **up to 24 hours** per user message, including time spent waiting for tools. Steering, retries and compaction do not extend the deadline. The model can finish early, and cancellation, shorter deadlines, tool restrictions and `--max-turns` still apply. Long runs may consume significantly more quota.
+The model checks its work, tries another approach when something fails and keeps going within the scope you asked for, for **up to 24 hours** per message. It stops sooner when the task is done or it needs your input. You can still steer or stop it, ask for a shorter time limit in your message, or cap the run with `--max-turns`. Long runs can use significantly more of your quota.
 
-If the limit expires, send another message to continue with a fresh deadline. Resuming or forking a conversation preserves the selected effort but does not restart interrupted tasks or schedule background work.
+If the 24 hours run out, Kodelet tells you, and you can send another message to continue. Resumed and forked conversations stay in persistent mode, but an interrupted task does not restart on its own.
 
 ## OpenAI Native Web Search
 
