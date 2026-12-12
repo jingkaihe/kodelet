@@ -17,10 +17,10 @@ import (
 	"github.com/jingkaihe/kodelet/pkg/llm/base"
 	"github.com/jingkaihe/kodelet/pkg/tools"
 	llmtypes "github.com/jingkaihe/kodelet/pkg/types/llm"
-	openai "github.com/openai/openai-go/v3"
-	"github.com/openai/openai-go/v3/option"
-	"github.com/openai/openai-go/v3/packages/ssestream"
-	openairesponses "github.com/openai/openai-go/v3/responses"
+	openai "github.com/openai/openai-go/v4"
+	"github.com/openai/openai-go/v4/option"
+	"github.com/openai/openai-go/v4/packages/ssestream"
+	openairesponses "github.com/openai/openai-go/v4/responses"
 	"github.com/pkg/errors"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -360,7 +360,11 @@ func TestResponsesHTTPRequestRetryOption(t *testing.T) {
 				delays = append(delays, delay)
 				return nil
 			}
-			client := openai.NewClient(option.WithHTTPClient(httpClient), option.WithAPIKey("test-key"), option.WithBaseURL("http://example.test"))
+			client := openai.NewClient(
+				option.WithHTTPClient(httpClient),
+				option.WithAPIKey("test-key"),
+				option.WithBaseURL("https://example.test"),
+			)
 
 			_, _ = client.Responses.New(t.Context(), openairesponses.ResponseNewParams{Model: "gpt-5.5"}, responsesHTTPRequestRetryOption(sleep)...)
 

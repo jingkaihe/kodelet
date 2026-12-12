@@ -22,11 +22,11 @@ import (
 	convtypes "github.com/jingkaihe/kodelet/pkg/types/conversations"
 	llmtypes "github.com/jingkaihe/kodelet/pkg/types/llm"
 	tooltypes "github.com/jingkaihe/kodelet/pkg/types/tools"
-	openai "github.com/openai/openai-go/v3"
-	"github.com/openai/openai-go/v3/option"
-	"github.com/openai/openai-go/v3/packages/param"
-	"github.com/openai/openai-go/v3/packages/ssestream"
-	openairesponses "github.com/openai/openai-go/v3/responses"
+	openai "github.com/openai/openai-go/v4"
+	"github.com/openai/openai-go/v4/option"
+	"github.com/openai/openai-go/v4/packages/param"
+	"github.com/openai/openai-go/v4/packages/ssestream"
+	openairesponses "github.com/openai/openai-go/v4/responses"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -1418,7 +1418,7 @@ func TestCompactContextRemoteV2NonRetryableWebSocketErrorDoesNotDisableWebSocket
 func TestCompactContextRemoteV2UsesSDKResponsesEndpoint(t *testing.T) {
 	var requestBody map[string]any
 	var requestHeaders http.Header
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "/responses", r.URL.Path)
 		requestHeaders = r.Header.Clone()
 		require.NoError(t, json.NewDecoder(r.Body).Decode(&requestBody))
@@ -1431,6 +1431,7 @@ func TestCompactContextRemoteV2UsesSDKResponsesEndpoint(t *testing.T) {
 	defer server.Close()
 
 	client := openai.NewClient(
+		option.WithHTTPClient(server.Client()),
 		option.WithBaseURL(server.URL),
 		option.WithAPIKey("test-key"),
 		option.WithMaxRetries(0),
@@ -1508,7 +1509,7 @@ func TestCompactContextRemoteV2HTTPRetryBudgets(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var requests atomic.Int32
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				requests.Add(1)
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(tt.status)
@@ -1516,7 +1517,11 @@ func TestCompactContextRemoteV2HTTPRetryBudgets(t *testing.T) {
 			}))
 			t.Cleanup(server.Close)
 
-			client := openai.NewClient(option.WithBaseURL(server.URL), option.WithAPIKey("test-key"))
+			client := openai.NewClient(
+				option.WithHTTPClient(server.Client()),
+				option.WithBaseURL(server.URL),
+				option.WithAPIKey("test-key"),
+			)
 			config := llmtypes.Config{
 				Provider: "openai",
 				Model:    "gpt-5.5",

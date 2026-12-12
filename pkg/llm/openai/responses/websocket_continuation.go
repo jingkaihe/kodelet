@@ -4,8 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 
-	"github.com/openai/openai-go/v3/packages/param"
-	openairesponses "github.com/openai/openai-go/v3/responses"
+	"github.com/openai/openai-go/v4/packages/param"
+	openairesponses "github.com/openai/openai-go/v4/responses"
 )
 
 // responsesWebSocketContinuation tracks the connection-local response state

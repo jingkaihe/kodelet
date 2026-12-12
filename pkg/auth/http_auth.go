@@ -6,7 +6,7 @@ import (
 
 	anthropicoption "github.com/anthropics/anthropic-sdk-go/option"
 	llmtypes "github.com/jingkaihe/kodelet/pkg/types/llm"
-	openaioption "github.com/openai/openai-go/v3/option"
+	openaioption "github.com/openai/openai-go/v4/option"
 	"github.com/pkg/errors"
 )
 
@@ -218,8 +218,16 @@ func OpenAIRequestOptionsWithAuthorizer(authorizer HTTPAuthorizer) []openaioptio
 		return nil
 	}
 
+	// The v4 SDK checks credentials before dispatch and bypasses custom
+	// transports for loopback HTTP. Authorize before that check on both paths.
 	return []openaioption.RequestOption{
-		openaioption.WithHTTPClient(HTTPClientWithAuthorizer(authorizer)),
+		openaioption.WithMiddleware(func(req *http.Request, next openaioption.MiddlewareNext) (*http.Response, error) {
+			req = req.Clone(req.Context())
+			if err := authorizer.Authorize(req); err != nil {
+				return nil, err
+			}
+			return next(req)
+		}),
 	}
 }
 

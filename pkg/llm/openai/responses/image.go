@@ -6,8 +6,8 @@ import (
 	"github.com/jingkaihe/kodelet/pkg/llm/base"
 	"github.com/pkg/errors"
 
-	"github.com/openai/openai-go/v3/packages/param"
-	"github.com/openai/openai-go/v3/responses"
+	"github.com/openai/openai-go/v4/packages/param"
+	"github.com/openai/openai-go/v4/responses"
 )
 
 // processImage processes an image path and returns a content part for the Responses API.

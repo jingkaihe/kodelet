@@ -30,12 +30,12 @@ import (
 	"github.com/sirupsen/logrus"
 	"go.opentelemetry.io/otel/attribute"
 
-	openai "github.com/openai/openai-go/v3"
-	"github.com/openai/openai-go/v3/option"
-	"github.com/openai/openai-go/v3/packages/param"
-	"github.com/openai/openai-go/v3/packages/ssestream"
-	"github.com/openai/openai-go/v3/responses"
-	"github.com/openai/openai-go/v3/shared"
+	openai "github.com/openai/openai-go/v4"
+	"github.com/openai/openai-go/v4/option"
+	"github.com/openai/openai-go/v4/packages/param"
+	"github.com/openai/openai-go/v4/packages/ssestream"
+	"github.com/openai/openai-go/v4/responses"
+	"github.com/openai/openai-go/v4/shared"
 )
 
 // Thread represents a conversation thread using the OpenAI Responses API.
@@ -1142,10 +1142,10 @@ func (t *Thread) lastAssistantMessageText() string {
 // responsesHTTPSStreamOptions applies request retries and the stream idle
 // timeout to an HTTPS Responses stream.
 func (t *Thread) responsesHTTPSStreamOptions() []option.RequestOption {
-	return append(
-		responsesHTTPRequestRetryOption(t.sleepBeforeResponsesRetry),
-		responsesStreamIdleTimeoutOption(t.Config.OpenAIStreamIdleTimeout()),
-	)
+	opts := responsesHTTPRequestRetryOption(t.sleepBeforeResponsesRetry)
+	// Keep authentication inside the retry loop so each attempt can refresh credentials.
+	opts = append(opts, auth.OpenAIRequestOptionsWithAuthorizer(t.authorizer)...)
+	return append(opts, responsesStreamIdleTimeoutOption(t.Config.OpenAIStreamIdleTimeout()))
 }
 
 // prepareResponsesRetry records a retry and, after exhausted WebSocket

@@ -5,18 +5,19 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 
 	"github.com/jingkaihe/kodelet/pkg/auth"
 	"github.com/jingkaihe/kodelet/pkg/llm/base"
 	"github.com/jingkaihe/kodelet/pkg/tools"
 	llmtypes "github.com/jingkaihe/kodelet/pkg/types/llm"
-	openai "github.com/openai/openai-go/v3"
-	"github.com/openai/openai-go/v3/option"
-	"github.com/openai/openai-go/v3/packages/param"
-	"github.com/openai/openai-go/v3/packages/ssestream"
-	openairesponses "github.com/openai/openai-go/v3/responses"
-	"github.com/openai/openai-go/v3/shared"
+	openai "github.com/openai/openai-go/v4"
+	"github.com/openai/openai-go/v4/option"
+	"github.com/openai/openai-go/v4/packages/param"
+	"github.com/openai/openai-go/v4/packages/ssestream"
+	openairesponses "github.com/openai/openai-go/v4/responses"
+	"github.com/openai/openai-go/v4/shared"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -47,6 +48,7 @@ func codexTurnMetadataFromClientMetadata(t *testing.T, clientMetadata map[string
 }
 
 func TestNewThread(t *testing.T) {
+	t.Setenv("OPENAI_API_BASE", "")
 	for _, tt := range []struct {
 		name      string
 		apiKey    string
@@ -58,6 +60,7 @@ func TestNewThread(t *testing.T) {
 		{name: "disabled websocket", apiKey: "test-key", openAI: llmtypes.OpenAIConfig{Platform: "openai", WebSocketMode: new(false)}},
 		{name: "custom API key", openAI: llmtypes.OpenAIConfig{Platform: "fireworks", APIKeyEnvVar: "MY_CUSTOM_API_KEY"}, webSocket: true},
 		{name: "missing API key", openAI: llmtypes.OpenAIConfig{Platform: "openai"}, wantError: "OPENAI_API_KEY"},
+		{name: "remote HTTP", apiKey: "test-key", openAI: llmtypes.OpenAIConfig{BaseURL: "http://example.test/v1"}, wantError: "requires HTTPS"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Setenv("OPENAI_API_KEY", tt.apiKey)
@@ -77,6 +80,50 @@ func TestNewThread(t *testing.T) {
 			assert.Equal(t, tt.webSocket && tt.openAI.Platform == "openai", thread.webSocket != nil)
 		})
 	}
+}
+
+func TestResponsesLoopbackAuthorizesEveryAttempt(t *testing.T) {
+	t.Setenv("OPENAI_API_BASE", "")
+	t.Setenv("OPENAI_API_KEY", "ambient-key")
+	t.Setenv("CUSTOM_API_KEY", "profile-key")
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/v1/responses", r.URL.Path)
+		assert.Equal(t, "Bearer profile-key", r.Header.Get("Authorization"))
+		if requests.Add(1) == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_ok\",\"status\":\"completed\"}}\n\n"))
+	}))
+	t.Cleanup(server.Close)
+	thread, err := NewThread(llmtypes.Config{
+		Provider: "openai",
+		Model:    "gpt-6.3-astra",
+		OpenAI: &llmtypes.OpenAIConfig{
+			BaseURL:      server.URL + "/v1",
+			APIKeyEnvVar: "CUSTOM_API_KEY",
+		},
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, thread.Close()) })
+	authorize := thread.authorizer
+	attempts := 0
+	thread.authorizer = auth.AuthorizerFunc(func(req *http.Request) error {
+		attempts++
+		return authorize.Authorize(req)
+	})
+	thread.SetState(tools.NewBasicState(t.Context()))
+	thread.AddUserMessage(t.Context(), "hello")
+	_, _, completed, err := thread.processMessageExchange(
+		t.Context(), &llmtypes.StringCollectorHandler{Silent: true}, thread.Config.Model,
+		256, "system", llmtypes.MessageOpt{NoToolUse: true},
+	)
+	require.NoError(t, err)
+	assert.True(t, completed)
+	assert.Equal(t, int32(2), requests.Load())
+	assert.Equal(t, 2, attempts)
 }
 
 func TestNewThreadPlatformModelDefaults(t *testing.T) {
@@ -248,7 +295,7 @@ func TestProcessMessageExchangeUsesStableCodexWebSocketHeaders(t *testing.T) {
 func TestProcessMessageExchangeCodexHTTPSProjectsRequestMetadata(t *testing.T) {
 	var requestBody map[string]any
 	var requestHeaders http.Header
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "/responses", r.URL.Path)
 		requestHeaders = r.Header.Clone()
 		require.NoError(t, json.NewDecoder(r.Body).Decode(&requestBody))
@@ -259,6 +306,7 @@ func TestProcessMessageExchangeCodexHTTPSProjectsRequestMetadata(t *testing.T) {
 	defer server.Close()
 
 	client := openai.NewClient(
+		option.WithHTTPClient(server.Client()),
 		option.WithBaseURL(server.URL),
 		option.WithAPIKey("test-key"),
 		option.WithMaxRetries(0),

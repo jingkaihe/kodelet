@@ -19,11 +19,11 @@ import (
 	convtypes "github.com/jingkaihe/kodelet/pkg/types/conversations"
 	llmtypes "github.com/jingkaihe/kodelet/pkg/types/llm"
 	tooltypes "github.com/jingkaihe/kodelet/pkg/types/tools"
-	openai "github.com/openai/openai-go/v3"
-	"github.com/openai/openai-go/v3/option"
-	"github.com/openai/openai-go/v3/packages/param"
-	"github.com/openai/openai-go/v3/packages/ssestream"
-	openairesponses "github.com/openai/openai-go/v3/responses"
+	openai "github.com/openai/openai-go/v4"
+	"github.com/openai/openai-go/v4/option"
+	"github.com/openai/openai-go/v4/packages/param"
+	"github.com/openai/openai-go/v4/packages/ssestream"
+	openairesponses "github.com/openai/openai-go/v4/responses"
 	"github.com/pkg/errors"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -1177,7 +1177,7 @@ func TestProcessMessageExchangeHTTPRetryBudgets(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var requests atomic.Int32
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				requests.Add(1)
 				w.Header().Set("Content-Type", "application/json")
 				if tt.retryAfter != "" {
@@ -1189,6 +1189,7 @@ func TestProcessMessageExchangeHTTPRetryBudgets(t *testing.T) {
 			t.Cleanup(server.Close)
 
 			client := openai.NewClient(
+				option.WithHTTPClient(server.Client()),
 				option.WithAPIKey("test-api-key"),
 				option.WithBaseURL(server.URL+"/v1"),
 			)

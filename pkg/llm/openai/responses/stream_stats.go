@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"github.com/jingkaihe/kodelet/pkg/logger"
-	"github.com/openai/openai-go/v3/responses"
+	"github.com/openai/openai-go/v4/responses"
 	"github.com/pkg/errors"
 	"github.com/sirupsen/logrus"
 	"go.opentelemetry.io/otel/attribute"

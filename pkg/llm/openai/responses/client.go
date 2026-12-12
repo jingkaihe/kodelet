@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 
@@ -20,10 +22,10 @@ import (
 	"github.com/jingkaihe/kodelet/pkg/sysprompt"
 	convtypes "github.com/jingkaihe/kodelet/pkg/types/conversations"
 	llmtypes "github.com/jingkaihe/kodelet/pkg/types/llm"
-	"github.com/openai/openai-go/v3/option"
-	"github.com/openai/openai-go/v3/packages/param"
-	"github.com/openai/openai-go/v3/responses"
-	"github.com/openai/openai-go/v3/shared"
+	"github.com/openai/openai-go/v4/option"
+	"github.com/openai/openai-go/v4/packages/param"
+	"github.com/openai/openai-go/v4/responses"
+	"github.com/openai/openai-go/v4/shared"
 	"github.com/pkg/errors"
 	"github.com/sirupsen/logrus"
 )
@@ -428,52 +430,47 @@ type responsesAuthInfo struct {
 	authorizer auth.HTTPAuthorizer
 }
 
-// buildClientOptions constructs the OpenAI client options based on authentication mode.
-// Returns the SDK options plus transport/auth metadata used by WebSocket mode.
+// buildClientOptions selects the endpoint and the per-attempt authorizer shared by both transports.
 func buildClientOptions(config llmtypes.Config, log *logrus.Entry) ([]option.RequestOption, responsesAuthInfo, error) {
-	useCodex := resolvePlatformName(config) == "codex"
-	useCopilot := resolvePlatformName(config) == "copilot"
+	platform := resolvePlatformName(config)
 	authInfo := responsesAuthInfo{
-		useCodex:   useCodex,
-		useCopilot: useCopilot,
+		useCodex:   platform == "codex",
+		useCopilot: platform == "copilot",
 		baseURL:    getBaseURL(config),
 	}
 
-	var opts []option.RequestOption
-	var err error
-
-	if useCopilot {
-		opts, authInfo.authorizer, err = buildCopilotAuthOptions(config, log)
-	} else if useCodex {
-		opts, authInfo.authorizer = buildCodexAuthOptions(config, log)
-	} else {
-		opts, authInfo.authorizer, err = buildAPIKeyAuthOptions(config, log)
-	}
-	if err != nil {
-		return nil, authInfo, err
+	opts := []option.RequestOption{errorLoggingMiddleware(log)}
+	if authInfo.baseURL != "" {
+		opts = append(opts, option.WithBaseURL(authInfo.baseURL))
+		if u, err := url.Parse(authInfo.baseURL); err == nil && u.Scheme == "http" {
+			host := u.Hostname()
+			if !strings.EqualFold(host, "localhost") && !net.ParseIP(host).IsLoopback() {
+				return nil, authInfo, errors.New("OpenAI Responses API requires HTTPS except for loopback endpoints")
+			}
+			opts = append(opts, option.WithUnsafeAllowHTTP())
+		}
 	}
 
-	opts = append(opts, errorLoggingMiddleware(log))
-
+	switch {
+	case authInfo.useCopilot:
+		if exists, _ := auth.GetCopilotCredentialsExists(); !exists {
+			return nil, authInfo, errors.New("GitHub Copilot credentials not found, run 'kodelet copilot-login'")
+		}
+		log.Debug("using GitHub Copilot authentication for Responses API")
+		authInfo.authorizer = auth.CopilotAuthorizer()
+	case authInfo.useCodex:
+		log.Debug("using Codex authentication for Responses API")
+		authInfo.authorizer = auth.CodexAuthorizer()
+	default:
+		apiKeyEnvVar := getAPIKeyEnvVar(config)
+		authorizer, err := auth.OpenAIAPIKeyAuthorizerFromEnv(apiKeyEnvVar)
+		if err != nil {
+			return nil, authInfo, err
+		}
+		log.WithField("api_key_env_var", apiKeyEnvVar).Debug("using OpenAI API key for Responses API")
+		authInfo.authorizer = authorizer
+	}
 	return opts, authInfo, nil
-}
-
-func buildCopilotAuthOptions(config llmtypes.Config, log *logrus.Entry) ([]option.RequestOption, auth.HTTPAuthorizer, error) {
-	copilotCredsExists, _ := auth.GetCopilotCredentialsExists()
-	if !copilotCredsExists {
-		return nil, nil, errors.New("GitHub Copilot credentials not found, run 'kodelet copilot-login'")
-	}
-
-	log.Debug("using GitHub Copilot authentication for Responses API")
-	authorizer := auth.CopilotAuthorizer()
-	opts := auth.OpenAIRequestOptionsWithAuthorizer(authorizer)
-	if baseURL := getBaseURL(config); baseURL != "" {
-		opts = append(opts, option.WithBaseURL(baseURL))
-	} else {
-		opts = append(opts, option.WithBaseURL(auth.CopilotBaseURL))
-	}
-
-	return opts, authorizer, nil
 }
 
 func (t *Thread) requestOptions(opt llmtypes.MessageOpt) []option.RequestOption {
@@ -482,37 +479,6 @@ func (t *Thread) requestOptions(opt llmtypes.MessageOpt) []option.RequestOption 
 	}
 
 	return auth.CopilotOpenAIRequestOptions(opt)
-}
-
-// buildCodexAuthOptions returns client options for Codex CLI authentication.
-func buildCodexAuthOptions(config llmtypes.Config, log *logrus.Entry) ([]option.RequestOption, auth.HTTPAuthorizer) {
-	log.Debug("using Codex authentication for Responses API")
-	authorizer := auth.CodexAuthorizer()
-	opts := auth.OpenAIRequestOptionsWithAuthorizer(authorizer)
-	if baseURL := getBaseURL(config); baseURL != "" {
-		opts = append(opts, option.WithBaseURL(baseURL))
-	} else {
-		opts = append(opts, option.WithBaseURL(auth.CodexAPIBaseURL))
-	}
-	return opts, authorizer
-}
-
-// buildAPIKeyAuthOptions returns client options for standard API key authentication.
-func buildAPIKeyAuthOptions(config llmtypes.Config, log *logrus.Entry) ([]option.RequestOption, auth.HTTPAuthorizer, error) {
-	apiKeyEnvVar := getAPIKeyEnvVar(config)
-	authorizer, err := auth.OpenAIAPIKeyAuthorizerFromEnv(apiKeyEnvVar)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	log.WithField("api_key_env_var", apiKeyEnvVar).Debug("using OpenAI API key for Responses API")
-
-	opts := auth.OpenAIRequestOptionsWithAuthorizer(authorizer)
-	if baseURL := getBaseURL(config); baseURL != "" {
-		opts = append(opts, option.WithBaseURL(baseURL))
-	}
-
-	return opts, authorizer, nil
 }
 
 // errorLoggingMiddleware returns a middleware that logs error response bodies for debugging.

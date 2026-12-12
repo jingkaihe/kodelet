@@ -4,8 +4,8 @@ import (
 	"github.com/jingkaihe/kodelet/pkg/llm/base"
 	tooltypes "github.com/jingkaihe/kodelet/pkg/types/tools"
 
-	"github.com/openai/openai-go/v3/packages/param"
-	"github.com/openai/openai-go/v3/responses"
+	"github.com/openai/openai-go/v4/packages/param"
+	"github.com/openai/openai-go/v4/responses"
 )
 
 // requestTools builds the same declarations for normal turns and compaction.

@@ -18,9 +18,9 @@ import (
 	"unicode"
 
 	"github.com/avast/retry-go/v4"
-	openai "github.com/openai/openai-go/v3"
-	"github.com/openai/openai-go/v3/option"
-	"github.com/openai/openai-go/v3/packages/ssestream"
+	openai "github.com/openai/openai-go/v4"
+	"github.com/openai/openai-go/v4/option"
+	"github.com/openai/openai-go/v4/packages/ssestream"
 	"github.com/pkg/errors"
 )
 

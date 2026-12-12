@@ -15,9 +15,9 @@ import (
 	"github.com/jingkaihe/kodelet/pkg/llm/base"
 	"github.com/jingkaihe/kodelet/pkg/tools"
 	llmtypes "github.com/jingkaihe/kodelet/pkg/types/llm"
-	openai "github.com/openai/openai-go/v3"
-	"github.com/openai/openai-go/v3/option"
-	openairesponses "github.com/openai/openai-go/v3/responses"
+	openai "github.com/openai/openai-go/v4"
+	"github.com/openai/openai-go/v4/option"
+	openairesponses "github.com/openai/openai-go/v4/responses"
 	"github.com/pkg/errors"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -128,7 +128,7 @@ func TestResponsesWebSocketTransportTimesOutIdleStream(t *testing.T) {
 
 func TestProcessMessageExchangeRetriesStalledHTTPSStream(t *testing.T) {
 	var requests atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		attempt := requests.Add(1)
 		_, _ = io.Copy(io.Discard, r.Body)
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -147,6 +147,7 @@ func TestProcessMessageExchangeRetriesStalledHTTPSStream(t *testing.T) {
 	t.Cleanup(server.Close)
 
 	client := openai.NewClient(
+		option.WithHTTPClient(server.Client()),
 		option.WithBaseURL(server.URL),
 		option.WithAPIKey("test-key"),
 		option.WithMaxRetries(0),
