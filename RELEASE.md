@@ -1,5 +1,19 @@
 # Kodelet
 
+## 0.9.1
+
+Added [persistent reasoning](docs/MANUAL.md#persistent-reasoning) for `gpt-6.3-astra` on Codex: the model keeps working on a task and checking its results for up to 24 hours per message. Select `persistent` with `Ctrl+Y`, in the Web UI effort picker, or with `--reasoning-effort persistent`.
+
+Added `gpt-6.3-astra` for OpenAI and Codex. Voice calls on OpenAI API profiles now default to `gpt-realtime-2.1`.
+
+Added `clock_now` and `clock_sleep` so agents can check the time and wait up to 10 minutes without busy polling; steering ends a wait early. If you use a tool allowlist, add the clock tools you want.
+
+The TUI and Web UI now show when a tool call was blocked, cancelled before it ran, or has an unknown outcome.
+
+Fixed recipe and extension tool restrictions being applied inconsistently, and OpenAI Responses turns losing finished parallel tool results when another call was interrupted.
+
+**Upgrade:** The clock tools require updated runners, and persistent reasoning requires an updated daemon.
+
 ## 0.9.0
 
 Added **Start fresh chat** to the Web UI's sidebar **•••** and tab **▾** menus. It opens an empty chat with that conversation's runner, runner profile, [working directory](docs/MANUAL.md#workspace-bound-runners), model profile, model, and reasoning effort, ready to adjust before you select **Start**. Unlike **Copy**, it does not bring the transcript along. If the runner no longer exists, the new chat uses the default runner and leaves the directory blank.
