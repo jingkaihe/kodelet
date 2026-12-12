@@ -449,10 +449,13 @@ func prepareDaemonChat(ctx context.Context, cmd *cobra.Command) (tui.Config, err
 			return result, err
 		}
 		settings, _ := remoteProfileSettings(result.ProfileSettings, result.Profile)
-		result.ReasoningEffort, result.ReasoningEffortOptions = settings.ReasoningEffort, settings.ReasoningEffortOptions
 		result.Model, result.ModelOptions = settings.Model, append([]string(nil), settings.ModelOptions...)
 		if config.Options != nil && config.Options.Model != nil {
 			result.Model = strings.TrimSpace(*config.Options.Model)
+		}
+		result.ReasoningEffort, result.ReasoningEffortOptions = settings.ReasoningForModel(result.Model)
+		if settings.ReasoningEffort == llmtypes.ReasoningEffortPersistent && len(result.ReasoningEffortOptions) == 0 {
+			return result, errors.Errorf("model %q does not support the profile's required persistent reasoning effort", result.Model)
 		}
 		target.Profile = result.Profile
 	}
@@ -659,6 +662,7 @@ func tuiProfileSettings(settings chatpkg.ControlPlaneChatSettings) tui.ProfileSe
 		ModelOptions:           append([]string(nil), settings.ModelOptions...),
 		ReasoningEffort:        settings.ReasoningEffort,
 		ReasoningEffortOptions: append([]string(nil), settings.ReasoningEffortOptions...),
+		ModelReasoningEfforts:  settings.ModelReasoningEfforts,
 	}
 }
 

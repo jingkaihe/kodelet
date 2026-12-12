@@ -822,8 +822,8 @@ func (s *Service) openRun(ctx context.Context, params protocol.RunOpenParams) (r
 		s.workspaceSessionLeases[params.ConversationID] = time.Time{}
 	}
 	s.activateBackgroundTasksLocked(run)
-	// Idle probes list the browser regardless of grants, so only a manifest that kept it can stand in for them.
-	if !run.withheldBrowser && workingDirectory == s.workspace && params.Agent.Profile == "" && variant == "" && params.Options == nil {
+	// Idle probes include the browser but never run-scoped clocks.
+	if !run.withheldBrowser && !params.ClockTools && workingDirectory == s.workspace && params.Agent.Profile == "" && variant == "" && params.Options == nil {
 		s.lastManifestDigest = wireManifest.Digest
 	}
 	s.mu.Unlock()
@@ -1001,7 +1001,7 @@ func (s *Service) reloadRun(ctx context.Context, params protocol.RunReloadParams
 	run.withheldBrowser = candidate.withheldBrowser
 	run.codeAllowedTools = nil
 	s.activateBackgroundTasksLocked(run)
-	if !run.withheldBrowser && resources.workingDirectory == s.workspace && openParams.Agent.Profile == "" && resources.variant == "" && openParams.Options == nil {
+	if !run.withheldBrowser && !openParams.ClockTools && resources.workingDirectory == s.workspace && openParams.Agent.Profile == "" && resources.variant == "" && openParams.Options == nil {
 		s.lastManifestDigest = manifest.Digest
 	}
 	committed = true
@@ -1118,6 +1118,7 @@ func (s *Service) initializeRunEnvironment(ctx context.Context, run *activeRun, 
 	run.environmentCloseMu.Unlock()
 	localManifest, err := environment.Open(ctx, agentenv.RunSpec{
 		ConversationID: run.conversationID,
+		ClockTools:     params.ClockTools,
 		Config:         config,
 		InvokedBy:      run.invokedBy,
 	})

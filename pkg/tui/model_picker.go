@@ -224,8 +224,8 @@ func (m *model) selectModelOption(option modelOption) tea.Cmd {
 		settings, _ := profileSettingsFor(m.profileSettings, m.profile)
 		m.modelOptions = normalizeModelOptions(settings.ModelOptions, settings.Model)
 	}
-	m.refreshReasoningSettingsForProfile()
 	m.selectedModel = option.model
+	m.refreshReasoningSettingsForProfile()
 	m.modelOptions = normalizeModelOptions(m.modelOptions, m.selectedModel)
 	m.modelPickerOpen = false
 	if m.remote && m.profile != previousProfile {

@@ -82,6 +82,8 @@ type Thread struct {
 
 	// reasoningEffort controls the reasoning depth for o-series models
 	reasoningEffort shared.ReasoningEffort
+	// Protected by operationMu, never shared with helper threads.
+	persistentTurn *persistentTurn
 
 	// customModels contains provider-specific model aliases
 	customModels map[string]string
@@ -356,10 +358,14 @@ func (t *Thread) inputItemsSnapshot() []responses.ResponseInputItemUnionParam {
 	return cloneResponsesInputItems(t.inputItems)
 }
 
-func (t *Thread) inputItemsAndWindowSnapshot() ([]responses.ResponseInputItemUnionParam, uint64) {
+func (t *Thread) inputItemsAndWindowSnapshot(opt llmtypes.MessageOpt) ([]responses.ResponseInputItemUnionParam, uint64) {
 	t.historyMu.Lock()
 	defer t.historyMu.Unlock()
-	return cloneResponsesInputItems(t.inputItems), t.codexWindowGeneration
+	items := cloneResponsesInputItems(t.inputItems)
+	if opt.UseWeakModel || (t.persistentTurn == nil && (t.reasoningEffort == llmtypes.ReasoningEffortPersistent || opt.NoSaveConversation)) {
+		items = withoutPersistentContext(items)
+	}
+	return items, t.codexWindowGeneration
 }
 
 func (t *Thread) snapshotHistory() responsesHistorySnapshot {
@@ -503,6 +509,21 @@ func (t *Thread) SendMessage(
 	}
 
 	logger.G(ctx).Debug("SendMessage called")
+	userTurn := !opt.UseWeakModel && opt.ResolvedInitiator() == llmtypes.InitiatorUser
+	if t.reasoningEffort == llmtypes.ReasoningEffortPersistent && userTurn {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeoutCause(ctx, persistentTurnBudget, errPersistentDeadline)
+		deadline, _ := ctx.Deadline()
+		t.persistentTurn = &persistentTurn{deadline: deadline}
+		logger.G(ctx).WithField("deadline", deadline.UTC().Format(time.RFC3339)).Debug("starting persistent Codex turn")
+		defer func() {
+			t.persistentTurn = nil
+			if context.Cause(ctx) == errPersistentDeadline {
+				err = errPersistentDeadline
+			}
+			cancel()
+		}()
+	}
 	ctx = withCodexTurnID(ctx)
 	tracer := telemetry.Tracer("kodelet.llm")
 
@@ -608,6 +629,9 @@ OUTER:
 			t.TryAutoCompact(ctx, t.CompactRatioOrDefault(opt.CompactRatio), func(ctx context.Context) error {
 				return t.compactContext(ctx, systemPrompt, autoCompactionMetadata)
 			})
+			if t.isCodex && userTurn && (beforeCurrentUser || previousMarkerID != t.CompactionMarkerID()) {
+				t.recordPersistentContext(ctx)
+			}
 			if !incomingUserAppended {
 				t.AddUserMessage(llmtypes.WithUserMessageSource(ctx, opt.UserMessageSource), message, opt.Images...)
 				incomingUserAppended = true
@@ -633,7 +657,8 @@ OUTER:
 					break OUTER
 				}
 				if t.Persisted && t.Store != nil && !opt.NoSaveConversation {
-					t.SaveConversation(ctx)
+					// The turn deadline stops inference and tools, not the final checkpoint.
+					t.SaveConversation(context.WithoutCancel(ctx))
 				}
 				return "", err
 			}
@@ -726,15 +751,21 @@ func (t *Thread) processMessageExchange(
 	if err := t.processPendingSteer(ctx, handler); err != nil {
 		return "", false, false, errors.Wrap(err, "failed to process pending steer")
 	}
+	if t.persistentTurn != nil {
+		t.recordTimeReminder(ctx, time.Now())
+	}
 
 	// Build tools
 	tools := buildToolsForThread(t, nil, opt.NoToolUse)
+	if t.reasoningEffort == llmtypes.ReasoningEffortPersistent && t.persistentTurn == nil {
+		tools = withoutClockTools(tools)
+	}
 	log.WithField("tool_count", len(tools)).Debug("built tools for request")
 
 	// Keep a complete local input history for persistence, HTTP prompt caching, and
 	// WebSocket reconnect recovery. The WebSocket path derives an incremental input
 	// from this full request only while its connection-local continuation is valid.
-	inputItems, windowGeneration := t.inputItemsAndWindowSnapshot()
+	inputItems, windowGeneration := t.inputItemsAndWindowSnapshot(opt)
 	params := responses.ResponseNewParams{
 		Model:          model,
 		Input:          responses.ResponseNewParamsInputUnion{OfInputItemList: inputItems},
@@ -762,7 +793,11 @@ func (t *Thread) processMessageExchange(
 	}
 
 	// Add reasoning configuration for reasoning models (o-series, gpt-5, etc.)
-	if t.isReasoningModelDynamic(model) && t.reasoningEffort != "" {
+	if t.persistentTurn != nil {
+		// Codex calls the absence of a per-response reasoning budget
+		// "disabled". The public API uses a different protocol.
+		params.Reasoning = shared.ReasoningParam{Effort: "disabled", Summary: shared.ReasoningSummaryAuto}
+	} else if t.isReasoningModelDynamic(model) && t.reasoningEffort != "" {
 		reasoningEffort := t.reasoningEffort
 		if opt.UseWeakModel {
 			reasoningEffort = shared.ReasoningEffortMedium
@@ -790,6 +825,7 @@ func (t *Thread) processMessageExchange(
 	requestOpts := append(t.requestOptions(opt), t.codexResponsesRequestOptions(requestMetadata)...)
 
 	log.WithField("model", model).
+		WithField("reasoning_effort", params.Reasoning.Effort).
 		WithField("input_items", len(inputItems)).
 		WithField("tool_count", len(tools)).
 		WithField("is_codex", t.isCodex).
@@ -918,7 +954,7 @@ func (t *Thread) processMessageExchangeWithStreamRetries(
 		t.pendingReasoning.Reset()
 		t.pendingReasoning.WriteString(pendingReasoningBeforeAttempt)
 		attemptParams := params
-		inputItems, windowGeneration := t.inputItemsAndWindowSnapshot()
+		inputItems, windowGeneration := t.inputItemsAndWindowSnapshot(opt)
 		attemptParams.Input = responses.ResponseNewParamsInputUnion{
 			OfInputItemList: inputItems,
 		}
@@ -1297,6 +1333,9 @@ func (t *Thread) GetMessages() ([]llmtypes.Message, error) {
 	for _, item := range inputItems {
 		if item.OfMessage != nil {
 			msg := item.OfMessage
+			if msg.Role == responses.EasyInputMessageRoleDeveloper {
+				continue
+			}
 			role := string(msg.Role)
 			content := ""
 

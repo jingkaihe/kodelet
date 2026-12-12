@@ -49,6 +49,7 @@ type ProfileSettings struct {
 	ModelOptions           []string
 	ReasoningEffort        string
 	ReasoningEffortOptions []string
+	ModelReasoningEfforts  map[string][]string
 }
 
 type entryKind int

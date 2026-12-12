@@ -47,7 +47,7 @@ func (s *Server) createRealtimeConversation(ctx context.Context, req *chat.ChatR
 		return errors.New("the selected runner is unavailable")
 	}
 	req.EnvironmentProfile = chat.NormalizeEnvironmentProfile(req.EnvironmentProfile)
-	config, err := s.resolveChatModelProfile(ctx, *req, req.Profile, req.ReasoningEffort)
+	config, err := s.resolveChatModelProfile(ctx, *req, req.Profile, req.ProfileReasoningEffort())
 	if err != nil {
 		return err
 	}

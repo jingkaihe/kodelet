@@ -536,6 +536,7 @@ export interface ChatSettings {
   modelOptions?: string[];
   reasoningEffort: string;
   reasoningEffortOptions: string[];
+  modelReasoningEfforts?: Record<string, string[]>;
   defaultCWD?: string;
   defaultRunnerId?: string;
   defaultRunnerReady?: boolean;

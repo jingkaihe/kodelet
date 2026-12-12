@@ -43,6 +43,10 @@ var toolRegistry = map[string]tooltypes.Tool{
 	"web_fetch":    &WebFetchTool{},
 	"view_image":   NewViewImageTool("", ""),
 	"skill":        NewSkillTool(nil, false, false),
+
+	// Run-scoped tools require a grant even when explicitly allowlisted.
+	ClockNowToolName:   clockTool(ClockNowToolName),
+	ClockSleepToolName: clockTool(ClockSleepToolName),
 }
 
 var virtualToolNames = []string{

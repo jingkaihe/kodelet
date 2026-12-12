@@ -186,6 +186,29 @@ func TestModelPickerProfileAndExplicitEffortReachRequest(t *testing.T) {
 	}
 }
 
+func TestModelPickerPersistentReasoningWithinProfile(t *testing.T) {
+	m := newThemeTestModel(t, Config{
+		Remote: true, Profile: "work", Model: "gpt-6.3-astra",
+		ProfileSettings: map[string]ProfileSettings{
+			"work": {
+				Model: "gpt-6.3-astra", ModelOptions: []string{"gpt-6.2-astra"},
+				ReasoningEffort: "high", ReasoningEffortOptions: []string{"high", "persistent"},
+				ModelReasoningEfforts: map[string][]string{"gpt-6.2-astra": {"high"}},
+			},
+		},
+	})
+	m.openReasoningPicker()
+	m.selectReasoningPickerOption(1)
+	assert.Equal(t, "persistent", m.reasoningEffort)
+	m.handleModelCommand("gpt-6.2-astra")
+	assert.Equal(t, "high", m.reasoningEffort)
+	assert.False(t, m.reasoningEffortExplicit)
+	assert.False(t, m.canChangeReasoningEffort())
+	m.handleModelCommand("gpt-6.3-astra")
+	assert.Equal(t, []string{"high", "persistent"}, m.reasoningEffortOptions)
+	assert.Equal(t, "high", m.reasoningEffort)
+}
+
 func TestModelPickerSearchKeyboardAndEscape(t *testing.T) {
 	m := newThemeTestModel(t, Config{Remote: true, Model: "alpha", ModelOptions: []string{"alpha", "beta", "gamma"}})
 	m.handleModelCommand("")

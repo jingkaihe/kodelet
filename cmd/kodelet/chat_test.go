@@ -571,6 +571,34 @@ func TestCLIClientsRefreshSavedCredentialsAcrossRequests(t *testing.T) {
 	}
 }
 
+func TestPrepareDaemonChatPersistentReasoningOverrides(t *testing.T) {
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/chat/settings":
+			require.NoError(t, json.NewEncoder(w).Encode(chatpkg.ControlPlaneChatSettings{
+				CurrentProfile: "work", DefaultRunnerID: "runner", DefaultRunnerReady: true,
+				Model: "gpt-6.2-astra", ModelOptions: []string{"gpt-6.2-astra", "gpt-6.3-astra"},
+				ReasoningEffort: "high", ReasoningEffortOptions: []string{"high"},
+				ModelReasoningEfforts: map[string][]string{"gpt-6.3-astra": {"high", "persistent"}},
+			}))
+		case "/api/chat/cwd-suggestions":
+			require.NoError(t, json.NewEncoder(w).Encode(protocol.WorkspaceCWDHintsResult{BaseDir: "/runner"}))
+		default:
+			t.Errorf("unexpected request: %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(daemon.Close)
+	cmd := daemonChatCommandForTest(t, "--server="+daemon.URL, "--model=gpt-6.3-astra", "--reasoning-effort=persistent")
+	config, err := prepareDaemonChat(t.Context(), cmd)
+	require.NoError(t, err)
+	assert.Equal(t, "persistent", config.ReasoningEffort)
+	assert.Equal(t, []string{"high", "persistent"}, config.ReasoningEffortOptions)
+	cmd = daemonChatCommandForTest(t, "--server="+daemon.URL, "--model=gpt-6.2-astra", "--reasoning-effort=persistent")
+	_, err = prepareDaemonChat(t.Context(), cmd)
+	require.ErrorContains(t, err, "not allowed")
+}
+
 func TestPrepareDaemonChatUsesRunnerDirectoriesAndTypedRestrictions(t *testing.T) {
 	var submissions []chatpkg.ChatRequest
 	var discoveries atomic.Int32

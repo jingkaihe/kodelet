@@ -361,7 +361,7 @@ func main() {
 	rootCmd.PersistentFlags().Int("thinking-budget-tokens", 4048, "Thinking budget for non-adaptive Claude models; adaptive Claude models ignore this and use reasoning-effort instead (overrides config)")
 	rootCmd.PersistentFlags().String("weak-model", "", "Weak model to use (overrides selected profile)")
 	rootCmd.PersistentFlags().Int("weak-model-max-tokens", 8192, "Maximum tokens for weak model response (overrides config)")
-	rootCmd.PersistentFlags().String("reasoning-effort", "medium", "Reasoning effort for supported models (provider-specific; e.g. OpenAI none|minimal|low|medium|high|xhigh|max; Anthropic adaptive none|low|medium|high|xhigh|max)")
+	rootCmd.PersistentFlags().String("reasoning-effort", "medium", "Reasoning effort for supported models (OpenAI none|minimal|low|medium|high|xhigh|max; persistent only for gpt-6.3-astra via Codex Responses; Anthropic adaptive none|low|medium|high|xhigh|max)")
 	rootCmd.PersistentFlags().String("log-level", "info", "Log level (panic, fatal, error, warn, info, debug, trace)")
 	rootCmd.PersistentFlags().String("log-format", "fmt", "Log format (json, text, fmt)")
 	rootCmd.PersistentFlags().String("allowed-domains-file", "~/.kodelet/allowed_domains.txt", "Path to file containing allowed domains for web_fetch tool (one domain per line)")

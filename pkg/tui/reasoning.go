@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"maps"
 	"slices"
 	"strings"
 
@@ -47,12 +48,39 @@ func reasoningEffortOptionIndex(options []string, selected string) int {
 	return -1
 }
 
-func resolveReasoningSettings(profile, requested string) (string, []string, error) {
+func resolveReasoningSettings(profile, model, requested string) (string, []string, error) {
 	config, err := chat.ResolveConfigForNewConversation(profileForRequest(profile), requested)
 	if err != nil {
 		return "", nil, err
 	}
-	return config.ReasoningEffort, llmtypes.ReasoningEffortOptions(config), nil
+	if model != "" {
+		config.Model = model
+	}
+	options := llmtypes.ReasoningEffortOptions(config)
+	return defaultEffort(config.ReasoningEffort, options), options, nil
+}
+
+// ReasoningForModel resolves the profile's defaults for a model picker or CLI override.
+func (s ProfileSettings) ReasoningForModel(model string) (string, []string) {
+	if options, ok := s.ModelReasoningEfforts[model]; ok {
+		return defaultEffort(s.ReasoningEffort, options), slices.Clone(options)
+	}
+	options := slices.Clone(s.ReasoningEffortOptions)
+	// An arbitrary --model need not be in the advertised catalog. Never
+	// inherit persistent mode from an unrelated supported default model.
+	if model != "" && model != s.Model {
+		if index := slices.Index(options, llmtypes.ReasoningEffortPersistent); index >= 0 {
+			options = slices.Delete(options, index, index+1)
+		}
+	}
+	return defaultEffort(s.ReasoningEffort, options), options
+}
+
+func defaultEffort(effort string, options []string) string {
+	if effort == llmtypes.ReasoningEffortPersistent && len(options) > 0 && !slices.Contains(options, effort) {
+		return options[0]
+	}
+	return effort
 }
 
 // Unlike the model, effort may change between turns.
@@ -95,11 +123,10 @@ func (m *model) refreshReasoningSettingsForProfile() {
 		if !ok {
 			return
 		}
-		profileDefault = settings.ReasoningEffort
-		options = append([]string(nil), settings.ReasoningEffortOptions...)
+		profileDefault, options = settings.ReasoningForModel(m.selectedModel)
 	} else {
 		var err error
-		profileDefault, options, err = resolveReasoningSettings(m.profile, "")
+		profileDefault, options, err = resolveReasoningSettings(m.profile, m.selectedModel, "")
 		if err != nil {
 			return
 		}
@@ -131,6 +158,10 @@ func cloneProfileSettings(settings map[string]ProfileSettings) map[string]Profil
 	for profile, value := range settings {
 		value.ModelOptions = append([]string(nil), value.ModelOptions...)
 		value.ReasoningEffortOptions = append([]string(nil), value.ReasoningEffortOptions...)
+		value.ModelReasoningEfforts = maps.Clone(value.ModelReasoningEfforts)
+		for model, efforts := range value.ModelReasoningEfforts {
+			value.ModelReasoningEfforts[model] = slices.Clone(efforts)
+		}
 		cloned[profile] = value
 	}
 	return cloned

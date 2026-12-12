@@ -404,6 +404,8 @@ type RunOpenParams struct {
 	EnvironmentReload bool `json:"environmentReload,omitempty"`
 	// CodeExecution advertises support for runner-owned nested tool capabilities.
 	CodeExecution bool `json:"codeExecution,omitempty"`
+	// ClockTools enables clock tools for this run subject to runner and request policy.
+	ClockTools bool `json:"clockTools,omitempty"`
 	// BrowserEnabled is a server-authorized grant, never a workspace setting.
 	BrowserEnabled    bool               `json:"browserEnabled,omitempty"`
 	SessionExtensions *SessionExtensions `json:"sessionExtensions,omitempty"`

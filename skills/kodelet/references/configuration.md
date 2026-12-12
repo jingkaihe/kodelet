@@ -72,7 +72,9 @@ export OPENAI_API_KEY="sk-..."
 kodelet run --profile openai "query"
 ```
 
-OpenAI supports reasoning effort values such as `none`, `minimal`, `low`, `medium`, `high`, and `xhigh` when supported by the selected model/API mode.
+OpenAI supports reasoning effort values such as `none`, `minimal`, `low`, `medium`, `high`, `xhigh` and `max` when supported by the selected model/API mode.
+
+Only `gpt-6.3-astra` on `openai.platform: codex` with the Responses API supports `--reasoning-effort persistent`. Add `persistent` to an explicit `allowed_reasoning_efforts` list to offer it without changing the default. Kodelet saves standing guidance, per-turn deadlines and UTC reminders as hidden developer messages. Switching to an ordinary effort appends a deactivation notice instead of rewriting history. Each user turn has a fixed 24-hour ceiling. Tool policies still apply to `clock_now` and `clock_sleep`. Long tasks can use more quota; use `--max-turns` to bound exchanges. Resuming preserves the selection, not an in-flight task.
 
 OpenAI text verbosity applies to the Responses API. Kodelet omits the field unless it is explicitly configured, so the upstream default applies (`medium` on OpenAI). Chat Completions requests do not send this setting. Set `openai.text_verbosity` to `low`, `medium`, or `high` inside the model profile:
 
@@ -180,7 +182,7 @@ Model fields, including weak-model settings, token limits, reasoning settings, a
 
 Pickers display plain profile names and indicate the current selection without a default label. Changing `profile:` does not change an explicitly selected profile's model settings. Restart the daemon after changing its configuration; existing conversations retain their saved model configuration. `kodelet setup` generates named `openai` and `anthropic` profiles and selects `openai`.
 
-`allowed_reasoning_efforts` defines the ordered reasoning-effort choices available in the TUI and Web UI, both for new conversations and when switching effort between turns of an existing one. When omitted or empty, all efforts supported by the configured provider are available. An existing conversation can always keep its current effort, even if the list no longer includes it.
+`allowed_reasoning_efforts` defines the ordered reasoning-effort choices available in the TUI and Web UI, both for new conversations and when switching effort between turns of an existing one. When omitted or empty, all efforts supported by the configured provider, model and platform are available. An existing conversation can always keep its current effort, even if the list no longer includes it.
 
 Profile definitions support `hidden: true` to omit them from normal pickers and automatic selection without preventing explicit selection or use as the configured default.
 

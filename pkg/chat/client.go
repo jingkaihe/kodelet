@@ -119,6 +119,7 @@ type ControlPlaneChatSettings struct {
 	ModelOptions                 []string                    `json:"modelOptions"`
 	ReasoningEffort              string                      `json:"reasoningEffort"`
 	ReasoningEffortOptions       []string                    `json:"reasoningEffortOptions"`
+	ModelReasoningEfforts        map[string][]string         `json:"modelReasoningEfforts,omitempty"`
 	DefaultCWD                   string                      `json:"defaultCWD,omitempty"`
 	DefaultRunnerID              string                      `json:"defaultRunnerId,omitempty"`
 	DefaultRunnerHostID          string                      `json:"defaultRunnerHostId,omitempty"`

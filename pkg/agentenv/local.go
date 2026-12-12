@@ -89,6 +89,9 @@ func (e *LocalEnvironment) Open(ctx context.Context, spec RunSpec) (Manifest, er
 			tools.WithSkillTool(),
 			tools.WithExtensionTools(e.additionalTools),
 		}
+		if spec.ClockTools {
+			stateOpts = append(stateOpts, tools.WithClockTools())
+		}
 		if runtime != nil {
 			stateOpts = append(stateOpts, tools.WithExtensionTools(runtime.Tools()))
 		}

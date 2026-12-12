@@ -44,6 +44,16 @@ func skipIfNoOpenAIAPIKey(t *testing.T) {
 	}
 }
 
+func TestChatCompletionsRejectsPersistentReasoning(t *testing.T) {
+	_, err := NewOpenAIThread(llm.Config{
+		Provider:        "openai",
+		Model:           "gpt-6.3-astra",
+		OpenAI:          &llm.OpenAIConfig{Platform: "codex"},
+		ReasoningEffort: llm.ReasoningEffortPersistent,
+	})
+	require.ErrorContains(t, err, "not Chat Completions")
+}
+
 func TestNewOpenAIThread(t *testing.T) {
 	skipIfNoOpenAIAPIKey(t)
 

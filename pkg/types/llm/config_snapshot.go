@@ -118,6 +118,20 @@ func NewConversationConfigSnapshot(config Config) (*ConversationConfigSnapshot, 
 	return snapshot, nil
 }
 
+// ReasoningEffortOptions uses the saved connection and model even if the
+// profile now has a different default. Only the allowlist is live.
+func (s *ConversationConfigSnapshot) ReasoningEffortOptions(allowed []string) []string {
+	return resumeReasoningEffortOptions(s.reasoningConfig(), allowed)
+}
+
+func (s *ConversationConfigSnapshot) reasoningConfig() Config {
+	config := Config{Provider: s.Provider, Model: s.Model, ReasoningEffort: s.ReasoningEffort}
+	if s.OpenAI != nil {
+		config.OpenAI = &OpenAIConfig{Platform: s.OpenAI.Platform, APIMode: s.OpenAI.APIMode}
+	}
+	return config
+}
+
 // Validate validates a persisted configuration snapshot.
 func (s *ConversationConfigSnapshot) Validate() error {
 	if s == nil {
@@ -143,6 +157,9 @@ func (s *ConversationConfigSnapshot) Validate() error {
 	}
 	if effort == "" {
 		return errors.New("conversation config snapshot reasoning_effort is required")
+	}
+	if err := validatePersistentReasoning(s.reasoningConfig(), effort); err != nil {
+		return errors.Wrap(err, "invalid conversation config snapshot")
 	}
 	if s.CompactRatio < 0 || s.CompactRatio > 1 {
 		return errors.Errorf("invalid conversation config snapshot compact_ratio %v", s.CompactRatio)

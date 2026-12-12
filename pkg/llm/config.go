@@ -240,14 +240,13 @@ func GetConfigFromProfile(settings llmtypes.ProfileConfig) (llmtypes.Config, err
 		return config, err
 	}
 	config.Provider = strings.ToLower(strings.TrimSpace(config.Provider))
-	if err := llmtypes.NormalizeReasoningConfig(&config); err != nil {
-		return config, err
-	}
-
 	config.Aliases = withDefaultModelAliases(config.Aliases)
 	config.Model = resolveModelAlias(strings.TrimSpace(config.Model), config.Aliases)
 	config.WeakModel = resolveModelAlias(strings.TrimSpace(config.WeakModel), config.Aliases)
 	config.ModelAliasesResolved = true
+	if err := llmtypes.NormalizeReasoningConfig(&config); err != nil {
+		return config, err
+	}
 	return config, nil
 }
 

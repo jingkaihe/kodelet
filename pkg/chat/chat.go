@@ -459,7 +459,7 @@ func runDefaultChat(
 			storage.Conversations,
 			sessionID,
 			strings.TrimSpace(req.Profile),
-			strings.TrimSpace(req.ReasoningEffort),
+			req.ProfileReasoningEffort(),
 			strings.TrimSpace(req.EnvironmentProfile),
 		)
 		if err == nil {
@@ -469,7 +469,10 @@ func runDefaultChat(
 		if strings.TrimSpace(req.EnvironmentProfile) != "" {
 			return sessionID, errors.New("environmentProfile requires a remote runner")
 		}
-		llmConfig, resolvedCWD, err = ResolveConfigWithReasoning(ctx, storage.Conversations, sessionID, strings.TrimSpace(req.Profile), strings.TrimSpace(req.ReasoningEffort), strings.TrimSpace(req.CWD), defaultCWD)
+		llmConfig, resolvedCWD, err = ResolveConfigWithReasoning(
+			ctx, storage.Conversations, sessionID, strings.TrimSpace(req.Profile),
+			req.ProfileReasoningEffort(), strings.TrimSpace(req.CWD), defaultCWD,
+		)
 	}
 	if err != nil {
 		return sessionID, errors.Wrap(err, "failed to load configuration")
@@ -1289,7 +1292,7 @@ func resolveConfigForExistingConversation(ctx context.Context, record *conversat
 			}
 			// Effort may change between turns; the next save updates the snapshot.
 			if requested != "" && requested != config.ReasoningEffort {
-				options := llmtypes.ResumeReasoningEffortOptions(snapshot.Provider, snapshot.Model, snapshot.ReasoningEffort, allowed)
+				options := snapshot.ReasoningEffortOptions(allowed)
 				if !slices.Contains(options, requested) {
 					return llmtypes.Config{}, errors.Errorf("reasoning effort %q is not available for this conversation; choose one of: %s", requested, strings.Join(options, ", "))
 				}
@@ -1397,7 +1400,7 @@ func ConversationReasoningEffortOptions(ctx context.Context, record *conversatio
 	if policy {
 		allowed = base.AllowedReasoningEfforts
 	}
-	return llmtypes.ResumeReasoningEffortOptions(snapshot.Provider, snapshot.Model, snapshot.ReasoningEffort, allowed)
+	return snapshot.ReasoningEffortOptions(allowed)
 }
 
 func NormalizeRequest(req ChatRequest) (string, []string, error) {

@@ -7,7 +7,10 @@ import (
 	"github.com/pkg/errors"
 )
 
-const DefaultReasoningEffort = "medium"
+const (
+	DefaultReasoningEffort    = "medium"
+	ReasoningEffortPersistent = "persistent"
+)
 
 var validReasoningEfforts = []string{
 	"none",
@@ -17,6 +20,7 @@ var validReasoningEfforts = []string{
 	"high",
 	"xhigh",
 	"max",
+	ReasoningEffortPersistent,
 }
 
 var providerReasoningEfforts = map[string][]string{
@@ -63,6 +67,22 @@ func ModelReasoningEfforts(provider, model string) []string {
 	return slices.Clone(providerReasoningEfforts[provider])
 }
 
+// SupportsPersistentReasoning checks the effective model and connection, not
+// the profile's allowlist. Codex defaults to Responses when api_mode is unset.
+func SupportsPersistentReasoning(config Config) bool {
+	return strings.EqualFold(strings.TrimSpace(config.Provider), "openai") &&
+		strings.TrimSpace(config.Model) == "gpt-6.3-astra" &&
+		config.OpenAI != nil && strings.EqualFold(strings.TrimSpace(config.OpenAI.Platform), "codex") &&
+		(config.OpenAI.APIMode == "" || config.OpenAI.APIMode == OpenAIAPIModeResponses)
+}
+
+func validatePersistentReasoning(config Config, effort string) error {
+	if effort == ReasoningEffortPersistent && !SupportsPersistentReasoning(config) {
+		return errors.New(`reasoning_effort "persistent" requires gpt-6.3-astra on the OpenAI Codex platform with the Responses API`)
+	}
+	return nil
+}
+
 // NormalizeReasoningEffort normalizes and validates a reasoning effort value.
 func NormalizeReasoningEffort(raw string) (string, error) {
 	normalized := strings.ToLower(strings.TrimSpace(raw))
@@ -89,6 +109,9 @@ func NormalizeReasoningConfig(config *Config) error {
 	}
 	if effort == "" {
 		effort = DefaultReasoningEffort
+	}
+	if err := validatePersistentReasoning(*config, effort); err != nil {
+		return err
 	}
 	config.ReasoningEffort = effort
 
@@ -117,25 +140,29 @@ func NormalizeReasoningConfig(config *Config) error {
 }
 
 // ReasoningEffortOptions returns the selectable efforts for a new conversation.
-// An explicit policy is authoritative. Without one, all efforts supported by
-// the configured provider and model are exposed; unknown providers fall back
-// to the configured value.
+// Preserve the profile's policy even when overriding its model, but never
+// advertise persistent mode on an unsupported connection or model.
 func ReasoningEffortOptions(config Config) []string {
 	if len(config.AllowedReasoningEfforts) > 0 {
-		return append([]string(nil), config.AllowedReasoningEfforts...)
-	}
-
-	effort, err := NormalizeReasoningEffort(config.ReasoningEffort)
-	if err != nil {
-		effort = ""
-	}
-	if effort == "" {
-		effort = DefaultReasoningEffort
+		options := slices.Clone(config.AllowedReasoningEfforts)
+		if !SupportsPersistentReasoning(config) {
+			options = slices.DeleteFunc(options, func(effort string) bool {
+				return strings.EqualFold(strings.TrimSpace(effort), ReasoningEffortPersistent)
+			})
+		}
+		return options
 	}
 
 	options := ModelReasoningEfforts(config.Provider, config.Model)
 	if options == nil {
+		effort, err := NormalizeReasoningEffort(config.ReasoningEffort)
+		if err != nil || effort == "" || effort == ReasoningEffortPersistent {
+			effort = DefaultReasoningEffort
+		}
 		return []string{effort}
+	}
+	if SupportsPersistentReasoning(config) {
+		options = append(options, ReasoningEffortPersistent)
 	}
 	return options
 }
@@ -144,7 +171,11 @@ func ReasoningEffortOptions(config Config) []string {
 // to: the live allowed policy if any, else every provider-supported effort,
 // always including the current one.
 func ResumeReasoningEffortOptions(provider, model, current string, allowed []string) []string {
-	supported := ReasoningEffortOptions(Config{Provider: provider, Model: model, ReasoningEffort: current})
+	return resumeReasoningEffortOptions(Config{Provider: provider, Model: model, ReasoningEffort: current}, allowed)
+}
+
+func resumeReasoningEffortOptions(config Config, allowed []string) []string {
+	supported := ReasoningEffortOptions(config)
 	var options []string
 	for _, raw := range allowed {
 		effort, err := NormalizeReasoningEffort(raw)
@@ -155,7 +186,8 @@ func ResumeReasoningEffortOptions(provider, model, current string, allowed []str
 	if len(options) == 0 {
 		options = supported
 	}
-	if effort, err := NormalizeReasoningEffort(current); err == nil && effort != "" && !slices.Contains(options, effort) {
+	effort, err := NormalizeReasoningEffort(config.ReasoningEffort)
+	if err == nil && effort != "" && validatePersistentReasoning(config, effort) == nil && !slices.Contains(options, effort) {
 		options = append(options, effort)
 	}
 	return options

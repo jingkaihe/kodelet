@@ -8,6 +8,11 @@ import "embed"
 //go:embed templates/*.tmpl templates/sections/*.tmpl
 var TemplateFS embed.FS
 
+// PersistentInstructions is the standing guidance recorded on entering persistent Codex mode.
+//
+//go:embed templates/persistent.md
+var PersistentInstructions string
+
 const (
 	// ProductName is the name of the product used in prompts and documentation.
 	ProductName = "kodelet"

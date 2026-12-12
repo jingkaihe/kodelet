@@ -112,6 +112,10 @@ func applyPromptCacheOptions(params *responses.ResponseNewParams, config llmtype
 
 func openAIReasoningEffortForRequest(model string, effort shared.ReasoningEffort) shared.ReasoningEffort {
 	normalized := shared.ReasoningEffort(strings.ToLower(strings.TrimSpace(string(effort))))
+	// Compaction and utility prompts never inherit persistent execution.
+	if normalized == llmtypes.ReasoningEffortPersistent {
+		return shared.ReasoningEffortMedium
+	}
 	if openaipreset.RejectsNoneReasoningEffort(model) &&
 		(normalized == shared.ReasoningEffortNone || normalized == shared.ReasoningEffortMinimal) {
 		return shared.ReasoningEffortLow

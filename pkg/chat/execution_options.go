@@ -57,6 +57,15 @@ func hasNullExecutionOptions(fields map[string]json.RawMessage) bool {
 	return false
 }
 
+// ProfileReasoningEffort defers a combined model/effort selection until the
+// model override is resolved. The profile default may not support that effort.
+func (r ChatRequest) ProfileReasoningEffort() string {
+	if r.Options != nil && r.Options.Model != nil {
+		return ""
+	}
+	return strings.TrimSpace(r.ReasoningEffort)
+}
+
 // ResolveExecutionOptions runs before runner opening, extension initialization,
 // command expansion, or provider construction. Store reads are side-effect free.
 func ResolveExecutionOptions(ctx context.Context, store conversationservice.ConversationStore, req ChatRequest, config llmtypes.Config) (llmtypes.Config, error) {
@@ -74,13 +83,33 @@ func ResolveExecutionOptions(ctx context.Context, store conversationservice.Conv
 			return llmtypes.Config{}, errors.New("the model profile cannot be changed for this conversation; start a new conversation to change it")
 		}
 	}
+	previousEffort := config.ReasoningEffort
+	if req.Options != nil && req.Options.Model != nil && strings.TrimSpace(req.ReasoningEffort) != "" {
+		// ProfileReasoningEffort deferred this choice until the model override.
+		config.ReasoningEffort = req.ReasoningEffort
+	}
 	policy := config.EnvironmentOptions()
 	config, err := applyExecutionOptions(config, req.Options, record)
 	if err != nil {
 		return llmtypes.Config{}, err
 	}
+	// Applying a snapshot clears the creation policy. A change made by the
+	// options layer must still satisfy the conversation's live switch policy.
+	if record != nil && config.ReasoningEffort != previousEffort &&
+		!slices.Contains(ConversationReasoningEffortOptions(ctx, record), config.ReasoningEffort) {
+		return llmtypes.Config{}, errors.Errorf("reasoning effort %q is not available for this conversation", config.ReasoningEffort)
+	}
 	if config.ExtensionProfile {
-		return llmtypes.ApplyEnvironmentOptions(config, policy)
+		restricted, err := llmtypes.ApplyEnvironmentOptions(config, policy)
+		if err != nil {
+			return llmtypes.Config{}, err
+		}
+		// Keep the effective model choice for central tool selection. The
+		// runner still receives only restrictions via RunnerOptions.
+		if config.ExecutionOptions != nil {
+			restricted.ExecutionOptions.UseWeakModel = config.ExecutionOptions.UseWeakModel
+		}
+		return restricted, nil
 	}
 	return config, nil
 }
@@ -149,7 +178,10 @@ func applyExecutionOptions(config llmtypes.Config, options *llmtypes.ExecutionOp
 	if err := llmtypes.NormalizeReasoningConfig(&config); err != nil {
 		return llmtypes.Config{}, err
 	}
-	if !slices.Contains(llmtypes.ReasoningEffortOptions(llmtypes.Config{Provider: config.Provider}), config.ReasoningEffort) {
+	// Persistent mode was validated against the effective model and connection
+	// above. Ordinary efforts keep the existing provider-level validation.
+	providerEfforts := llmtypes.ReasoningEffortOptions(llmtypes.Config{Provider: config.Provider})
+	if config.ReasoningEffort != llmtypes.ReasoningEffortPersistent && !slices.Contains(providerEfforts, config.ReasoningEffort) {
 		return llmtypes.Config{}, errors.Errorf("reasoning effort %q is not supported by provider %s", config.ReasoningEffort, config.Provider)
 	}
 	if options.ThinkingBudgetTokens != nil && config.Provider != "anthropic" {

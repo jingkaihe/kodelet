@@ -397,6 +397,45 @@ func TestRemoteEnvironmentSendsResolvedProfile(t *testing.T) {
 	}
 }
 
+func TestRemoteEnvironmentSendsClockGrantWithoutModelSettings(t *testing.T) {
+	for _, tc := range []struct {
+		name, effort, platform string
+		options                *llmtypes.ExecutionOptions
+		want                   bool
+	}{
+		{"persistent Codex", "persistent", "codex", nil, true},
+		{"normal Codex", "max", "codex", nil, false},
+		{"other platform", "persistent", "openai", nil, false},
+		{"weak model", "persistent", "codex", &llmtypes.ExecutionOptions{UseWeakModel: new(true)}, false},
+		{"no tools", "persistent", "codex", &llmtypes.ExecutionOptions{NoTools: new(true)}, false},
+		{"no clocks", "persistent", "codex", &llmtypes.ExecutionOptions{AllowedTools: new([]string{"bash"})}, false},
+		{"sleep only", "persistent", "codex", &llmtypes.ExecutionOptions{AllowedTools: new([]string{"clock_sleep"})}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			controller := &fakeRemoteController{manifest: runnerpayload.Manifest{
+				ProtocolVersion: protocol.Version, RunnerID: "runner", RunID: "run",
+				Generation: 1, WorkingDirectory: "/runner/workspace",
+			}}
+			environment := NewRemoteEnvironment(controller, "runner", WithRemoteRunIDGenerator(func() (string, error) { return "run", nil }))
+			_, err := environment.Open(t.Context(), RunSpec{
+				ConversationID: "saved",
+				Config: llmtypes.Config{
+					Provider:         "openai",
+					Model:            "gpt-6.3-astra",
+					OpenAI:           &llmtypes.OpenAIConfig{Platform: tc.platform},
+					ReasoningEffort:  tc.effort,
+					ExecutionOptions: tc.options,
+				},
+			})
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, controller.openParams.ClockTools)
+			assert.False(t, controller.openParams.Options.HasModelOptions())
+			require.NoError(t, controller.openParams.Validate())
+			require.NoError(t, environment.Close(t.Context()))
+		})
+	}
+}
+
 func TestRemoteEnvironmentSendsFilesystemSearchSelection(t *testing.T) {
 	for _, tt := range []struct {
 		name   string

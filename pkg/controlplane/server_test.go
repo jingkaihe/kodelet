@@ -1919,6 +1919,52 @@ func TestGetWebUIProfileOptionsPreservesOverridePrecedence(t *testing.T) {
 	}
 }
 
+func TestServerPersistentReasoningModelOptions(t *testing.T) {
+	previous := viper.AllSettings()
+	viper.Reset()
+	t.Cleanup(func() { viper.Reset(); require.NoError(t, viper.MergeConfigMap(previous)) })
+	t.Setenv("OPENAI_API_BASE", "")
+	profile := map[string]any{
+		"provider":                  "openai",
+		"openai":                    map[string]any{"platform": "codex"},
+		"model":                     "gpt-6.3-astra",
+		"reasoning_effort":          "high",
+		"allowed_reasoning_efforts": []string{"high", "persistent"},
+	}
+	settings := func() ChatSettingsResponse {
+		t.Helper()
+		viper.Set("profiles.work", profile)
+		server := &Server{router: mux.NewRouter()}
+		w := httptest.NewRecorder()
+		server.handleGetChatSettings(w, httptest.NewRequest("GET", "/api/chat/settings?profile=work", nil))
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		var result ChatSettingsResponse
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
+		return result
+	}
+	result := settings()
+	assert.Equal(t, []string{"high", "persistent"}, result.ReasoningEffortOptions)
+	assert.Equal(t, []string{"high"}, result.ModelReasoningEfforts["gpt-6.2-astra"])
+	profile["model"] = "gpt-6.2-astra"
+	profile["aliases"] = map[string]any{"astra": "gpt-6.3-astra"}
+	result = settings()
+	assert.Equal(t, []string{"high"}, result.ReasoningEffortOptions)
+	assert.Equal(t, []string{"high", "persistent"}, result.ModelReasoningEfforts["gpt-6.3-astra"])
+	assert.Equal(t, []string{"high", "persistent"}, result.ModelReasoningEfforts["astra"])
+	assert.NotContains(t, result.ModelOptions, "astra")
+	profile["model"] = "gpt-6.3-astra"
+	profile["reasoning_effort"] = "persistent"
+	profile["allowed_reasoning_efforts"] = []string{"persistent"}
+	result = settings()
+	assert.Equal(t, []string{"gpt-6.3-astra"}, result.ModelOptions)
+	profile["openai"] = map[string]any{"platform": "openai"}
+	profile["reasoning_effort"] = "high"
+	profile["allowed_reasoning_efforts"] = []string{"high", "persistent"}
+	result = settings()
+	assert.Empty(t, result.ModelReasoningEfforts)
+	assert.Equal(t, []string{"high"}, result.ReasoningEffortOptions)
+}
+
 func TestServer_handleGetChatSettings(t *testing.T) {
 	t.Setenv("OPENAI_API_BASE", "")
 	t.Setenv("ANTHROPIC_BASE_URL", "")

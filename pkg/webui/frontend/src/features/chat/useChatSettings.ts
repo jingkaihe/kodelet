@@ -12,6 +12,10 @@ interface ModelSettings {
   profileExplicit: boolean;
   model: string;
   modelOptions: string[];
+  profileReasoning: Pick<
+    ChatSettings,
+    'reasoningEffort' | 'reasoningEffortOptions' | 'modelReasoningEfforts'
+  >;
   reasoningEffort: string;
   reasoningEffortOptions: string[];
   reasoningEffortExplicit: boolean;
@@ -48,6 +52,11 @@ const modelSettingsFromChatSettings = (settings: Partial<ChatSettings>): ModelSe
         [model, ...(settings.modelOptions || [])].map((option) => option.trim()).filter(Boolean)
       )
     ),
+    profileReasoning: {
+      reasoningEffort,
+      reasoningEffortOptions,
+      modelReasoningEfforts: settings.modelReasoningEfforts,
+    },
     reasoningEffort,
     reasoningEffortOptions,
     reasoningEffortExplicit: false,
@@ -103,13 +112,16 @@ const seedContext = (
   };
 };
 
-const preserveReasoningEffort = (previous: ModelSettings, next: ModelSettings) => {
-  const explicit =
-    previous.reasoningEffortExplicit &&
-    next.reasoningEffortOptions.includes(previous.reasoningEffort);
+// Always derive the options from the profile, never from a previous model's
+// filtered choices. The daemon supplies only differences from the default.
+const preserveReasoningEffort = (previous: ModelSettings, next: ModelSettings, model: string) => {
+  const profile = next.profileReasoning;
+  const options = profile.modelReasoningEfforts?.[model] ?? profile.reasoningEffortOptions;
+  const fallback = options.includes(profile.reasoningEffort) ? profile.reasoningEffort : options[0];
+  const explicit = previous.reasoningEffortExplicit && options.includes(previous.reasoningEffort);
   return {
-    reasoningEffort: explicit ? previous.reasoningEffort : next.reasoningEffort,
-    reasoningEffortOptions: next.reasoningEffortOptions,
+    reasoningEffort: explicit ? previous.reasoningEffort : fallback,
+    reasoningEffortOptions: options,
     reasoningEffortExplicit: explicit,
   };
 };
@@ -282,11 +294,12 @@ export const useChatSettings = ({
           runnerId === selected.runnerId &&
           next.modelOptions.includes(previous.model);
         setSettings((current) => ({ ...current, profiles: nextSettings.profiles }));
+        const model = preserveModel ? previous.model : next.model;
         const resolved = {
           ...next,
           profileExplicit: !discoverProfiles || previous.profileExplicit,
-          model: preserveModel ? previous.model : next.model,
-          ...preserveReasoningEffort(previous, next),
+          model,
+          ...preserveReasoningEffort(previous, next, model),
         };
         resolvedDiscoveryKeyRef.current = key;
         if (discoveryRef.current) discoveryRef.current.promise = null;
@@ -499,22 +512,23 @@ export const useChatSettings = ({
       (candidate) => profileModelKey(candidate.profile, candidate.model) === value
     );
     if (!option) return null;
-    const update: Partial<Conversation> = { model: option.model };
-    const next: ChatContextSettings = { ...selected, model: option.model, profileExplicit: true };
+    const profile = option.settings ? modelSettingsFromChatSettings(option.settings) : selected;
+    const next: ChatContextSettings = {
+      ...selected,
+      ...profile,
+      model: option.model,
+      profileExplicit: true,
+      ...preserveReasoningEffort(selected, profile, option.model),
+    };
+    const update: Partial<Conversation> = {
+      model: option.model,
+      reasoningEffort: next.reasoningEffort,
+    };
     if (option.profile !== selected.profile) {
       next.profile = option.profile;
       setDraft((current) => ({ ...current, profile: option.profile }));
       update.profile = option.profile;
-      if (option.settings) {
-        Object.assign(
-          next,
-          preserveReasoningEffort(selected, modelSettingsFromChatSettings(option.settings))
-        );
-        update.reasoningEffort = next.reasoningEffort;
-      }
     }
-    if (option.settings)
-      next.modelOptions = modelSettingsFromChatSettings(option.settings).modelOptions;
     setSelected(next);
     return update;
   };
@@ -585,7 +599,12 @@ export const useChatSettings = ({
         commitRequestRef.current += 1;
         void discoverProfile(profile);
       },
-      onModelDraftChange: (model: string) => setDraft((current) => ({ ...current, model })),
+      onModelDraftChange: (model: string) =>
+        setDraft((current) => ({
+          ...current,
+          model,
+          ...preserveReasoningEffort(current, current, model),
+        })),
       onReasoningEffortDraftChange: (reasoningEffort: string) =>
         setDraft((current) => ({ ...current, reasoningEffort, reasoningEffortExplicit: true })),
       onRunnerDraftChange: (runnerId: string) => {

@@ -106,6 +106,109 @@ func TestResolveExtensionProfileCodeMode(t *testing.T) {
 	require.ErrorContains(t, err, "code_mode must be off, on, or only")
 }
 
+func TestPersistentReasoningWithModelOverrides(t *testing.T) {
+	profile := extensions.Profile{Name: "work", ExtensionID: "models", Options: llmtypes.ProfileConfig{
+		"provider":                  "openai",
+		"openai":                    map[string]any{"platform": "codex"},
+		"model":                     "gpt-6.2-astra",
+		"aliases":                   map[string]string{"astra": "gpt-6.3-astra"},
+		"weak_model":                "gpt-5.6-luna",
+		"reasoning_effort":          "xhigh",
+		"allowed_reasoning_efforts": []string{"xhigh", "persistent"},
+	}}
+	_, err := ResolveExtensionProfile(profile, "persistent")
+	require.ErrorContains(t, err, "requires gpt-6.3-astra")
+	for _, req := range []ChatRequest{
+		{Options: &llmtypes.ExecutionOptions{Model: new("astra"), ReasoningEffort: new("persistent")}},
+		{Options: &llmtypes.ExecutionOptions{Model: new("gpt-6.3-astra")}, ReasoningEffort: "persistent"},
+	} {
+		config, err := ResolveExtensionProfile(profile, req.ProfileReasoningEffort())
+		require.NoError(t, err)
+		config, err = ResolveExecutionOptions(t.Context(), nil, req, config)
+		require.NoError(t, err)
+		assert.Equal(t, "persistent", config.ReasoningEffort)
+		assert.Equal(t, "gpt-6.3-astra", config.Model)
+	}
+	profile.Options["model"] = "astra"
+	profile.Options["reasoning_effort"] = "persistent"
+	config, err := ResolveExtensionProfile(profile, "")
+	require.NoError(t, err)
+	assert.True(t, llmtypes.SupportsPersistentReasoning(config))
+	weak, err := ResolveExecutionOptions(t.Context(), nil, ChatRequest{
+		Options: &llmtypes.ExecutionOptions{UseWeakModel: new(true)},
+	}, config)
+	require.NoError(t, err)
+	assert.Equal(t, new(true), weak.ExecutionOptions.UseWeakModel)
+	assert.Nil(t, weak.RunnerOptions().UseWeakModel)
+	_, err = applyExecutionOptions(config, &llmtypes.ExecutionOptions{Model: new("gpt-6.2-astra")}, nil)
+	require.ErrorContains(t, err, "requires gpt-6.3-astra")
+	config.ReasoningEffort = "xhigh"
+	other, err := applyExecutionOptions(config, &llmtypes.ExecutionOptions{Model: new("gpt-6.2-astra")}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"xhigh"}, llmtypes.ReasoningEffortOptions(other))
+}
+
+func TestPersistentReasoningResumeAndFork(t *testing.T) {
+	previous := viper.AllSettings()
+	viper.Reset()
+	t.Cleanup(func() { viper.Reset(); require.NoError(t, viper.MergeConfigMap(previous)) })
+	t.Setenv("KODELET_BASE_PATH", t.TempDir())
+	ctx := t.Context()
+	require.NoError(t, db.RunMigrations(ctx, migrations.All()))
+	store := openTestStorage(t).Conversations
+	profile := map[string]any{
+		"provider":                  "openai",
+		"openai":                    map[string]any{"platform": "codex"},
+		"model":                     "gpt-6.3-astra",
+		"reasoning_effort":          "high",
+		"allowed_reasoning_efforts": []string{"high", "persistent"},
+	}
+	viper.Set("profiles.work", profile)
+	config, err := ResolveConfigForNewConversation("work", "persistent")
+	require.NoError(t, err)
+	record := convtypes.NewConversationRecord("persistent-source")
+	record.Provider = config.Provider
+	record.Metadata, err = conversationservice.AddConfigSnapshot(nil, config)
+	require.NoError(t, err)
+	require.NoError(t, store.Save(ctx, record))
+	fork, err := conversationservice.NewConversationService(store).ForkConversation(ctx, record.ID)
+	require.NoError(t, err)
+	assert.NotEqual(t, record.ID, fork.ID)
+
+	profile["model"] = "gpt-6.2-astra"
+	profile["allowed_reasoning_efforts"] = []string{"high"}
+	viper.Set("profiles.work", profile)
+	for _, id := range []string{record.ID, fork.ID} {
+		resumed, err := ResolveRemoteConfigWithReasoning(ctx, store, id, "", "")
+		require.NoError(t, err)
+		assert.Equal(t, "persistent", resumed.ReasoningEffort)
+		assert.True(t, llmtypes.SupportsPersistentReasoning(resumed))
+	}
+	assert.Equal(t, []string{"high", "persistent"}, ConversationReasoningEffortOptions(ctx, fork))
+	switched, err := ResolveConfigForExistingConversation(fork, "high")
+	require.NoError(t, err)
+	assert.Equal(t, "high", switched.ReasoningEffort)
+	changed := convtypes.NewConversationRecord(fork.ID)
+	changed.Provider = switched.Provider
+	changed.Metadata, err = conversationservice.AddConfigSnapshot(fork.Metadata, switched)
+	require.NoError(t, err)
+	require.NoError(t, store.Save(ctx, changed))
+	_, err = ResolveRemoteConfigWithReasoning(ctx, store, fork.ID, "", "persistent")
+	require.ErrorContains(t, err, "not available")
+	for _, model := range []*string{nil, new(switched.Model)} {
+		_, err = ResolveExecutionOptions(ctx, store, ChatRequest{
+			ConversationID: fork.ID,
+			Options:        &llmtypes.ExecutionOptions{Model: model, ReasoningEffort: new("persistent")},
+		}, switched)
+		require.ErrorContains(t, err, "not available")
+	}
+	profile["allowed_reasoning_efforts"] = []string{"high", "persistent"}
+	viper.Set("profiles.work", profile)
+	back, err := ResolveRemoteConfigWithReasoning(ctx, store, fork.ID, "", "persistent")
+	require.NoError(t, err)
+	assert.Equal(t, "persistent", back.ReasoningEffort)
+}
+
 func TestResolveExtensionProfileIsolatedFromDaemonDefaults(t *testing.T) {
 	previous := viper.AllSettings()
 	viper.Reset()

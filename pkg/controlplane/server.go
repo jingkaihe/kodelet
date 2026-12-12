@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1430,6 +1431,7 @@ type ChatSettingsResponse struct {
 	ModelOptions                 []string            `json:"modelOptions"`
 	ReasoningEffort              string              `json:"reasoningEffort"`
 	ReasoningEffortOptions       []string            `json:"reasoningEffortOptions"`
+	ModelReasoningEfforts        map[string][]string `json:"modelReasoningEfforts,omitempty"`
 	DefaultCWD                   string              `json:"defaultCWD,omitempty"`
 	DefaultRunnerID              string              `json:"defaultRunnerId,omitempty"`
 	DefaultRunnerReady           bool                `json:"defaultRunnerReady"`
@@ -1687,19 +1689,52 @@ func (s *Server) handleGetChatSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	models, modelEfforts := chatModelOptions(r.Context(), config)
 	s.writeJSONResponse(w, ChatSettingsResponse{
 		ConversationHierarchyVersion: 1,
 		CurrentProfile:               config.Profile,
 		Profiles:                     s.modelProfileOptions(r.Context(), runnerID, config.Profile, r.URL.Query().Get("includeHidden") == "true"),
 		Model:                        config.Model,
-		ModelOptions:                 llm.ModelOptions(r.Context(), config),
+		ModelOptions:                 models,
 		ReasoningEffort:              config.ReasoningEffort,
 		ReasoningEffortOptions:       llmtypes.ReasoningEffortOptions(config),
+		ModelReasoningEfforts:        modelEfforts,
 		DefaultCWD:                   defaultCWD,
 		DefaultRunnerID:              status.RunnerID,
 		DefaultRunnerReady:           status.Ready && hostID != "",
 		DefaultRunnerHostID:          hostID,
 	})
+}
+
+// Supply model-specific choices only where selecting another model changes
+// persistent support. Keep the profile default and other providers unchanged.
+func chatModelOptions(ctx context.Context, config llmtypes.Config) ([]string, map[string][]string) {
+	models := llm.ModelOptions(ctx, config)
+	defaultPersistent := llmtypes.SupportsPersistentReasoning(config)
+	efforts := llmtypes.ReasoningEffortOptions(config)
+	byModel := make(map[string][]string)
+	available := models[:0]
+	for _, model := range models {
+		config.Model = model
+		if llmtypes.SupportsPersistentReasoning(config) != defaultPersistent {
+			options := llmtypes.ReasoningEffortOptions(config)
+			if len(options) == 0 {
+				continue // A persistent-only policy excludes this model.
+			}
+			if !slices.Equal(efforts, options) {
+				byModel[model] = options
+			}
+		}
+		available = append(available, model)
+	}
+	// CLI overrides may use an alias without adding it to the model picker.
+	for alias, model := range config.Aliases {
+		config.Model = model
+		if llmtypes.SupportsPersistentReasoning(config) {
+			byModel[alias] = llmtypes.ReasoningEffortOptions(config)
+		}
+	}
+	return available, byModel
 }
 
 func (s *Server) handleGetSlashCommands(w http.ResponseWriter, r *http.Request) {

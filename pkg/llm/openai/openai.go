@@ -135,6 +135,9 @@ func NewOpenAIThread(config llmtypes.Config) (*Thread, error) {
 	if err := llmtypes.NormalizeReasoningConfig(&config); err != nil {
 		return nil, err
 	}
+	if config.ReasoningEffort == llmtypes.ReasoningEffortPersistent {
+		return nil, errors.New("persistent reasoning requires the Codex Responses client, not Chat Completions")
+	}
 	// Apply defaults if not provided
 	if config.Provider == "" {
 		config.Provider = "openai"

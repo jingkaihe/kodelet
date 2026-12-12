@@ -1072,7 +1072,7 @@ aliases:
     sonnet-55: claude-sonnet-5-5
 ```
 
-`allowed_reasoning_efforts` defines the ordered reasoning-effort choices available in the TUI and Web UI, both for new conversations and when switching effort between turns of an existing one. When omitted or empty, all efforts supported by the configured provider are available. An existing conversation can always keep its current effort, even if the list no longer includes it.
+`allowed_reasoning_efforts` defines the ordered reasoning-effort choices available in the TUI and Web UI, both for new conversations and when switching effort between turns of an existing one. When omitted or empty, the available efforts depend on the provider, model and platform. An existing conversation can always keep its current effort, even if the list no longer includes it.
 
 Set `hidden: true` to omit a profile from pickers and automatic selection without preventing explicit selection or use as the configured default.
 
@@ -1221,7 +1221,7 @@ Kodelet supports OpenAI models including:
 - `gpt-5.5`, `gpt-5.4`, `gpt-5.4-mini`
 
 Features:
-- Reasoning effort control (OpenAI: none, minimal, low, medium, high, xhigh, max)
+- Reasoning effort control (OpenAI: none, minimal, low, medium, high, xhigh, max; [persistent](#persistent-reasoning) on GPT-6.3 Astra via Codex only)
 - Configurable Responses API text verbosity (low, medium, high)
 - Function calling capabilities
 - Vision support (planned)
@@ -1388,6 +1388,32 @@ profiles:
       api_mode: responses
       websocket_mode: false
 ```
+
+### Persistent reasoning
+
+For a task with a verifiable outcome, such as migrating a codebase and running its tests, select `persistent` with `Ctrl+Y` in the TUI, the Web UI effort picker, or `--reasoning-effort persistent`. This mode requires a Codex subscription login, `gpt-6.3-astra` and the Responses API. It is not available on API-key profiles or Chat Completions.
+
+```yaml
+profiles:
+  codex:
+    provider: openai
+    model: gpt-6.3-astra
+    reasoning_effort: xhigh
+    allowed_reasoning_efforts: [medium, high, xhigh, max, persistent]
+    openai:
+      platform: codex
+      api_mode: responses
+```
+
+```bash
+kodelet run --profile codex --reasoning-effort persistent --max-turns 20 "Fix the failing tests and verify the fix"
+```
+
+Kodelet asks the model to check its work, retry when necessary and follow through within the requested scope. Unlike a higher per-response effort, persistent mode gives each user message a fixed time budget of **up to 24 hours**, including time spent waiting for tools. Steering, retries and compaction do not extend it. The model can finish early, and cancellation, shorter deadlines, tool restrictions and `--max-turns` still apply. Long runs may consume significantly more quota.
+
+The runner offers `clock_now` (UTC) and `clock_sleep` (a cancellable wait of 1–600 seconds) when permitted. If using an explicit tool allowlist, include these names to enable them. The selected effort survives resume and fork, but each new user message gets a new deadline. This does not schedule background work or restart interrupted tasks.
+
+Kodelet saves persistent-mode instructions, deadlines and time reminders as developer messages in the conversation history. They are visible to the model but hidden from the TUI and Web UI transcript. Unchanged instructions are reused across turns. Selecting an ordinary effort appends a notice that the previous instructions and deadline no longer apply. This keeps earlier input intact for prompt caching, though cache hits are not guaranteed. After compaction, Kodelet restores active instructions and the current turn’s original deadline in the new context window.
 
 ## OpenAI Native Web Search
 

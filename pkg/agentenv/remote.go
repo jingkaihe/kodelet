@@ -17,6 +17,7 @@ import (
 	"github.com/jingkaihe/kodelet/pkg/logger"
 	"github.com/jingkaihe/kodelet/pkg/runner/protocol"
 	runnerpayload "github.com/jingkaihe/kodelet/pkg/runner/protocol/payload"
+	"github.com/jingkaihe/kodelet/pkg/tools"
 	llmtypes "github.com/jingkaihe/kodelet/pkg/types/llm"
 	tooltypes "github.com/jingkaihe/kodelet/pkg/types/tools"
 	"github.com/pkg/errors"
@@ -143,6 +144,7 @@ func (e *RemoteEnvironment) Open(ctx context.Context, spec RunSpec) (Manifest, e
 	params := protocol.RunOpenParams{
 		Reload:         spec.Reload,
 		CodeExecution:  true,
+		ClockTools:     tools.ClockToolsEnabled(spec.Config),
 		RunID:          runID,
 		ConversationID: spec.ConversationID,
 		CWD:            strings.TrimSpace(spec.Config.WorkingDirectory),

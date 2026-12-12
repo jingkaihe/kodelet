@@ -244,15 +244,16 @@ func (m *model) configure(config Config) {
 	reasoningEffortOptions := append([]string(nil), config.ReasoningEffortOptions...)
 	if config.Remote {
 		if settings, ok := profileSettingsFor(config.ProfileSettings, profile); ok {
+			defaultEffort, options := settings.ReasoningForModel(selectedModel)
 			if reasoningEffort == "" {
-				reasoningEffort = settings.ReasoningEffort
+				reasoningEffort = defaultEffort
 			}
 			if len(reasoningEffortOptions) == 0 {
-				reasoningEffortOptions = append([]string(nil), settings.ReasoningEffortOptions...)
+				reasoningEffortOptions = options
 			}
 		}
 	} else {
-		if resolvedEffort, resolvedOptions, err := resolveReasoningSettings(profile, reasoningEffort); err == nil {
+		if resolvedEffort, resolvedOptions, err := resolveReasoningSettings(profile, selectedModel, reasoningEffort); err == nil {
 			reasoningEffort = resolvedEffort
 			if len(reasoningEffortOptions) == 0 {
 				reasoningEffortOptions = resolvedOptions

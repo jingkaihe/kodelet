@@ -355,6 +355,41 @@ describe('ChatPage model and reasoning settings', () => {
     expect(mockStreamChat.mock.calls[1][0].options).toBeUndefined();
   });
 
+  it('limits persistent reasoning to the selected model in the dialog and quick picker', async () => {
+    const defaults: ChatSettings = await mockGetChatSettings();
+    mockGetChatSettings.mockResolvedValue({
+      ...defaults,
+      currentProfile: 'work',
+      model: 'gpt-6.3-astra',
+      modelOptions: ['gpt-6.3-astra', 'gpt-6.2-astra'],
+      reasoningEffort: 'high',
+      reasoningEffortOptions: ['high', 'persistent'],
+      modelReasoningEfforts: { 'gpt-6.2-astra': ['high'] },
+    });
+    await renderChatWithRunner();
+    fireEvent.click(screen.getByTestId('composer-context-button'));
+    await flushAsyncUpdates();
+    selectNewChatOption('Reasoning effort', 'persistent');
+    selectNewChatOption('Model', 'gpt-6.2-astra');
+    expect(screen.getByLabelText('Reasoning effort')).toHaveTextContent('high');
+    expect(screen.getByLabelText('Reasoning effort')).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }));
+    await flushAsyncUpdates();
+
+    fireEvent.click(screen.getByRole('combobox', { name: 'Model quick pick' }));
+    await flushAsyncUpdates();
+    fireEvent.click(screen.getByRole('option', { name: 'work/gpt-6.3-astra' }));
+    fireEvent.click(screen.getByRole('combobox', { name: 'Reasoning effort quick pick' }));
+    fireEvent.click(screen.getByRole('option', { name: 'persistent' }));
+    fireEvent.change(screen.getByPlaceholderText('Ask kodelet...'), { target: { value: 'hello' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(mockStreamChat).toHaveBeenCalledTimes(1));
+    expect(mockStreamChat.mock.calls[0][0]).toMatchObject({
+      options: { model: 'gpt-6.3-astra' },
+      reasoningEffort: 'persistent',
+    });
+  });
+
   it('quick picks a profile/model and reasoning effort from the composer', async () => {
     const defaults: ChatSettings = await mockGetChatSettings();
     mockGetChatSettings.mockImplementation((profile?: string, runnerId?: string) => {

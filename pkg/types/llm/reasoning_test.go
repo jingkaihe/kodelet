@@ -19,6 +19,57 @@ func TestNormalizeReasoningConfig(t *testing.T) {
 	assert.Equal(t, []string{"low", "high"}, config.AllowedReasoningEfforts)
 }
 
+func TestPersistentReasoningCapabilities(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		provider string
+		model    string
+		openAI   *OpenAIConfig
+		want     bool
+	}{
+		{"codex", "openai", "gpt-6.3-astra", &OpenAIConfig{Platform: "codex", APIMode: OpenAIAPIModeResponses}, true},
+		{"codex default mode", "openai", "gpt-6.3-astra", &OpenAIConfig{Platform: " Codex "}, true},
+		{"chat", "openai", "gpt-6.3-astra", &OpenAIConfig{Platform: "codex", APIMode: OpenAIAPIModeChatCompletions}, false},
+		{"other model", "openai", "gpt-6.2-astra", &OpenAIConfig{Platform: "codex"}, false},
+		{"no platform", "openai", "gpt-6.3-astra", nil, false},
+		{"public API", "openai", "gpt-6.3-astra", &OpenAIConfig{Platform: "openai", APIMode: OpenAIAPIModeResponses}, false},
+		{"copilot", "openai", "gpt-6.3-astra", &OpenAIConfig{Platform: "copilot"}, false},
+		{"other provider", "anthropic", "gpt-6.3-astra", &OpenAIConfig{Platform: "codex"}, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			config := Config{Provider: tt.provider, Model: tt.model, OpenAI: tt.openAI}
+			assert.Equal(t, tt.want, SupportsPersistentReasoning(config))
+			if tt.want {
+				assert.Contains(t, ReasoningEffortOptions(config), "persistent")
+			} else {
+				assert.NotContains(t, ReasoningEffortOptions(config), "persistent")
+			}
+			config.AllowedReasoningEfforts = []string{"high", " PERSISTENT ", "medium"}
+			require.NoError(t, NormalizeReasoningConfig(&config))
+			snapshot, err := NewConversationConfigSnapshot(config)
+			require.NoError(t, err)
+			options := ReasoningEffortOptions(config)
+			assert.Equal(t, []string{"high", "persistent", "medium"}, config.AllowedReasoningEfforts)
+			assert.Equal(t, options, snapshot.ReasoningEffortOptions(config.AllowedReasoningEfforts))
+			config.ReasoningEffort = " PERSISTENT "
+			snapshot.ReasoningEffort = "persistent"
+			if !tt.want {
+				assert.Equal(t, []string{"high", "medium"}, options)
+				require.ErrorContains(t, NormalizeReasoningConfig(&config), "requires gpt-6.3-astra")
+				require.ErrorContains(t, snapshot.Validate(), "requires gpt-6.3-astra")
+				return
+			}
+			assert.Equal(t, []string{"high", "persistent", "medium"}, options)
+			require.NoError(t, NormalizeReasoningConfig(&config))
+			assert.Equal(t, ReasoningEffortPersistent, config.ReasoningEffort)
+			require.NoError(t, snapshot.Validate())
+			config.AllowedReasoningEfforts = []string{"high"}
+			require.ErrorContains(t, NormalizeReasoningConfig(&config), "not included")
+			assert.Equal(t, []string{"high", "persistent"}, snapshot.ReasoningEffortOptions(config.AllowedReasoningEfforts))
+		})
+	}
+}
+
 func TestNormalizeReasoningConfigDefaultsAndValidatesPolicy(t *testing.T) {
 	config := Config{}
 	require.NoError(t, NormalizeReasoningConfig(&config))
