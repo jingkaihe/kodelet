@@ -27,6 +27,7 @@ type LocalEnvironment struct {
 	state            tooltypes.State
 	manifest         Manifest
 	spec             RunSpec
+	turnTools        TurnTools
 	opened           bool
 	agentStarted     bool
 	closing          bool
@@ -327,16 +328,14 @@ func (e *LocalEnvironment) DispatchTurnStart(ctx context.Context, turnNumber int
 // ProcessAgentInit applies agent.init extension handlers.
 func (e *LocalEnvironment) ProcessAgentInit(ctx context.Context, systemPrompt string, allowedTools []string) (AgentInitDecision, error) {
 	runtime, callContext := e.runContext()
-	decision := AgentInitDecision{SystemPrompt: systemPrompt, AllowedTools: slices.Clone(allowedTools)}
 	if runtime == nil {
-		return decision, nil
+		return AgentInitDecision{SystemPrompt: systemPrompt, AllowedTools: slices.Clone(allowedTools)}, nil
 	}
-	extensionDecision := runtime.DispatchAgentInitDecision(ctx, callContext, systemPrompt, allowedTools)
-	return AgentInitDecision{
-		SystemPrompt:  extensionDecision.SystemPrompt,
-		AllowedTools:  extensionDecision.AllowedTools,
-		ToolsModified: extensionDecision.ToolsModified,
-	}, nil
+	decision := AgentInitDecision(runtime.DispatchAgentInitDecision(ctx, callContext, systemPrompt, allowedTools))
+	e.mu.Lock()
+	e.turnTools = decision.TurnTools()
+	e.mu.Unlock()
+	return decision, nil
 }
 
 // DispatchTurnEnd applies turn.end extension handlers.
@@ -401,8 +400,7 @@ func (e *LocalEnvironment) CanStreamToolUpdates() bool {
 
 // ExecuteTool executes a tool against the pinned state and applies the complete extension lifecycle.
 func (e *LocalEnvironment) ExecuteTool(ctx context.Context, request ToolRequest, updates ToolUpdateSink) (ToolExecution, error) {
-	state, _, _ := e.executionContext()
-	spec := e.runSpec()
+	state, config, turnTools := e.executionContext()
 	effectiveInput := request.Input
 	if state == nil {
 		result := tooltypes.BaseToolResult{Error: "agent environment is not open"}
@@ -415,6 +413,9 @@ func (e *LocalEnvironment) ExecuteTool(ctx context.Context, request ToolRequest,
 			FailureKind:      "blocked",
 			FailureOutcome:   "not_started",
 		}, nil
+	}
+	if !turnTools.Allows(request.Name) {
+		return BlockedTurnTool(request.Name, request.Input), nil
 	}
 	decision, err := e.DispatchToolCall(ctx, request)
 	if err != nil {
@@ -448,7 +449,7 @@ func (e *LocalEnvironment) ExecuteTool(ctx context.Context, request ToolRequest,
 		result := tooltypes.NewBlockedToolResult(request.Name, decision.Reason)
 		return finish(result, "blocked", "not_started")
 	}
-	if !environmentToolAllowed(spec.Config, request.Name) {
+	if !environmentToolAllowed(config, request.Name) {
 		result := tooltypes.NewBlockedToolResult(request.Name, "tool is not allowed by the active workspace command")
 		return finish(result, "blocked", "not_started")
 	}
@@ -527,6 +528,7 @@ func (e *LocalEnvironment) Close(_ context.Context) error {
 	e.state = nil
 	e.manifest = Manifest{}
 	e.spec = RunSpec{}
+	e.turnTools = nil
 	e.opened = false
 	e.agentStarted = false
 	e.closing = false
@@ -551,13 +553,13 @@ func (e *LocalEnvironment) runContext() (*extensions.Runtime, extensions.Extensi
 	return e.extensions, extensionCallContext(e.spec)
 }
 
-func (e *LocalEnvironment) executionContext() (tooltypes.State, *extensions.Runtime, extensions.ExtensionCallContext) {
+func (e *LocalEnvironment) executionContext() (tooltypes.State, llmtypes.Config, TurnTools) {
 	if e == nil {
-		return nil, nil, extensions.ExtensionCallContext{InvokedBy: "main"}
+		return nil, llmtypes.Config{}, nil
 	}
 	e.mu.RLock()
 	defer e.mu.RUnlock()
-	return e.state, e.extensions, extensionCallContext(e.spec)
+	return e.state, e.spec.Config, e.turnTools
 }
 
 func (e *LocalEnvironment) runSpec() RunSpec {
@@ -585,21 +587,6 @@ func (e *LocalEnvironment) pinnedCommands(name string) ([]slashcommands.Command,
 		}
 	}
 	return commands, true
-}
-
-func environmentToolAllowed(config llmtypes.Config, name string) bool {
-	if !config.ExecutionOptions.ToolAllowed(name) {
-		return false
-	}
-	if len(config.AllowedTools) == 0 {
-		return true
-	}
-	for _, allowed := range config.AllowedTools {
-		if strings.TrimSpace(allowed) == name {
-			return true
-		}
-	}
-	return config.EnableFSSearchTools && (name == "grep_tool" || name == "glob_tool")
 }
 
 func snapshotManifest(ctx context.Context, state tooltypes.State, runtime *extensions.Runtime) Manifest {

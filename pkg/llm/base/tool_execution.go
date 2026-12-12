@@ -74,6 +74,9 @@ func executeEnvironmentTool(
 	if rendererRegistry == nil {
 		panic("rendererRegistry must not be nil")
 	}
+	if !ToolAllowedForThread(thread, toolName) {
+		return blockedTurnTool(rendererRegistry, toolName, toolInput)
+	}
 	manifest := environment.Manifest()
 
 	if thread != nil {
@@ -112,12 +115,6 @@ func executeEnvironmentTool(
 		Name:       toolName,
 		Input:      toolInput,
 		ToolCallID: toolCallID,
-	}
-	if toolName == "code_execute" || toolName == "reload_resources" {
-		if !ToolAllowedForThread(thread, toolName) {
-			result := tooltypes.NewBlockedToolResult(toolName, toolName+" is not allowed for this turn")
-			return ToolExecution{Input: toolInput, Result: result, StructuredResult: result.StructuredData()}
-		}
 	}
 	if toolName == "code_execute" {
 		callable := []string{}
@@ -206,6 +203,9 @@ func executeTool(
 	ctx, span := startToolSpan(ctx, thread, toolName, toolCallID, toolInput)
 	defer func() { finishToolSpan(ctx, span, out) }()
 
+	if !ToolAllowedForThread(thread, toolName) {
+		return blockedTurnTool(rendererRegistry, toolName, toolInput)
+	}
 	effectiveInput := toolInput
 	blocked := false
 	reason := ""
@@ -298,6 +298,16 @@ func executeTool(
 		Result:           result,
 		StructuredResult: structuredResult,
 		RenderedOutput:   renderedOutput,
+	}
+}
+
+func blockedTurnTool(registry *renderers.RendererRegistry, name, input string) ToolExecution {
+	blocked := agentenv.BlockedTurnTool(name, input)
+	return ToolExecution{
+		Input:            input,
+		Result:           blocked.Result,
+		StructuredResult: blocked.StructuredResult,
+		RenderedOutput:   registry.Render(blocked.StructuredResult),
 	}
 }
 

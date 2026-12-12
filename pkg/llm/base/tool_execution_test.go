@@ -391,6 +391,102 @@ func TestForkInitiatorBecomesExtensionInvokedBy(t *testing.T) {
 	assert.Equal(t, "subagent", buildExtensionCallContext(thread, nil).InvokedBy)
 }
 
+func TestAgentInitPermissionsGateDirectCallsAndReset(t *testing.T) {
+	var calls []string
+	environment := &recordingAgentEnvironment{
+		open: true,
+		manifest: agentenv.Manifest{Tools: []agentenv.ToolDefinition{
+			{Name: "code_execute", Tool: namedTool("code_execute")},
+			{Name: "clock_now", Tool: namedTool("clock_now")},
+			{Name: "clock_sleep", Tool: namedTool("clock_sleep")},
+		}},
+		executeTool: func(_ context.Context, request agentenv.ToolRequest, _ agentenv.ToolUpdateSink) (agentenv.ToolExecution, error) {
+			calls = append(calls, request.Name)
+			return agentenv.ToolExecution{Result: tooltypes.BaseToolResult{Result: "ok"}}, nil
+		},
+	}
+	thread := &environmentThreadStub{
+		threadStub:  &threadStub{config: llmtypes.Config{CodeMode: "only"}},
+		environment: environment,
+	}
+	call := func(name string) ToolExecution {
+		return ExecuteEnvironmentTool(t.Context(), thread, renderers.NewRendererRegistry(), name, `{}`, "call")
+	}
+	environment.agentInitDecision = agentenv.AgentInitDecision{
+		ToolsModified: true, AllowedTools: []string{"code_execute", "clock_now"},
+	}
+	decision, err := ProcessAgentInit(t.Context(), thread, "prompt")
+	require.NoError(t, err)
+	decision.AllowedTools[1] = "clock_sleep" // The returned list must not alias the active permissions.
+	assert.Equal(t, []string{"code_execute"}, toolNames(AvailableEnvironmentToolsForThread(thread, false)))
+	assert.False(t, call("clock_now").Result.IsError(), "hiding a schema is not a denial")
+	blocked := call("clock_sleep")
+	require.NoError(t, blocked.Err)
+	assert.IsType(t, tooltypes.BlockedToolResult{}, blocked.Result)
+	assert.Equal(t, "clock_sleep", blocked.StructuredResult.ToolName)
+
+	// Older runners omit allowedTools when the last tool is disabled.
+	environment.agentInitDecision = agentenv.AgentInitDecision{ToolsModified: true}
+	_, err = ProcessAgentInit(t.Context(), thread, "prompt")
+	require.NoError(t, err)
+	assert.Empty(t, AvailableEnvironmentToolsForThread(thread, false))
+	assert.False(t, ToolAllowedForThread(thread, "openai_web_search"))
+	assert.True(t, call("clock_now").Result.IsError())
+	assert.True(t, call("code_execute").Result.IsError())
+	assert.Equal(t, []string{"clock_now"}, calls)
+
+	environment.agentInitDecision = agentenv.AgentInitDecision{}
+	_, err = ProcessAgentInit(t.Context(), thread, "prompt")
+	require.NoError(t, err)
+	assert.False(t, call("clock_sleep").Result.IsError())
+	assert.Equal(t, []string{"clock_now", "clock_sleep"}, calls)
+}
+
+func TestAgentInitPermissionsGateInProcessCalls(t *testing.T) {
+	tool := &lateUpdateTool{}
+	state := &toolState{tools: []tooltypes.Tool{tool}}
+	thread := &threadStub{state: state}
+	handler := &toolUpdateHandler{}
+	registry := renderers.NewRendererRegistry()
+	for _, allowed := range []any{[]string{"other"}, []any{}} {
+		thread.SetMetadataValue(extensionAllowedToolsMetadataKey, allowed)
+		direct := ExecuteToolWithHandler(t.Context(), thread, state, registry, tool.Name(), `{}`, "direct", handler)
+		fallback := ExecuteEnvironmentToolWithHandler(t.Context(), thread, registry, tool.Name(), `{}`, "fallback", handler)
+		for _, out := range []ToolExecution{direct, fallback} {
+			require.NoError(t, out.Err)
+			assert.IsType(t, tooltypes.BlockedToolResult{}, out.Result)
+			assert.Contains(t, out.StructuredResult.Error, "not allowed")
+		}
+	}
+	thread.config.ExecutionOptions = &llmtypes.ExecutionOptions{AllowedTools: new([]string{})}
+	thread.SetMetadataValue(extensionAllowedToolsMetadataKey, []string{tool.Name()})
+	out := ExecuteToolWithHandler(t.Context(), thread, state, registry, tool.Name(), `{}`, "direct", handler)
+	assert.True(t, out.Result.IsError(), "a patch cannot grant a tool denied by the request")
+	assert.Empty(t, handler.updates)
+	assert.Nil(t, tool.callback)
+}
+
+func TestAgentInitPermissionsPreserveLegacyFilesystemSearch(t *testing.T) {
+	for _, name := range []string{"grep_tool", "glob_tool"} {
+		state := &toolState{tools: []tooltypes.Tool{namedTool(name)}}
+		thread := &threadStub{state: state, config: llmtypes.Config{
+			AllowedTools: []string{"file_read"}, EnableFSSearchTools: true,
+		}}
+		call := func() bool {
+			out := ExecuteTool(t.Context(), thread, state, renderers.NewRendererRegistry(), name, `{}`, "search")
+			return !out.Result.IsError()
+		}
+		assert.True(t, call(), "legacy search tools are additive")
+		thread.SetMetadataValue(extensionAllowedToolsMetadataKey, []string{"file_read"})
+		assert.False(t, call(), "turn restrictions still apply")
+		thread.SetMetadataValue(extensionAllowedToolsMetadataKey, []string{name})
+		thread.config.ExecutionOptions = &llmtypes.ExecutionOptions{EnableFSSearchTools: new(false)}
+		assert.False(t, call(), "explicit search disable wins")
+		thread.config.ExecutionOptions = &llmtypes.ExecutionOptions{AllowedTools: new([]string{name})}
+		assert.False(t, call(), "explicit selection intersects the legacy ceiling")
+	}
+}
+
 func TestCodeExecutionSnapshotsEffectiveCallableSet(t *testing.T) {
 	for _, test := range []struct {
 		name    string

@@ -465,6 +465,46 @@ func TestRemoteEnvironmentSendsFilesystemSearchSelection(t *testing.T) {
 	}
 }
 
+func TestRemoteEnvironmentAgentInitTurnPermissions(t *testing.T) {
+	controller := &fakeRemoteController{manifest: runnerpayload.Manifest{
+		Capabilities: runnerpayload.EnvironmentCapabilities{CodeExecution: true, EnvironmentReload: true},
+		Tools:        []runnerpayload.ToolDefinition{{Name: "clock_now"}, {Name: "code_execute"}},
+	}}
+	environment := NewRemoteEnvironment(controller, "runner")
+	manifest, err := environment.Open(t.Context(), RunSpec{ConversationID: "saved"})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, environment.Close(t.Context())) })
+	initTurn := func(result runnerpayload.LifecycleDispatchResult) AgentInitDecision {
+		t.Helper()
+		controller.lifecycleReply = result // The fake controller round-trips the response through JSON.
+		decision, err := environment.ProcessAgentInit(t.Context(), "prompt", manifest.ToolNames())
+		require.NoError(t, err)
+		return decision
+	}
+	for _, list := range [][]string{nil, {}} {
+		decision := initTurn(runnerpayload.LifecycleDispatchResult{ToolsModified: true, AllowedTools: list})
+		assert.Equal(t, []string{}, decision.AllowedTools)
+		for _, name := range manifest.ToolNames() {
+			out, err := environment.ExecuteTool(t.Context(), ToolRequest{Name: name, Input: `{}`}, nil)
+			require.NoError(t, err)
+			assert.Equal(t, "blocked", out.FailureKind)
+			assert.Equal(t, "not_started", out.FailureOutcome)
+		}
+		assert.Empty(t, controller.toolParams.Name)
+		assert.False(t, environment.HasPendingReload())
+	}
+	initTurn(runnerpayload.LifecycleDispatchResult{ToolsModified: true, AllowedTools: []string{"code_execute"}})
+	request := ToolRequest{Name: "code_execute", Input: `{}`, CallableTools: new([]string{"clock_now"})}
+	_, err = environment.ExecuteTool(t.Context(), request, nil)
+	require.NoError(t, err)
+	assert.Equal(t, new([]string{}), controller.toolParams.CallableTools)
+
+	initTurn(runnerpayload.LifecycleDispatchResult{})
+	_, err = environment.ExecuteTool(t.Context(), request, nil)
+	require.NoError(t, err)
+	assert.Equal(t, new([]string{"clock_now"}), controller.toolParams.CallableTools)
+}
+
 func TestRemoteEnvironmentProxiesPinnedRunnerContract(t *testing.T) {
 	contextContent := "# Runner instructions"
 	controller := &fakeRemoteController{}
@@ -607,8 +647,9 @@ func TestRemoteEnvironmentProxiesPinnedRunnerContract(t *testing.T) {
 		ToolCallID: "tool-reader",
 	}, nil)
 	require.NoError(t, err)
-	assert.Equal(t, "read_conversation", controller.toolParams.Name)
-	assert.True(t, readerExecution.StructuredResult.Success)
+	assert.Equal(t, "file_read", controller.toolParams.Name, "denied tools must not reach the runner")
+	assert.Equal(t, "blocked", readerExecution.FailureKind)
+	assert.False(t, readerExecution.StructuredResult.Success)
 
 	require.NoError(t, environment.CloseWithError(t.Context(), context.Canceled))
 	assert.False(t, environment.IsOpen())

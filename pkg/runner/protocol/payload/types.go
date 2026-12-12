@@ -222,7 +222,7 @@ type LifecycleDispatchResult struct {
 	Blocked       bool                         `json:"blocked,omitempty"`
 	Reason        string                       `json:"reason,omitempty"`
 	SystemPrompt  string                       `json:"systemPrompt,omitempty"`
-	AllowedTools  []string                     `json:"allowedTools,omitempty"`
+	AllowedTools  []string                     `json:"allowedTools,omitzero"`
 	ToolsModified bool                         `json:"toolsModified,omitempty"`
 	FollowUps     []extensions.FollowUpMessage `json:"followUps,omitempty"`
 	// FollowUpMessages keeps version-1 hosts/runners compatible. New hosts

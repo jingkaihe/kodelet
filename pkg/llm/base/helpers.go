@@ -1,8 +1,6 @@
 package base
 
 import (
-	"slices"
-
 	"github.com/jingkaihe/kodelet/pkg/agentenv"
 	"github.com/jingkaihe/kodelet/pkg/codemode"
 	"github.com/jingkaihe/kodelet/pkg/logger"
@@ -15,9 +13,7 @@ const extensionAllowedToolsMetadataKey = "allowed_tools"
 // ToolAllowedForThread checks host/request restrictions and extension tool-list patches.
 // Provider-native tools must use this gate because they bypass the runner tool catalog.
 func ToolAllowedForThread(thread llmtypes.Thread, name string) bool {
-	allowed := currentAllowedTools(thread)
-	return thread.GetConfig().EnvironmentOptions().ToolAllowed(name) &&
-		(allowed == nil || slices.Contains(allowed, name))
+	return thread == nil || currentAllowedTools(thread).ToolAllowed(thread.GetConfig(), name)
 }
 
 // AvailableTools returns tools from state while handling disabled tool use and nil state.
@@ -159,14 +155,14 @@ func codeIndexDefinitions(thread llmtypes.Thread, available []tooltypes.Tool) []
 	return definitions
 }
 
-func availableTools(state tooltypes.State, noToolUse bool, allowed []string) []tooltypes.Tool {
+func availableTools(state tooltypes.State, noToolUse bool, allowed agentenv.TurnTools) []tooltypes.Tool {
 	if noToolUse || state == nil {
 		return []tooltypes.Tool{}
 	}
 	return filterAvailableTools(state.Tools(), false, allowed)
 }
 
-func filterAvailableTools(tools []tooltypes.Tool, noToolUse bool, allowed []string) []tooltypes.Tool {
+func filterAvailableTools(tools []tooltypes.Tool, noToolUse bool, allowed agentenv.TurnTools) []tooltypes.Tool {
 	if noToolUse {
 		return []tooltypes.Tool{}
 	}
@@ -176,14 +172,14 @@ func filterAvailableTools(tools []tooltypes.Tool, noToolUse bool, allowed []stri
 
 	filtered := make([]tooltypes.Tool, 0, len(tools))
 	for _, tool := range tools {
-		if tool != nil && slices.Contains(allowed, tool.Name()) {
+		if tool != nil && allowed.Allows(tool.Name()) {
 			filtered = append(filtered, tool)
 		}
 	}
 	return filtered
 }
 
-func currentAllowedTools(thread llmtypes.Thread) []string {
+func currentAllowedTools(thread llmtypes.Thread) agentenv.TurnTools {
 	if thread == nil {
 		return nil
 	}

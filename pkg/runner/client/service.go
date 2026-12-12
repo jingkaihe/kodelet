@@ -163,7 +163,7 @@ type activeRun struct {
 	invokedBy            string
 	clientCaps           protocol.ClientCapabilities
 	codeExecution        bool
-	codeAllowedTools     *[]string
+	turnTools            agentenv.TurnTools
 	commandAllowedTools  []string
 	browserEnabled       bool
 	withheldBrowser      bool // The manifest omits the browser tool that idle probes list; protected by Service.mu.
@@ -999,7 +999,7 @@ func (s *Service) reloadRun(ctx context.Context, params protocol.RunReloadParams
 	run.config = candidate.config
 	run.manifest = manifest
 	run.withheldBrowser = candidate.withheldBrowser
-	run.codeAllowedTools = nil
+	run.turnTools = nil
 	s.activateBackgroundTasksLocked(run)
 	if !run.withheldBrowser && !openParams.ClockTools && resources.workingDirectory == s.workspace && openParams.Agent.Profile == "" && resources.variant == "" && openParams.Options == nil {
 		s.lastManifestDigest = manifest.Digest
@@ -1620,16 +1620,12 @@ func (s *Service) dispatchLifecycle(ctx context.Context, params runnerpayload.Li
 		decision, err := run.environment.ProcessAgentInit(operationCtx, params.SystemPrompt, params.AllowedTools)
 		if err == nil {
 			s.mu.Lock()
-			run.codeAllowedTools = nil
-			if decision.ToolsModified {
-				allowed := append([]string{}, decision.AllowedTools...)
-				run.codeAllowedTools = &allowed
-			}
+			run.turnTools = decision.TurnTools()
 			s.mu.Unlock()
 		}
 		return runnerpayload.LifecycleDispatchResult{
 			SystemPrompt:  decision.SystemPrompt,
-			AllowedTools:  append([]string(nil), decision.AllowedTools...),
+			AllowedTools:  slices.Clone(decision.AllowedTools),
 			ToolsModified: decision.ToolsModified,
 		}, err
 	case runnerpayload.LifecycleTurnEnd:
@@ -1702,6 +1698,12 @@ func (s *Service) executeTool(ctx context.Context, params runnerpayload.ToolExec
 	return s.executeRunTool(operationCtx, run, params, false, nil)
 }
 
+func (s *Service) runToolAllowed(run *activeRun, name string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return run.turnTools.ToolAllowed(run.config, name)
+}
+
 // executeRunTool is shared by top-level RPCs and runner-local children.
 // Callers own run-operation accounting and the invocation's cancellation context.
 func (s *Service) executeRunTool(
@@ -1735,6 +1737,15 @@ func (s *Service) executeRunTool(
 		}
 	}()
 
+	if !s.runToolAllowed(run, params.Name) {
+		blocked := agentenv.BlockedTurnTool(params.Name, string(params.Input))
+		return runnerpayload.ToolExecuteResult{
+			Input:          params.Input,
+			Result:         serializeToolResult(blocked.Result, blocked.StructuredResult, false),
+			FailureKind:    blocked.FailureKind,
+			FailureOutcome: blocked.FailureOutcome,
+		}, nil
+	}
 	peer := s.currentPeer()
 	if nested || params.Name == "code_execute" {
 		operationCtx = extensions.ContextWithStrictToolPolicy(operationCtx)

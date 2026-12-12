@@ -89,6 +89,7 @@ type RemoteEnvironment struct {
 	runID              string
 	manifest           Manifest
 	wireManifest       runnerpayload.Manifest
+	turnTools          TurnTools
 	opened             bool
 	opening            bool
 	closing            bool
@@ -299,11 +300,15 @@ func (e *RemoteEnvironment) ProcessAgentInit(ctx context.Context, systemPrompt s
 	if err != nil {
 		return AgentInitDecision{}, err
 	}
-	return AgentInitDecision{
+	decision := AgentInitDecision{
 		SystemPrompt:  result.SystemPrompt,
-		AllowedTools:  slices.Clone(result.AllowedTools),
+		AllowedTools:  append([]string{}, result.AllowedTools...),
 		ToolsModified: result.ToolsModified,
-	}, nil
+	}
+	e.mu.Lock()
+	e.turnTools = decision.TurnTools()
+	e.mu.Unlock()
+	return decision, nil
 }
 
 // DispatchTurnEnd applies runner-owned turn.end handlers.
@@ -430,6 +435,12 @@ func (e *RemoteEnvironment) ExecuteTool(ctx context.Context, request ToolRequest
 	if err != nil {
 		return ToolExecution{}, err
 	}
+	e.mu.RLock()
+	turnTools := e.turnTools
+	e.mu.RUnlock()
+	if !turnTools.Allows(request.Name) {
+		return BlockedTurnTool(request.Name, request.Input), nil
+	}
 	input, err := rawToolInput(request.Input)
 	if err != nil {
 		return ToolExecution{}, err
@@ -452,6 +463,12 @@ func (e *RemoteEnvironment) ExecuteTool(ctx context.Context, request ToolRequest
 		e.mu.RUnlock()
 		if !capable || request.CallableTools == nil {
 			return ToolExecution{}, errors.New("runner does not support authorized code execution")
+		}
+		if turnTools != nil {
+			callable := slices.DeleteFunc(slices.Clone(*request.CallableTools), func(name string) bool {
+				return !turnTools.Allows(name)
+			})
+			params.CallableTools = &callable
 		}
 		params.ManifestDigest = digest
 	}
@@ -533,6 +550,7 @@ func (e *RemoteEnvironment) CloseWithOutcome(ctx context.Context, outcome llmtyp
 	e.runID = ""
 	e.manifest = Manifest{}
 	e.wireManifest = runnerpayload.Manifest{}
+	e.turnTools = nil
 	e.opened = false
 	e.closing = false
 	e.reloadPending = false

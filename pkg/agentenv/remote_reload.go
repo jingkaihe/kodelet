@@ -160,6 +160,7 @@ func (e *RemoteEnvironment) ReloadPendingResources(ctx context.Context) (outcome
 	}
 	e.manifest = manifest
 	e.wireManifest = result.Manifest
+	e.turnTools = nil
 	outcome = ReloadOutcome{
 		Reloaded: true,
 		Message:  "Workspace resources reloaded. Use the refreshed tools, schemas and context for the rest of this run.",

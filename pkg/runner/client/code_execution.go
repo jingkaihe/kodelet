@@ -3,7 +3,6 @@ package client
 import (
 	"context"
 	"encoding/json"
-	"slices"
 	"strings"
 	"time"
 
@@ -14,39 +13,14 @@ import (
 	runnerpayload "github.com/jingkaihe/kodelet/pkg/runner/protocol/payload"
 	"github.com/jingkaihe/kodelet/pkg/tools"
 	"github.com/jingkaihe/kodelet/pkg/tools/renderers"
-	llmtypes "github.com/jingkaihe/kodelet/pkg/types/llm"
 	tooltypes "github.com/jingkaihe/kodelet/pkg/types/tools"
 	"github.com/jingkaihe/kodelet/pkg/vision"
 	"github.com/pkg/errors"
 )
 
-func (s *Service) codeToolAllowed(run *activeRun, name string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if !run.config.EnvironmentOptions().ToolAllowed(name) {
-		return false
-	}
-	if run.codeAllowedTools != nil && !slices.Contains(*run.codeAllowedTools, name) {
-		return false
-	}
-	return codeConfigToolAllowed(run.config, name)
-}
-
-func codeConfigToolAllowed(config llmtypes.Config, name string) bool {
-	if len(config.AllowedTools) == 0 {
-		return true
-	}
-	for _, allowed := range config.AllowedTools {
-		if strings.TrimSpace(allowed) == name {
-			return true
-		}
-	}
-	return config.EnableFSSearchTools && (name == "grep_tool" || name == "glob_tool")
-}
-
 func (s *Service) codeExecutionContext(ctx context.Context, run *activeRun, params runnerpayload.ToolExecuteParams) (tools.CodeExecutionContext, error) {
 	if !run.codeExecution || !run.manifest.Capabilities.CodeExecution || params.CallableTools == nil ||
-		params.ManifestDigest == "" || params.ManifestDigest != run.manifest.Digest || !s.codeToolAllowed(run, "code_execute") {
+		params.ManifestDigest == "" || params.ManifestDigest != run.manifest.Digest || !s.runToolAllowed(run, "code_execute") {
 		return tools.CodeExecutionContext{}, errors.New("code execution requires authorized tools and a negotiated pinned runner manifest")
 	}
 	peer := s.currentPeer()
@@ -70,7 +44,7 @@ func (s *Service) codeExecutionContext(ctx context.Context, run *activeRun, para
 		if !exists || name == "code_execute" {
 			return tools.CodeExecutionContext{}, errors.New("code execution callable set exceeds the pinned manifest")
 		}
-		if allowed[name] || !s.codeToolAllowed(run, name) {
+		if allowed[name] || !s.runToolAllowed(run, name) {
 			continue
 		}
 		allowed[name] = true
@@ -86,7 +60,7 @@ func (s *Service) codeExecutionContext(ctx context.Context, run *activeRun, para
 	return tools.CodeExecutionContext{
 		Definitions: definitions,
 		ValidateImage: func(detail string) error {
-			if !allowed["view_image"] || !s.codeToolAllowed(run, "view_image") {
+			if !allowed["view_image"] || !s.runToolAllowed(run, "view_image") {
 				return errors.New("image emission requires view_image permission")
 			}
 			s.mu.Lock()
@@ -105,7 +79,7 @@ func (s *Service) codeExecutionContext(ctx context.Context, run *activeRun, para
 					Message: message,
 				}
 			}
-			if !allowed[name] || name == "code_execute" || !s.codeToolAllowed(run, name) {
+			if !allowed[name] || name == "code_execute" || !s.runToolAllowed(run, name) {
 				return childError("blocked", "not_started", "tool is not in the authorized catalog")
 			}
 			// The runtime supplies a child context, but the parent independently fences its lifetime.

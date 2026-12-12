@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/jingkaihe/kodelet/pkg/agentenv"
 	"github.com/jingkaihe/kodelet/pkg/extensions"
 	"github.com/jingkaihe/kodelet/pkg/logger"
 	"github.com/jingkaihe/kodelet/pkg/tools"
@@ -61,11 +62,7 @@ func ProcessSystemPrompt(ctx context.Context, thread llmtypes.Thread, systemProm
 }
 
 // AgentInitDecision is the host-side result of processing agent.init handlers.
-type AgentInitDecision struct {
-	SystemPrompt  string
-	AllowedTools  []string
-	ToolsModified bool
-}
+type AgentInitDecision = agentenv.AgentInitDecision
 
 // ProcessAgentInit dispatches agent.init and applies supported prompt/tool-list mutations.
 func ProcessAgentInit(ctx context.Context, thread llmtypes.Thread, systemPrompt string) (AgentInitDecision, error) {
@@ -77,24 +74,15 @@ func ProcessAgentInit(ctx context.Context, thread llmtypes.Thread, systemPrompt 
 		if err != nil {
 			return decision, err
 		}
-		decision.SystemPrompt = environmentDecision.SystemPrompt
-		decision.AllowedTools = environmentDecision.AllowedTools
-		decision.ToolsModified = environmentDecision.ToolsModified
-		if environmentDecision.ToolsModified {
-			thread.SetMetadataValue(extensionAllowedToolsMetadataKey, environmentDecision.AllowedTools)
-		}
-		return decision, nil
-	}
-	if runtime := extensionRuntime(thread); runtime != nil {
-		config := thread.GetConfig()
+		decision = environmentDecision
+	} else if runtime := extensionRuntime(thread); runtime != nil {
 		state := threadState(thread)
-		extensionDecision := runtime.DispatchAgentInitDecision(ctx, buildExtensionCallContext(thread, state), systemPrompt, agentInitAllowedTools(config, state))
-		decision.SystemPrompt = extensionDecision.SystemPrompt
-		decision.AllowedTools = extensionDecision.AllowedTools
-		decision.ToolsModified = extensionDecision.ToolsModified
-		if extensionDecision.ToolsModified {
-			thread.SetMetadataValue(extensionAllowedToolsMetadataKey, extensionDecision.AllowedTools)
-		}
+		decision = AgentInitDecision(runtime.DispatchAgentInitDecision(
+			ctx, buildExtensionCallContext(thread, state), systemPrompt, agentInitAllowedTools(thread.GetConfig(), state),
+		))
+	}
+	if allowed := decision.TurnTools(); allowed != nil {
+		thread.SetMetadataValue(extensionAllowedToolsMetadataKey, []string(allowed))
 	}
 	return decision, nil
 }

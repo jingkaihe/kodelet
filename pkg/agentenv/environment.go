@@ -5,9 +5,11 @@ import (
 	"context"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/jingkaihe/kodelet/pkg/extensions"
 	"github.com/jingkaihe/kodelet/pkg/slashcommands"
+	"github.com/jingkaihe/kodelet/pkg/tools"
 	llmtypes "github.com/jingkaihe/kodelet/pkg/types/llm"
 	tooltypes "github.com/jingkaihe/kodelet/pkg/types/tools"
 )
@@ -182,6 +184,46 @@ type AgentInitDecision struct {
 	ToolsModified bool
 }
 
+// TurnTools is a restriction on the run's tools, not the advertised catalog.
+// Nil inherits the run policy; a non-nil empty list denies every tool.
+type TurnTools []string
+
+// TurnTools snapshots the patch. Older runners omit an empty list from JSON,
+// so ToolsModified, not the presence of AllowedTools, determines inheritance.
+func (d AgentInitDecision) TurnTools() TurnTools {
+	if !d.ToolsModified {
+		return nil
+	}
+	return append(TurnTools{}, d.AllowedTools...)
+}
+
+// Allows reports whether the turn permits an otherwise authorized tool.
+func (allowed TurnTools) Allows(name string) bool {
+	return allowed == nil || slices.Contains(allowed, name)
+}
+
+// ToolAllowed intersects the turn patch with host and request restrictions.
+func (allowed TurnTools) ToolAllowed(config llmtypes.Config, name string) bool {
+	return allowed.Allows(name) && environmentToolAllowed(config, name)
+}
+
+func environmentToolAllowed(config llmtypes.Config, name string) bool {
+	// Explicit selections intersect the legacy ceiling. Only legacy discovery
+	// adds filesystem search tools independently of the configured tool names.
+	if len(config.AllowedTools) == 0 || (config.ExecutionOptions != nil && config.ExecutionOptions.AllowedTools != nil) {
+		return config.EnvironmentOptions().ToolAllowed(name)
+	}
+	if len(config.AllowedTools) == 1 && config.AllowedTools[0] == tools.NoToolsMarker {
+		return false
+	}
+	search := config.EnableFSSearchTools && (name == "grep_tool" || name == "glob_tool")
+	if !search && !slices.ContainsFunc(config.AllowedTools, func(tool string) bool { return strings.TrimSpace(tool) == name }) {
+		return false
+	}
+	config.AllowedTools = nil // Already checked the legacy list above.
+	return config.EnvironmentOptions().ToolAllowed(name)
+}
+
 // ToolRequest describes one model-requested host tool execution.
 type ToolRequest struct {
 	Name       string
@@ -236,6 +278,18 @@ type ToolExecution struct {
 	// a definitely completed one or claim a rejected call executed.
 	FailureKind    string
 	FailureOutcome string
+}
+
+// BlockedTurnTool reports a policy denial before hooks or tool execution.
+func BlockedTurnTool(name, input string) ToolExecution {
+	result := tooltypes.NewBlockedToolResult(name, name+" is not allowed for this turn")
+	return ToolExecution{
+		Input:            input,
+		Result:           result,
+		StructuredResult: result.StructuredData(),
+		FailureKind:      "blocked",
+		FailureOutcome:   "not_started",
+	}
 }
 
 // CommandAction describes how an environment handled a slash command.

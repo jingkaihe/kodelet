@@ -116,10 +116,11 @@ func TestRunnerServiceRoundTripsThroughSymmetricWebsocketProtocol(t *testing.T) 
 
 	runtime := extensions.EmptyRuntime()
 	t.Cleanup(func() { require.NoError(t, runtime.Close()) })
+	allowedTools := []string{"file_read", "fork_callback"}
 	service, err := NewService(t.Context(), workspace, ServiceOptions{
 		RuntimeProvider: staticRuntimeProvider{runtime: runtime},
 		ConfigLoader: func(string) (llmtypes.Config, error) {
-			return llmtypes.Config{AllowedTools: []string{"file_read"}}, nil
+			return llmtypes.Config{AllowedTools: allowedTools}, nil
 		},
 		EnvironmentFactory: func(workingDirectory string, runtime *extensions.Runtime) agentenv.Environment {
 			return &forkCallbackEnvironment{
@@ -186,7 +187,7 @@ func TestRunnerServiceRoundTripsThroughSymmetricWebsocketProtocol(t *testing.T) 
 			RunID:        "run-wire",
 			Event:        runnerpayload.LifecycleAgentInit,
 			SystemPrompt: "wire prompt",
-			AllowedTools: []string{"file_read"},
+			AllowedTools: allowedTools,
 		}, &lifecycle,
 	))
 	assert.Equal(t, "wire prompt", lifecycle.SystemPrompt)

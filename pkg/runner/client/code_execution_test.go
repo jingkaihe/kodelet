@@ -254,6 +254,76 @@ func TestRunnerMachineDataStaysRunnerLocal(t *testing.T) {
 	assert.Contains(t, string(encoded), "one row")
 }
 
+func TestRunnerAgentInitTurnPermissions(t *testing.T) {
+	names := []string{"code_execute", "clock_now", "clock_sleep"}
+	service, peer := newSessionTestService(t, llmtypes.Config{CodeMode: "only", AllowedTools: names})
+	require.NoError(t, service.SetRegistration(protocol.RegisterResult{RunnerID: "runner-1", Generation: 1, CodeExecution: true}))
+	peer.registration.Subscriptions = []extensions.Subscription{{Event: extensions.EventAgentInit}}
+	peer.handleEvent = func(payload json.RawMessage) any {
+		var event struct{ Payload struct{ SystemPrompt string } }
+		assert.NoError(t, json.Unmarshal(payload, &event))
+		switch event.Payload.SystemPrompt {
+		case "no clocks":
+			return extensions.EventResult{Tools: &extensions.ToolListPatch{Disable: names[1:]}}
+		case "deny all":
+			return extensions.EventResult{Tools: &extensions.ToolListPatch{Disable: names}}
+		default:
+			return extensions.EventResult{}
+		}
+	}
+	open := sessionTestOpen("clock-permissions")
+	open.ClockTools, open.CodeExecution = true, true
+	manifest, err := service.openRun(t.Context(), open)
+	require.NoError(t, err)
+	require.ElementsMatch(t, names, manifestToolNames(manifest))
+	run := service.runs[open.RunID]
+	initTurn := func(prompt string) runnerpayload.LifecycleDispatchResult {
+		t.Helper()
+		result := callService[runnerpayload.LifecycleDispatchResult](t, service, protocol.MethodLifecycleDispatch, runnerpayload.LifecycleDispatchParams{
+			RunID: open.RunID, Event: runnerpayload.LifecycleAgentInit, SystemPrompt: prompt, AllowedTools: names,
+		})
+		var wire runnerpayload.LifecycleDispatchResult
+		require.NoError(t, json.Unmarshal(mustJSON(t, result), &wire))
+		return wire
+	}
+	direct := runnerpayload.ToolExecuteParams{RunID: open.RunID, ToolCallID: "direct", Name: "clock_now", Input: json.RawMessage(`{}`)}
+	parent := runnerpayload.ToolExecuteParams{
+		RunID: open.RunID, ToolCallID: "parent", Name: "code_execute", Input: json.RawMessage(`{}`),
+		ManifestDigest: manifest.Digest, CallableTools: new([]string{"clock_now"}),
+	}
+	assert.Equal(t, []string{"code_execute"}, initTurn("no clocks").AllowedTools)
+	local, err := run.environment.ExecuteTool(t.Context(), agentenv.ToolRequest{Name: "clock_now", Input: `{}`}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, "blocked", local.FailureKind, "local execution also enforces the patch without the RPC gate")
+	blocked := callService[runnerpayload.ToolExecuteResult](t, service, protocol.MethodToolExecute, direct)
+	assert.Equal(t, "blocked", blocked.FailureKind)
+	assert.Equal(t, "not_started", blocked.FailureOutcome)
+	assert.Equal(t, "blocked", blocked.Metrics.Outcome)
+	authority, err := service.codeExecutionContext(t.Context(), run, parent)
+	require.NoError(t, err)
+	assert.Empty(t, authority.Definitions, "a stale callable set cannot restore a disabled clock")
+	_, err = authority.Call(t.Context(), "clock_now", `{}`, "denied-child", nil)
+	var denied *tools.CodeToolError
+	require.ErrorAs(t, err, &denied)
+	assert.Equal(t, "blocked", denied.Kind)
+	assert.Equal(t, "not_started", denied.Outcome)
+
+	all := initTurn("deny all")
+	assert.True(t, all.ToolsModified)
+	assert.Equal(t, []string{}, all.AllowedTools)
+	blocked = callService[runnerpayload.ToolExecuteResult](t, service, protocol.MethodToolExecute, parent)
+	assert.Equal(t, "blocked", blocked.FailureKind)
+
+	assert.False(t, initTurn("no patch").ToolsModified)
+	allowed := callService[runnerpayload.ToolExecuteResult](t, service, protocol.MethodToolExecute, direct)
+	assert.True(t, allowed.Result.Structured.Success, allowed.Result.Error)
+	authority, err = service.codeExecutionContext(t.Context(), run, parent)
+	require.NoError(t, err)
+	require.Len(t, authority.Definitions, 1)
+	_, err = authority.Call(t.Context(), "clock_now", `{}`, "allowed-child", nil)
+	require.NoError(t, err)
+}
+
 func TestRunnerCodeAuthorization(t *testing.T) {
 	for _, name := range []string{
 		"missing metadata", "wrong digest", "old central", "old runner", "missing parent", "missing child",
@@ -286,7 +356,7 @@ func TestRunnerCodeAuthorization(t *testing.T) {
 			case "empty":
 				params.CallableTools = new([]string{})
 			case "agent restriction":
-				run.codeAllowedTools = new([]string{"code_execute"})
+				run.turnTools = agentenv.TurnTools{"code_execute"}
 			case "no tools":
 				run.config.ExecutionOptions = &llmtypes.ExecutionOptions{NoTools: new(true)}
 			case "command restriction":
@@ -728,6 +798,6 @@ func TestRunnerCodeImagePermissionAndDetail(t *testing.T) {
 	assert.ErrorContains(t, authority.ValidateImage("original"), "compatible models")
 	run.config.Model = "gpt-5.4"
 	assert.NoError(t, authority.ValidateImage("original"))
-	run.codeAllowedTools = new([]string{"code_execute"})
+	run.turnTools = agentenv.TurnTools{"code_execute"}
 	assert.ErrorContains(t, authority.ValidateImage(""), "view_image permission", "check current restrictions at emission time")
 }
