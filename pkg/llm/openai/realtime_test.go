@@ -27,7 +27,7 @@ func TestRealtimeProviderConfig(t *testing.T) {
 	p, err := NewRealtimeProvider(config, "", "")
 	require.NoError(t, err)
 	assert.Equal(t, "https://proxy.example/v1", p.baseURL)
-	assert.Equal(t, "gpt-realtime", p.model) // Never config.Model.
+	assert.Equal(t, "gpt-realtime-2.1", p.model) // Never config.Model.
 	assert.Equal(t, "marin", p.voice)
 	require.ErrorContains(t, p.CheckAvailability(), "REALTIME_TEST_KEY")
 	t.Setenv("REALTIME_TEST_KEY", "configured-later")

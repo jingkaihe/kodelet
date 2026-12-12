@@ -11,6 +11,7 @@ import (
 
 func TestModels(t *testing.T) {
 	assert.Equal(t, "gpt-6-astra", DefaultModel)
+	assert.Contains(t, Models.Reasoning, "gpt-6.3-astra")
 	assert.Contains(t, Models.Reasoning, "gpt-6.2-astra")
 	assert.Contains(t, Models.Reasoning, "gpt-6.2-sol")
 	assert.Contains(t, Models.Reasoning, "gpt-6.1-terra")
@@ -54,6 +55,14 @@ func TestPricing(t *testing.T) {
 	assert.Zero(t, gpt6Astra.CacheWriteInput)
 	assert.Equal(t, 0.00005, gpt6Astra.Output)
 	assert.Equal(t, 272_000, gpt6Astra.ContextWindow)
+
+	gpt63Astra := Pricing["gpt-6.3-astra"]
+	assert.Equal(t, 0.000008, gpt63Astra.Input)
+	assert.Equal(t, 0.0000004, gpt63Astra.CachedInput)
+	assert.Zero(t, gpt63Astra.CacheWriteInput)
+	assert.Equal(t, 0.00004, gpt63Astra.Output)
+	assert.Zero(t, gpt63Astra.LongContextThreshold)
+	assert.Equal(t, 272_000, gpt63Astra.ContextWindow)
 
 	gpt62Astra := Pricing["gpt-6.2-astra"]
 	assert.Equal(t, 0.000008, gpt62Astra.Input)
@@ -148,6 +157,14 @@ func TestPricingForServiceTier(t *testing.T) {
 	assert.Zero(t, priority["gpt-6-astra"].CacheWriteInput)
 	assert.Equal(t, 0.000125, priority["gpt-6-astra"].Output)
 	assert.Equal(t, 272_000, priority["gpt-6-astra"].ContextWindow)
+
+	require.Equal(t, priority["gpt-6.3-astra"], fast["gpt-6.3-astra"])
+	require.Equal(t, standard["gpt-6.3-astra"], flex["gpt-6.3-astra"])
+	assert.Equal(t, 0.000016, priority["gpt-6.3-astra"].Input)
+	assert.Equal(t, 0.0000008, priority["gpt-6.3-astra"].CachedInput)
+	assert.Zero(t, priority["gpt-6.3-astra"].CacheWriteInput)
+	assert.Equal(t, 0.00008, priority["gpt-6.3-astra"].Output)
+	assert.Equal(t, 272_000, priority["gpt-6.3-astra"].ContextWindow)
 
 	require.Equal(t, priority["gpt-6.2-astra"], fast["gpt-6.2-astra"])
 	require.Equal(t, standard["gpt-6.2-astra"], flex["gpt-6.2-astra"])

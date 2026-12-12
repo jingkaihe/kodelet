@@ -390,7 +390,7 @@ realtime:
   profile: openai
 ```
 
-Use an OpenAI API profile (default model `gpt-realtime`, voice `marin`) or a Codex profile signed in on the server (experimental; default model `gpt-live-1-codex`, voice `cove`). Optional `realtime.model` and `realtime.voice` override those defaults. OpenAI API usage is billed separately from ChatGPT; Codex access depends on your account and may change.
+Use an OpenAI API profile (default model `gpt-realtime-2.1`, voice `marin`) or a Codex profile signed in on the server (experimental; default model `gpt-live-1-codex`, voice `cove`). Optional `realtime.model` and `realtime.voice` override those defaults. OpenAI API usage is billed separately from ChatGPT; Codex access depends on your account and may change.
 
 Requires HTTPS or localhost, microphone permission, and a browser with WebRTC. Calls last up to 30 minutes. **Mute** pauses microphone input; **End** or navigating away ends the call without stopping coding work. Audio goes directly to the voice provider; Kodelet saves the transcript, not the audio.
 
@@ -1207,7 +1207,8 @@ Fable 5.2 and Mythos 5.2 use always-on adaptive thinking with `reasoning_effort:
 ### OpenAI
 
 Kodelet supports OpenAI models including:
-- `gpt-6.2-astra` (GPT-6.2 Astra, most capable model for complex coding and professional work)
+- `gpt-6.3-astra` (GPT-6.3 Astra, most capable model for complex coding and professional work)
+- `gpt-6.2-astra` (GPT-6.2 Astra, previous-generation Astra)
 - `gpt-6.2-sol` (GPT-6.2 Sol, fast go-to model for coding and everyday work)
 - `gpt-6.1-terra` (GPT-6.1 Terra, available on OpenAI and Codex)
 - `gpt-6.1-sol` (GPT-6.1 Sol, previous-generation Sol)

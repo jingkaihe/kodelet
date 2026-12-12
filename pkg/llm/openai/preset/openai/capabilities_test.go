@@ -13,6 +13,8 @@ func TestResponsesModelCapabilities(t *testing.T) {
 		responses   bool
 		rejectsNone bool
 	}{
+		{name: "gpt-6.3 Astra", model: "gpt-6.3-astra", responses: true, rejectsNone: true},
+		{name: "gpt-6.3 Astra normalized", model: " GPT-6.3-ASTRA ", responses: true, rejectsNone: true},
 		{name: "gpt-6.2 Astra", model: "gpt-6.2-astra", responses: true, rejectsNone: true},
 		{name: "gpt-6.2 Sol normalized", model: " GPT-6.2-SOL ", responses: true, rejectsNone: true},
 		{name: "gpt-6.1 Terra", model: "gpt-6.1-terra", responses: true, rejectsNone: true},

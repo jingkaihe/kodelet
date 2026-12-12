@@ -62,7 +62,7 @@ func NewRealtimeProvider(config llmtypes.Config, model, voice string) (*Realtime
 		p.baseURL = strings.TrimRight(base.String(), "/")
 		p.sidebandBaseURL = p.baseURL
 		if p.model == "" {
-			p.model = "gpt-realtime"
+			p.model = "gpt-realtime-2.1"
 		}
 		if p.voice == "" {
 			p.voice = "marin"
