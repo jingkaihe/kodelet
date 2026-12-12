@@ -306,9 +306,6 @@ func (t *Thread) buildRemoteCompactionV2Params(
 	}
 
 	tools := t.requestTools(false)
-	if t.reasoningEffort == llmtypes.ReasoningEffortPersistent {
-		tools = withoutClockTools(tools)
-	}
 	params := responses.ResponseNewParams{
 		Model:             t.Config.Model,
 		Input:             responses.ResponseNewParamsInputUnion{OfInputItemList: input},

@@ -44,7 +44,6 @@ var toolRegistry = map[string]tooltypes.Tool{
 	"view_image":   NewViewImageTool("", ""),
 	"skill":        NewSkillTool(nil, false, false),
 
-	// Run-scoped tools require a grant even when explicitly allowlisted.
 	ClockNowToolName:   clockNowTool{},
 	ClockSleepToolName: clockSleepTool{},
 }
@@ -79,6 +78,8 @@ var defaultMainTools = []string{
 	"web_fetch",
 	"view_image",
 	"skill",
+	ClockNowToolName,
+	ClockSleepToolName,
 }
 
 // BuiltinToolNames returns the executable built-in tool names in name order.

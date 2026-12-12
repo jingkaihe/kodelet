@@ -289,7 +289,7 @@ func TestEmbeddedRunnerSteeringWakesClockSleep(t *testing.T) {
 	require.Eventually(t, func() bool { return server.EmbeddedRunnerStatus().Ready }, 5*time.Second, 10*time.Millisecond)
 	registry := server.runnerRegistry
 	manifest, err := registry.OpenRun(t.Context(), server.EmbeddedRunnerStatus().RunnerID, protocol.RunOpenParams{
-		RunID: "run", ConversationID: "saved", ClockTools: true, CodeExecution: true,
+		RunID: "run", ConversationID: "saved", CodeExecution: true,
 	})
 	require.NoError(t, err)
 	defer func() {

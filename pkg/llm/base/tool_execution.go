@@ -6,6 +6,7 @@ import (
 
 	"github.com/jingkaihe/kodelet/pkg/agentenv"
 	"github.com/jingkaihe/kodelet/pkg/extensions"
+	"github.com/jingkaihe/kodelet/pkg/logger"
 	"github.com/jingkaihe/kodelet/pkg/telemetry"
 	"github.com/jingkaihe/kodelet/pkg/tools"
 	"github.com/jingkaihe/kodelet/pkg/tools/renderers"
@@ -28,6 +29,24 @@ type ToolExecution struct {
 	StructuredResult tooltypes.StructuredToolResult
 	// RenderedOutput is the CLI-rendered output form of StructuredResult.
 	RenderedOutput string
+}
+
+// All provider threads embed Thread. A sleep watches steering without consuming
+// messages or cancelling other calls; the provider drains the queue next turn.
+type clockSleepWatcher interface {
+	watchClockSleep(context.Context) (context.Context, func())
+}
+
+func (t *Thread) watchClockSleep(ctx context.Context) (context.Context, func()) {
+	if t.Steering == nil {
+		return ctx, func() {}
+	}
+	wake, stop, err := t.Steering.WatchPending(ctx, t.ConversationID)
+	if err != nil {
+		logger.G(ctx).WithError(err).Warn("failed to watch for steering during clock sleep")
+		return ctx, func() {}
+	}
+	return tooltypes.ContextWithClockWake(ctx, wake), stop
 }
 
 // ExecuteEnvironmentTool runs one complete tool lifecycle through the thread's pinned agent environment.
@@ -64,6 +83,13 @@ func executeEnvironmentTool(
 	toolCallID string,
 	handler llmtypes.MessageHandler,
 ) (out ToolExecution) {
+	if toolName == tools.ClockSleepToolName {
+		if watcher, ok := thread.(clockSleepWatcher); ok {
+			var stop func()
+			ctx, stop = watcher.watchClockSleep(ctx)
+			defer stop()
+		}
+	}
 	environment := EnvironmentForThread(thread)
 	if environment == nil || !environment.IsOpen() {
 		return executeTool(ctx, thread, threadState(thread), rendererRegistry, toolName, toolInput, toolCallID, handler)

@@ -14,27 +14,25 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestRunnerClockToolsScopedToGrantAndPolicy(t *testing.T) {
+func TestRunnerClockToolsRespectPolicy(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
-		grant   bool
 		host    []string
 		options *llmtypes.ExecutionOptions
 		want    []string
 	}{
-		{"ungranted even if listed", false, []string{"clock_now", "clock_sleep"}, nil, nil},
-		{"both granted", true, []string{"clock_now", "clock_sleep"}, nil, []string{"clock_now", "clock_sleep"}},
-		{"runner ceiling", true, []string{"clock_now"}, &llmtypes.ExecutionOptions{AllowedTools: new([]string{"clock_now", "clock_sleep"})}, []string{"clock_now"}},
-		{"request restriction", true, nil, &llmtypes.ExecutionOptions{AllowedTools: new([]string{"clock_sleep"})}, []string{"clock_sleep"}},
-		{"deny all", true, nil, &llmtypes.ExecutionOptions{AllowedTools: new([]string{})}, nil},
-		{"disabled", true, nil, &llmtypes.ExecutionOptions{NoTools: new(true)}, nil},
+		{"both allowed", []string{"clock_now", "clock_sleep"}, nil, []string{"clock_now", "clock_sleep"}},
+		{"runner ceiling", []string{"clock_now"}, &llmtypes.ExecutionOptions{AllowedTools: new([]string{"clock_now", "clock_sleep"})}, []string{"clock_now"}},
+		{"request restriction", nil, &llmtypes.ExecutionOptions{AllowedTools: new([]string{"clock_sleep"})}, []string{"clock_sleep"}},
+		{"deny all", nil, &llmtypes.ExecutionOptions{AllowedTools: new([]string{})}, nil},
+		{"disabled", nil, &llmtypes.ExecutionOptions{NoTools: new(true)}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			service, _ := newSessionTestService(t, llmtypes.Config{
 				AllowedTools: tc.host, ExtensionSettings: map[string]any{"enabled": false},
 			})
 			manifest := callService[runnerpayload.Manifest](t, service, protocol.MethodRunOpen, protocol.RunOpenParams{
-				RunID: "run", ConversationID: "saved", ClockTools: tc.grant, Options: tc.options,
+				RunID: "run", ConversationID: "saved", Options: tc.options,
 			})
 			assert.ElementsMatch(t, tc.want, manifestToolNames(manifest))
 			result, err := service.executeTool(t.Context(), runnerpayload.ToolExecuteParams{
@@ -59,12 +57,11 @@ func TestRunnerClockToolsInCodeMode(t *testing.T) {
 	})
 	require.NoError(t, service.SetRegistration(protocol.RegisterResult{RunnerID: "runner-1", Generation: 1, CodeExecution: true}))
 	manifest, err := service.openRun(t.Context(), protocol.RunOpenParams{
-		RunID: "run", ConversationID: "saved", CodeExecution: true, ClockTools: true,
+		RunID: "run", ConversationID: "saved", CodeExecution: true,
 	})
 	require.NoError(t, err)
 	assert.Contains(t, manifestToolNames(manifest), "clock_now")
 	assert.Contains(t, manifestToolNames(manifest), "clock_sleep")
-	assert.Empty(t, service.lastManifestDigest, "a clock grant must not affect discovery for other runs")
 	params := runnerpayload.ToolExecuteParams{
 		RunID: "run", ToolCallID: "parent", Name: "code_execute",
 		ManifestDigest: manifest.Digest, CallableTools: new([]string{"clock_now", "clock_sleep"}),
@@ -100,6 +97,7 @@ return now.data;`}),
 	require.NoError(t, service.closeRun(t.Context(), "run"))
 	manifest, err = service.openRun(t.Context(), protocol.RunOpenParams{
 		RunID: "next", ConversationID: "saved", CodeExecution: true,
+		Options: &llmtypes.ExecutionOptions{AllowedTools: new([]string{"code_execute", "bash"})},
 	})
 	require.NoError(t, err)
 	assert.NotContains(t, manifestToolNames(manifest), "clock_now")

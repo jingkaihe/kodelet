@@ -157,7 +157,7 @@ func TestRequestToolsNativeSearch(t *testing.T) {
 					require.NotNil(t, toolDef.OfFunction)
 					names = append(names, toolDef.OfFunction.Name)
 				}
-				assert.ElementsMatch(t, []string{"code_execute", "skill"}, names, "only mode keeps model-only tools declared")
+				assert.ElementsMatch(t, []string{"code_execute", "skill", "clock_sleep"}, names, "only mode keeps model-only tools declared")
 			}
 			if tt.wantSearch {
 				require.NotEmpty(t, toolDefs)

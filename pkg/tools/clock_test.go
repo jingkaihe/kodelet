@@ -46,7 +46,7 @@ func TestClockToolInputs(t *testing.T) {
 
 func TestClockToolsUseUTCAndRespectCancellation(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		state := NewBasicState(t.Context(), WithClockTools())
+		state := NewBasicState(t.Context())
 		start := time.Now().UTC()
 		for _, test := range []struct {
 			name, input string
@@ -79,7 +79,7 @@ func TestClockToolsUseUTCAndRespectCancellation(t *testing.T) {
 
 func TestClockSleepWakesOnSteeringWithoutCancelling(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		state := NewBasicState(t.Context(), WithClockTools())
+		state := NewBasicState(t.Context())
 		wake := make(chan struct{})
 		ctx := tooltypes.ContextWithClockWake(t.Context(), wake)
 		start := time.Now()
@@ -93,30 +93,33 @@ func TestClockSleepWakesOnSteeringWithoutCancelling(t *testing.T) {
 	})
 }
 
-func TestClockToolsRequirePersistentCodex(t *testing.T) {
-	config := llmtypes.Config{
-		Provider:        "openai",
-		Model:           "gpt-6.3-astra",
-		ToolMode:        llmtypes.ToolModePatch,
-		OpenAI:          &llmtypes.OpenAIConfig{Platform: "codex"},
-		ReasoningEffort: llmtypes.ReasoningEffortPersistent,
+func TestClockToolsAvailableAcrossProviders(t *testing.T) {
+	for _, config := range []llmtypes.Config{
+		{Provider: "anthropic"},
+		{Provider: "google"},
+		{Provider: "openai", Model: "gpt-5.5", ReasoningEffort: "high"},
+		{Provider: "openai", Model: "gpt-6.3-astra", OpenAI: &llmtypes.OpenAIConfig{Platform: "codex"}, ReasoningEffort: "max"},
+	} {
+		t.Run(config.Provider+config.Model, func(t *testing.T) {
+			for _, mode := range []llmtypes.ToolMode{llmtypes.ToolModeFull, llmtypes.ToolModePatch} {
+				config.ToolMode = mode
+				state := NewBasicState(t.Context(), WithLLMConfig(config), WithMainTools())
+				for _, name := range []string{ClockNowToolName, ClockSleepToolName} {
+					_, err := findTool(name, state)
+					require.NoError(t, err)
+				}
+			}
+		})
 	}
-	state := NewBasicState(t.Context(), WithLLMConfig(config), WithMainTools())
-	invalid := RunTool(t.Context(), state, ClockSleepToolName, `{"seconds":0}`)
-	assert.Equal(t, tooltypes.OutcomeInvalidInput, invalid.StructuredData().Outcome)
-	for _, name := range []string{"bash", "apply_patch", ClockNowToolName, ClockSleepToolName} {
-		_, err := findTool(name, state)
-		require.NoError(t, err)
-	}
-	config.AllowedTools = []string{ClockNowToolName}
-	state = NewBasicState(t.Context(), WithLLMConfig(config))
-	assert.False(t, RunTool(t.Context(), state, ClockNowToolName, `{}`).IsError())
-	_, err := findTool(ClockSleepToolName, state)
-	assert.Error(t, err)
+}
 
-	config.ReasoningEffort = "max"
-	state = NewBasicState(t.Context(), WithLLMConfig(config))
-	blocked := RunTool(t.Context(), state, ClockNowToolName, `{}`)
-	assert.Contains(t, blocked.GetError(), "not found")
+func TestClockToolsRespectAllowlist(t *testing.T) {
+	config := llmtypes.Config{AllowedTools: []string{ClockNowToolName}}
+	state := NewBasicState(t.Context(), WithLLMConfig(config))
+	assert.False(t, RunTool(t.Context(), state, ClockNowToolName, `{}`).IsError())
+	blocked := RunTool(t.Context(), state, ClockSleepToolName, `{"seconds":1}`)
 	assert.Equal(t, tooltypes.OutcomeBlocked, blocked.StructuredData().Outcome)
+
+	invalid := RunTool(t.Context(), NewBasicState(t.Context()), ClockSleepToolName, `{"seconds":0}`)
+	assert.Equal(t, tooltypes.OutcomeInvalidInput, invalid.StructuredData().Outcome)
 }

@@ -216,6 +216,10 @@ Before the first message, use `Ctrl+T`, `/model`, or click the model name to cho
 
 While a turn is running, `Enter` queues steering. `/sessions`, `/new`, `/stop`, `/theme`, and `/about` run immediately; `/model` reports that the model is locked. Other slash commands are queued for the next turn. `Ctrl+C` exits without stopping the turn. Extension prompts appear only in the submitting client and are dismissed on disconnect, not restored on reconnect. Other clients can watch, steer, and stop.
 
+Across all providers, the agent can check UTC time with `clock_now` and wait up to 10 minutes at a time with `clock_sleep`. Steering interrupts the wait without cancelling other tools. If you use a tool allowlist, include the clocks you want.
+
+The TUI and Web UI show the requested wait and whether you interrupted it. Expand a tool call for details. A blocked call or one labelled **Cancelled before execution** did not run. **Outcome unknown** means the tool may have run, but Kodelet could not confirm the result.
+
 Extension shortcuts use the selected runner. During a turn, only the client handling its extension prompts can invoke them; submitted messages queue like typed input.
 
 Use `/sessions` or `Ctrl+L` to search and switch conversations, or `/new [PATH]` to start one. Drafts and scroll positions are preserved. Different conversations can run in parallel, and the picker highlights those waiting for extension input.
@@ -1409,15 +1413,9 @@ profiles:
 kodelet run --profile codex --reasoning-effort persistent --max-turns 20 "Fix the failing tests and verify the fix"
 ```
 
-Kodelet asks the model to check its work, retry when necessary and follow through within the requested scope. Unlike a higher per-response effort, persistent mode gives each user message a fixed time budget of **up to 24 hours**, including time spent waiting for tools. Steering, retries and compaction do not extend it. The model can finish early, and cancellation, shorter deadlines, tool restrictions and `--max-turns` still apply. Long runs may consume significantly more quota.
+Kodelet asks the model to check its work, retry when necessary and follow through within the requested scope. Unlike a higher per-response effort, persistent mode gives the model automatic time reminders and **up to 24 hours** per user message, including time spent waiting for tools. Steering, retries and compaction do not extend the deadline. The model can finish early, and cancellation, shorter deadlines, tool restrictions and `--max-turns` still apply. Long runs may consume significantly more quota.
 
-You can steer the agent during a wait without cancelling other tools. If you use a tool allowlist, include `clock_now` to check the time and `clock_sleep` to wait up to 10 minutes at a time.
-
-Resuming or forking a conversation preserves the selected effort. Each new user message gets a fresh deadline. Persistent mode does not schedule background work or restart interrupted tasks.
-
-The TUI and Web UI show how long a wait can last and whether a user message interrupted it. Expand a tool call to see its details. A blocked call or one labelled **Cancelled before execution** did not run. **Outcome unknown** means the tool may have run, but Kodelet could not confirm the result. If the 24-hour limit expires, send another message to continue.
-
-Kodelet saves persistent-mode instructions, deadlines and time reminders as developer messages in the conversation history. They are visible to the model but hidden from the TUI and Web UI transcript. Unchanged instructions are reused across turns. Selecting an ordinary effort appends a notice that the previous instructions and deadline no longer apply. This keeps earlier input intact for prompt caching, though cache hits are not guaranteed. After compaction, Kodelet restores active instructions and the current turn’s original deadline in the new context window.
+If the limit expires, send another message to continue with a fresh deadline. Resuming or forking a conversation preserves the selected effort but does not restart interrupted tasks or schedule background work.
 
 ## OpenAI Native Web Search
 

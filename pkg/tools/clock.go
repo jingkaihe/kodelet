@@ -5,24 +5,10 @@ import (
 	"encoding/json"
 	"time"
 
-	llmtypes "github.com/jingkaihe/kodelet/pkg/types/llm"
 	tooltypes "github.com/jingkaihe/kodelet/pkg/types/tools"
 	"github.com/pkg/errors"
 	"go.opentelemetry.io/otel/attribute"
 )
-
-// ClockToolsEnabled resolves the grant on the host, before model settings
-// are stripped from the runner request. Tool policies can only narrow it.
-func ClockToolsEnabled(config llmtypes.Config) bool {
-	if config.ReasoningEffort != llmtypes.ReasoningEffortPersistent || !llmtypes.SupportsPersistentReasoning(config) {
-		return false
-	}
-	if opt := config.ExecutionOptions; opt != nil && opt.UseWeakModel != nil && *opt.UseWeakModel {
-		return false
-	}
-	policy := config.EnvironmentOptions()
-	return policy.ToolAllowed(ClockNowToolName) || policy.ToolAllowed(ClockSleepToolName)
-}
 
 type clockTool struct{}
 

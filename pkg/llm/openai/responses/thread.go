@@ -764,9 +764,6 @@ func (t *Thread) processMessageExchange(
 
 	// Build tools
 	tools := t.requestTools(opt.NoToolUse)
-	if t.reasoningEffort == llmtypes.ReasoningEffortPersistent && t.persistentTurn == nil {
-		tools = withoutClockTools(tools)
-	}
 	log.WithField("tool_count", len(tools)).Debug("built tools for request")
 
 	// Keep a complete local input history for persistence, HTTP prompt caching, and

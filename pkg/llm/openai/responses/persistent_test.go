@@ -391,21 +391,26 @@ func TestPersistentAuxiliaryRequests(t *testing.T) {
 	thread.recordPersistentContext(t.Context())
 	thread.recordTimeReminder(t.Context(), time.Now())
 	thread.persistentTurn = nil
-	check := func(params responses.ResponseNewParams) {
+	check := func(params responses.ResponseNewParams, wantTools bool) {
 		assert.Equal(t, shared.ReasoningEffortMedium, params.Reasoning.Effort)
 		raw, err := params.MarshalJSON()
 		require.NoError(t, err)
-		for _, name := range []string{"persistent_mode", "Task deadline:", "current_time_reminder", "clock_now", "clock_sleep"} {
+		for _, name := range []string{"persistent_mode", "Task deadline:", "current_time_reminder"} {
 			assert.NotContains(t, string(raw), name)
+		}
+		if wantTools {
+			assert.Contains(t, string(raw), "clock_now")
+			assert.Contains(t, string(raw), "clock_sleep")
+		} else {
+			assert.Empty(t, params.Tools)
 		}
 	}
 	params, err := thread.buildRemoteCompactionV2Params(nil, "compact", codexResponsesRequestMetadata{})
 	require.NoError(t, err)
-	check(params)
-	requests := 0
+	check(params, true)
+	var requests []responses.ResponseNewParams
 	thread.newStreamingFunc = func(_ context.Context, params responses.ResponseNewParams, _ ...option.RequestOption) *ssestream.Stream[responses.ResponseStreamEventUnion] {
-		requests++
-		check(params)
+		requests = append(requests, params)
 		return nil
 	}
 	thread.processStreamFunc = func(context.Context, *ssestream.Stream[responses.ResponseStreamEventUnion], llmtypes.MessageHandler, string, llmtypes.MessageOpt) (processStreamResult, error) {
@@ -415,7 +420,9 @@ func TestPersistentAuxiliaryRequests(t *testing.T) {
 		_, err := thread.SendMessage(t.Context(), "utility", &llmtypes.StringCollectorHandler{Silent: true}, opt)
 		require.NoError(t, err)
 	}
-	assert.Equal(t, 2, requests)
+	require.Len(t, requests, 2)
+	check(requests[0], true)  // Weak model with normal tool access.
+	check(requests[1], false) // Utility prompt with tools disabled.
 }
 
 func TestPersistentDeadlineStopsWorkAndRenewsOnlyOnNextMessage(t *testing.T) {

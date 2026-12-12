@@ -149,7 +149,7 @@ func TestEmbeddedChatAdvertisesAndExecutesReloadResources(t *testing.T) {
 		for _, tool := range request.Tools {
 			names = append(names, tool.Function.Name)
 		}
-		assert.ElementsMatch(t, []string{"code_execute", "reload_resources"}, names)
+		assert.ElementsMatch(t, []string{"clock_sleep", "code_execute", "reload_resources"}, names)
 		w.Header().Set("Content-Type", "text/event-stream")
 		if calls.Add(1) == 1 {
 			assert.Contains(t, string(request.Messages), "Before resource reload.")

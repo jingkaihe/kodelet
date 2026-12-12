@@ -7,19 +7,10 @@ import (
 	"time"
 
 	"github.com/jingkaihe/kodelet/pkg/sysprompt"
-	"github.com/jingkaihe/kodelet/pkg/tools"
 	"github.com/openai/openai-go/v4/responses"
 )
 
 const persistentTurnBudget = 24 * time.Hour
-
-// A weak-model or compaction request may share the main run's environment.
-func withoutClockTools(definitions []responses.ToolUnionParam) []responses.ToolUnionParam {
-	return slices.DeleteFunc(definitions, func(tool responses.ToolUnionParam) bool {
-		f := tool.OfFunction
-		return f != nil && (f.Name == tools.ClockNowToolName || f.Name == tools.ClockSleepToolName)
-	})
-}
 
 // Only the timer is ephemeral. The standing instructions, per-turn budget and
 // clock reminders are ordinary developer items in the active inference window.

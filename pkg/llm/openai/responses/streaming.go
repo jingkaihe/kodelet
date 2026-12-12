@@ -3,7 +3,6 @@ package responses
 import (
 	"context"
 	"encoding/json"
-	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -12,7 +11,6 @@ import (
 	"github.com/jingkaihe/kodelet/pkg/llm/base"
 	"github.com/jingkaihe/kodelet/pkg/logger"
 	"github.com/jingkaihe/kodelet/pkg/telemetry"
-	"github.com/jingkaihe/kodelet/pkg/tools"
 	"github.com/jingkaihe/kodelet/pkg/tools/renderers"
 	llmtypes "github.com/jingkaihe/kodelet/pkg/types/llm"
 	tooltypes "github.com/jingkaihe/kodelet/pkg/types/tools"
@@ -548,10 +546,6 @@ type functionCallInvocation struct {
 	arguments   string
 }
 
-func (call functionCallInvocation) isClockSleep() bool {
-	return call.name == tools.ClockSleepToolName
-}
-
 func responseStreamEventErrorMessage(event responses.ResponseStreamEventUnion) string {
 	if strings.TrimSpace(event.Message) != "" {
 		return event.Message
@@ -690,17 +684,6 @@ func (t *Thread) executeFunctionCallsParallel(
 		execution base.ToolExecution
 	}
 	completed := make(chan completedToolExecution, len(functionCalls))
-	// One subscription wakes all direct sleeps without cancelling sibling calls.
-	var wake <-chan struct{}
-	if t.persistentTurn != nil && t.Steering != nil && slices.ContainsFunc(functionCalls, functionCallInvocation.isClockSleep) {
-		ready, stop, err := t.Steering.WatchPending(ctx, t.ConversationID)
-		if err != nil {
-			logger.G(ctx).WithError(err).Warn("failed to watch for steering during clock sleep")
-		} else {
-			defer stop()
-			wake = ready
-		}
-	}
 	failed := func(call functionCallInvocation, failure tooltypes.BaseToolResult, err error) base.ToolExecution {
 		structured := failure.StructuredData()
 		structured.ToolName = call.name
@@ -727,14 +710,10 @@ func (t *Thread) executeFunctionCallsParallel(
 				return
 			}
 
-			toolCtx := ctx
-			if wake != nil && functionCall.isClockSleep() {
-				toolCtx = tooltypes.ContextWithClockWake(ctx, wake)
-			}
 			completed <- completedToolExecution{
 				index: i,
 				execution: base.ExecuteEnvironmentToolWithHandler(
-					toolCtx,
+					ctx,
 					t,
 					t.RendererRegistry,
 					functionCall.name,

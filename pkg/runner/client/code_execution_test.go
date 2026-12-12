@@ -272,7 +272,7 @@ func TestRunnerAgentInitTurnPermissions(t *testing.T) {
 		}
 	}
 	open := sessionTestOpen("clock-permissions")
-	open.ClockTools, open.CodeExecution = true, true
+	open.CodeExecution = true
 	manifest, err := service.openRun(t.Context(), open)
 	require.NoError(t, err)
 	require.ElementsMatch(t, names, manifestToolNames(manifest))

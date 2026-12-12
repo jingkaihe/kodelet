@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -32,7 +31,6 @@ type BasicState struct {
 	tools          []tooltypes.Tool
 	extensionTools []tooltypes.Tool
 	llmConfig      llmtypes.Config
-	clockTools     bool
 
 	// Context discovery fields
 	contextCache     map[string]*contextInfo
@@ -176,34 +174,9 @@ func NewBasicState(ctx context.Context, opts ...BasicStateOption) *BasicState {
 	if len(state.tools) == 0 {
 		state.tools = mainToolsForConfig(ctx, state.llmConfig)
 	}
-	state.configureClockTools()
 	state.configureTools()
 
 	return state
-}
-
-// WithClockTools enables the host's run-scoped grant on a runner that does
-// not receive the model's reasoning settings. Tool allowlists still apply.
-func WithClockTools() BasicStateOption {
-	return func(_ context.Context, s *BasicState) error {
-		s.clockTools = true
-		return nil
-	}
-}
-
-func (s *BasicState) configureClockTools() {
-	// An explicit allowlist selects from the registry but cannot grant clocks.
-	if !s.clockTools && !ClockToolsEnabled(s.llmConfig) {
-		s.tools = slices.DeleteFunc(s.tools, func(tool tooltypes.Tool) bool {
-			return tool.Name() == ClockNowToolName || tool.Name() == ClockSleepToolName
-		})
-		return
-	}
-	// Explicit lists have already selected their tools in mainToolsForConfig.
-	policy := s.llmConfig.EnvironmentOptions()
-	if policy.AllowedTools == nil && !policy.ToolsDisabled() {
-		s.tools = append(s.tools, toolRegistry[ClockNowToolName], toolRegistry[ClockSleepToolName])
-	}
 }
 
 // WithMainTools returns an option that configures main tools
