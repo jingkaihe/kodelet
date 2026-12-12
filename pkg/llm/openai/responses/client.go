@@ -258,14 +258,6 @@ func (t *Thread) codexResponsesRequestOptions(metadata codexResponsesRequestMeta
 	return opts
 }
 
-func (t *Thread) codexResponsesWebSocketHeaders(metadata codexResponsesRequestMetadata) []string {
-	var headers []string
-	for _, header := range t.codexResponsesHeaders(metadata) {
-		headers = append(headers, header[0]+": "+header[1])
-	}
-	return headers
-}
-
 const defaultOpenAIPlatform = "openai"
 
 func normalizePlatformName(name string) string {

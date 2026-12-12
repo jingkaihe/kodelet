@@ -66,47 +66,50 @@ func TestResponseCreateWebSocketRequestMarshalMirrorsResponsesCreateBody(t *test
 	assert.NotContains(t, payload, "stream_options")
 }
 
-func TestResponsesWebSocketURL(t *testing.T) {
-	tests := []struct {
-		name    string
-		baseURL string
-		want    string
-	}{
-		{
-			name:    "default",
-			baseURL: "",
-			want:    "wss://api.openai.com/v1/responses",
-		},
-		{
-			name:    "https base",
-			baseURL: "https://api.openai.com/v1/",
-			want:    "wss://api.openai.com/v1/responses",
-		},
-		{
-			name:    "http base",
-			baseURL: "http://127.0.0.1:8080/v1?ignored=true",
-			want:    "ws://127.0.0.1:8080/v1/responses",
-		},
-		{
-			name:    "already websocket",
-			baseURL: "wss://chatgpt.com/backend-api/codex",
-			want:    "wss://chatgpt.com/backend-api/codex/responses",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, err := responsesWebSocketURL(tt.baseURL)
-			require.NoError(t, err)
-			assert.Equal(t, tt.want, got)
-		})
-	}
+func testWebSocketTransport(server *httptest.Server, idleTimeout time.Duration) *responsesWebSocketTransport {
+	service := openairesponses.NewResponseService(
+		option.WithBaseURL(server.URL+"/v1"),
+		option.WithHTTPClient(server.Client()),
+	)
+	return newResponsesWebSocketTransport(service, idleTimeout)
 }
 
-func TestResponsesWebSocketURLRejectsUnsupportedScheme(t *testing.T) {
-	_, err := responsesWebSocketURL("ftp://api.openai.com/v1")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "unsupported websocket base URL scheme")
+func TestResponsesWebSocketSDKHandshake(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "unrelated-key")
+	for _, path := range []string{"/v1/", "/backend-api/codex"} {
+		t.Run(path, func(t *testing.T) {
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, http.MethodGet, r.Method)
+				assert.Equal(t, strings.TrimRight(path, "/")+"/responses", r.URL.Path)
+				assert.Equal(t, "Bearer profile-token", r.Header.Get("Authorization"))
+				assert.Equal(t, "account", r.Header.Get("ChatGPT-Account-ID"))
+				assert.Equal(t, "websocket", r.Header.Get("Upgrade"))
+				assert.Equal(t, responsesWebSocketBetaHeaderValue, r.Header.Get("OpenAI-Beta"))
+				w.Header().Set("Retry-After", "5")
+				w.WriteHeader(http.StatusTooManyRequests)
+				_, _ = w.Write([]byte(`{"error":{"code":"rate_limit_exceeded"}}`))
+			}))
+			t.Cleanup(server.Close)
+			service := openairesponses.NewResponseService(
+				option.WithBaseURL(server.URL+path),
+				option.WithHTTPClient(server.Client()),
+			)
+			transport := newResponsesWebSocketTransport(service, time.Second)
+			authorize := auth.AuthorizerFunc(func(req *http.Request) error {
+				assert.Empty(t, req.Header.Get("Authorization"))
+				req.Header.Set("Authorization", "Bearer profile-token")
+				req.Header.Set("ChatGPT-Account-ID", "account")
+				return nil
+			})
+			_, err := transport.connectionLocked(t.Context(), nil, authorize)
+			var status *websocketHandshakeStatusError
+			require.ErrorAs(t, err, &status)
+			assert.Equal(t, http.StatusTooManyRequests, status.statusCode)
+			assert.Equal(t, "rate_limit_exceeded", responsesAPIErrorCodeFromBody(status.body))
+			require.NotNil(t, status.retryAfter)
+			assert.WithinDuration(t, time.Now().Add(5*time.Second), *status.retryAfter, time.Second)
+		})
+	}
 }
 
 func TestWebSocketHandshakeErrorIsSafeToFormat(t *testing.T) {
@@ -210,17 +213,17 @@ func TestResponsesWebSocketTransportSetsBetaHeader(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			headerSeen := ""
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				headerSeen = r.Header.Get("OpenAI-Beta")
+			headerSeen := make(chan string, 1)
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				headerSeen <- r.Header.Get("OpenAI-Beta")
 				http.Error(w, "stop after handshake headers", http.StatusUpgradeRequired)
 			}))
 			defer server.Close()
 
-			transport := newResponsesWebSocketTransport("http"+strings.TrimPrefix(server.URL, "http")+"/v1", llmtypes.DefaultOpenAIStreamIdleTimeout)
+			transport := testWebSocketTransport(server, llmtypes.DefaultOpenAIStreamIdleTimeout)
 			_, err := transport.connectionLocked(context.Background(), nil, tt.authorizer)
 			require.Error(t, err)
-			assert.Equal(t, responsesWebSocketBetaHeaderValue, headerSeen)
+			assert.Equal(t, responsesWebSocketBetaHeaderValue, <-headerSeen)
 		})
 	}
 }
@@ -229,7 +232,7 @@ func TestResponsesWebSocketTransportReusesConnectionWithStableCodexHeaders(t *te
 	var handshakes atomic.Int32
 	handshakeHeaders := make(chan http.Header, 1)
 	releaseServer := make(chan struct{})
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		upgrader := websocket.Upgrader{}
 		conn, err := upgrader.Upgrade(w, r, nil)
 		require.NoError(t, err)
@@ -251,12 +254,12 @@ func TestResponsesWebSocketTransportReusesConnectionWithStableCodexHeaders(t *te
 	}))
 	defer server.Close()
 
-	transport := newResponsesWebSocketTransport("http"+strings.TrimPrefix(server.URL, "http")+"/v1", llmtypes.DefaultOpenAIStreamIdleTimeout)
+	transport := testWebSocketTransport(server, llmtypes.DefaultOpenAIStreamIdleTimeout)
 	defer func() { require.NoError(t, transport.Close()) }()
-	headers := []string{
-		auth.CodexBetaFeaturesHeader + ": " + auth.CodexBetaFeatures,
-		"session-id: conv-test",
-		"thread-id: conv-test",
+	headers := [][2]string{
+		{auth.CodexBetaFeaturesHeader, auth.CodexBetaFeatures},
+		{"session-id", "conv-test"},
+		{"thread-id", "conv-test"},
 	}
 	paramsFactory := func(uint64) openairesponses.ResponseNewParams {
 		return openairesponses.ResponseNewParams{Model: "gpt-5.5"}
@@ -286,7 +289,7 @@ func TestResponsesWebSocketTransportReusesConnectionWithStableCodexHeaders(t *te
 }
 
 type fakeResponsesWebSocketStreamer struct {
-	streamFunc func(context.Context, openairesponses.ResponseNewParams, []string, auth.HTTPAuthorizer) (*ssestream.Stream[openairesponses.ResponseStreamEventUnion], error)
+	streamFunc func(context.Context, openairesponses.ResponseNewParams, [][2]string, auth.HTTPAuthorizer) (*ssestream.Stream[openairesponses.ResponseStreamEventUnion], error)
 	generation uint64
 	closed     bool
 	resets     int
@@ -295,7 +298,7 @@ type fakeResponsesWebSocketStreamer struct {
 func (f *fakeResponsesWebSocketStreamer) Stream(
 	ctx context.Context,
 	paramsFactory responsesWebSocketParamsFactory,
-	requestHeaders []string,
+	requestHeaders [][2]string,
 	authorizer auth.HTTPAuthorizer,
 ) (*ssestream.Stream[openairesponses.ResponseStreamEventUnion], uint64, error) {
 	generation := f.generation
@@ -325,7 +328,7 @@ func (emptyResponsesStreamDecoder) Err() error             { return nil }
 
 func TestWebSocketStreamDecoderKeepsTransportAfterCompletedEvent(t *testing.T) {
 	releaseServer := make(chan struct{})
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		upgrader := websocket.Upgrader{}
 		conn, err := upgrader.Upgrade(w, r, nil)
 		require.NoError(t, err)
@@ -337,7 +340,7 @@ func TestWebSocketStreamDecoderKeepsTransportAfterCompletedEvent(t *testing.T) {
 	}))
 	defer server.Close()
 
-	transport := newResponsesWebSocketTransport("http"+strings.TrimPrefix(server.URL, "http")+"/v1", llmtypes.DefaultOpenAIStreamIdleTimeout)
+	transport := testWebSocketTransport(server, llmtypes.DefaultOpenAIStreamIdleTimeout)
 	defer func() { require.NoError(t, transport.Close()) }()
 	stream, _, err := transport.Stream(
 		context.Background(),
@@ -366,7 +369,7 @@ func TestResponsesWebSocketTransportReusesConnectionAndHandlesIdlePing(t *testin
 	var pongOnce sync.Once
 	releaseServer := make(chan struct{})
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		upgrader := websocket.Upgrader{}
 		conn, err := upgrader.Upgrade(w, r, nil)
 		if !assert.NoError(t, err) {
@@ -402,7 +405,7 @@ func TestResponsesWebSocketTransportReusesConnectionAndHandlesIdlePing(t *testin
 	}))
 	defer server.Close()
 
-	transport := newResponsesWebSocketTransport("http"+strings.TrimPrefix(server.URL, "http")+"/v1", llmtypes.DefaultOpenAIStreamIdleTimeout)
+	transport := testWebSocketTransport(server, llmtypes.DefaultOpenAIStreamIdleTimeout)
 	defer func() { require.NoError(t, transport.Close()) }()
 	paramsFactory := func(uint64) openairesponses.ResponseNewParams {
 		return openairesponses.ResponseNewParams{Model: "gpt-5.5"}
@@ -440,19 +443,30 @@ func TestResponsesWebSocketTransportReusesConnectionAndHandlesIdlePing(t *testin
 }
 
 func TestResponsesThreadReusesConnectionWithIncrementalToolOutput(t *testing.T) {
+	testResponsesWebSocketToolOutput(t, false)
+}
+
+func TestResponsesThreadReplaysFullInputAfterIdleWebSocketDisconnect(t *testing.T) {
+	testResponsesWebSocketToolOutput(t, true)
+}
+
+func testResponsesWebSocketToolOutput(t *testing.T, disconnect bool) {
 	var handshakes atomic.Int32
+	var authorizations atomic.Int32
 	requests := make(chan map[string]any, 2)
 	releaseServer := make(chan struct{})
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	defer close(releaseServer)
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		upgrader := websocket.Upgrader{}
 		conn, err := upgrader.Upgrade(w, r, nil)
 		if !assert.NoError(t, err) {
 			return
 		}
 		defer conn.Close()
-		handshakes.Add(1)
+		handshake := handshakes.Add(1)
+		assert.Equal(t, fmt.Sprintf("Bearer token-%d", handshake), r.Header.Get("Authorization"))
 
-		for requestIndex := 0; requestIndex < 2; requestIndex++ {
+		for requestIndex := int(handshake) - 1; requestIndex < 2; requestIndex++ {
 			_, data, err := conn.ReadMessage()
 			if !assert.NoError(t, err) {
 				return
@@ -472,6 +486,9 @@ func TestResponsesThreadReusesConnectionWithIncrementalToolOutput(t *testing.T) 
 			if !assert.NoError(t, conn.WriteMessage(websocket.TextMessage, completedWebSocketEvent(fmt.Sprintf("resp_%d", requestIndex+1)))) {
 				return
 			}
+			if disconnect && requestIndex == 0 {
+				return
+			}
 		}
 		<-releaseServer
 	}))
@@ -480,14 +497,18 @@ func TestResponsesThreadReusesConnectionWithIncrementalToolOutput(t *testing.T) 
 	config := llmtypes.Config{
 		Provider: "openai",
 		Model:    "gpt-5.5",
-		Retry:    llmtypes.RetryConfig{Attempts: 1},
-		OpenAI:   &llmtypes.OpenAIConfig{Platform: "openai"},
+		// The transport must replace an idle socket without a stream retry.
+		OpenAI: &llmtypes.OpenAIConfig{Platform: "openai", StreamMaxRetries: new(0)},
 	}
-	transport := newResponsesWebSocketTransport("http"+strings.TrimPrefix(server.URL, "http")+"/v1", llmtypes.DefaultOpenAIStreamIdleTimeout)
+	transport := testWebSocketTransport(server, llmtypes.DefaultOpenAIStreamIdleTimeout)
 	thread := &Thread{
 		Thread:       base.NewThread(config, "conv-test"),
 		useWebSocket: true,
 		webSocket:    transport,
+		authorizer: auth.AuthorizerFunc(func(req *http.Request) error {
+			req.Header.Set("Authorization", fmt.Sprintf("Bearer token-%d", authorizations.Add(1)))
+			return nil
+		}),
 		inputItems: []openairesponses.ResponseInputItemUnionParam{
 			responseMessageItem(openairesponses.EasyInputMessageRoleUser, "run a command"),
 		},
@@ -501,6 +522,15 @@ func TestResponsesThreadReusesConnectionWithIncrementalToolOutput(t *testing.T) 
 	require.NoError(t, err)
 	assert.True(t, toolsUsed)
 	assert.True(t, completed)
+	if disconnect {
+		// Wait until the SDK has observed the peer closing between turns.
+		// A close racing the write would have uncertain delivery instead.
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		_, err := transport.conn.socket.RecvRaw(ctx)
+		require.Error(t, err)
+		require.NoError(t, ctx.Err())
+	}
 	_, _, completed, err = thread.processMessageExchange(context.Background(), handler, "gpt-5.5", 256, "system", llmtypes.MessageOpt{})
 	require.NoError(t, err)
 	assert.True(t, completed)
@@ -508,16 +538,27 @@ func TestResponsesThreadReusesConnectionWithIncrementalToolOutput(t *testing.T) 
 	firstRequest := <-requests
 	secondRequest := <-requests
 	assert.NotContains(t, firstRequest, "previous_response_id")
-	assert.Equal(t, "resp_1", secondRequest["previous_response_id"])
 	secondInput, ok := secondRequest["input"].([]any)
 	require.True(t, ok)
-	require.Len(t, secondInput, 1)
-	toolOutput, ok := secondInput[0].(map[string]any)
+	if disconnect {
+		assert.Equal(t, int32(2), handshakes.Load())
+		assert.NotContains(t, secondRequest, "previous_response_id")
+		require.Len(t, secondInput, 4)
+		assert.Equal(t, firstRequest["input"], secondInput[:2])
+		call, ok := secondInput[2].(map[string]any)
+		require.True(t, ok)
+		assert.Equal(t, "function_call", call["type"])
+		assert.Equal(t, "call_1", call["call_id"])
+	} else {
+		assert.Equal(t, int32(1), handshakes.Load())
+		assert.Equal(t, "resp_1", secondRequest["previous_response_id"])
+		require.Len(t, secondInput, 1)
+	}
+	assert.Equal(t, handshakes.Load(), authorizations.Load())
+	toolOutput, ok := secondInput[len(secondInput)-1].(map[string]any)
 	require.True(t, ok)
 	assert.Equal(t, "function_call_output", toolOutput["type"])
 	assert.Equal(t, "call_1", toolOutput["call_id"])
-	assert.Equal(t, int32(1), handshakes.Load())
-	close(releaseServer)
 }
 
 func TestResponsesWebSocketTransportSerializesInFlightResponses(t *testing.T) {
@@ -526,7 +567,7 @@ func TestResponsesWebSocketTransportSerializesInFlightResponses(t *testing.T) {
 	secondRequestSeen := make(chan struct{})
 	releaseServer := make(chan struct{})
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		upgrader := websocket.Upgrader{}
 		conn, err := upgrader.Upgrade(w, r, nil)
 		if !assert.NoError(t, err) {
@@ -554,7 +595,7 @@ func TestResponsesWebSocketTransportSerializesInFlightResponses(t *testing.T) {
 	}))
 	defer server.Close()
 
-	transport := newResponsesWebSocketTransport("http"+strings.TrimPrefix(server.URL, "http")+"/v1", llmtypes.DefaultOpenAIStreamIdleTimeout)
+	transport := testWebSocketTransport(server, llmtypes.DefaultOpenAIStreamIdleTimeout)
 	defer func() { require.NoError(t, transport.Close()) }()
 	paramsFactory := func(uint64) openairesponses.ResponseNewParams {
 		return openairesponses.ResponseNewParams{Model: "gpt-5.5"}
@@ -600,7 +641,7 @@ func TestResponsesWebSocketTransportSerializesInFlightResponses(t *testing.T) {
 
 func TestResponsesWebSocketTransportReconnectsAfterConnectionLimit(t *testing.T) {
 	var handshakes atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		upgrader := websocket.Upgrader{}
 		conn, err := upgrader.Upgrade(w, r, nil)
 		if !assert.NoError(t, err) {
@@ -626,7 +667,7 @@ func TestResponsesWebSocketTransportReconnectsAfterConnectionLimit(t *testing.T)
 	}))
 	defer server.Close()
 
-	transport := newResponsesWebSocketTransport("http"+strings.TrimPrefix(server.URL, "http")+"/v1", llmtypes.DefaultOpenAIStreamIdleTimeout)
+	transport := testWebSocketTransport(server, llmtypes.DefaultOpenAIStreamIdleTimeout)
 	defer func() { require.NoError(t, transport.Close()) }()
 	paramsFactory := func(uint64) openairesponses.ResponseNewParams {
 		return openairesponses.ResponseNewParams{Model: "gpt-5.5"}
@@ -656,7 +697,7 @@ func TestResponsesWebSocketTransportReconnectsAfterCancellation(t *testing.T) {
 	var handshakes atomic.Int32
 	firstRequestSeen := make(chan struct{})
 	releaseSecond := make(chan struct{})
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		upgrader := websocket.Upgrader{}
 		conn, err := upgrader.Upgrade(w, r, nil)
 		if !assert.NoError(t, err) {
@@ -679,7 +720,7 @@ func TestResponsesWebSocketTransportReconnectsAfterCancellation(t *testing.T) {
 	}))
 	defer server.Close()
 
-	transport := newResponsesWebSocketTransport("http"+strings.TrimPrefix(server.URL, "http")+"/v1", llmtypes.DefaultOpenAIStreamIdleTimeout)
+	transport := testWebSocketTransport(server, llmtypes.DefaultOpenAIStreamIdleTimeout)
 	defer func() { require.NoError(t, transport.Close()) }()
 	paramsFactory := func(uint64) openairesponses.ResponseNewParams {
 		return openairesponses.ResponseNewParams{Model: "gpt-5.5"}
@@ -746,7 +787,7 @@ func TestProcessMessageExchangeDoesNotCloseWebSocketTransportAfterStreamError(t 
 	}
 	thread.SetState(tools.NewBasicState(context.Background()))
 	fakeStreamer := &fakeResponsesWebSocketStreamer{
-		streamFunc: func(context.Context, openairesponses.ResponseNewParams, []string, auth.HTTPAuthorizer) (*ssestream.Stream[openairesponses.ResponseStreamEventUnion], error) {
+		streamFunc: func(context.Context, openairesponses.ResponseNewParams, [][2]string, auth.HTTPAuthorizer) (*ssestream.Stream[openairesponses.ResponseStreamEventUnion], error) {
 			return ssestream.NewStream[openairesponses.ResponseStreamEventUnion](emptyResponsesStreamDecoder{}, nil), nil
 		},
 	}
@@ -759,6 +800,59 @@ func TestProcessMessageExchangeDoesNotCloseWebSocketTransportAfterStreamError(t 
 	_, _, _, err := thread.processMessageExchange(context.Background(), handler, "gpt-5.5", 256, "system", llmtypes.MessageOpt{NoToolUse: true})
 	require.Error(t, err)
 	assert.False(t, fakeStreamer.closed)
+}
+
+func TestResponsesSDKFallsBackToHTTPSAfterRejectedUpgrade(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/v1/responses", r.URL.Path)
+		assert.Equal(t, "Bearer profile-token", r.Header.Get("Authorization"))
+		if requests.Add(1) == 1 {
+			assert.True(t, websocket.IsWebSocketUpgrade(r))
+			http.Error(w, "upgrade unavailable", http.StatusBadGateway)
+			return
+		}
+		assert.Equal(t, http.MethodPost, r.Method)
+		assert.Empty(t, r.Header.Get("OpenAI-Beta"))
+		var body map[string]any
+		if !assert.NoError(t, json.NewDecoder(r.Body).Decode(&body)) {
+			return
+		}
+		assert.Equal(t, true, body["stream"])
+		assert.NotContains(t, body, "previous_response_id")
+		assert.NotEmpty(t, body["input"])
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = fmt.Fprintf(w, "data: %s\n\n", completedWebSocketEvent("resp_https"))
+	}))
+	t.Cleanup(server.Close)
+	transport := testWebSocketTransport(server, time.Second)
+	config := llmtypes.Config{
+		Provider: "openai",
+		Model:    "gpt-5.5",
+		OpenAI:   &llmtypes.OpenAIConfig{Platform: "openai", StreamMaxRetries: new(0)},
+	}
+	thread := &Thread{
+		Thread:           base.NewThread(config, "conv-fallback"),
+		useWebSocket:     true,
+		webSocket:        transport,
+		newStreamingFunc: transport.service.NewStreaming,
+		authorizer: auth.AuthorizerFunc(func(req *http.Request) error {
+			req.Header.Set("Authorization", "Bearer profile-token")
+			return nil
+		}),
+		inputItems: openairesponses.ResponseInputParam{
+			responseMessageItem(openairesponses.EasyInputMessageRoleUser, "hello"),
+		},
+		storedItems: []StoredInputItem{{Type: "message", Role: "user", Content: "hello"}},
+	}
+	t.Cleanup(func() { assert.NoError(t, thread.Close()) })
+	thread.SetState(tools.NewBasicState(t.Context()))
+	handler := &llmtypes.StringCollectorHandler{Silent: true}
+	_, _, completed, err := thread.processMessageExchange(t.Context(), handler, config.Model, 256, "system", llmtypes.MessageOpt{NoToolUse: true})
+	require.NoError(t, err)
+	assert.True(t, completed)
+	assert.False(t, thread.useWebSocket)
+	assert.Equal(t, int32(2), requests.Load())
 }
 
 func TestProcessMessageExchangeFallsBackToHTTPSAfterWebSocketRetries(t *testing.T) {
@@ -793,7 +887,7 @@ func testProcessMessageExchangeFallsBackToHTTPS(t *testing.T, httpsSucceeds bool
 	thread.SetState(tools.NewBasicState(context.Background()))
 	webSocketAttempts := 0
 	fakeStreamer := &fakeResponsesWebSocketStreamer{
-		streamFunc: func(context.Context, openairesponses.ResponseNewParams, []string, auth.HTTPAuthorizer) (*ssestream.Stream[openairesponses.ResponseStreamEventUnion], error) {
+		streamFunc: func(context.Context, openairesponses.ResponseNewParams, [][2]string, auth.HTTPAuthorizer) (*ssestream.Stream[openairesponses.ResponseStreamEventUnion], error) {
 			webSocketAttempts++
 			return nil, assert.AnError
 		},
@@ -859,7 +953,7 @@ func TestProcessMessageExchangeRetriesWebSocketCreationFailure(t *testing.T) {
 
 	attempts := 0
 	fakeStreamer := &fakeResponsesWebSocketStreamer{
-		streamFunc: func(context.Context, openairesponses.ResponseNewParams, []string, auth.HTTPAuthorizer) (*ssestream.Stream[openairesponses.ResponseStreamEventUnion], error) {
+		streamFunc: func(context.Context, openairesponses.ResponseNewParams, [][2]string, auth.HTTPAuthorizer) (*ssestream.Stream[openairesponses.ResponseStreamEventUnion], error) {
 			attempts++
 			if attempts < 3 {
 				return nil, assert.AnError
@@ -910,7 +1004,7 @@ func TestProcessMessageExchangeRetriesWebSocketForbiddenHandshakeFailure(t *test
 
 	attempts := 0
 	fakeStreamer := &fakeResponsesWebSocketStreamer{
-		streamFunc: func(context.Context, openairesponses.ResponseNewParams, []string, auth.HTTPAuthorizer) (*ssestream.Stream[openairesponses.ResponseStreamEventUnion], error) {
+		streamFunc: func(context.Context, openairesponses.ResponseNewParams, [][2]string, auth.HTTPAuthorizer) (*ssestream.Stream[openairesponses.ResponseStreamEventUnion], error) {
 			attempts++
 			if attempts < 3 {
 				return nil, &websocketHandshakeStatusError{message: "forbidden", statusCode: http.StatusForbidden}
@@ -961,7 +1055,7 @@ func TestProcessMessageExchangeRetriesWebSocketStreamAfterPresentationOnlyOutput
 
 	attempts := 0
 	fakeStreamer := &fakeResponsesWebSocketStreamer{
-		streamFunc: func(context.Context, openairesponses.ResponseNewParams, []string, auth.HTTPAuthorizer) (*ssestream.Stream[openairesponses.ResponseStreamEventUnion], error) {
+		streamFunc: func(context.Context, openairesponses.ResponseNewParams, [][2]string, auth.HTTPAuthorizer) (*ssestream.Stream[openairesponses.ResponseStreamEventUnion], error) {
 			attempts++
 			return ssestream.NewStream[openairesponses.ResponseStreamEventUnion](emptyResponsesStreamDecoder{}, nil), nil
 		},
@@ -1014,7 +1108,7 @@ func TestProcessMessageExchangeKeepsWebSocketStreamDurableStateBeforeRetry(t *te
 
 	attempts := 0
 	fakeStreamer := &fakeResponsesWebSocketStreamer{
-		streamFunc: func(context.Context, openairesponses.ResponseNewParams, []string, auth.HTTPAuthorizer) (*ssestream.Stream[openairesponses.ResponseStreamEventUnion], error) {
+		streamFunc: func(context.Context, openairesponses.ResponseNewParams, [][2]string, auth.HTTPAuthorizer) (*ssestream.Stream[openairesponses.ResponseStreamEventUnion], error) {
 			attempts++
 			return ssestream.NewStream[openairesponses.ResponseStreamEventUnion](emptyResponsesStreamDecoder{}, nil), nil
 		},
@@ -1084,7 +1178,7 @@ func TestProcessMessageExchangeRetriesWebSocketStreamAfterPendingToolCallOnly(t 
 
 	attempts := 0
 	fakeStreamer := &fakeResponsesWebSocketStreamer{
-		streamFunc: func(context.Context, openairesponses.ResponseNewParams, []string, auth.HTTPAuthorizer) (*ssestream.Stream[openairesponses.ResponseStreamEventUnion], error) {
+		streamFunc: func(context.Context, openairesponses.ResponseNewParams, [][2]string, auth.HTTPAuthorizer) (*ssestream.Stream[openairesponses.ResponseStreamEventUnion], error) {
 			attempts++
 			return ssestream.NewStream[openairesponses.ResponseStreamEventUnion](emptyResponsesStreamDecoder{}, nil), nil
 		},

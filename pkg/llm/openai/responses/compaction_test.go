@@ -1193,11 +1193,11 @@ func TestCompactContextRemoteV2UsesWebSocket(t *testing.T) {
 	}
 
 	var captured openairesponses.ResponseNewParams
-	var capturedHeaders []string
+	var capturedHeaders [][2]string
 	fakeWebSocket := &fakeResponsesWebSocketStreamer{
-		streamFunc: func(_ context.Context, params openairesponses.ResponseNewParams, headers []string, _ auth.HTTPAuthorizer) (*ssestream.Stream[openairesponses.ResponseStreamEventUnion], error) {
+		streamFunc: func(_ context.Context, params openairesponses.ResponseNewParams, headers [][2]string, _ auth.HTTPAuthorizer) (*ssestream.Stream[openairesponses.ResponseStreamEventUnion], error) {
 			captured = params
-			capturedHeaders = append([]string(nil), headers...)
+			capturedHeaders = append([][2]string(nil), headers...)
 			return remoteCompactionV2Stream(t, "ws-encrypted-summary"), nil
 		},
 	}
@@ -1210,11 +1210,11 @@ func TestCompactContextRemoteV2UsesWebSocket(t *testing.T) {
 	require.NoError(t, thread.CompactContext(context.Background()))
 	require.NotEmpty(t, captured.Input.OfInputItemList)
 	assert.NotNil(t, captured.Input.OfInputItemList[len(captured.Input.OfInputItemList)-1].OfCompactionTrigger)
-	assert.Contains(t, capturedHeaders, auth.CodexBetaFeaturesHeader+": "+auth.CodexBetaFeatures)
-	assert.Contains(t, capturedHeaders, "session-id: conv-test")
-	assert.Contains(t, capturedHeaders, "thread-id: conv-test")
-	assert.Contains(t, capturedHeaders, auth.CodexInstallationIDHeader+": "+thread.codexInstallationID)
-	assert.Contains(t, capturedHeaders, auth.CodexWindowIDHeader+": conv-test:3")
+	assert.Contains(t, capturedHeaders, [2]string{auth.CodexBetaFeaturesHeader, auth.CodexBetaFeatures})
+	assert.Contains(t, capturedHeaders, [2]string{"session-id", "conv-test"})
+	assert.Contains(t, capturedHeaders, [2]string{"thread-id", "conv-test"})
+	assert.Contains(t, capturedHeaders, [2]string{auth.CodexInstallationIDHeader, thread.codexInstallationID})
+	assert.Contains(t, capturedHeaders, [2]string{auth.CodexWindowIDHeader, "conv-test:3"})
 	clientMetadata := codexClientMetadataFromParams(t, captured)
 	assert.Equal(t, "conv-test:3", clientMetadata[auth.CodexWindowIDHeader])
 	turnMetadata := codexTurnMetadataFromClientMetadata(t, clientMetadata)
@@ -1247,7 +1247,7 @@ func TestCompactContextRemoteV2FallsBackFromWebSocketToHTTPS(t *testing.T) {
 
 	webSocketAttempts := 0
 	thread.webSocket = &fakeResponsesWebSocketStreamer{
-		streamFunc: func(context.Context, openairesponses.ResponseNewParams, []string, auth.HTTPAuthorizer) (*ssestream.Stream[openairesponses.ResponseStreamEventUnion], error) {
+		streamFunc: func(context.Context, openairesponses.ResponseNewParams, [][2]string, auth.HTTPAuthorizer) (*ssestream.Stream[openairesponses.ResponseStreamEventUnion], error) {
 			webSocketAttempts++
 			return responseStreamFromMaps(t, []map[string]any{{
 				"type": "response.output_item.done",
@@ -1321,7 +1321,7 @@ func TestCompactContextRemoteV2PreservesWebSocketUsageAcrossHTTPSFallback(t *tes
 			thread.Usage.CurrentContextWindow = 55
 			thread.Usage.MaxContextWindow = 100
 			thread.webSocket = &fakeResponsesWebSocketStreamer{
-				streamFunc: func(context.Context, openairesponses.ResponseNewParams, []string, auth.HTTPAuthorizer) (*ssestream.Stream[openairesponses.ResponseStreamEventUnion], error) {
+				streamFunc: func(context.Context, openairesponses.ResponseNewParams, [][2]string, auth.HTTPAuthorizer) (*ssestream.Stream[openairesponses.ResponseStreamEventUnion], error) {
 					return responseStreamFromMaps(t, []map[string]any{
 						remoteCompactionV2TerminalEvent("response.incomplete", "priority", 10, 1, 2),
 					}), nil
@@ -1390,7 +1390,7 @@ func TestCompactContextRemoteV2NonRetryableWebSocketErrorDoesNotDisableWebSocket
 
 	webSocketAttempts := 0
 	fakeWebSocket := &fakeResponsesWebSocketStreamer{
-		streamFunc: func(context.Context, openairesponses.ResponseNewParams, []string, auth.HTTPAuthorizer) (*ssestream.Stream[openairesponses.ResponseStreamEventUnion], error) {
+		streamFunc: func(context.Context, openairesponses.ResponseNewParams, [][2]string, auth.HTTPAuthorizer) (*ssestream.Stream[openairesponses.ResponseStreamEventUnion], error) {
 			webSocketAttempts++
 			return responseStreamFromMaps(t, []map[string]any{{
 				"type": "response.completed",

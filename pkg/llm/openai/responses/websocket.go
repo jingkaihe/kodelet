@@ -7,15 +7,15 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/gorilla/websocket"
 	"github.com/jingkaihe/kodelet/pkg/auth"
 	"github.com/jingkaihe/kodelet/pkg/logger"
+	"github.com/openai/openai-go/v4/option"
 	"github.com/openai/openai-go/v4/packages/ssestream"
+	sdkws "github.com/openai/openai-go/v4/packages/websocket"
 	"github.com/openai/openai-go/v4/responses"
 	"github.com/pkg/errors"
 )
@@ -23,7 +23,7 @@ import (
 const responsesWebSocketBetaHeaderValue = "responses_websockets=2026-02-06"
 
 type responsesWebSocketStreamer interface {
-	Stream(context.Context, responsesWebSocketParamsFactory, []string, auth.HTTPAuthorizer) (*ssestream.Stream[responses.ResponseStreamEventUnion], uint64, error)
+	Stream(context.Context, responsesWebSocketParamsFactory, [][2]string, auth.HTTPAuthorizer) (*ssestream.Stream[responses.ResponseStreamEventUnion], uint64, error)
 	Reset() error
 	Close() error
 }
@@ -31,7 +31,7 @@ type responsesWebSocketStreamer interface {
 type responsesWebSocketParamsFactory func(connectionGeneration uint64) responses.ResponseNewParams
 
 type responsesWebSocketTransport struct {
-	baseURL        string
+	service        responses.ResponseService
 	idleTimeout    time.Duration
 	mu             sync.Mutex
 	conn           *responsesWebSocketConnection
@@ -42,21 +42,9 @@ type responsesWebSocketTransport struct {
 
 type responsesWebSocketConnection struct {
 	generation uint64
-	conn       *websocket.Conn
-	// maxMessageBytes is the server-advertised request size limit, or zero.
+	socket     *responses.ResponseConnection
+	// Server-advertised outbound limit, independent of the SDK receive buffer.
 	maxMessageBytes int
-	messages        chan responsesWebSocketMessage
-	stop            chan struct{}
-	done            chan struct{}
-	writeMu         sync.Mutex
-	closeOnce       sync.Once
-	closeErr        error
-}
-
-type responsesWebSocketMessage struct {
-	messageType int
-	data        []byte
-	err         error
 }
 
 type websocketHandshakeStatusError struct {
@@ -108,11 +96,11 @@ func (r responseCreateWebSocketRequest) MarshalJSON() ([]byte, error) {
 	return json.Marshal(payload)
 }
 
-func newResponsesWebSocketTransport(baseURL string, idleTimeout time.Duration) *responsesWebSocketTransport {
+func newResponsesWebSocketTransport(service responses.ResponseService, idleTimeout time.Duration) *responsesWebSocketTransport {
 	requestPermit := make(chan struct{}, 1)
 	requestPermit <- struct{}{}
 	return &responsesWebSocketTransport{
-		baseURL:       baseURL,
+		service:       service,
 		idleTimeout:   idleTimeout,
 		requestPermit: requestPermit,
 	}
@@ -121,7 +109,7 @@ func newResponsesWebSocketTransport(baseURL string, idleTimeout time.Duration) *
 func (t *responsesWebSocketTransport) Stream(
 	ctx context.Context,
 	paramsFactory responsesWebSocketParamsFactory,
-	requestHeaders []string,
+	requestHeaders [][2]string,
 	authorizer auth.HTTPAuthorizer,
 ) (*ssestream.Stream[responses.ResponseStreamEventUnion], uint64, error) {
 	if t == nil {
@@ -144,22 +132,35 @@ func (t *responsesWebSocketTransport) Stream(
 		}
 	}()
 
-	t.mu.Lock()
-	conn, err := t.connectionLocked(ctx, requestHeaders, authorizer)
-	t.mu.Unlock()
-	if err != nil {
-		return nil, 0, err
-	}
-
-	request := responseCreateWebSocketRequest{Params: paramsFactory(conn.generation)}
-
-	if err := writeWebSocketJSON(ctx, conn, request, t.idleTimeout); err != nil {
-		var tooLarge *responsesWebSocketMessageTooLargeError
-		if !errors.As(err, &tooLarge) {
-			// Nothing was sent for an oversized request, so the socket stays reusable.
-			t.invalidateConnection(conn)
+	var conn *responsesWebSocketConnection
+	for {
+		t.mu.Lock()
+		reused := t.conn != nil
+		var err error
+		conn, err = t.connectionLocked(ctx, requestHeaders, authorizer)
+		t.mu.Unlock()
+		if err != nil {
+			return nil, 0, err
 		}
-		return nil, 0, err
+
+		params := paramsFactory(conn.generation)
+		err = conn.send(ctx, params, t.idleTimeout)
+		if err == nil {
+			break
+		}
+		var tooLarge *responsesWebSocketMessageTooLargeError
+		if errors.As(err, &tooLarge) {
+			// A preflight rejection leaves the socket reusable.
+			return nil, 0, err
+		}
+		t.invalidateConnection(conn)
+		// The SDK reports idle disconnects on the next write. Only replace
+		// a stale socket here if nothing was sent. A new generation forces
+		// the factory to rebuild full input instead of reusing a parent ID.
+		var delivery *sdkws.DeliveryError
+		if !reused || ctx.Err() != nil || !errors.As(err, &delivery) || delivery.MayHaveBeenSent {
+			return nil, 0, err
+		}
 	}
 
 	releaseRequest = false
@@ -168,36 +169,28 @@ func (t *responsesWebSocketTransport) Stream(
 }
 
 func (t *responsesWebSocketTransport) Close() error {
-	if t == nil {
-		return nil
-	}
-
-	t.mu.Lock()
-	t.closed = true
-	conn := t.conn
-	t.conn = nil
-	t.mu.Unlock()
-	if conn == nil {
-		return nil
-	}
-	return conn.close()
+	return t.disconnect(true)
 }
 
-// Reset closes only the current connection so a later request can establish a
-// fresh handshake with updated Codex window metadata.
+// Reset forces a fresh handshake with updated Codex window metadata.
 func (t *responsesWebSocketTransport) Reset() error {
+	return t.disconnect(false)
+}
+
+func (t *responsesWebSocketTransport) disconnect(permanent bool) error {
 	if t == nil {
 		return nil
 	}
-
 	t.mu.Lock()
+	t.closed = t.closed || permanent
 	conn := t.conn
 	t.conn = nil
 	t.mu.Unlock()
-	if conn == nil {
-		return nil
+	if conn != nil {
+		// Do not wait for a peer close handshake on cancellation or shutdown.
+		conn.socket.Abort()
 	}
-	return conn.close()
+	return nil
 }
 
 func (t *responsesWebSocketTransport) acquireRequest(ctx context.Context) error {
@@ -213,54 +206,28 @@ func (t *responsesWebSocketTransport) releaseRequest() {
 	t.requestPermit <- struct{}{}
 }
 
-func (t *responsesWebSocketTransport) connectionLocked(ctx context.Context, requestHeaders []string, authorizer auth.HTTPAuthorizer) (*responsesWebSocketConnection, error) {
+func (t *responsesWebSocketTransport) connectionLocked(ctx context.Context, requestHeaders [][2]string, authorizer auth.HTTPAuthorizer) (*responsesWebSocketConnection, error) {
 	if t.closed {
 		return nil, errors.New("responses websocket transport is closed")
 	}
 	if t.conn != nil {
-		select {
-		case <-t.conn.done:
-			t.conn = nil
-		default:
-			return t.conn, nil
-		}
+		return t.conn, nil
 	}
 
-	wsURL, err := responsesWebSocketURL(t.baseURL)
-	if err != nil {
-		return nil, err
-	}
-
-	headers := http.Header{}
+	var resp *http.Response
+	opts := []option.RequestOption{option.WithResponseInto(&resp), option.WithMaxRetries(0)}
 	for _, header := range requestHeaders {
-		name, value, ok := strings.Cut(header, ":")
-		if !ok {
-			continue
-		}
-		name = strings.TrimSpace(name)
-		value = strings.TrimSpace(value)
-		if name == "" {
-			continue
-		}
-		headers.Set(name, value)
+		opts = append(opts, option.WithHeader(header[0], header[1]))
 	}
-	headers.Set("OpenAI-Beta", responsesWebSocketBetaHeaderValue)
+	opts = append(opts, auth.OpenAIRequestOptionsWithAuthorizer(authorizer)...)
+	opts = append(opts, option.WithMiddleware(func(req *http.Request, next option.MiddlewareNext) (*http.Response, error) {
+		req.Header.Set("OpenAI-Beta", responsesWebSocketBetaHeaderValue)
+		return next(req)
+	}))
 
-	if authorizer != nil {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, wsURL, nil)
-		if err != nil {
-			return nil, err
-		}
-		req.Header = headers.Clone()
-		if err := authorizer.Authorize(req); err != nil {
-			return nil, err
-		}
-		headers = req.Header.Clone()
-	}
-	headers.Set("OpenAI-Beta", responsesWebSocketBetaHeaderValue)
-
-	dialer := websocket.Dialer{HandshakeTimeout: responsesWebSocketConnectTimeout}
-	socket, resp, err := dialer.DialContext(ctx, wsURL, headers)
+	openCtx, cancel := context.WithTimeout(ctx, responsesWebSocketConnectTimeout)
+	defer cancel()
+	socket, err := t.service.Connect(openCtx, responses.ResponseConnectionOptions{MaxBufferedEvents: 1600}, opts...)
 	if err != nil {
 		if resp == nil && isLocalTimeout(ctx, err) {
 			return nil, &responsesTransportTimeoutError{
@@ -273,97 +240,22 @@ func (t *responsesWebSocketTransport) connectionLocked(ctx context.Context, requ
 	}
 
 	t.nextGeneration++
-	conn := &responsesWebSocketConnection{
+	t.conn = &responsesWebSocketConnection{
 		generation:      t.nextGeneration,
-		conn:            socket,
+		socket:          socket,
 		maxMessageBytes: parseResponsesWebSocketMaxMessageBytes(resp.Header),
-		messages:        make(chan responsesWebSocketMessage, 1600),
-		stop:            make(chan struct{}),
-		done:            make(chan struct{}),
 	}
-	t.conn = conn
-	t.startReader(conn)
-	logger.G(ctx).
-		WithField("url", wsURL).
-		WithField("generation", conn.generation).
-		Debug("connected to Responses API websocket")
+	logger.G(ctx).WithField("generation", t.nextGeneration).Debug("connected to Responses API websocket via openai-go")
 	return t.conn, nil
 }
 
-func (t *responsesWebSocketTransport) startReader(conn *responsesWebSocketConnection) {
-	go func() {
-		defer func() {
-			close(conn.messages)
-			close(conn.done)
-			t.mu.Lock()
-			if t.conn == conn {
-				t.conn = nil
-			}
-			t.mu.Unlock()
-		}()
-
-		for {
-			messageType, data, err := conn.conn.ReadMessage()
-			message := responsesWebSocketMessage{messageType: messageType, data: data, err: err}
-			select {
-			case <-conn.stop:
-				return
-			case conn.messages <- message:
-			}
-			if err != nil || messageType == websocket.CloseMessage {
-				return
-			}
-		}
-	}()
-}
-
 func (t *responsesWebSocketTransport) invalidateConnection(conn *responsesWebSocketConnection) {
-	if t == nil || conn == nil {
-		return
-	}
 	t.mu.Lock()
 	if t.conn == conn {
 		t.conn = nil
 	}
 	t.mu.Unlock()
-	_ = conn.close()
-}
-
-func (c *responsesWebSocketConnection) close() error {
-	if c == nil {
-		return nil
-	}
-	c.closeOnce.Do(func() {
-		close(c.stop)
-		c.closeErr = c.conn.Close()
-	})
-	return c.closeErr
-}
-
-func responsesWebSocketURL(baseURL string) (string, error) {
-	if strings.TrimSpace(baseURL) == "" {
-		baseURL = "https://api.openai.com/v1"
-	}
-
-	parsed, err := url.Parse(baseURL)
-	if err != nil {
-		return "", err
-	}
-
-	switch parsed.Scheme {
-	case "https":
-		parsed.Scheme = "wss"
-	case "http":
-		parsed.Scheme = "ws"
-	case "wss", "ws":
-	default:
-		return "", errors.Errorf("unsupported websocket base URL scheme %q", parsed.Scheme)
-	}
-
-	parsed.Path = strings.TrimRight(parsed.Path, "/") + "/responses"
-	parsed.RawQuery = ""
-	parsed.Fragment = ""
-	return parsed.String(), nil
+	conn.socket.Abort()
 }
 
 func websocketHandshakeError(err error, resp *http.Response) error {
@@ -390,44 +282,32 @@ func websocketHandshakeError(err error, resp *http.Response) error {
 	}
 }
 
-func writeWebSocketJSON(ctx context.Context, conn *responsesWebSocketConnection, payload any, idleTimeout time.Duration) error {
-	data, err := json.Marshal(payload)
+func (c *responsesWebSocketConnection) send(ctx context.Context, params responses.ResponseNewParams, timeout time.Duration) error {
+	data, err := (responseCreateWebSocketRequest{Params: params}).MarshalJSON()
 	if err != nil {
 		return errors.Wrap(err, "failed to encode Responses API websocket request")
 	}
-	if conn.maxMessageBytes > 0 && len(data) > conn.maxMessageBytes {
-		return &responsesWebSocketMessageTooLargeError{size: len(data), limit: conn.maxMessageBytes}
+	if c.maxMessageBytes > 0 && len(data) > c.maxMessageBytes {
+		return &responsesWebSocketMessageTooLargeError{size: len(data), limit: c.maxMessageBytes}
 	}
-
-	conn.writeMu.Lock()
-	defer conn.writeMu.Unlock()
-
-	// Bound the send by the same idle timeout as the response stream.
-	deadline, hasDeadline := ctx.Deadline()
-	if idleTimeout > 0 {
-		idleDeadline := time.Now().Add(idleTimeout)
-		if !hasDeadline || idleDeadline.Before(deadline) {
-			deadline, hasDeadline = idleDeadline, true
-		}
+	if timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
 	}
-	if hasDeadline {
-		_ = conn.conn.SetWriteDeadline(deadline)
-	}
-	if err := conn.conn.WriteMessage(websocket.TextMessage, data); err != nil {
-		_ = conn.conn.SetWriteDeadline(time.Time{})
-		if isLocalTimeout(ctx, err) {
-			return &responsesTransportTimeoutError{
-				operation: "send Responses API websocket request",
-				timeout:   idleTimeout,
-				cause:     err.Error(),
-			}
-		}
+	if err := c.socket.SendRaw(ctx, data); err != nil {
 		return errors.Wrap(err, "failed to send Responses API websocket request")
 	}
-	_ = conn.conn.SetWriteDeadline(time.Time{})
+	logger.G(ctx).
+		WithField("connection_generation", c.generation).
+		WithField("incremental", params.PreviousResponseID.Valid()).
+		WithField("input_items", len(params.Input.OfInputItemList)).
+		Debug("sent Responses API websocket request")
 	return nil
 }
 
+// The SDK owns the reader, ping/pong and event buffer. Adapt just one turn
+// to the same stream consumed by the HTTPS response and compaction handlers.
 type webSocketStreamDecoder struct {
 	ctx         context.Context
 	conn        *responsesWebSocketConnection
@@ -435,127 +315,57 @@ type webSocketStreamDecoder struct {
 	idleTimeout time.Duration
 	event       ssestream.Event
 	err         error
-	closed      bool
 	done        bool
-	stopCancel  chan struct{}
+	stopCancel  func() bool
 	finishOnce  sync.Once
 }
 
 func newWebSocketStreamDecoder(ctx context.Context, conn *responsesWebSocketConnection, transport *responsesWebSocketTransport, idleTimeout time.Duration) ssestream.Decoder {
-	decoder := &webSocketStreamDecoder{
-		ctx:         ctx,
-		conn:        conn,
-		transport:   transport,
-		idleTimeout: idleTimeout,
-		stopCancel:  make(chan struct{}),
-	}
-	if ctx != nil {
-		go func() {
-			select {
-			case <-ctx.Done():
-				decoder.finish(true)
-			case <-decoder.stopCancel:
-			}
-		}()
-	}
-	return decoder
+	d := &webSocketStreamDecoder{ctx: ctx, conn: conn, transport: transport, idleTimeout: idleTimeout}
+	// RecvRaw cancellation stops only the wait. Discard any unfinished
+	// response, even when the caller cancels between calls to Next.
+	d.stopCancel = context.AfterFunc(ctx, func() { d.finish(true) })
+	return d
 }
 
 func (d *webSocketStreamDecoder) Next() bool {
-	if d.err != nil || d.closed || d.done {
+	if d.err != nil || d.done {
 		return false
 	}
-
-	message, ok := d.nextMessage()
-	if !ok {
-		return false
-	}
-	if message.err != nil {
-		if d.ctx != nil && d.ctx.Err() != nil {
-			d.err = d.ctx.Err()
-		} else {
-			d.err = errors.Wrap(message.err, "failed to read Responses API websocket event")
-		}
-		d.finish(true)
-		return false
-	}
-
-	switch message.messageType {
-	case websocket.TextMessage:
-		d.event = ssestream.Event{Data: bytes.TrimSpace(message.data)}
-		disposition := classifyWebSocketResponseEvent(d.event.Data)
-		switch disposition {
-		case webSocketResponseCompleted:
-			d.done = true
-			d.finish(false)
-		case webSocketResponseFailed:
-			d.done = true
-			d.finish(true)
-			if eventErr := parseResponsesWebSocketEventError(d.event.Data); eventErr != nil {
-				d.err = eventErr
-				return false
-			}
-		}
-		return true
-	case websocket.BinaryMessage:
-		d.err = errors.New("unexpected binary Responses API websocket event")
-		d.finish(true)
-		return false
-	case websocket.CloseMessage:
-		d.err = errors.New("Responses API websocket closed before response.completed")
-		d.finish(true)
-		return false
-	default:
-		d.err = errors.Errorf("unexpected Responses API websocket message type %d", message.messageType)
-		d.finish(true)
-		return false
-	}
-}
-
-func (d *webSocketStreamDecoder) nextMessage() (responsesWebSocketMessage, bool) {
-	var timeout <-chan time.Time
-	var timer *time.Timer
+	ctx := d.ctx
 	if d.idleTimeout > 0 {
-		timer = time.NewTimer(d.idleTimeout)
-		timeout = timer.C
-		defer timer.Stop()
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, d.idleTimeout)
+		defer cancel()
 	}
-
-	if d.ctx == nil {
-		select {
-		case message, ok := <-d.conn.messages:
-			if !ok {
-				d.err = errors.New("Responses API websocket closed before response.completed")
-				d.finish(true)
-			}
-			return message, ok
-		case <-timeout:
+	data, err := d.conn.socket.RecvRaw(ctx)
+	if err != nil {
+		switch {
+		case d.ctx.Err() != nil:
+			d.err = d.ctx.Err()
+		case errors.Is(err, context.DeadlineExceeded):
 			d.err = &responsesStreamIdleTimeoutError{transport: "websocket", timeout: d.idleTimeout}
-			d.finish(true)
-			return responsesWebSocketMessage{}, false
+		default:
+			d.err = errors.Wrap(err, "failed to read Responses API websocket event")
 		}
+		d.finish(true)
+		return false
 	}
 
-	select {
-	case message, ok := <-d.conn.messages:
-		if !ok {
-			if d.ctx.Err() != nil {
-				d.err = d.ctx.Err()
-			} else {
-				d.err = errors.New("Responses API websocket closed before response.completed")
-			}
-			d.finish(true)
+	d.event = ssestream.Event{Data: bytes.TrimSpace(data)}
+	switch classifyWebSocketResponseEvent(d.event.Data) {
+	case webSocketResponseCompleted:
+		d.done = true
+		d.finish(false)
+	case webSocketResponseFailed:
+		d.done = true
+		d.finish(true)
+		if eventErr := parseResponsesWebSocketEventError(d.event.Data); eventErr != nil {
+			d.err = eventErr
+			return false
 		}
-		return message, ok
-	case <-d.ctx.Done():
-		d.err = d.ctx.Err()
-		d.finish(true)
-		return responsesWebSocketMessage{}, false
-	case <-timeout:
-		d.err = &responsesStreamIdleTimeoutError{transport: "websocket", timeout: d.idleTimeout}
-		d.finish(true)
-		return responsesWebSocketMessage{}, false
 	}
+	return true
 }
 
 type webSocketResponseDisposition int
@@ -639,8 +449,8 @@ func (d *webSocketStreamDecoder) Event() ssestream.Event {
 }
 
 func (d *webSocketStreamDecoder) Close() error {
-	d.closed = true
-	d.finish(!d.done)
+	d.stopCancel()
+	d.finish(true)
 	return nil
 }
 
@@ -650,14 +460,9 @@ func (d *webSocketStreamDecoder) Err() error {
 
 func (d *webSocketStreamDecoder) finish(invalidate bool) {
 	d.finishOnce.Do(func() {
-		if d.stopCancel != nil {
-			close(d.stopCancel)
-		}
-		if invalidate && d.transport != nil {
+		if invalidate {
 			d.transport.invalidateConnection(d.conn)
 		}
-		if d.transport != nil {
-			d.transport.releaseRequest()
-		}
+		d.transport.releaseRequest()
 	})
 }

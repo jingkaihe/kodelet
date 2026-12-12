@@ -172,7 +172,7 @@ func TestProcessMessageExchangeUsesIncrementalWebSocketContinuation(t *testing.T
 	var requests []openairesponses.ResponseNewParams
 	fakeStreamer := &fakeResponsesWebSocketStreamer{
 		generation: 11,
-		streamFunc: func(_ context.Context, params openairesponses.ResponseNewParams, _ []string, _ auth.HTTPAuthorizer) (*ssestream.Stream[openairesponses.ResponseStreamEventUnion], error) {
+		streamFunc: func(_ context.Context, params openairesponses.ResponseNewParams, _ [][2]string, _ auth.HTTPAuthorizer) (*ssestream.Stream[openairesponses.ResponseStreamEventUnion], error) {
 			requests = append(requests, params)
 			return ssestream.NewStream[openairesponses.ResponseStreamEventUnion](emptyResponsesStreamDecoder{}, nil), nil
 		},
@@ -232,7 +232,7 @@ func TestProcessMessageExchangeResendsFullInputWhenSystemPromptChanges(t *testin
 	var requests []openairesponses.ResponseNewParams
 	thread.webSocket = &fakeResponsesWebSocketStreamer{
 		generation: 9,
-		streamFunc: func(_ context.Context, params openairesponses.ResponseNewParams, _ []string, _ auth.HTTPAuthorizer) (*ssestream.Stream[openairesponses.ResponseStreamEventUnion], error) {
+		streamFunc: func(_ context.Context, params openairesponses.ResponseNewParams, _ [][2]string, _ auth.HTTPAuthorizer) (*ssestream.Stream[openairesponses.ResponseStreamEventUnion], error) {
 			requests = append(requests, params)
 			return ssestream.NewStream[openairesponses.ResponseStreamEventUnion](emptyResponsesStreamDecoder{}, nil), nil
 		},
@@ -294,7 +294,7 @@ func TestProcessMessageExchangeRetriesMissingContinuationWithFullInput(t *testin
 	var requests []openairesponses.ResponseNewParams
 	thread.webSocket = &fakeResponsesWebSocketStreamer{
 		generation: 5,
-		streamFunc: func(_ context.Context, params openairesponses.ResponseNewParams, _ []string, _ auth.HTTPAuthorizer) (*ssestream.Stream[openairesponses.ResponseStreamEventUnion], error) {
+		streamFunc: func(_ context.Context, params openairesponses.ResponseNewParams, _ [][2]string, _ auth.HTTPAuthorizer) (*ssestream.Stream[openairesponses.ResponseStreamEventUnion], error) {
 			requests = append(requests, params)
 			return ssestream.NewStream[openairesponses.ResponseStreamEventUnion](emptyResponsesStreamDecoder{}, nil), nil
 		},

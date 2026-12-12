@@ -550,7 +550,7 @@ func (t *Thread) runRemoteCompactionV2(
 		}
 		base.FinishModelSpan(span, spanErr)
 	}()
-	webSocketHeaders := t.codexResponsesWebSocketHeaders(requestMetadata)
+	webSocketHeaders := t.codexResponsesHeaders(requestMetadata)
 	requestOpts := append(t.requestOptions(llmtypes.MessageOpt{Initiator: llmtypes.InitiatorAgent}), t.responsesHTTPSStreamOptions()...)
 	requestOpts = append(requestOpts, t.codexResponsesRequestOptions(requestMetadata)...)
 	newStreaming := t.newStreamingFunc

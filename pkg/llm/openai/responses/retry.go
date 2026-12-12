@@ -21,6 +21,7 @@ import (
 	openai "github.com/openai/openai-go/v4"
 	"github.com/openai/openai-go/v4/option"
 	"github.com/openai/openai-go/v4/packages/ssestream"
+	sdkws "github.com/openai/openai-go/v4/packages/websocket"
 	"github.com/pkg/errors"
 )
 
@@ -172,6 +173,13 @@ func remainingRetryAfter(retryAfter *time.Time, now time.Time) time.Duration {
 // and returns any server retry deadline.
 func classifyResponsesRetry(err error) (responsesRetryPolicy, *time.Time) {
 	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || !retry.IsRecoverable(err) {
+		return responsesRetryNever, nil
+	}
+
+	// A write that may have reached the server must not be replayed over
+	// either transport, even when its underlying network error is retryable.
+	var delivery *sdkws.DeliveryError
+	if errors.As(err, &delivery) && delivery.MayHaveBeenSent {
 		return responsesRetryNever, nil
 	}
 

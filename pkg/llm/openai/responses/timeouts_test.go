@@ -6,7 +6,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -86,7 +85,7 @@ func TestResponsesWebSocketTransportTimesOutIdleStream(t *testing.T) {
 	release := make(chan struct{})
 	t.Cleanup(func() { close(release) })
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		upgrader := websocket.Upgrader{}
 		conn, err := upgrader.Upgrade(w, r, nil)
 		if !assert.NoError(t, err) {
@@ -104,7 +103,7 @@ func TestResponsesWebSocketTransportTimesOutIdleStream(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	transport := newResponsesWebSocketTransport("http"+strings.TrimPrefix(server.URL, "http")+"/v1", 50*time.Millisecond)
+	transport := testWebSocketTransport(server, 50*time.Millisecond)
 	t.Cleanup(func() { _ = transport.Close() })
 	paramsFactory := func(uint64) openairesponses.ResponseNewParams {
 		return openairesponses.ResponseNewParams{Model: "gpt-5.5"}
@@ -120,8 +119,11 @@ func TestResponsesWebSocketTransportTimesOutIdleStream(t *testing.T) {
 	assert.Equal(t, "websocket", idleErr.transport)
 	require.NoError(t, stream.Close())
 
-	_, secondGeneration, err := transport.Stream(context.Background(), paramsFactory, nil, nil)
+	second, secondGeneration, err := transport.Stream(t.Context(), paramsFactory, nil, nil)
 	require.NoError(t, err)
+	require.True(t, second.Next())
+	assert.Equal(t, "response.created", second.Current().Type)
+	require.NoError(t, second.Close())
 	assert.NotEqual(t, firstGeneration, secondGeneration, "a stalled connection must not be reused")
 	assert.Equal(t, int32(2), handshakes.Load())
 }

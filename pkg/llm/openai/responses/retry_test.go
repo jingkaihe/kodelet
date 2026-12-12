@@ -20,6 +20,7 @@ import (
 	openai "github.com/openai/openai-go/v4"
 	"github.com/openai/openai-go/v4/option"
 	"github.com/openai/openai-go/v4/packages/ssestream"
+	sdkws "github.com/openai/openai-go/v4/packages/websocket"
 	openairesponses "github.com/openai/openai-go/v4/responses"
 	"github.com/pkg/errors"
 	"github.com/stretchr/testify/assert"
@@ -132,6 +133,19 @@ func TestResponsesStreamRetryStateFallsBackForOversizedWebSocketRequests(t *test
 	assert.False(t, decision.switchToHTTPS)
 	assert.Zero(t, decision.delay)
 	assert.Zero(t, state.retries)
+}
+
+func TestResponsesStreamRetryStateDoesNotReplayUncertainWebSocketWrite(t *testing.T) {
+	err := errors.Wrap(&sdkws.DeliveryError{
+		Cause:           syscall.ECONNRESET,
+		MayHaveBeenSent: true,
+	}, "failed to send Responses API websocket request")
+	for _, budget := range []int{0, 5} {
+		state := newResponsesStreamRetryState()
+		decision := state.next(err, budget, responsesSamplingRequest, true, time.Now())
+		assert.False(t, decision.retry)
+		assert.False(t, decision.switchToHTTPS)
+	}
 }
 
 func TestClassifyResponsesRetry(t *testing.T) {
@@ -388,19 +402,19 @@ func TestResponsesWebSocketTransportRejectsOversizedRequestWithoutReconnecting(t
 	var handshakes atomic.Int32
 	release := make(chan struct{})
 	t.Cleanup(func() { close(release) })
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handshakes.Add(1)
 		upgrader := websocket.Upgrader{}
 		conn, err := upgrader.Upgrade(w, r, http.Header{responsesWebSocketMaxMessageBytesHeader: {"16"}})
 		if !assert.NoError(t, err) {
 			return
 		}
 		defer conn.Close()
-		handshakes.Add(1)
 		<-release
 	}))
 	t.Cleanup(server.Close)
 
-	transport := newResponsesWebSocketTransport("http"+strings.TrimPrefix(server.URL, "http")+"/v1", time.Second)
+	transport := testWebSocketTransport(server, time.Second)
 	t.Cleanup(func() { _ = transport.Close() })
 	paramsFactory := func(uint64) openairesponses.ResponseNewParams {
 		return openairesponses.ResponseNewParams{Model: "gpt-5.5"}

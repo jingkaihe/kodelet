@@ -256,12 +256,12 @@ func TestProcessMessageExchangeUsesStableCodexWebSocketHeaders(t *testing.T) {
 	}
 	thread.SetState(tools.NewBasicState(context.Background()))
 
-	var capturedHeaders []string
+	var capturedHeaders [][2]string
 	var capturedParams openairesponses.ResponseNewParams
 	thread.webSocket = &fakeResponsesWebSocketStreamer{
-		streamFunc: func(_ context.Context, params openairesponses.ResponseNewParams, headers []string, _ auth.HTTPAuthorizer) (*ssestream.Stream[openairesponses.ResponseStreamEventUnion], error) {
+		streamFunc: func(_ context.Context, params openairesponses.ResponseNewParams, headers [][2]string, _ auth.HTTPAuthorizer) (*ssestream.Stream[openairesponses.ResponseStreamEventUnion], error) {
 			capturedParams = params
-			capturedHeaders = append([]string(nil), headers...)
+			capturedHeaders = append([][2]string(nil), headers...)
 			return ssestream.NewStream[openairesponses.ResponseStreamEventUnion](emptyResponsesStreamDecoder{}, nil), nil
 		},
 	}
@@ -278,11 +278,11 @@ func TestProcessMessageExchangeUsesStableCodexWebSocketHeaders(t *testing.T) {
 		llmtypes.MessageOpt{NoToolUse: true},
 	)
 	require.NoError(t, err)
-	assert.Contains(t, capturedHeaders, auth.CodexBetaFeaturesHeader+": "+auth.CodexBetaFeatures)
-	assert.Contains(t, capturedHeaders, "session-id: conv-test")
-	assert.Contains(t, capturedHeaders, "thread-id: conv-test")
-	assert.Contains(t, capturedHeaders, auth.CodexInstallationIDHeader+": "+thread.codexInstallationID)
-	assert.Contains(t, capturedHeaders, auth.CodexWindowIDHeader+": conv-test:2")
+	assert.Contains(t, capturedHeaders, [2]string{auth.CodexBetaFeaturesHeader, auth.CodexBetaFeatures})
+	assert.Contains(t, capturedHeaders, [2]string{"session-id", "conv-test"})
+	assert.Contains(t, capturedHeaders, [2]string{"thread-id", "conv-test"})
+	assert.Contains(t, capturedHeaders, [2]string{auth.CodexInstallationIDHeader, thread.codexInstallationID})
+	assert.Contains(t, capturedHeaders, [2]string{auth.CodexWindowIDHeader, "conv-test:2"})
 	clientMetadata := codexClientMetadataFromParams(t, capturedParams)
 	assert.Equal(t, "turn-normal", clientMetadata["turn_id"])
 	assert.Equal(t, "conv-test:2", clientMetadata[auth.CodexWindowIDHeader])

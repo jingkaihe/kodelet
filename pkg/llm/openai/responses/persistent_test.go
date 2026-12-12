@@ -85,7 +85,7 @@ func TestPersistentCodexTurnAcrossTransportsAndSteering(t *testing.T) {
 		assert.Equal(t, 1, strings.Count(strings.Join(messages, ""), turnBudgetTag))
 	}
 	thread.webSocket = &fakeResponsesWebSocketStreamer{
-		streamFunc: func(ctx context.Context, params responses.ResponseNewParams, _ []string, _ auth.HTTPAuthorizer) (*ssestream.Stream[responses.ResponseStreamEventUnion], error) {
+		streamFunc: func(ctx context.Context, params responses.ResponseNewParams, _ [][2]string, _ auth.HTTPAuthorizer) (*ssestream.Stream[responses.ResponseStreamEventUnion], error) {
 			ws++
 			checkRequest(ctx, params)
 			return nil, assert.AnError

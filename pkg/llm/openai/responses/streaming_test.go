@@ -241,7 +241,7 @@ func TestResponsesTracing(t *testing.T) {
 			}
 			if tc.websocket {
 				thread.useWebSocket = true
-				thread.webSocket = &fakeResponsesWebSocketStreamer{streamFunc: func(ctx context.Context, params responses.ResponseNewParams, _ []string, _ auth.HTTPAuthorizer) (*ssestream.Stream[responses.ResponseStreamEventUnion], error) {
+				thread.webSocket = &fakeResponsesWebSocketStreamer{streamFunc: func(ctx context.Context, params responses.ResponseNewParams, _ [][2]string, _ auth.HTTPAuthorizer) (*ssestream.Stream[responses.ResponseStreamEventUnion], error) {
 					return newStream(ctx, params), nil
 				}}
 			} else {
@@ -338,7 +338,7 @@ func TestRemoteCompactionFallbackSharesModelSpan(t *testing.T) {
 		useWebSocket: true,
 	}
 	var requests []trace.SpanContext
-	thread.webSocket = &fakeResponsesWebSocketStreamer{streamFunc: func(ctx context.Context, _ responses.ResponseNewParams, _ []string, _ auth.HTTPAuthorizer) (*ssestream.Stream[responses.ResponseStreamEventUnion], error) {
+	thread.webSocket = &fakeResponsesWebSocketStreamer{streamFunc: func(ctx context.Context, _ responses.ResponseNewParams, _ [][2]string, _ auth.HTTPAuthorizer) (*ssestream.Stream[responses.ResponseStreamEventUnion], error) {
 		requests = append(requests, trace.SpanFromContext(ctx).SpanContext())
 		return responseStreamFromMaps(t, []map[string]any{{
 			"type": "response.incomplete", "response": map[string]any{

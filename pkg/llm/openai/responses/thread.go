@@ -182,7 +182,10 @@ func NewThread(config llmtypes.Config) (*Thread, error) {
 		authorizer:          authInfo.authorizer,
 	}
 	if thread.useWebSocket && supportsResponsesWebSocket(config) {
-		thread.webSocket = newResponsesWebSocketTransport(authInfo.baseURL, config.OpenAIStreamIdleTimeout())
+		// Only send this profile's credentials and handshake headers, not
+		// environment defaults from the SDK's general-purpose HTTP client.
+		service := responses.NewResponseService(option.WithBaseURL(authInfo.baseURL))
+		thread.webSocket = newResponsesWebSocketTransport(service, config.OpenAIStreamIdleTimeout())
 	}
 	thread.processMessageExchangeFunc = thread.processMessageExchange
 	thread.newStreamingFunc = thread.client.Responses.NewStreaming
@@ -877,7 +880,7 @@ func (t *Thread) processMessageExchange(
 				func(connectionGeneration uint64) responses.ResponseNewParams {
 					return t.webSocketContinuation.prepare(params, connectionGeneration)
 				},
-				t.codexResponsesWebSocketHeaders(requestMetadata),
+				t.codexResponsesHeaders(requestMetadata),
 				t.authorizer,
 			)
 			if err != nil {
