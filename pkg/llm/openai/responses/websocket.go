@@ -56,21 +56,13 @@ type websocketHandshakeStatusError struct {
 }
 
 func (e *websocketHandshakeStatusError) Error() string {
-	if e == nil {
-		return ""
-	}
 	if e.err == nil {
 		return e.message
 	}
 	return e.message + ": " + e.err.Error()
 }
 
-func (e *websocketHandshakeStatusError) Unwrap() error {
-	if e == nil {
-		return nil
-	}
-	return e.err
-}
+func (e *websocketHandshakeStatusError) Unwrap() error { return e.err }
 
 type responseCreateWebSocketRequest struct {
 	Params responses.ResponseNewParams
@@ -97,12 +89,10 @@ func (r responseCreateWebSocketRequest) MarshalJSON() ([]byte, error) {
 }
 
 func newResponsesWebSocketTransport(service responses.ResponseService, idleTimeout time.Duration) *responsesWebSocketTransport {
-	requestPermit := make(chan struct{}, 1)
-	requestPermit <- struct{}{}
 	return &responsesWebSocketTransport{
 		service:       service,
 		idleTimeout:   idleTimeout,
-		requestPermit: requestPermit,
+		requestPermit: make(chan struct{}, 1),
 	}
 }
 
@@ -112,46 +102,50 @@ func (t *responsesWebSocketTransport) Stream(
 	requestHeaders [][2]string,
 	authorizer auth.HTTPAuthorizer,
 ) (*ssestream.Stream[responses.ResponseStreamEventUnion], uint64, error) {
-	if t == nil {
-		return nil, 0, errors.New("responses websocket transport is not initialized")
+	// Only one response can own a socket. On success the decoder releases
+	// the permit when the response ends or its context is cancelled.
+	select {
+	case <-ctx.Done():
+		return nil, 0, ctx.Err()
+	case t.requestPermit <- struct{}{}:
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if paramsFactory == nil {
-		return nil, 0, errors.New("responses websocket request factory is not initialized")
-	}
-
-	if err := t.acquireRequest(ctx); err != nil {
+	conn, err := t.sendRequest(ctx, paramsFactory, requestHeaders, authorizer)
+	if err != nil {
+		<-t.requestPermit
 		return nil, 0, err
 	}
-	releaseRequest := true
-	defer func() {
-		if releaseRequest {
-			t.releaseRequest()
-		}
-	}()
 
-	var conn *responsesWebSocketConnection
+	decoder := &webSocketStreamDecoder{ctx: ctx, conn: conn, transport: t}
+	// RecvRaw cancellation only stops the wait. Discard unfinished responses
+	// even when the caller cancels between calls to Next.
+	decoder.stopCancel = context.AfterFunc(ctx, func() { decoder.finish(true) })
+	return ssestream.NewStream[responses.ResponseStreamEventUnion](decoder, nil), conn.generation, nil
+}
+
+func (t *responsesWebSocketTransport) sendRequest(
+	ctx context.Context,
+	paramsFactory responsesWebSocketParamsFactory,
+	requestHeaders [][2]string,
+	authorizer auth.HTTPAuthorizer,
+) (*responsesWebSocketConnection, error) {
 	for {
 		t.mu.Lock()
 		reused := t.conn != nil
-		var err error
-		conn, err = t.connectionLocked(ctx, requestHeaders, authorizer)
+		conn, err := t.connectionLocked(ctx, requestHeaders, authorizer)
 		t.mu.Unlock()
 		if err != nil {
-			return nil, 0, err
+			return nil, err
 		}
 
 		params := paramsFactory(conn.generation)
 		err = conn.send(ctx, params, t.idleTimeout)
 		if err == nil {
-			break
+			return conn, nil
 		}
 		var tooLarge *responsesWebSocketMessageTooLargeError
 		if errors.As(err, &tooLarge) {
 			// A preflight rejection leaves the socket reusable.
-			return nil, 0, err
+			return nil, err
 		}
 		t.invalidateConnection(conn)
 		// The SDK reports idle disconnects on the next write. Only replace
@@ -159,13 +153,9 @@ func (t *responsesWebSocketTransport) Stream(
 		// the factory to rebuild full input instead of reusing a parent ID.
 		var delivery *sdkws.DeliveryError
 		if !reused || ctx.Err() != nil || !errors.As(err, &delivery) || delivery.MayHaveBeenSent {
-			return nil, 0, err
+			return nil, err
 		}
 	}
-
-	releaseRequest = false
-	decoder := newWebSocketStreamDecoder(ctx, conn, t, t.idleTimeout)
-	return ssestream.NewStream[responses.ResponseStreamEventUnion](decoder, nil), conn.generation, nil
 }
 
 func (t *responsesWebSocketTransport) Close() error {
@@ -178,9 +168,6 @@ func (t *responsesWebSocketTransport) Reset() error {
 }
 
 func (t *responsesWebSocketTransport) disconnect(permanent bool) error {
-	if t == nil {
-		return nil
-	}
 	t.mu.Lock()
 	t.closed = t.closed || permanent
 	conn := t.conn
@@ -191,19 +178,6 @@ func (t *responsesWebSocketTransport) disconnect(permanent bool) error {
 		conn.socket.Abort()
 	}
 	return nil
-}
-
-func (t *responsesWebSocketTransport) acquireRequest(ctx context.Context) error {
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-t.requestPermit:
-		return nil
-	}
-}
-
-func (t *responsesWebSocketTransport) releaseRequest() {
-	t.requestPermit <- struct{}{}
 }
 
 func (t *responsesWebSocketTransport) connectionLocked(ctx context.Context, requestHeaders [][2]string, authorizer auth.HTTPAuthorizer) (*responsesWebSocketConnection, error) {
@@ -309,23 +283,14 @@ func (c *responsesWebSocketConnection) send(ctx context.Context, params response
 // The SDK owns the reader, ping/pong and event buffer. Adapt just one turn
 // to the same stream consumed by the HTTPS response and compaction handlers.
 type webSocketStreamDecoder struct {
-	ctx         context.Context
-	conn        *responsesWebSocketConnection
-	transport   *responsesWebSocketTransport
-	idleTimeout time.Duration
-	event       ssestream.Event
-	err         error
-	done        bool
-	stopCancel  func() bool
-	finishOnce  sync.Once
-}
-
-func newWebSocketStreamDecoder(ctx context.Context, conn *responsesWebSocketConnection, transport *responsesWebSocketTransport, idleTimeout time.Duration) ssestream.Decoder {
-	d := &webSocketStreamDecoder{ctx: ctx, conn: conn, transport: transport, idleTimeout: idleTimeout}
-	// RecvRaw cancellation stops only the wait. Discard any unfinished
-	// response, even when the caller cancels between calls to Next.
-	d.stopCancel = context.AfterFunc(ctx, func() { d.finish(true) })
-	return d
+	ctx        context.Context
+	conn       *responsesWebSocketConnection
+	transport  *responsesWebSocketTransport
+	event      ssestream.Event
+	err        error
+	done       bool
+	stopCancel func() bool
+	finishOnce sync.Once
 }
 
 func (d *webSocketStreamDecoder) Next() bool {
@@ -333,9 +298,10 @@ func (d *webSocketStreamDecoder) Next() bool {
 		return false
 	}
 	ctx := d.ctx
-	if d.idleTimeout > 0 {
+	timeout := d.transport.idleTimeout
+	if timeout > 0 {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, d.idleTimeout)
+		ctx, cancel = context.WithTimeout(ctx, timeout)
 		defer cancel()
 	}
 	data, err := d.conn.socket.RecvRaw(ctx)
@@ -344,7 +310,7 @@ func (d *webSocketStreamDecoder) Next() bool {
 		case d.ctx.Err() != nil:
 			d.err = d.ctx.Err()
 		case errors.Is(err, context.DeadlineExceeded):
-			d.err = &responsesStreamIdleTimeoutError{transport: "websocket", timeout: d.idleTimeout}
+			d.err = &responsesStreamIdleTimeoutError{transport: "websocket", timeout: timeout}
 		default:
 			d.err = errors.Wrap(err, "failed to read Responses API websocket event")
 		}
@@ -353,44 +319,21 @@ func (d *webSocketStreamDecoder) Next() bool {
 	}
 
 	d.event = ssestream.Event{Data: bytes.TrimSpace(data)}
-	switch classifyWebSocketResponseEvent(d.event.Data) {
-	case webSocketResponseCompleted:
-		d.done = true
-		d.finish(false)
-	case webSocketResponseFailed:
-		d.done = true
-		d.finish(true)
-		if eventErr := parseResponsesWebSocketEventError(d.event.Data); eventErr != nil {
-			d.err = eventErr
-			return false
-		}
-	}
-	return true
-}
-
-type webSocketResponseDisposition int
-
-const (
-	webSocketResponseInProgress webSocketResponseDisposition = iota
-	webSocketResponseCompleted
-	webSocketResponseFailed
-)
-
-func classifyWebSocketResponseEvent(data []byte) webSocketResponseDisposition {
-	var payload struct {
+	var event struct {
 		Type string `json:"type"`
 	}
-	if err := json.Unmarshal(data, &payload); err != nil {
-		return webSocketResponseInProgress
+	if err := json.Unmarshal(d.event.Data, &event); err != nil {
+		return true // Let the SDK report malformed events.
 	}
-	switch payload.Type {
-	case "response.completed":
-		return webSocketResponseCompleted
-	case "response.incomplete", "response.failed", "error":
-		return webSocketResponseFailed
-	default:
-		return webSocketResponseInProgress
+	switch event.Type {
+	case "response.completed", "response.incomplete", "response.failed", "error":
+		d.done = true
+		d.finish(event.Type != "response.completed")
+		if event.Type == "error" {
+			d.err = parseResponsesWebSocketEventError(d.event.Data)
+		}
 	}
+	return d.err == nil
 }
 
 type responsesWebSocketEventError struct {
@@ -402,9 +345,6 @@ type responsesWebSocketEventError struct {
 }
 
 func (e *responsesWebSocketEventError) Error() string {
-	if e == nil {
-		return ""
-	}
 	if strings.TrimSpace(e.message) != "" {
 		return e.message
 	}
@@ -463,6 +403,6 @@ func (d *webSocketStreamDecoder) finish(invalidate bool) {
 		if invalidate {
 			d.transport.invalidateConnection(d.conn)
 		}
-		d.transport.releaseRequest()
+		<-d.transport.requestPermit
 	})
 }

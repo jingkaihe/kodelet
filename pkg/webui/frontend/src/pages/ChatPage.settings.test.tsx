@@ -367,18 +367,17 @@ describe('ChatPage model and reasoning settings', () => {
       modelReasoningEfforts: { 'gpt-6.2-astra': ['high'] },
     });
     await renderChatWithRunner();
-    fireEvent.click(screen.getByTestId('composer-context-button'));
-    await flushAsyncUpdates();
+    const settings = screen.getByTestId('composer-context-button');
+    await userEvent.click(settings);
     selectNewChatOption('Reasoning effort', 'persistent');
     selectNewChatOption('Model', 'gpt-6.2-astra');
     expect(screen.getByLabelText('Reasoning effort')).toHaveTextContent('high');
     expect(screen.getByLabelText('Reasoning effort')).toBeDisabled();
     fireEvent.click(screen.getByRole('button', { name: 'Start' }));
-    await flushAsyncUpdates();
+    await waitFor(() => expect(settings).toHaveFocus());
 
     fireEvent.click(screen.getByRole('combobox', { name: 'Model quick pick' }));
-    await flushAsyncUpdates();
-    fireEvent.click(screen.getByRole('option', { name: 'work/gpt-6.3-astra' }));
+    fireEvent.click(await screen.findByRole('option', { name: 'work/gpt-6.3-astra' }));
     fireEvent.click(screen.getByRole('combobox', { name: 'Reasoning effort quick pick' }));
     fireEvent.click(screen.getByRole('option', { name: 'persistent' }));
     fireEvent.change(screen.getByPlaceholderText('Ask kodelet...'), { target: { value: 'hello' } });

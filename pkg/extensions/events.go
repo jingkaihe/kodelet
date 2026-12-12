@@ -174,7 +174,7 @@ type AgentInitDecision struct {
 
 // DispatchAgentInitDecision runs agent.init subscriptions and applies system prompt and tool-list patches.
 func (r *Runtime) DispatchAgentInitDecision(ctx context.Context, callContext ExtensionCallContext, systemPrompt string, allowedTools []string) AgentInitDecision {
-	decision := AgentInitDecision{SystemPrompt: systemPrompt, AllowedTools: append([]string(nil), allowedTools...)}
+	decision := AgentInitDecision{SystemPrompt: systemPrompt, AllowedTools: slices.Clone(allowedTools)}
 	if r == nil {
 		return decision
 	}

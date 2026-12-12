@@ -117,15 +117,22 @@ func extractInputItemImageURLs(item openairesponses.ResponseInputItemUnionParam)
 }
 
 func TestRequestToolsNativeSearch(t *testing.T) {
+	t.Setenv("OPENAI_API_BASE", "")
 	for _, tt := range []struct {
 		name         string
 		platform     string
+		baseURL      string
+		enableSearch *bool
 		codeMode     string
 		allowedTools []string
 		wantSearch   bool
 	}{
-		{name: "OpenAI", platform: "openai", wantSearch: true},
+		{name: "OpenAI", platform: " OpenAI ", wantSearch: true},
 		{name: "Codex", platform: "codex", wantSearch: true},
+		{name: "disabled OpenAI", platform: "openai", enableSearch: new(false)},
+		{name: "disabled Codex", platform: "codex", enableSearch: new(false)},
+		{name: "custom endpoint", platform: "openai", baseURL: "https://example.test/v1", enableSearch: new(true)},
+		{name: "Copilot", platform: "copilot"},
 		{name: "compatible platform", platform: "fireworks"},
 		{name: "excluded by allowlist", platform: "openai", allowedTools: []string{"bash"}},
 		{name: "included by allowlist", platform: "openai", allowedTools: []string{"bash", openAISearchToolName}, wantSearch: true},
@@ -140,8 +147,9 @@ func TestRequestToolsNativeSearch(t *testing.T) {
 				AllowedTools: tt.allowedTools,
 				OpenAI: &llmtypes.OpenAIConfig{
 					Platform:     tt.platform,
+					BaseURL:      tt.baseURL,
 					APIMode:      llmtypes.OpenAIAPIModeResponses,
-					EnableSearch: new(true),
+					EnableSearch: tt.enableSearch,
 				},
 			}
 			thread := &Thread{Thread: base.NewThread(config, "conv-tools")}

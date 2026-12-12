@@ -124,7 +124,8 @@ func (m *model) buildCodeExecutionRun(block assistantBlock, start, end int) []to
 		toolStart: start, toolEnd: end - 1, changeIndex: -1, codeParent: true,
 		label: fmt.Sprintf("%d code executions", end-start), failed: true,
 	}
-	var total, failed, blocked, cancelled, unknown, running, executionFailures int
+	var counts renderers.CodeOutcomeCounts
+	var executionFailures int
 	var durationMs int64
 	timed, hasCalls, hasMedia := true, false, false
 	for _, tool := range block.tools[start:end] {
@@ -141,18 +142,12 @@ func (m *model) buildCodeExecutionRun(block assistantBlock, start, end int) []to
 				hasMedia = hasMedia || item.Type == "image" || item.Type == "artifact"
 			}
 		}
-		counts := renderers.CodeExecutionOutcomes(meta.Calls)
-		total += counts.Total
-		failed += counts.Failed
-		blocked += counts.Blocked
-		cancelled += counts.Cancelled
-		unknown += counts.Unknown
-		running += counts.Running
-		if tool.failed && toolOutcome(tool) == "" && counts.Failed+counts.Blocked+counts.Cancelled+counts.Unknown == 0 {
+		childFailure := counts.Add(meta.Calls)
+		if tool.failed && toolOutcome(tool) == "" && !childFailure {
 			executionFailures++
 		}
 	}
-	parent.hasUnknown = unknown > 0
+	parent.hasUnknown = counts.Unknown > 0
 	addStatus := func(style lipgloss.Style, text string) {
 		parent.statusParts = append(parent.statusParts, renderPersistentStyle(style, text))
 	}
@@ -164,23 +159,18 @@ func (m *model) buildCodeExecutionRun(block assistantBlock, start, end int) []to
 		addStatus(mutedStyle, duration)
 	}
 	if hasCalls {
-		addStatus(mutedStyle, fmt.Sprintf("%d tool %s", total, pluralize(total, "call", "calls")))
+		addStatus(mutedStyle, fmt.Sprintf("%d tool %s", counts.Total, pluralize(counts.Total, "call", "calls")))
 	}
-	if failed > 0 {
-		addStatus(steeringErrorStyle, fmt.Sprintf("%d failed", failed))
+	addCount := func(style lipgloss.Style, count int, label string) {
+		if count > 0 {
+			addStatus(style, fmt.Sprintf("%d %s", count, label))
+		}
 	}
-	if blocked > 0 {
-		addStatus(mutedStyle, fmt.Sprintf("%d blocked", blocked))
-	}
-	if cancelled > 0 {
-		addStatus(mutedStyle, fmt.Sprintf("%d cancelled", cancelled))
-	}
-	if unknown > 0 {
-		addStatus(uiNotificationWarningTitleStyle, fmt.Sprintf("%d unknown", unknown))
-	}
-	if running > 0 {
-		addStatus(mutedStyle, fmt.Sprintf("%d running", running))
-	}
+	addCount(steeringErrorStyle, counts.Failed, "failed")
+	addCount(mutedStyle, counts.Blocked, "blocked")
+	addCount(mutedStyle, counts.Cancelled, "cancelled")
+	addCount(uiNotificationWarningTitleStyle, counts.Unknown, "unknown")
+	addCount(mutedStyle, counts.Running, "running")
 	if executionFailures > 0 {
 		addStatus(steeringErrorStyle, fmt.Sprintf("%d %s failed", executionFailures, pluralize(executionFailures, "execution", "executions")))
 	}

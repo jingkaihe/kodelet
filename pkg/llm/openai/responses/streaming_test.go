@@ -729,22 +729,6 @@ func TestBuildStoredFunctionCallOutputPreservesMultimodalContent(t *testing.T) {
 	}
 }
 
-func TestStructuredResultToolResultMethods(t *testing.T) {
-	structured := tooltypes.StructuredToolResult{
-		ToolName: "unknown_for_fallback",
-		Success:  false,
-		Error:    "boom",
-	}
-
-	result := structuredToolResultToToolResult(structured)
-
-	assert.True(t, result.IsError())
-	assert.Equal(t, "boom", result.GetError())
-	assert.Contains(t, result.GetResult(), "boom")
-	assert.Contains(t, result.AssistantFacing(), "boom")
-	assert.Equal(t, structured, result.StructuredData())
-}
-
 func TestProcessStreamCompletesFunctionCallAndStoresToolOutput(t *testing.T) {
 	usage := map[string]any{
 		"input_tokens":  1,

@@ -64,34 +64,25 @@ var Models = llm.CustomModels{
 	},
 }
 
+// https://developers.openai.com/api/docs/models/gpt-6.3-astra
+// https://developers.openai.com/api/docs/models/gpt-6.2-astra
+var astraPricing = llm.ModelPricing{
+	Input:                      0.000008,  // $8.00 per million tokens
+	CachedInput:                0.0000004, // $0.40 per million tokens
+	CacheWriteInput:            0.00001,   // $10.00 per million tokens
+	Output:                     0.00004,   // $40.00 per million tokens
+	LongContextInput:           0.000016,  // $16.00 per million tokens
+	LongContextCachedInput:     0.0000008, // $0.80 per million tokens
+	LongContextCacheWriteInput: 0.00002,   // $20.00 per million tokens
+	LongContextOutput:          0.00006,   // $60.00 per million tokens
+	LongContextThreshold:       272_000,
+	ContextWindow:              1_050_000,
+}
+
 // Pricing defines the pricing information for all OpenAI models
 var Pricing = llm.CustomPricing{
-	// https://developers.openai.com/api/docs/models/gpt-6.3-astra
-	"gpt-6.3-astra": llm.ModelPricing{
-		Input:                      0.000008,  // $8.00 per million tokens
-		CachedInput:                0.0000004, // $0.40 per million tokens
-		CacheWriteInput:            0.00001,   // $10.00 per million tokens
-		Output:                     0.00004,   // $40.00 per million tokens
-		LongContextInput:           0.000016,  // $16.00 per million tokens
-		LongContextCachedInput:     0.0000008, // $0.80 per million tokens
-		LongContextCacheWriteInput: 0.00002,   // $20.00 per million tokens
-		LongContextOutput:          0.00006,   // $60.00 per million tokens
-		LongContextThreshold:       272_000,
-		ContextWindow:              1_050_000,
-	},
-	// https://developers.openai.com/api/docs/models/gpt-6.2-astra
-	"gpt-6.2-astra": llm.ModelPricing{
-		Input:                      0.000008,  // $8.00 per million tokens
-		CachedInput:                0.0000004, // $0.40 per million tokens
-		CacheWriteInput:            0.00001,   // $10.00 per million tokens
-		Output:                     0.00004,   // $40.00 per million tokens
-		LongContextInput:           0.000016,  // $16.00 per million tokens
-		LongContextCachedInput:     0.0000008, // $0.80 per million tokens
-		LongContextCacheWriteInput: 0.00002,   // $20.00 per million tokens
-		LongContextOutput:          0.00006,   // $60.00 per million tokens
-		LongContextThreshold:       272_000,
-		ContextWindow:              1_050_000,
-	},
+	"gpt-6.3-astra": astraPricing,
+	"gpt-6.2-astra": astraPricing,
 	// https://developers.openai.com/api/docs/models/gpt-6.2-sol
 	"gpt-6.2-sol": llm.ModelPricing{
 		Input:                      0.000002,  // $2.00 per million tokens
@@ -457,38 +448,27 @@ var Pricing = llm.CustomPricing{
 	},
 }
 
+// https://developers.openai.com/api/docs/models/gpt-6.3-astra
+// https://developers.openai.com/api/docs/models/gpt-6.2-astra
+var astraPriorityPricing = llm.ModelPricing{
+	Input:                      0.000016,  // $16.00 per million tokens
+	CachedInput:                0.0000008, // $0.80 per million tokens
+	CacheWriteInput:            0.00002,   // $20.00 per million tokens
+	Output:                     0.00008,   // $80.00 per million tokens
+	LongContextInput:           0.000032,  // $32.00 per million tokens
+	LongContextCachedInput:     0.0000016, // $1.60 per million tokens
+	LongContextCacheWriteInput: 0.00004,   // $40.00 per million tokens
+	LongContextOutput:          0.00012,   // $120.00 per million tokens
+	LongContextThreshold:       272_000,
+	ContextWindow:              1_050_000,
+}
+
 // PriorityPricing defines explicit priority-tier pricing for models where
 // OpenAI's pricing table publishes a separate priority rate. Models absent from
 // this map use their standard pricing.
 var PriorityPricing = llm.CustomPricing{
-	// GPT-6.3 Astra fast mode (sent as priority) costs 2x standard pricing.
-	// https://developers.openai.com/api/docs/models/gpt-6.3-astra
-	"gpt-6.3-astra": llm.ModelPricing{
-		Input:                      0.000016,  // $16.00 per million tokens
-		CachedInput:                0.0000008, // $0.80 per million tokens
-		CacheWriteInput:            0.00002,   // $20.00 per million tokens
-		Output:                     0.00008,   // $80.00 per million tokens
-		LongContextInput:           0.000032,  // $32.00 per million tokens
-		LongContextCachedInput:     0.0000016, // $1.60 per million tokens
-		LongContextCacheWriteInput: 0.00004,   // $40.00 per million tokens
-		LongContextOutput:          0.00012,   // $120.00 per million tokens
-		LongContextThreshold:       272_000,
-		ContextWindow:              1_050_000,
-	},
-	// GPT-6.2 Astra fast mode (sent as priority) costs 2x standard pricing.
-	// https://developers.openai.com/api/docs/models/gpt-6.2-astra
-	"gpt-6.2-astra": llm.ModelPricing{
-		Input:                      0.000016,  // $16.00 per million tokens
-		CachedInput:                0.0000008, // $0.80 per million tokens
-		CacheWriteInput:            0.00002,   // $20.00 per million tokens
-		Output:                     0.00008,   // $80.00 per million tokens
-		LongContextInput:           0.000032,  // $32.00 per million tokens
-		LongContextCachedInput:     0.0000016, // $1.60 per million tokens
-		LongContextCacheWriteInput: 0.00004,   // $40.00 per million tokens
-		LongContextOutput:          0.00012,   // $120.00 per million tokens
-		LongContextThreshold:       272_000,
-		ContextWindow:              1_050_000,
-	},
+	"gpt-6.3-astra": astraPriorityPricing,
+	"gpt-6.2-astra": astraPriorityPricing,
 	// GPT-6.2 Sol fast mode (sent as priority) costs 2x standard pricing.
 	// https://developers.openai.com/api/docs/models/gpt-6.2-sol
 	"gpt-6.2-sol": llm.ModelPricing{

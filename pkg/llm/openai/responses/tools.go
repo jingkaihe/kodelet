@@ -14,22 +14,11 @@ func (t *Thread) requestTools(noToolUse bool) []responses.ToolUnionParam {
 		return nil
 	}
 
-	platform := resolvePlatformName(t.Config)
-	llmConfig := llmtypesConfig{
-		platform:    platform,
-		baseURL:     getBaseURL(t.Config),
-		useCopilot:  platform == "copilot",
-		allowedFile: t.Config.AllowedDomainsFile,
-	}
-	if t.Config.OpenAI != nil {
-		llmConfig.enableSearch = t.Config.OpenAI.EnableSearch
-	}
-
 	var result []responses.ToolUnionParam
 	// Native search runs at the provider, outside the environment catalog.
-	if t.Config.EffectiveCodeMode() != "only" && shouldEnableNativeOpenAISearch(llmConfig) &&
+	if t.Config.EffectiveCodeMode() != "only" && shouldEnableNativeOpenAISearch(t.Config) &&
 		base.ToolAllowedForThread(t, openAISearchToolName) {
-		result = append(result, buildNativeOpenAISearchTool(llmConfig))
+		result = append(result, buildNativeOpenAISearchTool(t.Config.AllowedDomainsFile))
 	}
 	available := base.AvailableEnvironmentToolsForThread(t, false)
 	return append(result, toResponsesAPITools(available)...)

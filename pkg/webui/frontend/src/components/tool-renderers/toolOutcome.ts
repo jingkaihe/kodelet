@@ -60,22 +60,25 @@ const childOutcome = (call: CodeCall): string => {
   return '';
 };
 
-export const codeCallStatus = (call: CodeCall) => {
-  const outcome = outcomes.get(childOutcome(call));
-  if (outcome) return outcome.status;
+export const codeCallStatus = (call: CodeCall, outcome = childOutcome(call)) => {
+  const display = outcomes.get(outcome);
+  if (display) return display.status;
   if (call.status === 'running' || call.status === 'queued') return 'running';
   return call.status === 'completed' ? 'done' : 'failed';
 };
 
 /** Use the same effective result for parent counts and the nested disclosure. */
-export const codeCallResult = (call: CodeCall): ToolResult | undefined => {
+export const codeCallDetails = (call: CodeCall): { running: boolean; result?: ToolResult } => {
   const outcome = childOutcome(call);
-  const running = codeCallStatus(call) === 'running';
-  if (!call.result && !outcome && (running || !isClockTool(call.toolName))) return;
+  const running = codeCallStatus(call, outcome) === 'running';
+  if (!call.result && !outcome && (running || !isClockTool(call.toolName))) return { running };
   return {
-    ...call.result,
-    toolName: call.result?.toolName || call.toolName,
-    success: (call.result?.success ?? true) && (running || call.status === 'completed'),
-    outcome: outcome || undefined,
+    running,
+    result: {
+      ...call.result,
+      toolName: call.result?.toolName || call.toolName,
+      success: (call.result?.success ?? true) && (running || call.status === 'completed'),
+      outcome: outcome || undefined,
+    },
   };
 };

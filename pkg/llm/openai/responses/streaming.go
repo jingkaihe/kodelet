@@ -11,7 +11,6 @@ import (
 	"github.com/jingkaihe/kodelet/pkg/llm/base"
 	"github.com/jingkaihe/kodelet/pkg/logger"
 	"github.com/jingkaihe/kodelet/pkg/telemetry"
-	"github.com/jingkaihe/kodelet/pkg/tools/renderers"
 	llmtypes "github.com/jingkaihe/kodelet/pkg/types/llm"
 	tooltypes "github.com/jingkaihe/kodelet/pkg/types/tools"
 	"github.com/jingkaihe/kodelet/pkg/usage"
@@ -264,7 +263,9 @@ streamLoop:
 					result.Metadata = meta
 				}
 				t.SetStructuredToolResult(callID, result)
-				handler.HandleToolResult(callID, openAISearchToolName, structuredToolResultToToolResult(result))
+				handler.HandleToolResult(callID, openAISearchToolName, base.StructuredResultToolResult{
+					Result: result, RendererRegistry: t.RendererRegistry,
+				})
 
 			case "function_call":
 				// Complete function call
@@ -608,36 +609,6 @@ func buildStoredFunctionCallOutput(result tooltypes.ToolResult) (
 	return outputUnion, resultStr, nil
 }
 
-type structuredResultToolResult struct {
-	result tooltypes.StructuredToolResult
-}
-
-func (r structuredResultToolResult) AssistantFacing() string {
-	registry := renderers.NewRendererRegistry()
-	return tooltypes.StringifyToolResult(registry.Render(r.result), r.result.Error)
-}
-
-func (r structuredResultToolResult) IsError() bool {
-	return !r.result.Success
-}
-
-func (r structuredResultToolResult) GetError() string {
-	return r.result.Error
-}
-
-func (r structuredResultToolResult) GetResult() string {
-	registry := renderers.NewRendererRegistry()
-	return registry.Render(r.result)
-}
-
-func (r structuredResultToolResult) StructuredData() tooltypes.StructuredToolResult {
-	return r.result
-}
-
-func structuredToolResultToToolResult(result tooltypes.StructuredToolResult) tooltypes.ToolResult {
-	return structuredResultToolResult{result: result}
-}
-
 func responseFunctionCallOutputItems(parts []tooltypes.ToolResultContentPart) responses.ResponseFunctionCallOutputItemListParam {
 	result := make(responses.ResponseFunctionCallOutputItemListParam, 0, len(parts))
 	for _, part := range parts {
@@ -678,75 +649,54 @@ func (t *Thread) executeFunctionCallsParallel(
 	functionCalls []functionCallInvocation,
 	handler llmtypes.MessageHandler,
 ) ([]base.ToolExecution, error) {
-	toolExecutions := make([]base.ToolExecution, len(functionCalls))
-	type completedToolExecution struct {
-		index     int
-		execution base.ToolExecution
-	}
-	completed := make(chan completedToolExecution, len(functionCalls))
-	failed := func(call functionCallInvocation, failure tooltypes.BaseToolResult, err error) base.ToolExecution {
-		structured := failure.StructuredData()
-		structured.ToolName = call.name
-		return base.ToolExecution{
-			Input:            call.arguments,
-			Result:           failure,
-			StructuredResult: structured,
-			RenderedOutput:   t.RendererRegistry.Render(structured),
-			Err:              err,
-		}
-	}
-
-	for i, functionCall := range functionCalls {
+	executions := make([]base.ToolExecution, len(functionCalls))
+	completed := make(chan int, len(functionCalls))
+	for i, call := range functionCalls {
 		go func() {
-			if err := ctx.Err(); err != nil {
-				completed <- completedToolExecution{
-					index: i,
-					execution: failed(functionCall, tooltypes.BaseToolResult{
-						Error:          "Tool not started: " + err.Error(),
-						FailureKind:    "cancelled",
-						FailureOutcome: "not_started",
-					}, nil),
-				}
-				return
-			}
-
-			completed <- completedToolExecution{
-				index: i,
-				execution: base.ExecuteEnvironmentToolWithHandler(
-					ctx,
-					t,
-					t.RendererRegistry,
-					functionCall.name,
-					functionCall.arguments,
-					functionCall.callID,
-					handler,
-				),
-			}
+			executions[i] = t.executeFunctionCall(ctx, call, handler)
+			completed <- i
 		}()
 	}
 
 	for range functionCalls {
-		result := <-completed
-		functionCall := functionCalls[result.index]
-		if result.execution.Err != nil {
-			// The runner may have already performed side effects before the
-			// transport failed. Keep the original error for the caller only.
-			result.execution = failed(functionCall, tooltypes.BaseToolResult{
-				Error:          "Tool outcome unknown.",
-				FailureKind:    "transport",
-				FailureOutcome: "unknown",
-			}, result.execution.Err)
-		}
-		toolExecutions[result.index] = result.execution
-		handler.HandleToolResult(functionCall.callID, functionCall.name, result.execution.Result)
+		i := <-completed
+		call := functionCalls[i]
+		handler.HandleToolResult(call.callID, call.name, executions[i].Result)
 	}
-
-	for i, execution := range toolExecutions {
+	for i, execution := range executions {
 		if execution.Err != nil {
-			return toolExecutions, errors.Wrapf(execution.Err, "failed to execute tool %s", functionCalls[i].name)
+			return executions, errors.Wrapf(execution.Err, "failed to execute tool %s", functionCalls[i].name)
 		}
 	}
-	return toolExecutions, nil
+	return executions, nil
+}
+
+func (t *Thread) executeFunctionCall(ctx context.Context, call functionCallInvocation, handler llmtypes.MessageHandler) base.ToolExecution {
+	var failure tooltypes.BaseToolResult
+	var execution base.ToolExecution
+	if err := ctx.Err(); err != nil {
+		failure = tooltypes.BaseToolResult{
+			Error:          "Tool not started: " + err.Error(),
+			FailureKind:    "cancelled",
+			FailureOutcome: "not_started",
+		}
+	} else {
+		execution = base.ExecuteEnvironmentToolWithHandler(ctx, t, t.RendererRegistry, call.name, call.arguments, call.callID, handler)
+		if execution.Err == nil {
+			return execution
+		}
+		// A transport failure may follow real side effects. Keep the original
+		// error for the caller but report only the uncertain outcome to the model.
+		failure = tooltypes.BaseToolResult{
+			Error:          "Tool outcome unknown.",
+			FailureKind:    "transport",
+			FailureOutcome: "unknown",
+		}
+	}
+	execution.Result = failure
+	execution.StructuredResult = failure.StructuredData()
+	execution.StructuredResult.ToolName = call.name
+	return execution
 }
 
 // updateUsage updates the thread's usage statistics from a response.

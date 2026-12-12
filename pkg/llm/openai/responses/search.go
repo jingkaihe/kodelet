@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	openaipreset "github.com/jingkaihe/kodelet/pkg/llm/openai/preset/openai"
 	"github.com/jingkaihe/kodelet/pkg/osutil"
 	llmtypes "github.com/jingkaihe/kodelet/pkg/types/llm"
 	tooltypes "github.com/jingkaihe/kodelet/pkg/types/tools"
@@ -61,53 +60,21 @@ func handleWebSearchText(handler llmtypes.MessageHandler, text responses.Respons
 	}
 }
 
-func shouldEnableNativeOpenAISearch(config llmtypesConfig) bool {
-	platform := normalizeSearchPlatformName(config.platform)
-	if platform != "openai" && platform != "codex" {
+func shouldEnableNativeOpenAISearch(config llmtypes.Config) bool {
+	if config.OpenAI != nil && config.OpenAI.EnableSearch != nil && !*config.OpenAI.EnableSearch {
 		return false
 	}
-
-	if config.useCopilot {
-		return false
-	}
-
-	if platform == "codex" {
-		if config.enableSearch != nil {
-			return *config.enableSearch
-		}
-		return true
-	}
-
-	if config.baseURL != "" && !strings.EqualFold(strings.TrimRight(config.baseURL, "/"), strings.TrimRight(openaipreset.BaseURL, "/")) {
-		return false
-	}
-
-	if config.enableSearch != nil {
-		return *config.enableSearch
-	}
-
-	return true
+	platform := resolvePlatformName(config)
+	return platform == "codex" || (platform == defaultOpenAIPlatform && usesDefaultEndpoint(config, platform))
 }
 
-type llmtypesConfig struct {
-	platform     string
-	baseURL      string
-	useCopilot   bool
-	enableSearch *bool
-	allowedFile  string
-}
-
-func normalizeSearchPlatformName(platform string) string {
-	return strings.ToLower(strings.TrimSpace(platform))
-}
-
-func buildNativeOpenAISearchTool(config llmtypesConfig) responses.ToolUnionParam {
+func buildNativeOpenAISearchTool(allowedDomainsFile string) responses.ToolUnionParam {
 	tool := responses.WebSearchToolParam{
 		Type:              responses.WebSearchToolTypeWebSearch,
 		SearchContextSize: responses.WebSearchToolSearchContextSizeMedium,
 	}
 
-	if filters, ok := buildWebSearchFilters(config.allowedFile); ok {
+	if filters, ok := buildWebSearchFilters(allowedDomainsFile); ok {
 		tool.Filters = filters
 	}
 

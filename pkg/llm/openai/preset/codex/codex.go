@@ -33,23 +33,20 @@ var Models = llm.CustomModels{
 	NonReasoning: []string{},
 }
 
+// Both Astra versions have a 272K context window on Codex.
+var astraPricing = llm.ModelPricing{
+	Input:         0.000008,  // $8.00 per million tokens
+	CachedInput:   0.0000004, // $0.40 per million tokens
+	Output:        0.00004,   // $40.00 per million tokens
+	ContextWindow: 272_000,
+}
+
 // Pricing defines the standard-tier pricing information for Codex models.
 // GPT-6.2 Sol, GPT-6.1 Terra and Sol, GPT-6 Sol, and Luna include long-context rates and no cache-write charges.
 // Older models retain their existing pricing and context bands.
 var Pricing = llm.CustomPricing{
-	// GPT-6.3 Astra uses a 272K context window in Codex, like GPT-6.2 Astra.
-	"gpt-6.3-astra": llm.ModelPricing{
-		Input:         0.000008,  // $8.00 per million tokens
-		CachedInput:   0.0000004, // $0.40 per million tokens
-		Output:        0.00004,   // $40.00 per million tokens
-		ContextWindow: 272_000,
-	},
-	"gpt-6.2-astra": llm.ModelPricing{
-		Input:         0.000008,  // $8.00 per million tokens
-		CachedInput:   0.0000004, // $0.40 per million tokens
-		Output:        0.00004,   // $40.00 per million tokens
-		ContextWindow: 272_000,
-	},
+	"gpt-6.3-astra": astraPricing,
+	"gpt-6.2-astra": astraPricing,
 	"gpt-6.2-sol": llm.ModelPricing{
 		Input:                  0.000002,  // $2.00 per million tokens
 		CachedInput:            0.0000001, // $0.10 per million tokens
@@ -183,25 +180,20 @@ var Pricing = llm.CustomPricing{
 	},
 }
 
+// Fast costs 2x standard for GPT-6.2 and GPT-6.3 Astra.
+// https://learn.chatgpt.com/docs/pricing
+var astraPriorityPricing = llm.ModelPricing{
+	Input:         0.000016,  // $16.00 per million tokens
+	CachedInput:   0.0000008, // $0.80 per million tokens
+	Output:        0.00008,   // $80.00 per million tokens
+	ContextWindow: 272_000,
+}
+
 // PriorityPricing defines the fast/priority-tier pricing information for Codex
 // models. The `fast` service tier is sent upstream as OpenAI `priority`.
 var PriorityPricing = llm.CustomPricing{
-	// GPT-6.3 Astra and GPT-6.2 Astra and Sol Fast cost 2x standard for included
-	// usage and credits, unlike the 2.5x included-usage rate for earlier GPT-6
-	// models.
-	// https://learn.chatgpt.com/docs/pricing
-	"gpt-6.3-astra": llm.ModelPricing{
-		Input:         0.000016,  // $16.00 per million tokens
-		CachedInput:   0.0000008, // $0.80 per million tokens
-		Output:        0.00008,   // $80.00 per million tokens
-		ContextWindow: 272_000,
-	},
-	"gpt-6.2-astra": llm.ModelPricing{
-		Input:         0.000016,  // $16.00 per million tokens
-		CachedInput:   0.0000008, // $0.80 per million tokens
-		Output:        0.00008,   // $80.00 per million tokens
-		ContextWindow: 272_000,
-	},
+	"gpt-6.3-astra": astraPriorityPricing,
+	"gpt-6.2-astra": astraPriorityPricing,
 	"gpt-6.2-sol": llm.ModelPricing{
 		Input:                  0.000004,  // $4.00 per million tokens
 		CachedInput:            0.0000002, // $0.20 per million tokens

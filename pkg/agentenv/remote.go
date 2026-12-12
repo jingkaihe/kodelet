@@ -436,6 +436,7 @@ func (e *RemoteEnvironment) ExecuteTool(ctx context.Context, request ToolRequest
 	}
 	e.mu.RLock()
 	turnTools, config := e.turnTools, e.hostConfig
+	capabilities, digest := e.wireManifest.Capabilities, e.wireManifest.Digest
 	e.mu.RUnlock()
 	if !turnTools.Allows(request.Name) {
 		return BlockedTurnTool(request.Name, request.Input, turnTools.Denial(config, request.Name)), nil
@@ -457,10 +458,7 @@ func (e *RemoteEnvironment) ExecuteTool(ctx context.Context, request ToolRequest
 		CallableTools:       request.CallableTools,
 	}
 	if request.Name == "code_execute" {
-		e.mu.RLock()
-		capable, digest := e.wireManifest.Capabilities.CodeExecution, e.wireManifest.Digest
-		e.mu.RUnlock()
-		if !capable || request.CallableTools == nil {
+		if !capabilities.CodeExecution || request.CallableTools == nil {
 			return ToolExecution{}, errors.New("runner does not support authorized code execution")
 		}
 		if turnTools != nil {
@@ -472,7 +470,7 @@ func (e *RemoteEnvironment) ExecuteTool(ctx context.Context, request ToolRequest
 		params.ManifestDigest = digest
 	}
 	var updateCallback func(runnerpayload.ToolUpdateParams)
-	if updates != nil && e.CanStreamToolUpdates() {
+	if updates != nil && capabilities.ToolUpdates {
 		updateCallback = func(update runnerpayload.ToolUpdateParams) {
 			updates(ToolUpdate{
 				Result:           newRemoteToolResult(update.Result),
@@ -609,12 +607,13 @@ func (e *RemoteEnvironment) convertManifest(wire runnerpayload.Manifest, config 
 		contexts[path] = contextFile.Content
 	}
 
+	policy := config.EnvironmentOptions()
 	definitions := make([]ToolDefinition, 0, len(wire.Tools))
 	for _, definition := range wire.Tools {
 		if definition.Name == "code_execute" && !wire.Capabilities.CodeExecution {
 			continue
 		}
-		if !config.EnvironmentOptions().ToolAllowed(definition.Name) {
+		if !policy.ToolAllowed(definition.Name) {
 			continue
 		}
 		proxy := newRemoteToolProxy(definition)
@@ -630,7 +629,7 @@ func (e *RemoteEnvironment) convertManifest(wire runnerpayload.Manifest, config 
 			Tool:         proxy,
 		})
 	}
-	if wire.Capabilities.EnvironmentReload && config.EnvironmentOptions().ToolAllowed(ReloadResourcesToolName) && wire.Config.Options.ToolAllowed(ReloadResourcesToolName) {
+	if wire.Capabilities.EnvironmentReload && policy.ToolAllowed(ReloadResourcesToolName) && wire.Config.Options.ToolAllowed(ReloadResourcesToolName) {
 		definitions = append(definitions, reloadResourcesDefinition())
 	}
 

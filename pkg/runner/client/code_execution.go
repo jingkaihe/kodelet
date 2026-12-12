@@ -85,7 +85,7 @@ func (s *Service) codeExecutionContext(ctx context.Context, run *activeRun, para
 					Message: message,
 				}
 			}
-			if !allowed[name] || name == "code_execute" || !s.runToolAllowed(run, name) {
+			if !allowed[name] || !s.runToolAllowed(run, name) {
 				return childError("blocked", "not_started", "tool is not in the authorized catalog")
 			}
 			// The runtime supplies a child context, but the parent independently fences its lifetime.

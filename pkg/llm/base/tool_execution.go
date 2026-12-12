@@ -105,16 +105,11 @@ func executeEnvironmentTool(
 	}
 	manifest := environment.Manifest()
 
-	if thread != nil {
-		workingDir := manifest.WorkingDirectory
-		toolContext := tools.ToolContextFromThreadState(thread.GetConfig(), thread.GetConversationID(), workingDir, thread)
-		if toolContext.RecipeName == "" {
-			if metadataRecipeName, ok := thread.GetMetadata()["recipe_name"].(string); ok {
-				toolContext.RecipeName = metadataRecipeName
-			}
-		}
-		ctx = tools.ContextWithToolContext(ctx, toolContext)
+	toolContext := tools.ToolContextFromThreadState(thread.GetConfig(), thread.GetConversationID(), manifest.WorkingDirectory, thread)
+	if toolContext.RecipeName == "" {
+		toolContext.RecipeName, _ = thread.GetMetadata()["recipe_name"].(string)
 	}
+	ctx = tools.ContextWithToolContext(ctx, toolContext)
 
 	var updateMu sync.Mutex
 	acceptUpdates := true

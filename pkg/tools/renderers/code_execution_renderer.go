@@ -16,9 +16,10 @@ type CodeOutcomeCounts struct {
 	Total, Failed, Blocked, Cancelled, Unknown, Running int
 }
 
-// CodeExecutionOutcomes counts each child once, even when its details were omitted.
-func CodeExecutionOutcomes(calls []tools.CodeExecutionCall) CodeOutcomeCounts {
-	counts := CodeOutcomeCounts{Total: len(calls)}
+// Add counts the children of one execution, including omitted details, and
+// reports whether any of those children had an unsuccessful outcome.
+func (counts *CodeOutcomeCounts) Add(calls []tools.CodeExecutionCall) (unsuccessful bool) {
+	counts.Total += len(calls)
 	for _, call := range calls {
 		switch call.Outcome() {
 		case tools.OutcomeBlocked, tools.OutcomeBlockedByRecipe, tools.OutcomeBlockedByExtension:
@@ -30,19 +31,23 @@ func CodeExecutionOutcomes(calls []tools.CodeExecutionCall) CodeOutcomeCounts {
 		default:
 			switch call.Status {
 			case "completed":
+				continue
 			case "queued", "running":
 				counts.Running++
+				continue
 			default:
 				counts.Failed++
 			}
 		}
+		unsuccessful = true
 	}
-	return counts
+	return unsuccessful
 }
 
 // CodeExecutionSummary returns a compact label shared by CLI and TUI.
 func CodeExecutionSummary(meta tools.CodeExecutionMetadata) string {
-	counts := CodeExecutionOutcomes(meta.Calls)
+	var counts CodeOutcomeCounts
+	counts.Add(meta.Calls)
 	parts := []string{"Code execution"}
 	if total := counts.Total; total > 0 {
 		noun := "tool calls"

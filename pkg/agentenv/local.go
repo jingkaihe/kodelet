@@ -120,8 +120,10 @@ func (e *LocalEnvironment) Open(ctx context.Context, spec RunSpec) (Manifest, er
 		}
 	}
 	manifest.Tools = slices.DeleteFunc(manifest.Tools, func(tool ToolDefinition) bool {
-		return !spec.Config.ExecutionOptions.ToolAllowed(tool.Name) ||
-			(tool.Name == "code_execute" && (!codeEnabled || !environmentToolAllowed(spec.Config, tool.Name)))
+		if tool.Name == "code_execute" {
+			return !codeEnabled // EffectiveCodeMode already checks host and request permissions.
+		}
+		return !spec.Config.ExecutionOptions.ToolAllowed(tool.Name)
 	})
 	spec.Config.WorkingDirectory = manifest.WorkingDirectory
 	e.extensions = runtime
@@ -188,13 +190,7 @@ func (e *LocalEnvironment) ApplyCommandResult(result CommandResult) {
 	if !e.opened {
 		return
 	}
-	if strings.TrimSpace(result.RecipeName) != "" {
-		e.spec.Config.RecipeName = result.RecipeName
-	}
-	if len(result.AllowedTools) > 0 {
-		e.spec.Config.AllowedTools = slices.Clone(result.AllowedTools)
-		e.spec.Config.RecipeToolRestriction = true
-	}
+	result.ApplyToConfig(&e.spec.Config)
 }
 
 // ExecuteCommand resolves extension commands first, then workspace recipes.
@@ -326,13 +322,12 @@ func (e *LocalEnvironment) DispatchTurnStart(ctx context.Context, turnNumber int
 // ProcessAgentInit applies agent.init extension handlers.
 func (e *LocalEnvironment) ProcessAgentInit(ctx context.Context, systemPrompt string, allowedTools []string) (AgentInitDecision, error) {
 	runtime, callContext := e.runContext()
-	if runtime == nil {
-		return AgentInitDecision{SystemPrompt: systemPrompt, AllowedTools: slices.Clone(allowedTools)}, nil
-	}
 	decision := AgentInitDecision(runtime.DispatchAgentInitDecision(ctx, callContext, systemPrompt, allowedTools))
-	e.mu.Lock()
-	e.turnTools = decision.TurnTools()
-	e.mu.Unlock()
+	if runtime != nil {
+		e.mu.Lock()
+		e.turnTools = decision.TurnTools()
+		e.mu.Unlock()
+	}
 	return decision, nil
 }
 

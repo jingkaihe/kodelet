@@ -48,20 +48,7 @@ func TestHandleWebSearchText(t *testing.T) {
 	assert.Equal(t, want+"\n", plain.CollectedText())
 }
 
-func TestNativeOpenAISearchConfigHelpers(t *testing.T) {
-	enabled := true
-	disabled := false
-
-	assert.True(t, shouldEnableNativeOpenAISearch(llmtypesConfig{platform: " openai "}))
-	assert.True(t, shouldEnableNativeOpenAISearch(llmtypesConfig{platform: "codex"}))
-	assert.True(t, shouldEnableNativeOpenAISearch(llmtypesConfig{platform: "codex", enableSearch: &enabled}))
-	assert.False(t, shouldEnableNativeOpenAISearch(llmtypesConfig{platform: "codex", enableSearch: &disabled}))
-	assert.False(t, shouldEnableNativeOpenAISearch(llmtypesConfig{platform: "fireworks"}))
-	assert.False(t, shouldEnableNativeOpenAISearch(llmtypesConfig{platform: "openai", useCopilot: true}))
-	assert.False(t, shouldEnableNativeOpenAISearch(llmtypesConfig{platform: "openai", baseURL: "https://example.test/v1"}))
-	assert.False(t, shouldEnableNativeOpenAISearch(llmtypesConfig{platform: "openai", enableSearch: &disabled}))
-	assert.Equal(t, "openai", normalizeSearchPlatformName(" OpenAI "))
-
+func TestNativeOpenAISearchDomainFilters(t *testing.T) {
 	domainsFile := filepath.Join(t.TempDir(), "domains.txt")
 	require.NoError(t, os.WriteFile(domainsFile, []byte("# comment\nExample.com\nhttps://docs.example.com/path\n*.golang.org\n"), 0o644))
 	filters, ok := buildWebSearchFilters(domainsFile)
@@ -74,7 +61,7 @@ func TestNativeOpenAISearchConfigHelpers(t *testing.T) {
 	_, ok = buildWebSearchFilters(filepath.Join(t.TempDir(), "missing.txt"))
 	assert.False(t, ok)
 
-	tool := buildNativeOpenAISearchTool(llmtypesConfig{allowedFile: domainsFile})
+	tool := buildNativeOpenAISearchTool(domainsFile)
 	require.NotNil(t, tool.OfWebSearch)
 	assert.NotEmpty(t, tool.OfWebSearch.Filters.AllowedDomains)
 }

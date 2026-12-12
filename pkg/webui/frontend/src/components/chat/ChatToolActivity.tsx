@@ -840,8 +840,9 @@ const ChatToolActivity: React.FC<ChatToolActivityProps> = ({ tools, nested = fal
             )
           );
         const builtin = commands || kind === 'tools';
-        const running = group.some((tool) => getToolActivityStatus(tool) === 'running');
-        const failedCount = group.filter((tool) => getToolActivityStatus(tool) === 'failed').length;
+        const statuses = group.map(getToolActivityStatus);
+        const running = statuses.includes('running');
+        const failedCount = statuses.filter((status) => status === 'failed').length;
         // The group check indicates completion; only wholly failed executions get a cross.
         const failed = codeExecution
           ? group.every((tool) => !tool.inProgress && tool.result?.success === false)
@@ -860,11 +861,7 @@ const ChatToolActivity: React.FC<ChatToolActivityProps> = ({ tools, nested = fal
             : builtin
               ? `${running ? 'Running' : 'Ran'} ${group.length} ${noun}${group.length === 1 ? '' : 's'}`
               : getToolSummary(toolCall);
-        const activityStatus = running
-          ? 'running'
-          : failedCount
-            ? 'failed'
-            : getToolActivityStatus(toolCall);
+        const activityStatus = running ? 'running' : failedCount ? 'failed' : statuses[0];
         const neutral = activityStatus === 'blocked' || activityStatus === 'cancelled';
         const warning = activityStatus === 'unknown' || codeSummary?.unknown;
         const Marker = failed ? X : neutral ? Minus : Check;
@@ -948,7 +945,7 @@ const ChatToolActivity: React.FC<ChatToolActivityProps> = ({ tools, nested = fal
               {() => (
                 <div className="activity-detail-content space-y-2">
                   {group.map((tool, toolIndex) => {
-                    const status = getToolActivityStatus(tool);
+                    const status = statuses[toolIndex];
                     const input = parseToolInput(tool.input);
                     const commandText =
                       getStringField(input, 'command') ||

@@ -164,7 +164,6 @@ type activeRun struct {
 	clientCaps           protocol.ClientCapabilities
 	codeExecution        bool
 	turnTools            agentenv.TurnTools
-	commandAllowedTools  []string
 	browserEnabled       bool
 	withheldBrowser      bool // The manifest omits the browser tool that idle probes list; protected by Service.mu.
 	config               llmtypes.Config
@@ -898,7 +897,8 @@ func (s *Service) reloadRun(ctx context.Context, params protocol.RunReloadParams
 	s.mu.Lock()
 	openParams := run.openParams
 	openParams.Reload = true
-	openParams.Agent.RecipeName = run.config.RecipeName
+	previous := run.config
+	openParams.Agent.RecipeName = previous.RecipeName
 	resources := run.resources
 	runnerID, generation := s.runnerID, s.generation
 	s.mu.Unlock()
@@ -911,8 +911,8 @@ func (s *Service) reloadRun(ctx context.Context, params protocol.RunReloadParams
 	if err != nil {
 		return runnerpayload.RunReloadResult{Refusal: err.Error()}, nil
 	}
-	if run.commandAllowedTools != nil {
-		config.AllowedTools = slices.Clone(run.commandAllowedTools)
+	if previous.RecipeToolRestriction {
+		config.AllowedTools = slices.Clone(previous.AllowedTools)
 		config.RecipeToolRestriction = true
 	}
 	if err := operationCtx.Err(); err != nil {
@@ -1576,14 +1576,7 @@ func (s *Service) executeCommand(ctx context.Context, params runnerpayload.Comma
 		applier.ApplyCommandResult(result)
 	}
 	s.mu.Lock()
-	if strings.TrimSpace(result.RecipeName) != "" {
-		run.config.RecipeName = result.RecipeName
-	}
-	if len(result.AllowedTools) > 0 {
-		run.config.AllowedTools = append([]string(nil), result.AllowedTools...)
-		run.config.RecipeToolRestriction = true
-		run.commandAllowedTools = slices.Clone(result.AllowedTools)
-	}
+	result.ApplyToConfig(&run.config)
 	s.mu.Unlock()
 	return runnerpayload.CommandExecuteResult{
 		Matched:         result.Matched,

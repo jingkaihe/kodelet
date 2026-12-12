@@ -8,19 +8,15 @@ import ChatToolActivity, { ActivityDetails } from '../chat/ChatToolActivity';
 import Spinner from '../Spinner';
 import { ReferenceCodeBlock, ReferenceToolNote } from './reference';
 import { ImageAttachment } from './ToolImageAttachments';
-import { codeCallResult, codeCallStatus } from './toolOutcome';
+import { codeCallDetails, codeCallStatus } from './toolOutcome';
 
-export const codeExecutionCallCounts = (calls: CodeExecutionMetadata['calls']) => {
+export const codeExecutionCallDetails = (calls: CodeExecutionMetadata['calls']) => {
+  const total = calls.length;
   const counts = { failed: 0, blocked: 0, cancelled: 0, unknown: 0, running: 0 };
   for (const call of calls) {
     const status = codeCallStatus(call);
     if (status !== 'done') counts[status]++;
   }
-  return { total: calls.length, ...counts };
-};
-
-export const codeExecutionCallDetails = (calls: CodeExecutionMetadata['calls']) => {
-  const { total, ...counts } = codeExecutionCallCounts(calls);
   const details: Array<{ text: string; status?: string }> = [
     { text: `${total} tool ${total === 1 ? 'call' : 'calls'}` },
   ];
@@ -171,8 +167,7 @@ export default function CodeExecutionRenderer({
         )}
       </Section>
       {meta?.calls?.map((call) => {
-        const running = codeCallStatus(call) === 'running';
-        const result = codeCallResult(call);
+        const { running, result } = codeCallDetails(call);
         const missingDetails = call.detailsOmitted
           ? 'Child tool details exceeded the storage limit.'
           : 'Child tool details were not saved for this invocation.';

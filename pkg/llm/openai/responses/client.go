@@ -328,19 +328,11 @@ func shouldUseResponsesWebSocket(config llmtypes.Config) bool {
 
 func supportsResponsesWebSocket(config llmtypes.Config) bool {
 	platform := resolvePlatformName(config)
-	if platform != "openai" && platform != "codex" {
-		return false
-	}
+	return (platform == defaultOpenAIPlatform || platform == "codex") && usesDefaultEndpoint(config, platform)
+}
 
-	baseURL := strings.TrimRight(getBaseURL(config), "/")
-	switch platform {
-	case "openai":
-		return baseURL == "" || strings.EqualFold(baseURL, strings.TrimRight(openaipreset.BaseURL, "/"))
-	case "codex":
-		return baseURL == "" || strings.EqualFold(baseURL, strings.TrimRight(codexpreset.BaseURL, "/"))
-	default:
-		return false
-	}
+func usesDefaultEndpoint(config llmtypes.Config, platform string) bool {
+	return strings.EqualFold(strings.TrimRight(getBaseURL(config), "/"), strings.TrimRight(getPlatformBaseURL(platform), "/"))
 }
 
 func supportsRemoteCompactionV2(config llmtypes.Config) bool {

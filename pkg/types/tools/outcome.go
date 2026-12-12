@@ -52,8 +52,10 @@ func (c CodeExecutionCall) Outcome() ToolOutcome {
 	if c.DisplayOutcome != "" {
 		return c.DisplayOutcome
 	}
-	if c.Result != nil && c.Result.EffectiveOutcome() != "" {
-		return c.Result.EffectiveOutcome()
+	if c.Result != nil {
+		if outcome := c.Result.EffectiveOutcome(); outcome != "" {
+			return outcome
+		}
 	}
 	if c.Status == "blocked" || c.Status == "cancelled" {
 		return ToolOutcome(c.Status)

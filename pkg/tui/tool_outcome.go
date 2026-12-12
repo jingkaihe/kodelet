@@ -31,11 +31,11 @@ func toolOutcome(tool toolCall) tooltypes.ToolOutcome {
 // invoked tool's name. Prefer the invocation when naming an outcome.
 func outcomeToolName(tool toolCall) string {
 	name := strings.TrimSpace(tool.name)
-	if tool.structured != nil {
-		name = firstNonEmpty(name, tool.structured.ToolName)
+	if name == "" && tool.structured != nil {
+		name = strings.TrimSpace(tool.structured.ToolName)
 		var blocked tooltypes.BlockedMetadata
-		if tooltypes.ExtractMetadata(tool.structured.Metadata, &blocked) {
-			name = firstNonEmpty(name, blocked.ToolName)
+		if name == "" && tooltypes.ExtractMetadata(tool.structured.Metadata, &blocked) {
+			name = blocked.ToolName
 		}
 	}
 	name = sanitizeExtensionUIText(name)

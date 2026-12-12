@@ -596,8 +596,7 @@ func TestServiceReloadRunKeepsIdentityAndRefreshesOnlyItsEnvironment(t *testing.
 	})
 	run, untouched := service.runs["one"], service.runs["two"].environment
 	// A recipe can narrow the environment after run.open; retain those patches.
-	run.config.RecipeName = "read-only"
-	run.commandAllowedTools = []string{"file_read"}
+	agentenv.CommandResult{RecipeName: "read-only", AllowedTools: []string{"file_read"}}.ApplyToConfig(&run.config)
 	config.SyspromptArgs = map[string]string{"version": "new"}
 	result := callService[runnerpayload.RunReloadResult](t, service, protocol.MethodRunReload, protocol.RunReloadParams{
 		RunID: "one", ExpectedEnvironmentRevision: first.EnvironmentRevision,

@@ -202,7 +202,7 @@ func (allowed TurnTools) Allows(name string) bool {
 
 // ToolAllowed intersects the turn patch with host and request restrictions.
 func (allowed TurnTools) ToolAllowed(config llmtypes.Config, name string) bool {
-	return allowed.Denial(config, name) == ""
+	return allowed.Allows(name) && environmentToolAllowed(config, name)
 }
 
 // Denial identifies the policy that denied a tool, or returns an empty outcome
@@ -340,6 +340,17 @@ type CommandResult struct {
 	DisplayOverride bool
 	RecipeName      string
 	AllowedTools    []string
+}
+
+// ApplyToConfig applies only the recipe settings supplied by this command.
+func (r CommandResult) ApplyToConfig(config *llmtypes.Config) {
+	if strings.TrimSpace(r.RecipeName) != "" {
+		config.RecipeName = r.RecipeName
+	}
+	if len(r.AllowedTools) > 0 {
+		config.AllowedTools = slices.Clone(r.AllowedTools)
+		config.RecipeToolRestriction = true
+	}
 }
 
 // Environment is the run-scoped boundary between the central agent loop and its workspace resources.
