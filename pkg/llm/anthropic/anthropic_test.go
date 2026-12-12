@@ -1435,6 +1435,23 @@ return {names, text: reply.text, blocked};
 	}
 }
 
+func TestRecipeRestrictsAdvertisedTools(t *testing.T) {
+	config := llmtypes.Config{AllowedTools: []string{"bash", "file_read"}}
+	thread := &Thread{Thread: base.NewThread(config, "recipe")}
+	thread.SetEnvironment(agentenv.NewLocalEnvironment(t.TempDir(), nil))
+	manifest, err := base.OpenEnvironment(t.Context(), thread)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, base.CloseEnvironment(context.Background(), thread)) })
+	require.Contains(t, manifest.ToolNames(), "file_read")
+
+	thread.SetCommandConfig("limited", []string{"bash"})
+	params, err := thread.messageParams("claude-sonnet-4-6", 256, "system", llmtypes.MessageOpt{})
+	require.NoError(t, err)
+	require.Len(t, params.Tools, 1)
+	require.NotNil(t, params.Tools[0].OfTool)
+	assert.Equal(t, "bash", params.Tools[0].OfTool.Name)
+}
+
 func TestExecuteToolsParallelStreamsAndOrdersResults(t *testing.T) {
 	firstBlock := anthropicToolUseBlockForTest(t, "toolu-first", map[string]any{"value": "first"}, "first_tool")
 	secondBlock := anthropicToolUseBlockForTest(t, "toolu-second", map[string]any{"value": "second"}, "second_tool")

@@ -117,7 +117,7 @@ func extractInputItemImageURLs(item openairesponses.ResponseInputItemUnionParam)
 	return urls
 }
 
-func TestBuildToolsForThreadNativeSearch(t *testing.T) {
+func TestRequestToolsNativeSearch(t *testing.T) {
 	for _, tt := range []struct {
 		name         string
 		platform     string
@@ -146,8 +146,11 @@ func TestBuildToolsForThreadNativeSearch(t *testing.T) {
 				},
 			}
 			thread := &Thread{Thread: base.NewThread(config, "conv-tools")}
-			state := tools.NewBasicState(t.Context(), tools.WithLLMConfig(config), tools.WithExtensionTools([]tooltypes.Tool{&tools.CodeExecuteTool{}}))
-			toolDefs := buildToolsForThread(thread, state, false)
+			thread.SetState(tools.NewBasicState(t.Context(),
+				tools.WithLLMConfig(config),
+				tools.WithExtensionTools([]tooltypes.Tool{&tools.CodeExecuteTool{}}),
+			))
+			toolDefs := thread.requestTools(false)
 			if tt.codeMode == "only" {
 				names := make([]string, 0, len(toolDefs))
 				for _, toolDef := range toolDefs {
@@ -235,22 +238,29 @@ func TestResponsesToolConversionPreservesRawJSONSchema(t *testing.T) {
 	assert.Equal(t, rawSchema, converted[0].OfFunction.Parameters)
 }
 
-func TestBuildToolsForThreadHonorsExtensionAllowedTools(t *testing.T) {
-	state := tools.NewBasicState(context.Background(), tools.WithLLMConfig(llmtypes.Config{
+func TestRequestToolsHonorsExtensionAllowedTools(t *testing.T) {
+	config := llmtypes.Config{
 		Provider: "openai",
 		OpenAI: &llmtypes.OpenAIConfig{
 			Platform: "openai",
 			APIMode:  llmtypes.OpenAIAPIModeResponses,
 		},
-	}))
-	thread := &Thread{Thread: base.NewThread(llmtypes.Config{}, "conv-tools")}
+	}
+	thread := &Thread{Thread: base.NewThread(config, "conv-tools")}
+	thread.SetState(tools.NewBasicState(t.Context(), tools.WithLLMConfig(config)))
 	thread.SetMetadataValue("allowed_tools", []string{"file_write"})
 
-	toolDefs := buildToolsForThread(thread, state, false)
+	toolDefs := thread.requestTools(false)
 
 	require.Len(t, toolDefs, 1)
 	require.NotNil(t, toolDefs[0].OfFunction)
 	assert.Equal(t, "file_write", toolDefs[0].OfFunction.Name)
+
+	// Outside an open run (e.g. manual compaction), the state predates the
+	// recipe. Neither a function nor native search can bypass the new policy.
+	thread.SetCommandConfig("limited", []string{"bash"})
+	thread.SetMetadataValue("allowed_tools", []any{"file_write", openAISearchToolName})
+	assert.Empty(t, thread.requestTools(false))
 }
 
 func TestSendMessageAutoCompactionExcludesIncomingUserUntilReplacementInstalled(t *testing.T) {

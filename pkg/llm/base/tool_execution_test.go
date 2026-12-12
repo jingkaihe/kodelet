@@ -460,6 +460,7 @@ func TestAgentInitPermissionsGateInProcessCalls(t *testing.T) {
 	}
 	thread.config.ExecutionOptions = &llmtypes.ExecutionOptions{AllowedTools: new([]string{})}
 	thread.SetMetadataValue(extensionAllowedToolsMetadataKey, []string{tool.Name()})
+	assert.Empty(t, AvailableToolsForThread(thread, state, false))
 	out := ExecuteToolWithHandler(t.Context(), thread, state, registry, tool.Name(), `{}`, "direct", handler)
 	assert.True(t, out.Result.IsError(), "a patch cannot grant a tool denied by the request")
 	assert.Empty(t, handler.updates)
@@ -477,6 +478,7 @@ func TestAgentInitPermissionsPreserveLegacyFilesystemSearch(t *testing.T) {
 			return !out.Result.IsError()
 		}
 		assert.True(t, call(), "legacy search tools are additive")
+		assert.Equal(t, []string{name}, toolNames(AvailableToolsForThread(thread, state, false)))
 		thread.SetMetadataValue(extensionAllowedToolsMetadataKey, []string{"file_read"})
 		assert.False(t, call(), "turn restrictions still apply")
 		thread.SetMetadataValue(extensionAllowedToolsMetadataKey, []string{name})
@@ -484,6 +486,7 @@ func TestAgentInitPermissionsPreserveLegacyFilesystemSearch(t *testing.T) {
 		assert.False(t, call(), "explicit search disable wins")
 		thread.config.ExecutionOptions = &llmtypes.ExecutionOptions{AllowedTools: new([]string{name})}
 		assert.False(t, call(), "explicit selection intersects the legacy ceiling")
+		assert.Empty(t, AvailableToolsForThread(thread, state, false))
 	}
 }
 

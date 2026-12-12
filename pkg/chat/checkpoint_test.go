@@ -148,12 +148,28 @@ Restricted prompt
 	var calls atomic.Int32
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "Bearer loopback-only", r.Header.Get("Authorization"))
+		call := calls.Add(1)
+		var request struct {
+			Tools []struct{ Name string }
+		}
+		assert.NoError(t, json.NewDecoder(r.Body).Decode(&request))
+		var names []string
+		for _, tool := range request.Tools {
+			names = append(names, tool.Name)
+		}
+		want := []string{"bash", "file_read"}
+		if call == 2 {
+			want = []string{"bash"}
+		}
+		assert.ElementsMatch(t, want, names, "tools advertised on turn %d", call)
+
+		// Attempt file_read even when it wasn't advertised to verify execution too.
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = fmt.Fprintf(w, `data: {"type":"response.output_item.done","item":{"type":"function_call","call_id":"read-%d","name":"file_read","arguments":%q}}
 
 data: {"type":"response.completed","response":{"id":"done","status":"completed"}}
 
-`, calls.Add(1), args)
+`, call, args)
 	}))
 	defer api.Close()
 	originalSettings := viper.AllSettings()

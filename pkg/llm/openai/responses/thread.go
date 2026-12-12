@@ -760,7 +760,7 @@ func (t *Thread) processMessageExchange(
 	}
 
 	// Build tools
-	tools := buildToolsForThread(t, nil, opt.NoToolUse)
+	tools := t.requestTools(opt.NoToolUse)
 	if t.reasoningEffort == llmtypes.ReasoningEffortPersistent && t.persistentTurn == nil {
 		tools = withoutClockTools(tools)
 	}

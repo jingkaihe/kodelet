@@ -1,126 +1,38 @@
 package responses
 
 import (
-	"slices"
-
-	"github.com/jingkaihe/kodelet/pkg/agentenv"
 	"github.com/jingkaihe/kodelet/pkg/llm/base"
-	llmtypes "github.com/jingkaihe/kodelet/pkg/types/llm"
 	tooltypes "github.com/jingkaihe/kodelet/pkg/types/tools"
 
 	"github.com/openai/openai-go/v3/packages/param"
 	"github.com/openai/openai-go/v3/responses"
 )
 
-// buildToolsForThread creates tool definitions and honors per-turn extension tool-list patches.
-func buildToolsForThread(thread llmtypes.Thread, state tooltypes.State, noToolUse bool) []responses.ToolUnionParam {
-	if thread != nil && base.EnvironmentIsOpen(thread) {
-		return buildToolsFromConfig(
-			thread.GetConfig(),
-			base.AvailableEnvironmentToolsForThread(thread, noToolUse),
-			noToolUse,
-			currentAllowedTools(thread),
-		)
-	}
-	if state == nil && thread != nil {
-		state = thread.GetState()
-	}
-	return buildToolsWithAllowed(state, noToolUse, currentAllowedTools(thread))
-}
-
-func buildToolsWithAllowed(state tooltypes.State, noToolUse bool, extensionAllowedTools []string) []responses.ToolUnionParam {
-	var config llmtypes.Config
-	if state != nil {
-		if cfg, ok := state.GetLLMConfig().(llmtypes.Config); ok {
-			config = cfg
-		}
-	}
-
-	var availableTools []tooltypes.Tool
-	if state != nil {
-		availableTools = state.Tools()
-	}
-	return buildToolsFromConfig(config, availableTools, noToolUse, extensionAllowedTools)
-}
-
-func buildToolsFromConfig(config llmtypes.Config, availableTools []tooltypes.Tool, noToolUse bool, extensionAllowedTools agentenv.TurnTools) []responses.ToolUnionParam {
-	if noToolUse || config.ExecutionOptions.ToolsDisabled() {
+// requestTools builds the same declarations for normal turns and compaction.
+func (t *Thread) requestTools(noToolUse bool) []responses.ToolUnionParam {
+	if noToolUse || t.Config.ExecutionOptions.ToolsDisabled() {
 		return nil
 	}
 
-	platform := resolvePlatformName(config)
+	platform := resolvePlatformName(t.Config)
 	llmConfig := llmtypesConfig{
 		platform:    platform,
-		baseURL:     getBaseURL(config),
+		baseURL:     getBaseURL(t.Config),
 		useCopilot:  platform == "copilot",
-		allowedFile: config.AllowedDomainsFile,
+		allowedFile: t.Config.AllowedDomainsFile,
 	}
-	if config.OpenAI != nil {
-		llmConfig.enableSearch = config.OpenAI.EnableSearch
-	}
-	if extensionAllowedTools != nil {
-		availableTools = filterAvailableTools(availableTools, extensionAllowedTools)
+	if t.Config.OpenAI != nil {
+		llmConfig.enableSearch = t.Config.OpenAI.EnableSearch
 	}
 
-	result := make([]responses.ToolUnionParam, 0, len(availableTools)+1)
-	codeOnly := config.EffectiveCodeMode() == "only"
-	// Native search runs at the provider, so enforce the turn policy before advertising it.
-	if !codeOnly && shouldEnableNativeOpenAISearch(llmConfig) && extensionAllowedTools.ToolAllowed(config, openAISearchToolName) {
+	var result []responses.ToolUnionParam
+	// Native search runs at the provider, outside the environment catalog.
+	if t.Config.EffectiveCodeMode() != "only" && shouldEnableNativeOpenAISearch(llmConfig) &&
+		base.ToolAllowedForThread(t, openAISearchToolName) {
 		result = append(result, buildNativeOpenAISearchTool(llmConfig))
 	}
-
-	if len(availableTools) > 0 {
-		allowedTools := make([]tooltypes.Tool, 0, len(availableTools))
-		for _, tool := range availableTools {
-			// Apply the same advertisement rule to both the environment and
-			// state fallback paths, without changing the callable tool catalog.
-			if tool != nil && codeOnly && tool.Name() != "code_execute" && !tooltypes.IsModelOnly(tool) {
-				continue
-			}
-			if tool != nil && config.ExecutionOptions.ToolAllowed(tool.Name()) {
-				allowedTools = append(allowedTools, tool)
-			}
-		}
-		result = append(result, toResponsesAPITools(allowedTools)...)
-	}
-
-	if len(result) == 0 {
-		return nil
-	}
-
-	return result
-}
-
-func filterAvailableTools(tools []tooltypes.Tool, allowed []string) []tooltypes.Tool {
-	filtered := make([]tooltypes.Tool, 0, len(tools))
-	for _, tool := range tools {
-		if tool != nil && slices.Contains(allowed, tool.Name()) {
-			filtered = append(filtered, tool)
-		}
-	}
-	return filtered
-}
-
-func currentAllowedTools(thread llmtypes.Thread) []string {
-	if thread == nil {
-		return nil
-	}
-	metadata := thread.GetMetadata()
-	allowed, ok := metadata["allowed_tools"].([]string)
-	if ok {
-		return allowed
-	}
-	rawList, ok := metadata["allowed_tools"].([]any)
-	if !ok {
-		return nil
-	}
-	converted := make([]string, 0, len(rawList))
-	for _, raw := range rawList {
-		if name, ok := raw.(string); ok {
-			converted = append(converted, name)
-		}
-	}
-	return converted
+	available := base.AvailableEnvironmentToolsForThread(t, false)
+	return append(result, toResponsesAPITools(available)...)
 }
 
 // toResponsesAPITools converts internal tool definitions to Responses API format.

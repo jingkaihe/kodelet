@@ -1652,6 +1652,24 @@ func TestOpenAIProcessMessageExchangeStreamingHandlerSkipsFullTextCallbacks(t *t
 	assert.Equal(t, 1, handler.contentBlockEnds)
 }
 
+func TestRecipeRestrictsAdvertisedTools(t *testing.T) {
+	var request openai.ChatCompletionRequest
+	client := openai.NewClientWithConfig(openAIHTTPClientConfig(func(req *http.Request) (*http.Response, error) {
+		request = decodeOpenAIChatRequest(t, req)
+		return jsonOpenAIResponse(http.StatusOK, `{
+			"choices":[{"message":{"role":"assistant","content":"done"},"finish_reason":"stop"}]
+		}`), nil
+	}))
+	config := llm.Config{Model: "gpt-4o", AllowedTools: []string{"bash", "file_read"}}
+	thread := newTestOpenAIExchangeThread(client, config)
+	thread.SetState(tools.NewBasicState(t.Context(), tools.WithLLMConfig(config), tools.WithMainTools()))
+	thread.SetCommandConfig("limited", []string{"bash"})
+	_, _, err := thread.processMessageExchange(t.Context(), &captureOpenAIMessageHandler{}, config.Model, 32, llm.MessageOpt{DisableUsageLog: true})
+	require.NoError(t, err)
+	require.Len(t, request.Tools, 1)
+	assert.Equal(t, "bash", request.Tools[0].Function.Name)
+}
+
 func TestOpenAIProcessMessageExchangeToolCall(t *testing.T) {
 	client := openai.NewClientWithConfig(openAIHTTPClientConfig(func(_ *http.Request) (*http.Response, error) {
 		return jsonOpenAIResponse(http.StatusOK, `{

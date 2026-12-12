@@ -305,7 +305,7 @@ func (t *Thread) buildRemoteCompactionV2Params(
 		return responses.ResponseNewParams{}, err
 	}
 
-	tools := buildToolsForThread(t, nil, false)
+	tools := t.requestTools(false)
 	if t.reasoningEffort == llmtypes.ReasoningEffortPersistent {
 		tools = withoutClockTools(tools)
 	}

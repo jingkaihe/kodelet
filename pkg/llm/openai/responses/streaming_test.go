@@ -443,7 +443,7 @@ func TestResponsesCodeExecuteAdvertisementAndDispatch(t *testing.T) {
 			thread.SetEnvironment(environment)
 			thread.SetMetadataValue("allowed_tools", []string{"code_execute", "bash", "search_issues"})
 
-			definitions := buildToolsForThread(thread, nil, false)
+			definitions := thread.requestTools(false)
 			var names []string
 			var schema map[string]any
 			for _, definition := range definitions {

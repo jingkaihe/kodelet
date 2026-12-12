@@ -18,19 +18,34 @@ func ToolAllowedForThread(thread llmtypes.Thread, name string) bool {
 
 // AvailableTools returns tools from state while handling disabled tool use and nil state.
 func AvailableTools(state tooltypes.State, noToolUse bool) []tooltypes.Tool {
-	return availableTools(state, noToolUse, nil)
+	if noToolUse || state == nil {
+		return []tooltypes.Tool{}
+	}
+	return state.Tools()
 }
 
-// AvailableToolsForThread returns tools filtered by any per-turn extension tool-list patch.
+// AvailableToolsForThread returns the tools to declare to the model this turn.
 func AvailableToolsForThread(thread llmtypes.Thread, state tooltypes.State, noToolUse bool) []tooltypes.Tool {
-	allowed := currentAllowedTools(thread)
+	if noToolUse || thread == nil {
+		return AvailableTools(state, noToolUse)
+	}
 	var available []tooltypes.Tool
 	if environment := EnvironmentForThread(thread); environment != nil && environment.IsOpen() {
-		available = filterAvailableTools(environment.Manifest().AvailableTools(), noToolUse, allowed)
+		available = environment.Manifest().AvailableTools()
 	} else {
-		available = availableTools(state, noToolUse, allowed)
+		available = AvailableTools(state, false)
 	}
-	return advertisedTools(thread, available)
+
+	// Recipes can narrow permissions after the catalog is pinned. Apply the
+	// same policy as execution without changing the catalog for later turns.
+	config, allowed := thread.GetConfig(), currentAllowedTools(thread)
+	filtered := make([]tooltypes.Tool, 0, len(available))
+	for _, tool := range available {
+		if tool != nil && allowed.ToolAllowed(config, tool.Name()) {
+			filtered = append(filtered, tool)
+		}
+	}
+	return advertisedTools(thread, filtered)
 }
 
 // AvailableEnvironmentToolsForThread returns tools from the run-pinned environment manifest.
@@ -153,30 +168,6 @@ func codeIndexDefinitions(thread llmtypes.Thread, available []tooltypes.Tool) []
 		definitions = append(definitions, definition)
 	}
 	return definitions
-}
-
-func availableTools(state tooltypes.State, noToolUse bool, allowed agentenv.TurnTools) []tooltypes.Tool {
-	if noToolUse || state == nil {
-		return []tooltypes.Tool{}
-	}
-	return filterAvailableTools(state.Tools(), false, allowed)
-}
-
-func filterAvailableTools(tools []tooltypes.Tool, noToolUse bool, allowed agentenv.TurnTools) []tooltypes.Tool {
-	if noToolUse {
-		return []tooltypes.Tool{}
-	}
-	if allowed == nil {
-		return tools
-	}
-
-	filtered := make([]tooltypes.Tool, 0, len(tools))
-	for _, tool := range tools {
-		if tool != nil && allowed.Allows(tool.Name()) {
-			filtered = append(filtered, tool)
-		}
-	}
-	return filtered
 }
 
 func currentAllowedTools(thread llmtypes.Thread) agentenv.TurnTools {
