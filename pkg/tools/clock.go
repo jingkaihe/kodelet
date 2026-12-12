@@ -40,7 +40,7 @@ func (t clockTool) Name() string { return string(t) }
 
 func (t clockTool) Short() string {
 	if t == ClockSleepToolName {
-		return fmt.Sprintf("Wait 1-%d seconds and return the UTC time on wake.", maxClockSleepSeconds)
+		return fmt.Sprintf("Wait 1-%d seconds or until user steering arrives, then return the UTC time.", maxClockSleepSeconds)
 	}
 	return "Return the current UTC time."
 }
@@ -95,6 +95,7 @@ func (t clockTool) Execute(ctx context.Context, _ tooltypes.State, parameters st
 		defer timer.Stop()
 		select {
 		case <-ctx.Done():
+		case <-tooltypes.ClockWakeFromContext(ctx):
 		case <-timer.C:
 		}
 	}

@@ -12,6 +12,7 @@ import (
 
 	"github.com/gorilla/websocket"
 	"github.com/jingkaihe/kodelet/pkg/telemetry"
+	tooltypes "github.com/jingkaihe/kodelet/pkg/types/tools"
 	"github.com/pkg/errors"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -93,7 +94,8 @@ type callResult struct {
 }
 
 type inboundCall struct {
-	cancel context.CancelFunc
+	cancel    context.CancelFunc
+	clockWake chan struct{}
 }
 
 type requestIDContextKey struct{}
@@ -320,30 +322,41 @@ func (p *Peer) call(ctx context.Context, method string, params any, result any, 
 		return err
 	}
 
-	select {
-	case response := <-responseCh:
-		if response.err != nil {
-			return response.err
-		}
-		if response.message.Error != nil {
-			return response.message.Error
-		}
-		if result == nil || len(response.message.Result) == 0 || string(response.message.Result) == "null" {
+	// Enqueue the signal only after the request, even for already queued
+	// steering. Wire IDs scope late notifications to this exact invocation.
+	var wake <-chan struct{}
+	if method == MethodToolExecute {
+		wake = tooltypes.ClockWakeFromContext(ctx)
+	}
+	for {
+		select {
+		case <-wake:
+			wake = nil
+			_ = p.Notify(ctx, MethodToolWakeClock, ToolWakeClockParams{RequestID: id})
+		case response := <-responseCh:
+			if response.err != nil {
+				return response.err
+			}
+			if response.message.Error != nil {
+				return response.message.Error
+			}
+			if result == nil || len(response.message.Result) == 0 || string(response.message.Result) == "null" {
+				return nil
+			}
+			if err := json.Unmarshal(response.message.Result, result); err != nil {
+				return errors.Wrap(err, "failed to decode runner rpc result")
+			}
 			return nil
+		case <-ctx.Done():
+			if p.removePending(id, responseCh) {
+				cancelCtx, cancel := context.WithTimeout(context.Background(), p.config.WriteWait)
+				_ = p.Notify(cancelCtx, MethodOperationCancel, OperationCancelParams{RequestID: id})
+				cancel()
+			}
+			return ctx.Err()
+		case <-p.transportDone:
+			return p.closedError()
 		}
-		if err := json.Unmarshal(response.message.Result, result); err != nil {
-			return errors.Wrap(err, "failed to decode runner rpc result")
-		}
-		return nil
-	case <-ctx.Done():
-		if p.removePending(id, responseCh) {
-			cancelCtx, cancel := context.WithTimeout(context.Background(), p.config.WriteWait)
-			_ = p.Notify(cancelCtx, MethodOperationCancel, OperationCancelParams{RequestID: id})
-			cancel()
-		}
-		return ctx.Err()
-	case <-p.transportDone:
-		return p.closedError()
 	}
 }
 
@@ -619,6 +632,18 @@ func (p *Peer) dispatchResponse(message Message) {
 }
 
 func (p *Peer) dispatchNotification(message Message) {
+	if message.Method == MethodToolWakeClock {
+		var params ToolWakeClockParams
+		if json.Unmarshal(message.Params, &params) == nil {
+			p.inboundMu.Lock()
+			if call := p.inbound[params.RequestID]; call != nil && call.clockWake != nil {
+				close(call.clockWake)
+				call.clockWake = nil
+			}
+			p.inboundMu.Unlock()
+		}
+		return
+	}
 	if message.Method == MethodOperationCancel {
 		var params OperationCancelParams
 		if json.Unmarshal(message.Params, &params) == nil {
@@ -651,6 +676,10 @@ func (p *Peer) dispatchRequest(message Message) {
 	requestCtx, cancel := context.WithCancel(requestCtx)
 	requestCtx = context.WithValue(requestCtx, requestIDContextKey{}, id)
 	call := &inboundCall{cancel: cancel}
+	if message.Method == MethodToolExecute {
+		call.clockWake = make(chan struct{})
+		requestCtx = tooltypes.ContextWithClockWake(requestCtx, call.clockWake)
+	}
 	slots := p.requestSlots
 	controlRequest := isControlRequest(message.Method)
 	if controlRequest {
@@ -763,7 +792,7 @@ func startRPCTrace(ctx context.Context, method string, kind trace.SpanKind) (con
 	switch method {
 	case MethodRunnerRegister, MethodRunnerHeartbeat, MethodRunnerManifestChanged, MethodRunnerGoodbye,
 		MethodRunOpen, MethodRunCheckpoint, MethodRunClose, MethodRunCancel, MethodRunEnvironmentError,
-		MethodCommandExecute, MethodShortcutExecute, MethodLifecycleDispatch, MethodToolExecute, MethodToolUpdate,
+		MethodCommandExecute, MethodShortcutExecute, MethodLifecycleDispatch, MethodToolExecute, MethodToolUpdate, MethodToolWakeClock,
 		MethodConversationFork, MethodWorkspaceGitDiff, MethodWorkspaceGitPrepare, MethodWorkspaceGitCommit,
 		MethodWorkspaceDiscover, MethodWorkspaceInspect, MethodWorkspaceMessageHistory, MethodWorkspaceCWDHints, MethodWorkspaceInventory,
 		MethodWorkspaceTerminalOpen, MethodWorkspaceTerminalClose, MethodWorkspaceTerminalRead, MethodWorkspaceTerminalInput, MethodWorkspaceTerminalResize,

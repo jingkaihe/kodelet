@@ -18,6 +18,7 @@ import (
 	"github.com/jingkaihe/kodelet/pkg/tools"
 	convtypes "github.com/jingkaihe/kodelet/pkg/types/conversations"
 	llmtypes "github.com/jingkaihe/kodelet/pkg/types/llm"
+	tooltypes "github.com/jingkaihe/kodelet/pkg/types/tools"
 	"github.com/openai/openai-go/v3/option"
 	"github.com/openai/openai-go/v3/packages/ssestream"
 	"github.com/openai/openai-go/v3/responses"
@@ -119,6 +120,66 @@ func TestPersistentCodexTurnAcrossTransportsAndSteering(t *testing.T) {
 	require.Len(t, visible, 2)
 	assert.Equal(t, "verify", visible[0].Content)
 	assert.Equal(t, "new constraint", visible[1].Content)
+}
+
+func TestPersistentSteeringWakesOnlyClockSleep(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	store := steer.NewStore(dbtest.OpenTemp(t))
+	thread := persistentTestThread(t)
+	thread.SetStorage(base.Storage{Steering: store})
+	started, finished := make(chan string, 1), make(chan string, 1)
+	release := make(chan struct{})
+	thread.SetState(tools.NewBasicState(ctx, tools.WithLLMConfig(thread.GetConfig()), tools.WithExtensionTools([]tooltypes.Tool{
+		streamingResponsesTestTool{name: "sibling", started: started, finished: finished, release: release},
+	})))
+	handler := &parallelToolCaptureHandler{updates: make(chan string, 1), results: make(chan string, 2)}
+	go func() {
+		defer close(release)
+		select {
+		case <-started:
+		case <-ctx.Done():
+			return
+		}
+		_, err := store.Enqueue(ctx, thread.ConversationID, "change direction", nil)
+		assert.NoError(t, err)
+		// The sibling can only finish after the sleeper has returned.
+		select {
+		case id := <-handler.results:
+			assert.Equal(t, "sleep", id)
+		case <-ctx.Done():
+		}
+	}()
+	requests := 0
+	thread.newStreamingFunc = func(_ context.Context, params responses.ResponseNewParams, _ ...option.RequestOption) *ssestream.Stream[responses.ResponseStreamEventUnion] {
+		requests++
+		done := map[string]any{"type": "response.completed", "response": map[string]any{"id": "done", "status": "completed"}}
+		if requests == 1 {
+			return responseStreamFromMaps(t, []map[string]any{
+				{"type": "response.output_item.done", "output_index": 0, "item": map[string]any{
+					"type": "function_call", "call_id": "sleep", "name": "clock_sleep", "arguments": `{"seconds":600}`,
+				}},
+				{"type": "response.output_item.done", "output_index": 1, "item": map[string]any{
+					"type": "function_call", "call_id": "work", "name": "sibling", "arguments": "{}",
+				}},
+				done,
+			})
+		}
+		items := params.Input.OfInputItemList
+		require.GreaterOrEqual(t, len(items), 3)
+		assert.Equal(t, "change direction", extractInputItemText(items[len(items)-1]))
+		assert.Contains(t, items[len(items)-2].OfFunctionCallOutput.Output.OfString.Value, "done sibling")
+		return responseStreamFromMaps(t, []map[string]any{done})
+	}
+	_, err := thread.SendMessage(ctx, "begin", handler, llmtypes.MessageOpt{DisableUsageLog: true, MaxTurns: 2})
+	require.NoError(t, err)
+	require.NoError(t, ctx.Err())
+	assert.Equal(t, 2, requests)
+	assert.True(t, thread.GetStructuredToolResults()["sleep"].Success)
+	assert.True(t, thread.GetStructuredToolResults()["work"].Success)
+	pending, err := store.Peek(ctx, thread.ConversationID)
+	require.NoError(t, err)
+	assert.Empty(t, pending)
 }
 
 func TestPersistentPrefixSurvivesSQLiteResumeAndEffortChanges(t *testing.T) {

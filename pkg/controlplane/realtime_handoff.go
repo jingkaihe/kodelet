@@ -115,9 +115,7 @@ func (c *realtimeCall) dispatch(ctx context.Context, event llmtypes.RealtimeEven
 				return chat.TurnReceipt{}, errors.New("conversation is busy with an interactive operation")
 			}
 			outcome := &voiceSteerOutcome{done: make(chan struct{})}
-			_, err := s.turns.db.Writer.ExecContext(ctx, `INSERT INTO steering_messages
-				(conversation_id,content,images_json,created_at,source_id) VALUES (?,?,'[]',?,?)`,
-				req.ConversationID, req.Message, time.Now().UTC(), sourceID)
+			_, err := s.steer.EnqueueWithSource(ctx, req.ConversationID, req.Message, nil, sourceID)
 			if err == nil {
 				if run.voiceSteers == nil {
 					run.voiceSteers = make(map[string]*voiceSteerOutcome)

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jingkaihe/kodelet/pkg/db"
@@ -44,17 +45,24 @@ type Message struct {
 
 // Store manages the steering queue in Kodelet's shared SQLite database.
 type Store struct {
-	db *db.DB
+	db      *db.DB
+	mu      sync.Mutex
+	waiters map[string]map[chan struct{}]struct{}
 }
 
 // NewStore returns a steering queue backed by database, which the caller
 // owns and closes after the store. Migrations must have been applied.
 func NewStore(database *db.DB) *Store {
-	return &Store{db: database}
+	return &Store{db: database, waiters: make(map[string]map[chan struct{}]struct{})}
 }
 
 // Enqueue appends a steering message and reports whether messages were already queued.
 func (s *Store) Enqueue(ctx context.Context, conversationID, content string, images []string) (bool, error) {
+	return s.EnqueueWithSource(ctx, conversationID, content, images, "")
+}
+
+// EnqueueWithSource also associates the message with its originating handoff.
+func (s *Store) EnqueueWithSource(ctx context.Context, conversationID, content string, images []string, sourceID string) (bool, error) {
 	normalizedImages, err := normalizeImageInputs(images)
 	if err != nil {
 		return false, err
@@ -75,9 +83,9 @@ func (s *Store) Enqueue(ctx context.Context, conversationID, content string, ima
 	defer tx.Rollback()
 
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO steering_messages (conversation_id, content, images_json, created_at)
-		VALUES (?, ?, ?, ?)
-	`, conversationID, content, string(imagesJSON), time.Now().UTC()); err != nil {
+		INSERT INTO steering_messages (conversation_id, content, images_json, created_at, source_id)
+		VALUES (?, ?, ?, ?, ?)
+	`, conversationID, content, string(imagesJSON), time.Now().UTC(), sourceID); err != nil {
 		return false, errors.Wrap(err, "failed to enqueue steering message")
 	}
 
@@ -92,7 +100,47 @@ func (s *Store) Enqueue(ctx context.Context, conversationID, content string, ima
 		return false, errors.Wrap(err, "failed to commit steering message")
 	}
 
+	s.notify(conversationID)
 	return count > 1, nil
+}
+
+// WatchPending signals current or newly queued steering without consuming it.
+// The caller must stop watching when the tool batch finishes.
+func (s *Store) WatchPending(ctx context.Context, conversationID string) (<-chan struct{}, func(), error) {
+	// Subscribe before reading SQLite so a concurrent commit cannot be lost.
+	ready := make(chan struct{})
+	s.mu.Lock()
+	if s.waiters[conversationID] == nil {
+		s.waiters[conversationID] = make(map[chan struct{}]struct{})
+	}
+	s.waiters[conversationID][ready] = struct{}{}
+	s.mu.Unlock()
+	stop := func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		delete(s.waiters[conversationID], ready)
+		if len(s.waiters[conversationID]) == 0 {
+			delete(s.waiters, conversationID)
+		}
+	}
+	pending, err := s.HasPending(ctx, conversationID)
+	if err != nil {
+		stop()
+		return nil, nil, err
+	}
+	if pending {
+		s.notify(conversationID)
+	}
+	return ready, stop, nil
+}
+
+func (s *Store) notify(conversationID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for ready := range s.waiters[conversationID] {
+		close(ready)
+	}
+	delete(s.waiters, conversationID)
 }
 
 // Peek returns pending steering messages without consuming them.

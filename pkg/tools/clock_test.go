@@ -73,6 +73,21 @@ func TestClockToolsUseUTCAndRespectCancellation(t *testing.T) {
 	})
 }
 
+func TestClockSleepWakesOnSteeringWithoutCancelling(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		state := NewBasicState(t.Context(), WithClockTools())
+		wake := make(chan struct{})
+		ctx := tooltypes.ContextWithClockWake(t.Context(), wake)
+		start := time.Now()
+		time.AfterFunc(7*time.Second, func() { close(wake) })
+		result := RunTool(ctx, state, ClockSleepToolName, `{"seconds":600}`)
+		require.False(t, result.IsError(), result.GetError())
+		assert.Equal(t, 7*time.Second, time.Since(start))
+		assert.Equal(t, time.Now().UTC().Format(time.RFC3339), result.GetResult())
+		assert.NoError(t, ctx.Err())
+	})
+}
+
 func TestClockToolsRequirePersistentCodex(t *testing.T) {
 	config := llmtypes.Config{
 		Provider:        "openai",

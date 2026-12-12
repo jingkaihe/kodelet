@@ -33,6 +33,7 @@ import (
 	runnerregistry "github.com/jingkaihe/kodelet/pkg/runner/registry"
 	convtypes "github.com/jingkaihe/kodelet/pkg/types/conversations"
 	llmtypes "github.com/jingkaihe/kodelet/pkg/types/llm"
+	tooltypes "github.com/jingkaihe/kodelet/pkg/types/tools"
 	"github.com/jingkaihe/kodelet/pkg/version"
 	"github.com/pkg/errors"
 	"github.com/spf13/viper"
@@ -278,6 +279,75 @@ func embeddedRunnerTestConfig(t *testing.T) *ServerConfig {
 		EmbeddedRunner: &EmbeddedRunnerConfig{Workspace: t.TempDir(), Store: store, Settings: map[string]any{
 			"extensions": map[string]any{"enabled": false}, "skills": map[string]any{"enabled": false},
 		}},
+	}
+}
+
+func TestEmbeddedRunnerSteeringWakesClockSleep(t *testing.T) {
+	config := embeddedRunnerTestConfig(t)
+	config.EmbeddedRunner.Settings["code_mode"] = "on"
+	server, _, _ := startEmbeddedRunnerTestServer(t, config, "127.0.0.1:0")
+	require.Eventually(t, func() bool { return server.EmbeddedRunnerStatus().Ready }, 5*time.Second, 10*time.Millisecond)
+	registry := server.runnerRegistry
+	manifest, err := registry.OpenRun(t.Context(), server.EmbeddedRunnerStatus().RunnerID, protocol.RunOpenParams{
+		RunID: "run", ConversationID: "saved", ClockTools: true, CodeExecution: true,
+	})
+	require.NoError(t, err)
+	defer func() {
+		assert.NoError(t, registry.CloseRun(t.Context(), "run", runnerregistry.RunStatusSucceeded, nil))
+	}()
+
+	for _, name := range []string{"clock_sleep", "code_execute"} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			steer := sync.OnceFunc(func() {
+				_, err := server.steer.Enqueue(ctx, "saved", "new instruction", nil)
+				assert.NoError(t, err)
+			})
+			params := runnerpayload.ToolExecuteParams{
+				RunID: "run", ToolCallID: name, Name: name, EnvironmentRevision: manifest.EnvironmentRevision,
+			}
+			var updates func(runnerpayload.ToolUpdateParams)
+			if name == "clock_sleep" {
+				// Steering queued during inference must also interrupt a new sleep.
+				steer()
+				params.Input = json.RawMessage(`{"seconds":600}`)
+			} else {
+				params.ManifestDigest = manifest.Digest
+				params.CallableTools = new([]string{"clock_sleep", "clock_now"})
+				params.Input = mustRunnerJSON(t, map[string]string{"code": `
+const wake = await tools.clock_sleep({seconds: 600});
+const after = await tools.clock_now({});
+return [wake.data, after.data];`})
+				// Wait for the runner to report a live child before steering.
+				updates = func(update runnerpayload.ToolUpdateParams) {
+					var meta tooltypes.CodeExecutionMetadata
+					if tooltypes.ExtractMetadata(update.Result.Structured.Metadata, &meta) && len(meta.Calls) > 0 && meta.Calls[0].Status == "running" {
+						steer()
+					}
+				}
+			}
+			wake, stop, err := server.steer.WatchPending(ctx, "saved")
+			require.NoError(t, err)
+			defer stop()
+			result, err := registry.ExecuteTool(tooltypes.ContextWithClockWake(ctx, wake), params, updates)
+			require.NoError(t, err)
+			require.True(t, result.Result.Structured.Success, result.Result.Error)
+			if name == "clock_sleep" {
+				_, err := time.Parse(time.RFC3339, result.Result.DisplayOutput)
+				require.NoError(t, err)
+			} else {
+				var meta tooltypes.CodeExecutionMetadata
+				require.True(t, tooltypes.ExtractMetadata(result.Result.Structured.Metadata, &meta))
+				require.Len(t, meta.Items, 1)
+				var times []time.Time
+				require.NoError(t, json.Unmarshal(meta.Items[0].Value, &times))
+				assert.Len(t, times, 2, "the script must keep running after the wake")
+			}
+			pending, err := server.steer.Consume(ctx, "saved")
+			require.NoError(t, err)
+			require.Len(t, pending, 1, "only the turn loop consumes steering")
+		})
 	}
 }
 

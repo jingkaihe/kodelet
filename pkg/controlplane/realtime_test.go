@@ -20,6 +20,7 @@ import (
 	"github.com/jingkaihe/kodelet/pkg/db/migrations"
 	"github.com/jingkaihe/kodelet/pkg/extensions"
 	"github.com/jingkaihe/kodelet/pkg/runner/protocol"
+	"github.com/jingkaihe/kodelet/pkg/steer"
 	convtypes "github.com/jingkaihe/kodelet/pkg/types/conversations"
 	llmtypes "github.com/jingkaihe/kodelet/pkg/types/llm"
 	tooltypes "github.com/jingkaihe/kodelet/pkg/types/tools"
@@ -77,7 +78,7 @@ func realtimeTestServer(t *testing.T) (*Server, *testRealtimeSession) {
 	require.NoError(t, err)
 	session := &testRealtimeSession{events: make(chan llmtypes.RealtimeEvent, 16), results: make(chan string, 16)}
 	s := &Server{
-		turns: store, realtime: &testRealtimeProvider{session: session}, runCtx: t.Context(),
+		turns: store, steer: steer.NewStore(store.db), realtime: &testRealtimeProvider{session: session}, runCtx: t.Context(),
 		conversationService: &mockConversationService{getFunc: func(context.Context, string) (*conversations.GetConversationResponse, error) {
 			return &conversations.GetConversationResponse{ID: "saved", Provider: "openai", RawMessages: json.RawMessage("[]")}, nil
 		}},
@@ -276,12 +277,20 @@ func TestRealtimeSteerReconcilesFinishingTurn(t *testing.T) {
 			var wg sync.WaitGroup
 			wg.Add(1)
 			var receipt chat.TurnReceipt
+			wake, stop, err := s.steer.WatchPending(ctx, "saved")
+			require.NoError(t, err)
+			defer stop()
 			go func() {
 				defer wg.Done()
 				var err error
 				receipt, err = call.dispatch(t.Context(), llmtypes.RealtimeEvent{HandoffID: "late", Text: "also fix this"})
 				assert.NoError(t, err)
 			}()
+			select {
+			case <-wake:
+			case <-time.After(time.Second):
+				t.Fatal("voice steering did not wake the sleeping turn")
+			}
 			require.Eventually(t, func() bool { s.activeChatsMu.Lock(); defer s.activeChatsMu.Unlock(); return len(run.voiceSteers) == 1 }, time.Second, time.Millisecond)
 			if consumed {
 				_, err = s.turns.db.Writer.Exec("DELETE FROM steering_messages WHERE source_id='voice:late'")

@@ -46,6 +46,7 @@ const (
 	MethodShortcutExecute            = "shortcut.execute"
 	MethodLifecycleDispatch          = "lifecycle.dispatch"
 	MethodToolExecute                = "tool.execute"
+	MethodToolWakeClock              = "tool.wakeClock"
 	MethodToolChildBegin             = "tool.child.begin"
 	MethodToolChildEnd               = "tool.child.end"
 	MethodToolUpdate                 = "tool.update"
@@ -537,6 +538,11 @@ type EnvironmentErrorParams struct {
 
 // OperationCancelParams cancels one in-flight JSON-RPC request by its wire ID.
 type OperationCancelParams struct {
+	RequestID string `json:"requestId"`
+}
+
+// ToolWakeClockParams wakes clock_sleep within one tool.execute request without cancelling it.
+type ToolWakeClockParams struct {
 	RequestID string `json:"requestId"`
 }
 

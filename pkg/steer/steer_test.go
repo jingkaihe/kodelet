@@ -34,6 +34,41 @@ func TestNewStoreUsesMigratedSchema(t *testing.T) {
 	assert.Equal(t, 1, indexCount)
 }
 
+func TestWatchPendingIsScopedAndDoesNotConsume(t *testing.T) {
+	ctx := t.Context()
+	store, _ := newTestStore(t)
+	watch := func(id string) <-chan struct{} {
+		t.Helper()
+		ready, stop, err := store.WatchPending(ctx, id)
+		require.NoError(t, err)
+		t.Cleanup(stop)
+		return ready
+	}
+	ready := func(ch <-chan struct{}) bool {
+		select {
+		case <-ch:
+			return true
+		default:
+			return false
+		}
+	}
+	first, second, other := watch("one"), watch("one"), watch("other")
+	stopped, stop, err := store.WatchPending(ctx, "one")
+	require.NoError(t, err)
+	stop()
+	_, err = store.Enqueue(ctx, "one", "new message", nil)
+	require.NoError(t, err)
+	assert.True(t, ready(first))
+	assert.True(t, ready(second))
+	assert.False(t, ready(other))
+	assert.False(t, ready(stopped))
+	assert.True(t, ready(watch("one")), "steering already queued")
+	pending, err := store.Consume(ctx, "one")
+	require.NoError(t, err)
+	require.Len(t, pending, 1)
+	assert.False(t, ready(watch("one")), "no stale wake on the next batch")
+}
+
 func TestEnqueuePeekAndConsume(t *testing.T) {
 	ctx := context.Background()
 	store, _ := newTestStore(t)
