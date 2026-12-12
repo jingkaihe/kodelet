@@ -4,8 +4,8 @@ import "context"
 
 type clockWakeKey struct{}
 
-// ContextWithClockWake installs a one-shot signal for clock_sleep, including
-// children of code_execute. It does not cancel any tool or carry user content.
+// ContextWithClockWake installs a one-shot signal for a direct clock_sleep call.
+// It does not cancel any tool or carry user content.
 func ContextWithClockWake(ctx context.Context, wake <-chan struct{}) context.Context {
 	return context.WithValue(ctx, clockWakeKey{}, wake)
 }

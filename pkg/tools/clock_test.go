@@ -15,6 +15,8 @@ import (
 func TestClockToolInputs(t *testing.T) {
 	require.NoError(t, ValidateTools([]string{ClockNowToolName, ClockSleepToolName}))
 	now, sleep := toolRegistry[ClockNowToolName], toolRegistry[ClockSleepToolName]
+	assert.False(t, tooltypes.IsModelOnly(now))
+	assert.True(t, tooltypes.IsModelOnly(sleep))
 	for _, tool := range []tooltypes.Tool{now, sleep} {
 		schema := tooltypes.JSONSchemaForTool(tool)
 		assert.Equal(t, "object", schema["type"])
@@ -80,15 +82,9 @@ func TestClockSleepWakesOnSteeringWithoutCancelling(t *testing.T) {
 		state := NewBasicState(t.Context(), WithClockTools())
 		wake := make(chan struct{})
 		ctx := tooltypes.ContextWithClockWake(t.Context(), wake)
-		ctx = ContextWithCodeExecution(ctx, CodeExecutionContext{})
 		start := time.Now()
 		time.AfterFunc(7*time.Second, func() { close(wake) })
-		var updates int
-		result := RunToolWithUpdates(ctx, state, ClockSleepToolName, `{"seconds":600}`, func(tooltypes.ToolResult) {
-			updates++
-			assert.Equal(t, start, time.Now())
-		})
-		assert.Equal(t, 1, updates)
+		result := RunTool(ctx, state, ClockSleepToolName, `{"seconds":600}`)
 		assert.Equal(t, tooltypes.OutcomeInterruptedByUser, result.StructuredData().Outcome)
 		require.False(t, result.IsError(), result.GetError())
 		assert.Equal(t, 7*time.Second, time.Since(start))

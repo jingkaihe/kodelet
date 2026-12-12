@@ -195,8 +195,7 @@ func (s *BasicState) configureClockTools() {
 	// An explicit allowlist selects from the registry but cannot grant clocks.
 	if !s.clockTools && !ClockToolsEnabled(s.llmConfig) {
 		s.tools = slices.DeleteFunc(s.tools, func(tool tooltypes.Tool) bool {
-			_, clock := tool.(clockTool)
-			return clock
+			return tool.Name() == ClockNowToolName || tool.Name() == ClockSleepToolName
 		})
 		return
 	}

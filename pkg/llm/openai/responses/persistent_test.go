@@ -122,6 +122,34 @@ func TestPersistentCodexTurnAcrossTransportsAndSteering(t *testing.T) {
 	assert.Equal(t, "new constraint", visible[1].Content)
 }
 
+func TestPersistentClockToolsInCodeMode(t *testing.T) {
+	for _, mode := range []string{"on", "only"} {
+		t.Run(mode, func(t *testing.T) {
+			thread := persistentTestThread(t)
+			thread.Config.CodeMode = mode
+			thread.Config.AllowedTools = []string{"code_execute", "clock_now", "clock_sleep"}
+			thread.SetState(tools.NewBasicState(t.Context(), tools.WithLLMConfig(thread.GetConfig())))
+
+			functions := make(map[string]string)
+			for _, tool := range thread.requestTools(false) {
+				if f := tool.OfFunction; f != nil {
+					functions[f.Name] = f.Description.Value
+				}
+			}
+			assert.Contains(t, functions, "clock_sleep")
+			require.Contains(t, functions, "code_execute")
+			assert.NotContains(t, functions["code_execute"], "clock_sleep")
+			if mode == "only" {
+				assert.NotContains(t, functions, "clock_now")
+				assert.Contains(t, functions["code_execute"], "clock_now")
+			} else {
+				assert.Contains(t, functions, "clock_now")
+			}
+			assert.Empty(t, thread.requestTools(true))
+		})
+	}
+}
+
 func TestPersistentSteeringWakesOnlyClockSleep(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()

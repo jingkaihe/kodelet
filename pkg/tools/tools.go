@@ -45,8 +45,8 @@ var toolRegistry = map[string]tooltypes.Tool{
 	"skill":        NewSkillTool(nil, false, false),
 
 	// Run-scoped tools require a grant even when explicitly allowlisted.
-	ClockNowToolName:   clockTool(ClockNowToolName),
-	ClockSleepToolName: clockTool(ClockSleepToolName),
+	ClockNowToolName:   clockNowTool{},
+	ClockSleepToolName: clockSleepTool{},
 }
 
 var virtualToolNames = []string{

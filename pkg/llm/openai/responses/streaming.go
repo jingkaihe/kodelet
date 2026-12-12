@@ -548,8 +548,8 @@ type functionCallInvocation struct {
 	arguments   string
 }
 
-func (call functionCallInvocation) canSleep() bool {
-	return call.name == tools.ClockSleepToolName || call.name == "code_execute"
+func (call functionCallInvocation) isClockSleep() bool {
+	return call.name == tools.ClockSleepToolName
 }
 
 func responseStreamEventErrorMessage(event responses.ResponseStreamEventUnion) string {
@@ -690,10 +690,9 @@ func (t *Thread) executeFunctionCallsParallel(
 		execution base.ToolExecution
 	}
 	completed := make(chan completedToolExecution, len(functionCalls))
-	// One subscription covers every sleeper in this batch. Only clock_sleep
-	// observes the signal; a code_execute parent and its other children keep going.
+	// One subscription wakes all direct sleeps without cancelling sibling calls.
 	var wake <-chan struct{}
-	if t.persistentTurn != nil && t.Steering != nil && slices.ContainsFunc(functionCalls, functionCallInvocation.canSleep) {
+	if t.persistentTurn != nil && t.Steering != nil && slices.ContainsFunc(functionCalls, functionCallInvocation.isClockSleep) {
 		ready, stop, err := t.Steering.WatchPending(ctx, t.ConversationID)
 		if err != nil {
 			logger.G(ctx).WithError(err).Warn("failed to watch for steering during clock sleep")
@@ -729,7 +728,7 @@ func (t *Thread) executeFunctionCallsParallel(
 			}
 
 			toolCtx := ctx
-			if wake != nil && functionCall.canSleep() {
+			if wake != nil && functionCall.isClockSleep() {
 				toolCtx = tooltypes.ContextWithClockWake(ctx, wake)
 			}
 			completed <- completedToolExecution{

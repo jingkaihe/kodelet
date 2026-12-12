@@ -253,8 +253,8 @@ Code mode lets the model call tools from JavaScript scripts through the `code_ex
 code_mode: on # off (default), on, or only
 ```
 
-- `on` adds `code_execute` alongside ordinary tools; `only` advertises just `code_execute` and the `skill` tool, and the model reaches every other permitted tool from scripts.
+- `on` adds `code_execute` alongside ordinary tools; `only` advertises `code_execute` and permitted model-only tools such as `skill` and `clock_sleep`. Scripts can call `clock_now` when permitted, but never `clock_sleep`.
 - Scripts can call only tools the agent is already allowed to use, and hooks still apply. A run whose tool allowlist leaves out `code_execute` runs with code mode off and uses its allowed tools directly.
-- `only` disables provider-native web search. If an extension's `agent.init` tool list removes `code_execute` for a turn, `only` hides the other tools and logs a warning.
+- `only` disables provider-native web search. If an extension's `agent.init` tool list removes `code_execute` for a turn, `only` still hides script-callable tools and warns if no tools remain visible.
 - Override the mode for one run with `kodelet run --code-mode off|on|only` (also `kodelet acp`), the SDK `codeMode` session option, or `code_mode` in an extension-registered profile.
 - Both the daemon and the runner must support code mode. Limits and behavior are described in the manual's "Tool calls as code" section.

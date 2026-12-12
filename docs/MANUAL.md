@@ -1411,7 +1411,9 @@ kodelet run --profile codex --reasoning-effort persistent --max-turns 20 "Fix th
 
 Kodelet asks the model to check its work, retry when necessary and follow through within the requested scope. Unlike a higher per-response effort, persistent mode gives each user message a fixed time budget of **up to 24 hours**, including time spent waiting for tools. Steering, retries and compaction do not extend it. The model can finish early, and cancellation, shorter deadlines, tool restrictions and `--max-turns` still apply. Long runs may consume significantly more quota.
 
-The runner offers `clock_now` (UTC) and `clock_sleep` (a cancellable wait of 1–600 seconds) when permitted. Steering wakes `clock_sleep` early, including inside `code_execute`, without cancelling other tools. The model receives your message after the current tool batch finishes. If using an explicit tool allowlist, include these names to enable them. The selected effort survives resume and fork, but each new user message gets a new deadline. This does not schedule background work or restart interrupted tasks.
+You can steer the agent during a wait without cancelling other tools. If you use a tool allowlist, include `clock_now` to check the time and `clock_sleep` to wait up to 10 minutes at a time.
+
+Resuming or forking a conversation preserves the selected effort. Each new user message gets a fresh deadline. Persistent mode does not schedule background work or restart interrupted tasks.
 
 The TUI and Web UI show how long a wait can last and whether a user message interrupted it. Expand a tool call to see its details. A blocked call or one labelled **Cancelled before execution** did not run. **Outcome unknown** means the tool may have run, but Kodelet could not confirm the result. If the 24-hour limit expires, send another message to continue.
 
@@ -1984,7 +1986,7 @@ code_mode: on
 | --- | --- |
 | `off` (default) | Ordinary tool calls only. |
 | `on` | Adds the `code_execute` tool alongside ordinary tools. |
-| `only` | Shows only `code_execute` and the `skill` tool; all other tools are used through scripts. |
+| `only` | Uses scripts for all tools except those the model must call directly, such as `skill` and `clock_sleep`. |
 
 Scripts run in a sandbox and can use only the tools the agent is already allowed to use; existing permissions and hooks still apply. A session whose tool allowlist leaves out `code_execute`, such as a narrowly scoped subagent profile, runs with code mode off and uses its allowed tools directly. In `only` mode, provider-native web search is unavailable; use `on` if you need it. Both the daemon and the runner must support code mode.
 

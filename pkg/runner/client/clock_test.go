@@ -69,11 +69,20 @@ func TestRunnerClockToolsInCodeMode(t *testing.T) {
 		RunID: "run", ToolCallID: "parent", Name: "code_execute",
 		ManifestDigest: manifest.Digest, CallableTools: new([]string{"clock_now", "clock_sleep"}),
 		Input: mustJSON(t, map[string]string{"code": `
-const before = await tools.clock_now({});
-const after = await tools.clock_sleep({seconds: 1});
-if (before.data !== before.text || after.data !== after.text) throw new Error("clock data not available");
-return [before.data, after.data];`}),
+const now = await tools.clock_now({});
+if (now.data !== now.text) throw new Error("clock data not available");
+try {
+  await tools.clock_sleep({seconds: 1});
+  throw new Error("clock_sleep ran inside a script");
+} catch (e) {
+  if (e.kind !== "blocked") throw e;
+}
+return now.data;`}),
 	}
+	_, err = service.executeTool(t.Context(), params)
+	require.ErrorContains(t, err, "callable set exceeds the pinned manifest")
+
+	params.CallableTools = new([]string{"clock_now"})
 	result, err := service.executeTool(t.Context(), params)
 	require.NoError(t, err)
 	require.True(t, result.Result.Structured.Success, result.Result.Error)
@@ -82,11 +91,11 @@ return [before.data, after.data];`}),
 	require.Len(t, meta.Calls, 2)
 	assert.Equal(t, "clock_now", meta.Calls[0].ToolName)
 	assert.Equal(t, "clock_sleep", meta.Calls[1].ToolName)
+	assert.Equal(t, tooltypes.OutcomeBlocked, meta.Calls[1].Outcome())
 	require.Len(t, meta.Items, 1)
-	var times []time.Time
-	require.NoError(t, json.Unmarshal(meta.Items[0].Value, &times))
-	require.Len(t, times, 2)
-	assert.GreaterOrEqual(t, times[1].Sub(times[0]), time.Second)
+	var now time.Time
+	require.NoError(t, json.Unmarshal(meta.Items[0].Value, &now))
+	assert.False(t, now.IsZero())
 
 	require.NoError(t, service.closeRun(t.Context(), "run"))
 	manifest, err = service.openRun(t.Context(), protocol.RunOpenParams{
