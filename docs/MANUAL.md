@@ -86,8 +86,7 @@ By default the install script uses package-based installation: Homebrew on macOS
 
 ### Prerequisites
 
-For running locally or building from source:
-- Go 1.24 or higher
+Building Kodelet from source requires Go 1.27.5 or higher. You don't need Go to run a prebuilt binary.
 
 ## Usage Modes
 

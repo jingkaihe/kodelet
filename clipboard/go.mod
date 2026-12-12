@@ -1,6 +1,6 @@
 module github.com/jingkaihe/kodelet/clipboard
 
-go 1.27.3
+go 1.27.5
 
 require (
 	github.com/jezek/xgb v1.1.1
