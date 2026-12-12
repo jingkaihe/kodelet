@@ -25,11 +25,11 @@ func (clockSleepTool) Name() string { return ClockSleepToolName }
 func (clockSleepTool) ModelOnly() bool { return true }
 
 func (clockSleepTool) Short() string {
-	return fmt.Sprintf("Wait 1-%d seconds or until user steering arrives, then return the UTC time.", maxClockSleepSeconds)
+	return fmt.Sprintf("Wait 1-%d seconds or until interrupted by user steering.", maxClockSleepSeconds)
 }
 
 func (t clockSleepTool) Description() string {
-	return t.Short() + " The timestamp is in RFC 3339 format. Prefer this to shell sleep so the user can interrupt the wait."
+	return t.Short() + " Returns the current UTC time in RFC 3339 format."
 }
 
 func (clockSleepTool) GenerateSchema() *jsonschema.Schema {
