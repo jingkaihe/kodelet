@@ -329,6 +329,20 @@ func (t *Thread) appendHistoryItemsWithOperation(
 	}
 	t.historyMu.Lock()
 	defer t.historyMu.Unlock()
+	t.appendHistoryItemsLocked(ctx, inputItems, storedItems)
+	if trackExternalAppend && t.activeNoSaveOperation != nil && operation != t.activeNoSaveOperation {
+		t.activeNoSaveOperation.externalAppends = append(
+			t.activeNoSaveOperation.externalAppends,
+			responsesHistoryAppend{
+				inputItems:        cloneResponsesInputItems(inputItems),
+				storedItems:       cloneStoredInputItems(storedItems),
+				userMessageSource: llmtypes.UserMessageSource(ctx),
+			},
+		)
+	}
+}
+
+func (t *Thread) appendHistoryItemsLocked(ctx context.Context, inputItems []responses.ResponseInputItemUnionParam, storedItems []StoredInputItem) {
 	t.inputItems = append(t.inputItems, inputItems...)
 	if len(inputItems) > 0 {
 		t.SetContextBreakdown(nil)
@@ -340,16 +354,6 @@ func (t *Thread) appendHistoryItemsWithOperation(
 		}
 	}
 	t.historyRevision++
-	if trackExternalAppend && t.activeNoSaveOperation != nil && operation != t.activeNoSaveOperation {
-		t.activeNoSaveOperation.externalAppends = append(
-			t.activeNoSaveOperation.externalAppends,
-			responsesHistoryAppend{
-				inputItems:        cloneResponsesInputItems(inputItems),
-				storedItems:       cloneStoredInputItems(storedItems),
-				userMessageSource: llmtypes.UserMessageSource(ctx),
-			},
-		)
-	}
 }
 
 func (t *Thread) inputItemsSnapshot() []responses.ResponseInputItemUnionParam {

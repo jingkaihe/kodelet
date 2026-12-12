@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/avast/retry-go/v4"
@@ -410,6 +409,8 @@ streamLoop:
 		sort.SliceStable(functionCalls, func(i, j int) bool {
 			return functionCalls[i].outputIndex < functionCalls[j].outputIndex
 		})
+		inputs := make([]responses.ResponseInputItemUnionParam, 0, 2*len(functionCalls))
+		stored := make([]StoredInputItem, 0, cap(inputs))
 		for _, functionCall := range functionCalls {
 			handler.HandleToolUse(functionCall.callID, functionCall.name, functionCall.arguments)
 
@@ -423,22 +424,19 @@ streamLoop:
 				},
 			}
 			serverKnownItems = append(serverKnownItems, functionCallItem)
-			t.appendHistoryItems([]responses.ResponseInputItemUnionParam{functionCallItem}, []StoredInputItem{{
+			inputs = append(inputs, functionCallItem)
+			stored = append(stored, StoredInputItem{
 				Type:      "function_call",
 				CallID:    functionCall.callID,
 				Name:      functionCall.name,
 				Arguments: functionCall.arguments,
-			}})
+			})
 		}
 
-		toolExecutions, err := t.executeFunctionCallsParallel(ctx, functionCalls, handler)
-		if err != nil {
-			return result(), err
-		}
+		toolExecutions, executionErr := t.executeFunctionCallsParallel(ctx, functionCalls, handler)
 		for i, toolExecution := range toolExecutions {
 			functionCall := functionCalls[i]
 			toolResult := toolExecution.Result
-			t.SetStructuredToolResult(functionCall.callID, toolExecution.StructuredResult)
 
 			outputUnion, storedOutput, rawOutput := buildStoredFunctionCallOutput(toolResult)
 			inputItem := responses.ResponseInputItemUnionParam{
@@ -447,13 +445,27 @@ streamLoop:
 					Output: outputUnion,
 				},
 			}
-			t.appendHistoryItems([]responses.ResponseInputItemUnionParam{inputItem}, []StoredInputItem{{
+			inputs = append(inputs, inputItem)
+			stored = append(stored, StoredInputItem{
 				Type:      "function_call_output",
 				CallID:    functionCall.callID,
 				Output:    storedOutput,
 				RawOutput: rawOutput,
-			}})
+			})
 			localInputTokens += approximateResponseInputItemTokens(inputItem)
+		}
+		// Publish the entire batch before propagating a failure. A concurrent save
+		// or fork must never see calls without outputs or discard completed work.
+		if len(functionCalls) > 0 {
+			t.historyMu.Lock()
+			t.appendHistoryItemsLocked(ctx, inputs, stored)
+			for i, execution := range toolExecutions {
+				t.SetStructuredToolResult(functionCalls[i].callID, execution.StructuredResult)
+			}
+			t.historyMu.Unlock()
+		}
+		if executionErr != nil {
+			return result(), executionErr
 		}
 		if err := ctx.Err(); err != nil {
 			return result(), err
@@ -672,26 +684,28 @@ func (t *Thread) executeFunctionCallsParallel(
 		execution base.ToolExecution
 	}
 	completed := make(chan completedToolExecution, len(functionCalls))
-
-	var wg sync.WaitGroup
-	wg.Add(len(functionCalls))
+	failed := func(call functionCallInvocation, failure tooltypes.BaseToolResult, err error) base.ToolExecution {
+		structured := failure.StructuredData()
+		structured.ToolName = call.name
+		return base.ToolExecution{
+			Input:            call.arguments,
+			Result:           failure,
+			StructuredResult: structured,
+			RenderedOutput:   t.RendererRegistry.Render(structured),
+			Err:              err,
+		}
+	}
 
 	for i, functionCall := range functionCalls {
 		go func() {
-			defer wg.Done()
-
 			if err := ctx.Err(); err != nil {
-				toolResult := tooltypes.BaseToolResult{Error: err.Error()}
-				structuredResult := toolResult.StructuredData()
-				structuredResult.ToolName = functionCall.name
 				completed <- completedToolExecution{
 					index: i,
-					execution: base.ToolExecution{
-						Input:            functionCall.arguments,
-						Result:           toolResult,
-						StructuredResult: structuredResult,
-						RenderedOutput:   t.RendererRegistry.Render(structuredResult),
-					},
+					execution: failed(functionCall, tooltypes.BaseToolResult{
+						Error:          "Tool not started: " + err.Error(),
+						FailureKind:    "cancelled",
+						FailureOutcome: "not_started",
+					}, nil),
 				}
 				return
 			}
@@ -711,23 +725,25 @@ func (t *Thread) executeFunctionCallsParallel(
 		}()
 	}
 
-	go func() {
-		wg.Wait()
-		close(completed)
-	}()
-
-	for result := range completed {
-		toolExecutions[result.index] = result.execution
-		if result.execution.Err != nil {
-			continue
-		}
+	for range functionCalls {
+		result := <-completed
 		functionCall := functionCalls[result.index]
+		if result.execution.Err != nil {
+			// The runner may have already performed side effects before the
+			// transport failed. Keep the original error for the caller only.
+			result.execution = failed(functionCall, tooltypes.BaseToolResult{
+				Error:          "Tool outcome unknown. Check for side effects before retrying.",
+				FailureKind:    "transport",
+				FailureOutcome: "unknown",
+			}, result.execution.Err)
+		}
+		toolExecutions[result.index] = result.execution
 		handler.HandleToolResult(functionCall.callID, functionCall.name, result.execution.Result)
 	}
 
 	for i, execution := range toolExecutions {
 		if execution.Err != nil {
-			return nil, errors.Wrapf(execution.Err, "failed to execute tool %s", functionCalls[i].name)
+			return toolExecutions, errors.Wrapf(execution.Err, "failed to execute tool %s", functionCalls[i].name)
 		}
 	}
 	return toolExecutions, nil

@@ -14,6 +14,8 @@ import (
 	"github.com/jingkaihe/kodelet/pkg/agentenv"
 	"github.com/jingkaihe/kodelet/pkg/auth"
 	"github.com/jingkaihe/kodelet/pkg/codemode"
+	"github.com/jingkaihe/kodelet/pkg/conversations"
+	"github.com/jingkaihe/kodelet/pkg/db/dbtest"
 	"github.com/jingkaihe/kodelet/pkg/llm/base"
 	"github.com/jingkaihe/kodelet/pkg/telemetry/telemetrytest"
 	"github.com/jingkaihe/kodelet/pkg/tools"
@@ -921,6 +923,96 @@ func TestProcessStreamExecutesFunctionCallsInParallelAndStreamsUpdates(t *testin
 	assert.Contains(t, structuredResults, "call_2")
 }
 
+type interruptedBatchEnvironment struct {
+	*agentenv.LocalEnvironment
+	started chan struct{}
+	fail    func() error
+}
+
+func (e *interruptedBatchEnvironment) ExecuteTool(ctx context.Context, req agentenv.ToolRequest, sink agentenv.ToolUpdateSink) (agentenv.ToolExecution, error) {
+	if req.Name == "clock_sleep" {
+		close(e.started)
+		return agentenv.ToolExecution{}, e.fail()
+	}
+	<-e.started
+	return e.LocalEnvironment.ExecuteTool(ctx, req, sink)
+}
+
+func TestInterruptedParallelBatchSurvivesSQLiteResume(t *testing.T) {
+	for _, failure := range []error{context.Canceled, context.DeadlineExceeded, errors.New("private runner connection error")} {
+		t.Run(failure.Error(), func(t *testing.T) {
+			store := conversations.NewConversationStore(dbtest.OpenTemp(t))
+			open := func() *Thread {
+				thread := persistentTestThread(t)
+				thread.SetConversationID("interrupted-batch")
+				thread.SetStorage(base.Storage{Conversations: store})
+				require.NoError(t, thread.EnablePersistence(t.Context(), true))
+				return thread
+			}
+			thread := open()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			handler := &parallelToolCaptureHandler{results: make(chan string, 2)}
+			thread.SetEnvironment(&interruptedBatchEnvironment{
+				LocalEnvironment: agentenv.NewLocalEnvironmentFromState(thread.GetState(), nil),
+				started:          make(chan struct{}),
+				fail: func() error {
+					select {
+					case id := <-handler.results:
+						assert.Equal(t, "now", id)
+					case <-time.After(3 * time.Second):
+						t.Error("timed out waiting for completed sibling")
+					}
+					assert.NoError(t, thread.SaveConversation(ctx), "checkpoint during execution")
+					if failure == context.Canceled {
+						cancel()
+					}
+					return failure
+				},
+			})
+			requests := 0
+			thread.newStreamingFunc = func(context.Context, responses.ResponseNewParams, ...option.RequestOption) *ssestream.Stream[responses.ResponseStreamEventUnion] {
+				requests++
+				require.Equal(t, 1, requests, "never retry a batch after dispatch")
+				return responseStreamFromMaps(t, []map[string]any{
+					{"type": "response.output_item.done", "output_index": 0, "item": map[string]any{
+						"type": "function_call", "call_id": "wait", "name": "clock_sleep", "arguments": `{"seconds":600}`,
+					}},
+					{"type": "response.output_item.done", "output_index": 1, "item": map[string]any{
+						"type": "function_call", "call_id": "now", "name": "clock_now", "arguments": "{}",
+					}},
+					{"type": "response.completed", "response": map[string]any{"id": "done", "status": "completed"}},
+				})
+			}
+			_, err := thread.SendMessage(ctx, "start", handler, llmtypes.MessageOpt{DisableUsageLog: true})
+			if failure == context.Canceled {
+				require.NoError(t, err, "user cancellation ends the turn normally")
+			} else {
+				require.ErrorIs(t, err, failure)
+			}
+			_, results := handler.snapshot()
+			assert.Equal(t, []string{"now", "wait"}, results)
+			resumed := open()
+			items := resumed.inputItemsSnapshot()
+			require.GreaterOrEqual(t, len(items), 4)
+			batch := items[len(items)-4:]
+			for i, id := range []string{"wait", "now"} {
+				require.NotNil(t, batch[i].OfFunctionCall)
+				assert.Equal(t, id, batch[i].OfFunctionCall.CallID)
+				require.NotNil(t, batch[i+2].OfFunctionCallOutput)
+				assert.Equal(t, id, batch[i+2].OfFunctionCallOutput.CallID.Value)
+			}
+			assert.Contains(t, batch[2].OfFunctionCallOutput.Output.OfString.Value, "outcome unknown")
+			assert.NotContains(t, batch[2].OfFunctionCallOutput.Output.OfString.Value, failure.Error())
+			structured := resumed.GetStructuredToolResults()
+			assert.Contains(t, structured["wait"].Error, "outcome unknown")
+			assert.Equal(t, "clock_sleep", structured["wait"].ToolName)
+			assert.True(t, structured["now"].Success)
+			assert.Contains(t, batch[3].OfFunctionCallOutput.Output.OfString.Value, structured["now"].Timestamp.UTC().Format(time.RFC3339))
+		})
+	}
+}
+
 func TestProcessStreamDoesNotExecuteQueuedFunctionCallsAfterCancellation(t *testing.T) {
 	executed := make(chan struct{}, 1)
 	stream := responseStreamFromMaps(t, []map[string]any{
@@ -1027,6 +1119,7 @@ func TestProcessStreamRechecksCancellationBeforeEachFunctionCall(t *testing.T) {
 	assert.Equal(t, "function_call", thread.storedItems[0].Type)
 	assert.Equal(t, "function_call_output", thread.storedItems[1].Type)
 	assert.Contains(t, thread.storedItems[1].Output, context.Canceled.Error())
+	assert.Contains(t, thread.storedItems[1].Output, "not started")
 	structuredResult, ok := thread.GetStructuredToolResults()["call_cancelled_during_launch"]
 	require.True(t, ok)
 	assert.False(t, structuredResult.Success)
