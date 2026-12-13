@@ -47,34 +47,33 @@
   }
 }
 
-/* Refined prose styling for markdown content */
-.chat-prose {
+/* Shared Markdown rules for chat messages, thoughts and compact tool output. */
+.chat-prose,
+.prose-enhanced {
   max-width: none;
   min-width: 0;
   color: var(--kodelet-dark);
-  line-height: 1.75;
   overflow-wrap: anywhere;
   word-break: break-word;
 }
 
-.chat-prose > *:first-child,
-.prose-enhanced > *:first-child {
+.chat-prose {
+  line-height: 1.75;
+}
+
+:is(.chat-prose, .prose-enhanced, .tool-compact-markdown) > *:first-child {
   margin-top: 0;
 }
 
-.chat-prose > *:last-child,
-.prose-enhanced > *:last-child {
+:is(.chat-prose, .prose-enhanced, .tool-compact-markdown) > *:last-child {
   margin-bottom: 0;
 }
 
-.chat-prose p {
+:is(.chat-prose, .prose-enhanced) p {
   margin-bottom: 0.95rem;
 }
 
-.chat-prose h1,
-.chat-prose h2,
-.chat-prose h3,
-.chat-prose h4 {
+.chat-prose :is(h1, h2, h3, h4) {
   margin: 1.35rem 0 0.65rem;
   color: var(--kodelet-dark);
 }
@@ -97,11 +96,11 @@
   padding-left: 1.4rem;
 }
 
-.chat-prose ul {
+:is(.chat-prose, .prose-enhanced, .tool-compact-markdown) ul {
   list-style: disc outside;
 }
 
-.chat-prose ol {
+:is(.chat-prose, .prose-enhanced, .tool-compact-markdown) ol {
   list-style: decimal outside;
 }
 
@@ -119,7 +118,7 @@
   margin-top: 0.95rem;
 }
 
-.chat-prose blockquote {
+:is(.chat-prose, .prose-enhanced) blockquote {
   margin: 1rem 0;
   border-left: 3px solid color-mix(in srgb, var(--kodelet-orange) 32%, transparent);
   padding-left: 1rem;
@@ -127,8 +126,7 @@
   font-style: italic;
 }
 
-.chat-prose a {
-  color: var(--kodelet-link);
+:is(.chat-prose, .prose-enhanced, .tool-compact-markdown) a {
   text-decoration: underline;
   text-decoration-thickness: 1px;
   text-underline-offset: 0.16em;
@@ -136,7 +134,16 @@
   word-break: break-word;
 }
 
-.chat-prose a:hover {
+.chat-prose a {
+  color: var(--kodelet-link);
+}
+
+.prose-enhanced a,
+.tool-compact-markdown a {
+  color: var(--kodelet-blue);
+}
+
+:is(.chat-prose, .prose-enhanced, .tool-compact-markdown) a:hover {
   color: var(--kodelet-orange);
 }
 
@@ -172,8 +179,7 @@
   vertical-align: top;
 }
 
-.chat-markdown-table th:not([align]),
-.chat-markdown-table td:not([align]) {
+:is(.chat-markdown-table, .tool-compact-markdown) :is(th, td):not([align]) {
   text-align: left;
 }
 
@@ -186,11 +192,11 @@
   letter-spacing: 0.01em;
 }
 
-.chat-markdown-table tbody tr:last-child td {
+:is(.chat-markdown-table, .tool-compact-markdown) tbody tr:last-child td {
   border-bottom: 0;
 }
 
-.chat-markdown-table tr > :last-child {
+:is(.chat-markdown-table, .tool-compact-markdown) tr > :last-child {
   border-right: 0;
 }
 
@@ -204,18 +210,21 @@
   box-shadow: none;
 }
 
-.chat-prose code {
-  background: color-mix(in srgb, var(--kodelet-dark) 2%, var(--kodelet-light));
+:is(.chat-prose, .prose-enhanced) code {
   color: var(--kodelet-dark);
-  padding: 0.12rem 0.36rem;
-  border-radius: 0.2rem;
   font-size: 0.78em;
   font-family: var(--font-mono);
   line-height: 1.32;
+}
+
+.chat-prose code {
+  background: color-mix(in srgb, var(--kodelet-dark) 2%, var(--kodelet-light));
+  padding: 0.12rem 0.36rem;
+  border-radius: 0.2rem;
   border: 1px solid color-mix(in srgb, var(--kodelet-dark) 10%, transparent);
 }
 
-.chat-prose :not(pre) > code {
+:is(.chat-prose, .prose-enhanced) :not(pre) > code {
   white-space: break-spaces;
   overflow-wrap: anywhere;
   word-break: break-word;
@@ -223,19 +232,22 @@
   -webkit-box-decoration-break: clone;
 }
 
-.chat-prose pre code {
-  background: transparent;
-  color: var(--kodelet-dark);
+:is(.chat-prose, .prose-enhanced) pre code {
   padding: 0;
   border: none;
   border-radius: 0;
+  white-space: pre;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
+.chat-prose pre code {
+  background: transparent;
+  color: var(--kodelet-dark);
   font-size: 0.8125rem;
   line-height: 1.5;
   text-shadow: none;
   tab-size: 4;
-  white-space: pre;
-  overflow-wrap: normal;
-  word-break: normal;
 }
 
 .chat-code-block {
@@ -263,26 +275,12 @@
 
 /* Enhanced prose styling for subagent and other technical content */
 .prose-enhanced {
-  max-width: none;
-  min-width: 0;
-  color: var(--kodelet-dark);
   font-family: var(--font-body);
   font-size: 0.95rem;
   line-height: 1.72;
-  overflow-wrap: anywhere;
-  word-break: break-word;
 }
 
-.prose-enhanced p {
-  margin-bottom: 0.95rem;
-}
-
-.prose-enhanced h1,
-.prose-enhanced h2,
-.prose-enhanced h3,
-.prose-enhanced h4,
-.prose-enhanced h5,
-.prose-enhanced h6 {
+.prose-enhanced :is(h1, h2, h3, h4, h5, h6) {
   margin-top: 1.4rem;
   margin-bottom: 0.65rem;
   font-family: var(--font-heading);
@@ -305,21 +303,9 @@
 
 .prose-enhanced code {
   background-color: color-mix(in srgb, var(--kodelet-light-gray) 72%, transparent);
-  color: var(--kodelet-dark);
   padding: 0.1rem 0.34rem;
   border-radius: 0.32rem;
-  font-size: 0.78em;
-  font-family: var(--font-mono);
-  line-height: 1.32;
   border: 1px solid color-mix(in srgb, var(--kodelet-mid-gray) 22%, transparent);
-}
-
-.prose-enhanced :not(pre) > code {
-  white-space: break-spaces;
-  overflow-wrap: anywhere;
-  word-break: break-word;
-  box-decoration-break: clone;
-  -webkit-box-decoration-break: clone;
 }
 
 .prose-enhanced pre {
@@ -334,14 +320,8 @@
 
 .prose-enhanced pre code {
   background-color: transparent;
-  padding: 0;
-  border: none;
-  border-radius: 0;
   font-size: 0.875rem;
   line-height: 1.6;
-  white-space: pre;
-  overflow-wrap: normal;
-  word-break: normal;
 }
 
 .prose-enhanced ul,
@@ -350,28 +330,30 @@
   padding-left: 1.5rem;
 }
 
-.prose-enhanced ul {
-  list-style: disc outside;
-}
-
-.prose-enhanced ol {
-  list-style: decimal outside;
-}
-
 .prose-enhanced li {
   margin-bottom: 0.5rem;
-}
-
-.prose-enhanced blockquote {
-  border-left: 3px solid color-mix(in srgb, var(--kodelet-orange) 32%, transparent);
-  margin: 1rem 0;
-  padding-left: 1rem;
-  font-style: italic;
-  color: var(--kodelet-muted);
 }
 
 .prose-enhanced table {
   width: 100%;
   border-collapse: collapse;
   margin: 1rem 0;
+}
+
+.prose-enhanced th,
+.prose-enhanced td {
+  border: 1px solid color-mix(in srgb, var(--kodelet-dark) 20%, transparent);
+  padding: 0.5rem;
+  text-align: left;
+}
+
+.prose-enhanced th {
+  background-color: color-mix(in srgb, var(--kodelet-light-gray) 55%, transparent);
+  font-weight: 600;
+}
+
+.prose-enhanced hr {
+  border: none;
+  border-top: 1px solid color-mix(in srgb, var(--kodelet-dark) 12%, transparent);
+  margin: 2rem 0;
 }

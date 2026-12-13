@@ -9,7 +9,7 @@ import type {
 } from '../../types';
 import { cn } from '../../utils';
 import Spinner from '../Spinner';
-import { ReferenceToolNote, renderSafeMarkdown } from './reference';
+import { ReferenceMarkdown, ReferenceToolNote } from './reference';
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -233,11 +233,7 @@ const TaskRunRenderer: React.FC<ToolRenderProps> = ({ toolResult, isPartial = fa
       ) : null}
 
       {renderedOutput ? (
-        <div
-          className="tool-compact-markdown task-run-response"
-          // biome-ignore lint/security/noDangerouslySetInnerHtml: renderSafeMarkdown escapes raw HTML and rejects unsafe link and image URLs.
-          dangerouslySetInnerHTML={{ __html: renderSafeMarkdown(renderedOutput) }}
-        />
+        <ReferenceMarkdown className="task-run-response" content={renderedOutput} />
       ) : toolResult.success ? (
         <div className="quiet-tool-empty">Agent completed without a response.</div>
       ) : null}

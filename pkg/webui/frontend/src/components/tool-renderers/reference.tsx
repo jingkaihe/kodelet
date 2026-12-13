@@ -450,6 +450,20 @@ safeMarkdownRenderer.image = (href, title, text) =>
 export const renderSafeMarkdown = (content?: string | null): string =>
   content ? (marked.parse(content, { renderer: safeMarkdownRenderer }) as string) || '' : '';
 
+export const ReferenceMarkdown = ({
+  content,
+  className,
+}: {
+  content: string;
+  className?: string;
+}) => (
+  <div
+    className={cn('tool-compact-markdown', className)}
+    // biome-ignore lint/security/noDangerouslySetInnerHtml: renderSafeMarkdown escapes raw HTML and rejects unsafe link and image URLs.
+    dangerouslySetInnerHTML={{ __html: renderSafeMarkdown(content) }}
+  />
+);
+
 export const formatReferenceSize = (value?: number | null): string => {
   if (value === null || value === undefined) {
     return '';

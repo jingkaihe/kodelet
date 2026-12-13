@@ -11,7 +11,7 @@ const meta = {
     copyText: 'Copyable message text',
     messageRole: 'user',
     children: (
-      <div className="chat-prose max-w-none text-kodelet-dark">
+      <div className="chat-prose">
         <p>Extract this panel so message chrome can be tested in isolation.</p>
       </div>
     ),
@@ -35,7 +35,7 @@ export const AssistantMessage: Story = {
     copyText: '',
     messageRole: 'assistant',
     children: (
-      <div className="chat-prose max-w-none text-kodelet-dark">
+      <div className="chat-prose">
         <p>The transcript can now compose this frame around assistant blocks.</p>
       </div>
     ),

@@ -199,34 +199,3 @@
   font-size: 0.72rem;
   white-space: nowrap;
 }
-
-.prose-enhanced th,
-.prose-enhanced td {
-  border: 1px solid color-mix(in srgb, var(--kodelet-dark) 20%, transparent);
-  padding: 0.5rem;
-  text-align: left;
-}
-
-.prose-enhanced th {
-  background-color: color-mix(in srgb, var(--kodelet-light-gray) 55%, transparent);
-  font-weight: 600;
-}
-
-.prose-enhanced a {
-  color: var(--kodelet-blue);
-  text-decoration: underline;
-  text-decoration-thickness: 1px;
-  text-underline-offset: 0.16em;
-  overflow-wrap: anywhere;
-  word-break: break-word;
-}
-
-.prose-enhanced a:hover {
-  color: var(--kodelet-orange);
-}
-
-.prose-enhanced hr {
-  border: none;
-  border-top: 1px solid color-mix(in srgb, var(--kodelet-dark) 12%, transparent);
-  margin: 2rem 0;
-}

@@ -76,12 +76,8 @@ const renderContent = (
 
   return content
     .map((block) => {
-      if (block.type === 'text') {
-        return parseMarkdown(block.text || '', isStreaming);
-      }
-
-      if (block.type === 'slash-command') {
-        return parseMarkdown(block.text || '');
+      if (block.type === 'text' || block.type === 'slash-command') {
+        return parseMarkdown(block.text || '', block.type === 'text' && isStreaming);
       }
 
       if (block.type === 'image') {
@@ -119,10 +115,9 @@ const renderContent = (
 interface MarkdownContentProps {
   content: string | ContentBlock[] | undefined;
   isStreaming?: boolean;
-  className: string;
 }
 
-const MarkdownContent = React.memo(({ content, isStreaming, className }: MarkdownContentProps) => {
+const MarkdownContent = React.memo(({ content, isStreaming }: MarkdownContentProps) => {
   // Parse only changed content, including within a long, actively streaming turn.
   const html = useMemo(() => renderContent(content, isStreaming), [content, isStreaming]);
   const markup = useMemo(() => ({ __html: html }), [html]);
@@ -148,7 +143,7 @@ const MarkdownContent = React.memo(({ content, isStreaming, className }: Markdow
   return (
     <>
       {/* biome-ignore lint/security/noDangerouslySetInnerHtml: Only renderContent supplies HTML: Markdown escapes raw HTML and rejects unsafe URLs; uploaded image URLs are validated and attribute-escaped. */}
-      <div ref={contentRef} className={className} dangerouslySetInnerHTML={markup} />
+      <div ref={contentRef} className="chat-prose" dangerouslySetInnerHTML={markup} />
       {codeBlocks.map(({ element, content }, index) =>
         createPortal(
           <CopyButton className="chat-code-copy-button" content={content} label="Copy code" />,
@@ -168,19 +163,11 @@ const normalizeThinkingMarkdown = (content: string): string =>
     .replace(/([.!?])(?=#{1,6}\s)/g, '$1\n\n');
 
 const renderThinkingContent = (content: string, isStreaming = false) => {
-  const hasThinkingContent = extractContentText(content).trim().length > 0;
-
-  if (!hasThinkingContent) {
+  if (!content.trim()) {
     return <p className="text-sm italic text-kodelet-blue/80">Reasoning complete.</p>;
   }
 
-  return (
-    <MarkdownContent
-      className="chat-prose max-w-none text-kodelet-dark"
-      content={normalizeThinkingMarkdown(content)}
-      isStreaming={isStreaming}
-    />
-  );
+  return <MarkdownContent content={normalizeThinkingMarkdown(content)} isStreaming={isStreaming} />;
 };
 
 const renderCompletedThinkingGroup = (
@@ -216,40 +203,20 @@ const renderCompletedThinkingGroup = (
   );
 };
 
-const extractContentText = (content: string | ContentBlock[] | undefined): string => {
-  if (!content) {
-    return '';
-  }
-
-  if (typeof content === 'string') {
-    return content;
-  }
-
+const getMessageBlockCopyText = (content: string | ContentBlock[] | undefined): string => {
+  if (!content || typeof content === 'string') return content || '';
   return content
     .map((block) => {
-      if (block.type === 'text') {
-        return block.text || '';
-      }
-
-      if (block.type === 'slash-command') {
-        return block.text || '';
-      }
-
-      if (block.type === 'image') {
-        return '[image]';
-      }
-
+      if (block.type === 'image') return '[image]';
+      if (block.type === 'text' || block.type === 'slash-command') return block.text;
       return '';
     })
     .filter(Boolean)
     .join('\n\n');
 };
 
-const getMessageBlockCopyText = (content: string | ContentBlock[] | undefined): string =>
-  extractContentText(content);
-
-const renderSlashCommandCard = (text: string) => (
-  <div className="slash-command-card" data-testid="slash-command-card">
+const renderSlashCommandCard = (text: string, key?: string) => (
+  <div className="slash-command-card" data-testid="slash-command-card" key={key}>
     <SquareSlash
       aria-hidden="true"
       className="slash-command-card-icon"
@@ -269,34 +236,17 @@ const renderUserContent = (content: string | ContentBlock[] | undefined): React.
     return isSlashCommandText(content) ? (
       renderSlashCommandCard(content)
     ) : (
-      <MarkdownContent className="chat-prose max-w-none text-kodelet-dark" content={content} />
+      <MarkdownContent content={content} />
     );
   }
 
   return content.map((block, index) => {
-    if (block.type === 'slash-command') {
-      return (
-        <React.Fragment key={`${block.type}-${index}-${block.text || ''}`}>
-          {renderSlashCommandCard(block.text || '')}
-        </React.Fragment>
-      );
+    const text = block.text || '';
+    if (block.type === 'slash-command' || (block.type === 'text' && isSlashCommandText(text))) {
+      return renderSlashCommandCard(text, `${block.type}-${index}-${text}`);
     }
 
-    if (block.type === 'text' && block.text && isSlashCommandText(block.text)) {
-      return (
-        <React.Fragment key={`slash-text-${index}-${block.text}`}>
-          {renderSlashCommandCard(block.text)}
-        </React.Fragment>
-      );
-    }
-
-    return (
-      <MarkdownContent
-        key={`${block.type}-${index}`}
-        className="chat-prose max-w-none text-kodelet-dark"
-        content={[block]}
-      />
-    );
+    return <MarkdownContent key={`${block.type}-${index}`} content={[block]} />;
   });
 };
 
@@ -370,10 +320,7 @@ const TranscriptMessage = React.memo(
                 </summary>
                 <div className="activity-detail-content">
                   {compaction.method === 'summary' && compaction.summary?.trim() ? (
-                    <MarkdownContent
-                      className="chat-prose max-w-none text-kodelet-dark"
-                      content={compaction.summary}
-                    />
+                    <MarkdownContent content={compaction.summary} />
                   ) : (
                     <p className="text-sm text-kodelet-dark">Completed</p>
                   )}
@@ -408,7 +355,6 @@ const TranscriptMessage = React.memo(
             continue;
           }
 
-          const hasThinkingContent = extractContentText(block.content).trim().length > 0;
           renderedBlocks.push(
             <div key={`thinking-${blockIndex}`} className="activity-stack activity-stack-thinking">
               <output
@@ -421,7 +367,7 @@ const TranscriptMessage = React.memo(
                     <span className="tool-summary-label">Thinking</span>
                   </span>
                 </div>
-                {hasThinkingContent ? (
+                {block.content.trim() ? (
                   <div className="activity-detail-content activity-detail-content-live">
                     {renderThinkingContent(block.content, isStreaming)}
                   </div>
@@ -457,7 +403,6 @@ const TranscriptMessage = React.memo(
         renderedBlocks.push(
           <div key={`message-${blockIndex}`} className="group/message relative">
             <MarkdownContent
-              className="chat-prose max-w-none text-kodelet-dark"
               content={block.content}
               isStreaming={isStreaming && Boolean(block.inProgress)}
             />

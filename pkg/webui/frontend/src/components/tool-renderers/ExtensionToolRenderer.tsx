@@ -4,9 +4,9 @@ import {
   formatReferenceDuration,
   getExtensionToolPresentation,
   ReferenceCodeBlock,
+  ReferenceMarkdown,
   ReferenceTerminal,
   ReferenceToolNote,
-  renderSafeMarkdown,
 } from './reference';
 import { formatJsonObjectOrArray } from './shared';
 import TaskRunRenderer, { getTaskRunSnapshot } from './TaskRunRenderer';
@@ -44,11 +44,7 @@ const ExtensionToolRenderer: React.FC<ToolRenderProps> = ({ toolResult, toolInpu
 
         {body ? (
           hasPresentationBody && presentation.format === 'markdown' ? (
-            <div
-              className="tool-compact-markdown extension-presentation-body"
-              // biome-ignore lint/security/noDangerouslySetInnerHtml: renderSafeMarkdown escapes raw HTML and rejects unsafe link and image URLs.
-              dangerouslySetInnerHTML={{ __html: renderSafeMarkdown(body) }}
-            />
+            <ReferenceMarkdown className="extension-presentation-body" content={body} />
           ) : hasPresentationBody ? (
             <div className="extension-presentation-body">{body}</div>
           ) : formattedFallback ? (

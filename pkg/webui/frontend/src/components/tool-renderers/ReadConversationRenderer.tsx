@@ -1,6 +1,6 @@
 import type React from 'react';
 import type { ReadConversationMetadata, ToolResult } from '../../types';
-import { renderSafeMarkdown } from './reference';
+import { ReferenceMarkdown } from './reference';
 
 interface ReadConversationRendererProps {
   toolResult: ToolResult;
@@ -64,11 +64,7 @@ const ReadConversationRenderer: React.FC<ReadConversationRendererProps> = ({ too
       ) : null}
 
       {content ? (
-        <div
-          className="tool-compact-markdown read-conversation-summary"
-          // biome-ignore lint/security/noDangerouslySetInnerHtml: renderSafeMarkdown escapes raw HTML and rejects unsafe link and image URLs.
-          dangerouslySetInnerHTML={{ __html: renderSafeMarkdown(content) }}
-        />
+        <ReferenceMarkdown content={content} />
       ) : (
         <div className="quiet-tool-empty">No conversation summary returned.</div>
       )}

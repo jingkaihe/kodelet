@@ -76,15 +76,21 @@
   color: var(--kodelet-muted);
 }
 
-.skill-tool-path {
-  width: fit-content;
-  max-width: 100%;
+.skill-tool-path,
+.quiet-tool-path,
+.apply-patch-path {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: var(--font-mono);
   font-size: 0.73rem;
   color: color-mix(in srgb, var(--kodelet-dark) 85%, var(--kodelet-light));
+}
+
+.skill-tool-path,
+.quiet-tool-path {
+  width: fit-content;
+  max-width: 100%;
 }
 
 .quiet-tool-detail {
@@ -119,8 +125,7 @@
   color: var(--kodelet-muted);
 }
 
-.quiet-tool-muted.mono,
-.quiet-tool-path {
+.quiet-tool-muted.mono {
   font-family: var(--font-mono);
 }
 
@@ -129,17 +134,8 @@
   color: var(--kodelet-error);
 }
 
-.quiet-tool-path {
-  width: fit-content;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 0.73rem;
-  color: color-mix(in srgb, var(--kodelet-dark) 85%, var(--kodelet-light));
-}
-
-.quiet-tool-empty {
+.quiet-tool-empty,
+.apply-patch-empty {
   font-family: var(--font-heading);
   font-size: 0.76rem;
   color: var(--kodelet-muted);
@@ -156,7 +152,8 @@
   gap: 0.46rem;
 }
 
-.extension-presentation-body {
+.extension-presentation-body,
+.tool-compact-markdown {
   max-height: 26rem;
   overflow: auto;
   color: color-mix(in srgb, var(--kodelet-dark) 85%, var(--kodelet-light));
@@ -164,8 +161,11 @@
   font-size: 0.82rem;
   line-height: 1.56;
   overflow-wrap: anywhere;
-  white-space: pre-wrap;
   word-break: break-word;
+}
+
+.extension-presentation-body {
+  white-space: pre-wrap;
 }
 
 /* Markdown bodies grow with the card; their code blocks and tables scroll on their own. */
@@ -205,26 +205,10 @@
 }
 
 .tool-compact-markdown {
-  max-height: 26rem;
-  overflow: auto;
   padding: 0.72rem 0.78rem;
   border: 1px solid color-mix(in srgb, var(--kodelet-mid-gray) 16%, transparent);
   border-radius: 0.58rem;
   background: color-mix(in srgb, var(--kodelet-surface) 38%, transparent);
-  color: color-mix(in srgb, var(--kodelet-dark) 85%, var(--kodelet-light));
-  font-family: var(--font-body);
-  font-size: 0.82rem;
-  line-height: 1.56;
-  overflow-wrap: anywhere;
-  word-break: break-word;
-}
-
-.tool-compact-markdown > *:first-child {
-  margin-top: 0;
-}
-
-.tool-compact-markdown > *:last-child {
-  margin-bottom: 0;
 }
 
 .tool-compact-markdown p {
@@ -241,12 +225,7 @@
   margin-bottom: 0;
 }
 
-.tool-compact-markdown h1,
-.tool-compact-markdown h2,
-.tool-compact-markdown h3,
-.tool-compact-markdown h4,
-.tool-compact-markdown h5,
-.tool-compact-markdown h6 {
+.tool-compact-markdown :is(h1, h2, h3, h4, h5, h6) {
   margin: 0.72rem 0 0.34rem;
   font-family: var(--font-heading);
   font-weight: 650;
@@ -258,10 +237,7 @@
   font-size: 0.9rem;
 }
 
-.tool-compact-markdown h3,
-.tool-compact-markdown h4,
-.tool-compact-markdown h5,
-.tool-compact-markdown h6 {
+.tool-compact-markdown :is(h3, h4, h5, h6) {
   font-size: 0.84rem;
 }
 
@@ -271,29 +247,8 @@
   padding-left: 1.08rem;
 }
 
-.tool-compact-markdown ul {
-  list-style: disc outside;
-}
-
-.tool-compact-markdown ol {
-  list-style: decimal outside;
-}
-
 .tool-compact-markdown li {
   margin-bottom: 0.28rem;
-}
-
-.tool-compact-markdown a {
-  color: var(--kodelet-blue);
-  text-decoration: underline;
-  text-decoration-thickness: 1px;
-  text-underline-offset: 0.16em;
-  overflow-wrap: anywhere;
-  word-break: break-word;
-}
-
-.tool-compact-markdown a:hover {
-  color: var(--kodelet-orange);
 }
 
 .tool-compact-markdown code {
@@ -349,11 +304,6 @@
   overflow-wrap: anywhere;
 }
 
-.tool-compact-markdown th:not([align]),
-.tool-compact-markdown td:not([align]) {
-  text-align: left;
-}
-
 .tool-compact-markdown th {
   position: sticky;
   top: 0;
@@ -361,14 +311,6 @@
   font-family: var(--font-mono);
   font-weight: 600;
   white-space: nowrap;
-}
-
-.tool-compact-markdown tbody tr:last-child td {
-  border-bottom: 0;
-}
-
-.tool-compact-markdown tr > :last-child {
-  border-right: 0;
 }
 
 .apply-patch-result {
@@ -431,12 +373,6 @@
 
 .apply-patch-path {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-family: var(--font-mono);
-  font-size: 0.73rem;
-  color: color-mix(in srgb, var(--kodelet-dark) 85%, var(--kodelet-light));
 }
 
 .apply-patch-counts {
@@ -454,12 +390,6 @@
 
 .apply-patch-count-removed {
   color: var(--kodelet-error);
-}
-
-.apply-patch-empty {
-  font-family: var(--font-heading);
-  font-size: 0.76rem;
-  color: var(--kodelet-muted);
 }
 
 .tool-kv-grid {
