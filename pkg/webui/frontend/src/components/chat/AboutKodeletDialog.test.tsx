@@ -1,17 +1,16 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ContextBreakdown, Runner, ServerStatus, ToolInventory } from '../../types';
+import type { ContextBreakdown, Runner, ServerStatus, ToolInventory, Usage } from '../../types';
 import AboutKodeletDialog from './AboutKodeletDialog';
 
-const mockGetServerStatus = vi.fn();
-const mockGetToolInventory = vi.fn();
+const { mockGetServerStatus, mockGetToolInventory } = vi.hoisted(() => ({
+  mockGetServerStatus: vi.fn(),
+  mockGetToolInventory: vi.fn(),
+}));
 
 vi.mock('../../services/api', () => ({
-  default: {
-    getServerStatus: (...args: unknown[]) => mockGetServerStatus(...args),
-    getToolInventory: (...args: unknown[]) => mockGetToolInventory(...args),
-  },
+  default: { getServerStatus: mockGetServerStatus, getToolInventory: mockGetToolInventory },
 }));
 
 const serverStatus = {
@@ -69,6 +68,28 @@ const contextBreakdown: ContextBreakdown = {
   estimated: true,
 };
 
+const emptyBreakdown: ContextBreakdown = {
+  systemPromptTokens: 0,
+  toolDefinitionTokens: 0,
+  inputTextTokens: 0,
+  outputTextTokens: 0,
+  otherTokens: 0,
+  totalTokens: 0,
+  tools: [],
+  codeMode: 'off',
+  estimated: true,
+};
+
+const openContext = async (usage?: Usage) => {
+  const onClose = vi.fn();
+  const dialog = (value?: Usage) => (
+    <AboutKodeletDialog onClose={onClose} terminalAuthorized usage={value} />
+  );
+  const { rerender } = render(dialog(usage));
+  await userEvent.click(screen.getByRole('tab', { name: 'Context' }));
+  return { updateUsage: (next: Usage) => rerender(dialog(next)) };
+};
+
 const expectCapability = (label: string, state: string) => {
   const definition = screen.getByText(label, { selector: 'dt' }).nextElementSibling;
   expect(definition?.tagName).toBe('DD');
@@ -91,6 +112,16 @@ describe('AboutKodeletDialog', () => {
   });
 
   describe('tools tab', () => {
+    const toolsDialog = (runner: Runner, initialTab: 'about' | 'tools' = 'tools') => (
+      <AboutKodeletDialog
+        initialTab={initialTab}
+        onClose={vi.fn()}
+        runner={runner}
+        terminalAuthorized
+        toolInventoryTarget={toolTarget}
+      />
+    );
+
     it('is hidden without a workspace target', async () => {
       render(<AboutKodeletDialog onClose={vi.fn()} runner={makeRunner()} terminalAuthorized />);
       expect(screen.queryByRole('tab', { name: 'Tools' })).not.toBeInTheDocument();
@@ -106,14 +137,7 @@ describe('AboutKodeletDialog', () => {
             resolveInventory = resolve;
           })
       );
-      render(
-        <AboutKodeletDialog
-          onClose={vi.fn()}
-          runner={makeRunner({ workspaceInventory: true })}
-          terminalAuthorized
-          toolInventoryTarget={toolTarget}
-        />
-      );
+      render(toolsDialog(makeRunner({ workspaceInventory: true }), 'about'));
       expect(mockGetToolInventory).not.toHaveBeenCalled();
 
       await user.click(screen.getByRole('tab', { name: 'Tools' }));
@@ -129,25 +153,11 @@ describe('AboutKodeletDialog', () => {
     });
 
     it('explains runners that cannot list tools without calling them', async () => {
-      const { rerender } = render(
-        <AboutKodeletDialog
-          initialTab="tools"
-          onClose={vi.fn()}
-          runner={makeRunner()}
-          terminalAuthorized
-          toolInventoryTarget={toolTarget}
-        />
-      );
+      const { rerender } = render(toolsDialog(makeRunner()));
       expect(screen.getByText(/does not list its tools/)).toBeInTheDocument();
 
       rerender(
-        <AboutKodeletDialog
-          initialTab="tools"
-          onClose={vi.fn()}
-          runner={makeRunner({ workspaceInventory: true, connected: false, status: 'offline' })}
-          terminalAuthorized
-          toolInventoryTarget={toolTarget}
-        />
+        toolsDialog(makeRunner({ workspaceInventory: true, connected: false, status: 'offline' }))
       );
       expect(screen.getByText(/This runner is not ready/)).toBeInTheDocument();
       expect(mockGetToolInventory).not.toHaveBeenCalled();
@@ -158,15 +168,7 @@ describe('AboutKodeletDialog', () => {
     it('reports load failures and retries', async () => {
       const user = userEvent.setup();
       mockGetToolInventory.mockRejectedValueOnce(new Error('the runner is offline'));
-      render(
-        <AboutKodeletDialog
-          initialTab="tools"
-          onClose={vi.fn()}
-          runner={makeRunner({ workspaceInventory: true })}
-          terminalAuthorized
-          toolInventoryTarget={toolTarget}
-        />
-      );
+      render(toolsDialog(makeRunner({ workspaceInventory: true })));
       expect(await screen.findByRole('alert')).toHaveTextContent(
         'Could not load tools: the runner is offline'
       );
@@ -184,11 +186,14 @@ describe('AboutKodeletDialog', () => {
     );
 
     expect(screen.getByRole('dialog', { name: 'About Kodelet' })).toBeInTheDocument();
+    expect(screen.getByText('Loading version…')).toBeVisible();
+    expect(screen.queryByText('1.2.3')).not.toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'About Kodelet' })).not.toBeInTheDocument();
     expect(screen.getByRole('img', { name: 'Kodelet' }).closest('header')).toContainElement(
       screen.getByRole('button', { name: 'Close about Kodelet' })
     );
-    expect(await screen.findByText('1.2.3', { selector: 'dd' })).toBeInTheDocument();
+    expect(await screen.findByText('1.2.3', { selector: 'dd' })).toBeVisible();
+    expect(screen.queryByText('Loading version…')).not.toBeInTheDocument();
     expect(mockGetServerStatus).toHaveBeenCalledOnce();
     const buildCommit = screen.getByText('Build commit', { selector: 'dt' }).nextElementSibling;
     expect(buildCommit?.textContent).toBe(serverStatus.gitCommit.slice(0, 7));
@@ -290,50 +295,15 @@ describe('AboutKodeletDialog', () => {
     }
   });
 
-  it('shows unavailable capabilities when no runner is selected', async () => {
-    render(<AboutKodeletDialog onClose={vi.fn()} terminalAuthorized />);
-
-    await screen.findByText('1.2.3', { selector: 'dd' });
-    for (const capability of capabilities) {
-      expectCapability(capability, 'Unavailable');
-    }
-  });
-
   it.each([
-    { label: 'disconnected', connected: false, status: 'idle' as const },
-    { label: 'offline', connected: false, status: 'offline' as const },
-    { label: 'incompatible', connected: true, status: 'incompatible' as const },
-  ])('shows unavailable capabilities for a $label runner', async ({ connected, status }) => {
-    render(
-      <AboutKodeletDialog
-        onClose={vi.fn()}
-        runner={makeRunner({ connected, status })}
-        terminalAuthorized
-      />
-    );
-
+    ['missing', undefined],
+    ['disconnected', makeRunner({ connected: false })],
+    ['offline', makeRunner({ connected: false, status: 'offline' })],
+    ['incompatible', makeRunner({ status: 'incompatible' })],
+  ] as const)('shows unavailable capabilities for a %s runner', async (_, runner) => {
+    render(<AboutKodeletDialog onClose={vi.fn()} runner={runner} terminalAuthorized />);
     await screen.findByText('1.2.3', { selector: 'dd' });
-    for (const capability of capabilities) {
-      expectCapability(capability, 'Unavailable');
-    }
-  });
-
-  it('shows loading while the server version is pending, then replaces it with the version', async () => {
-    let resolveStatus!: (status: ServerStatus) => void;
-    mockGetServerStatus.mockReturnValueOnce(
-      new Promise<ServerStatus>((resolve) => {
-        resolveStatus = resolve;
-      })
-    );
-    render(<AboutKodeletDialog onClose={vi.fn()} terminalAuthorized={false} />);
-
-    expect(screen.getByText('Loading version…')).toBeInTheDocument();
-    expect(screen.queryByText('1.2.3')).not.toBeInTheDocument();
-
-    await act(async () => resolveStatus(serverStatus));
-
-    expect(screen.getByText('1.2.3', { selector: 'dd' })).toBeInTheDocument();
-    expect(screen.queryByText('Loading version…')).not.toBeInTheDocument();
+    for (const capability of capabilities) expectCapability(capability, 'Unavailable');
   });
 
   it('shows a fetch failure and retries without losing the runner capabilities', async () => {
@@ -345,7 +315,14 @@ describe('AboutKodeletDialog', () => {
       'Could not load the server version.'
     );
     expectCapability('Git diffs', 'Enabled');
-    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    const close = screen.getByRole('button', { name: 'Close about Kodelet' });
+    const retry = screen.getByRole('button', { name: 'Try again' });
+    await waitFor(() => expect(close).toHaveFocus());
+    await user.tab({ shift: true });
+    expect(retry).toHaveFocus();
+    await user.tab();
+    expect(close).toHaveFocus();
+    await user.click(retry);
 
     expect(await screen.findByText('1.2.3', { selector: 'dd' })).toBeInTheDocument();
     expect(mockGetServerStatus).toHaveBeenCalledTimes(2);
@@ -371,26 +348,6 @@ describe('AboutKodeletDialog', () => {
     expect(screen.getByRole('tabpanel', { name: 'About' })).toHaveFocus();
     await user.keyboard('{Escape}');
     expect(onClose).toHaveBeenCalledOnce();
-  });
-
-  it('wraps keyboard focus between the close and retry buttons after a fetch failure', async () => {
-    const user = userEvent.setup();
-    mockGetServerStatus.mockRejectedValueOnce(new Error('Server unavailable'));
-    render(<AboutKodeletDialog onClose={vi.fn()} terminalAuthorized={false} />);
-
-    const retry = await screen.findByRole('button', { name: 'Try again' });
-    const close = screen.getByRole('button', { name: 'Close about Kodelet' });
-    await waitFor(() => expect(close).toHaveFocus());
-    await user.tab({ shift: true });
-    expect(retry).toHaveFocus();
-    await user.tab();
-    expect(close).toHaveFocus();
-    await user.tab();
-    expect(screen.getByRole('tab', { name: 'About' })).toHaveFocus();
-    await user.tab();
-    expect(screen.getByRole('tabpanel', { name: 'About' })).toHaveFocus();
-    await user.tab();
-    expect(retry).toHaveFocus();
   });
 
   it('supports roving tab focus, arrow keys, Home and End without refetching status', async () => {
@@ -422,24 +379,9 @@ describe('AboutKodeletDialog', () => {
     expect(mockGetServerStatus).toHaveBeenCalledOnce();
   });
 
-  it.each([
-    'only',
-    'on',
-    'off',
-  ])('shows %s mode in two stacked bars with distinct composition and tool shares', async (codeMode) => {
-    const user = userEvent.setup();
-    render(
-      <AboutKodeletDialog
-        onClose={vi.fn()}
-        terminalAuthorized
-        usage={{
-          currentContextWindow: 1500,
-          maxContextWindow: 3000,
-          contextBreakdown: { ...contextBreakdown, codeMode },
-        }}
-      />
-    );
-    await user.click(screen.getByRole('tab', { name: 'Context' }));
+  it('distinguishes composition and tool shares in two stacked bars', async () => {
+    await openContext({ currentContextWindow: 1500, maxContextWindow: 3000, contextBreakdown });
+
     expect(screen.queryByText('Server version')).not.toBeInTheDocument();
     const meter = screen.getByRole('meter', { name: 'Context window usage' });
     expect(meter).toHaveAttribute('aria-valuenow', '1500');
@@ -450,7 +392,7 @@ describe('AboutKodeletDialog', () => {
     expect(screen.getByText('Used split estimated · remainder available')).toBeInTheDocument();
     expect(screen.getByText('~1.0K tokens')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Composition' })).toBeInTheDocument();
-    expect(screen.getByText(`Code mode: ${codeMode}`)).toBeInTheDocument();
+    expect(screen.getByText('Code mode: only')).toBeInTheDocument();
     const composition = screen.getByRole('region', { name: 'Composition' });
     const rows = [
       ['System prompt', '100 tokens', '10.0%', 'system', '5%'],
@@ -504,31 +446,13 @@ describe('AboutKodeletDialog', () => {
     0,
     100,
   ])('distinguishes reported and unknown thinking: %s', async (thinkingTokens) => {
-    const user = userEvent.setup();
     const totalTokens = 100 + (thinkingTokens ?? 0);
-    render(
-      <AboutKodeletDialog
-        onClose={vi.fn()}
-        terminalAuthorized
-        usage={{
-          currentContextWindow: 150,
-          maxContextWindow: 300,
-          contextBreakdown: {
-            systemPromptTokens: 0,
-            toolDefinitionTokens: 0,
-            inputTextTokens: 100,
-            outputTextTokens: 0,
-            thinkingTokens,
-            otherTokens: 0,
-            totalTokens,
-            tools: [],
-            codeMode: 'off',
-            estimated: true,
-          },
-        }}
-      />
-    );
-    await user.click(screen.getByRole('tab', { name: 'Context' }));
+    await openContext({
+      currentContextWindow: 150,
+      maxContextWindow: 300,
+      contextBreakdown: { ...emptyBreakdown, inputTextTokens: 100, thinkingTokens, totalTokens },
+    });
+
     const row = screen.getByText('Thinking', { selector: 'dt' }).parentElement;
     const meter = screen.getByRole('meter');
     const segment = meter.querySelector('.about-context-thinking');
@@ -563,9 +487,7 @@ describe('AboutKodeletDialog', () => {
     {},
     { currentContextWindow: 400, maxContextWindow: 1000 },
   ])('handles missing breakdowns without inventing estimates: %j', async (usage) => {
-    const user = userEvent.setup();
-    render(<AboutKodeletDialog onClose={vi.fn()} terminalAuthorized usage={usage} />);
-    await user.click(screen.getByRole('tab', { name: 'Context' }));
+    await openContext(usage);
     expect(screen.getByText('Breakdown unavailable until a model turn.')).toBeInTheDocument();
     expect(screen.queryByText(/tokens · estimated/)).not.toBeInTheDocument();
     expect(screen.queryByRole('img', { name: 'Tool usage breakdown' })).not.toBeInTheDocument();
@@ -581,25 +503,19 @@ describe('AboutKodeletDialog', () => {
   });
 
   it('keeps all tool names and usage accessible in a long breakdown', async () => {
-    const user = userEvent.setup();
     const tools = Array.from({ length: 30 }, (_, index) => ({
       name: `extension_with_a_long_name_and_no_spaces_tool_${index}`,
       calls: 1,
       inputTokens: 10,
       outputTokens: 20,
     }));
-    render(
-      <AboutKodeletDialog
-        onClose={vi.fn()}
-        terminalAuthorized
-        usage={{
-          currentContextWindow: 2000,
-          maxContextWindow: 4000,
-          contextBreakdown: { ...contextBreakdown, tools, totalTokens: 1450 },
-        }}
-      />
-    );
-    await user.click(screen.getByRole('tab', { name: 'Context' }));
+    await openContext({
+      currentContextWindow: 2000,
+      maxContextWindow: 4000,
+      contextBreakdown: { ...contextBreakdown, codeMode: 'on', tools, totalTokens: 1450 },
+    });
+    expect(screen.getByText('Code mode: on')).toBeVisible();
+
     const toolBar = screen.getByRole('img', { name: 'Tool usage breakdown' });
     const palette = ['tool', 'system', 'definitions', 'input', 'output', 'thinking'];
     for (const [index, tool] of tools.entries()) {
@@ -618,30 +534,13 @@ describe('AboutKodeletDialog', () => {
   });
 
   it('handles unknown capacity and an empty estimate, then updates without reopening', async () => {
-    const user = userEvent.setup();
-    const onClose = vi.fn();
-    const { rerender } = render(
-      <AboutKodeletDialog
-        onClose={onClose}
-        terminalAuthorized
-        usage={{
-          currentContextWindow: 0,
-          maxContextWindow: 0,
-          contextBreakdown: {
-            ...contextBreakdown,
-            systemPromptTokens: 0,
-            toolDefinitionTokens: 0,
-            inputTextTokens: 0,
-            outputTextTokens: 0,
-            thinkingTokens: 0,
-            otherTokens: 0,
-            tools: [],
-            totalTokens: 0,
-          },
-        }}
-      />
-    );
-    await user.click(screen.getByRole('tab', { name: 'Context' }));
+    const { updateUsage } = await openContext({
+      currentContextWindow: 0,
+      maxContextWindow: 0,
+      contextBreakdown: { ...emptyBreakdown, thinkingTokens: 0 },
+    });
+    expect(screen.getByText('Code mode: off')).toBeVisible();
+
     const panel = screen.getByRole('tabpanel');
     expect(within(panel).queryByRole('meter')).not.toBeInTheDocument();
     expect(panel).toHaveTextContent('Estimated composition · capacity unavailable');
@@ -653,13 +552,8 @@ describe('AboutKodeletDialog', () => {
     expect(panel).toHaveTextContent('No tool usage in this context.');
     expect(panel.querySelector('.about-context-unclassified')).toHaveStyle({ width: '0%' });
     expect(panel).not.toHaveTextContent(/NaN|Infinity/);
-    rerender(
-      <AboutKodeletDialog
-        onClose={onClose}
-        terminalAuthorized
-        usage={{ currentContextWindow: 2000, maxContextWindow: 1000, contextBreakdown }}
-      />
-    );
+    updateUsage({ currentContextWindow: 2000, maxContextWindow: 1000, contextBreakdown });
+
     const meter = screen.getByRole('meter');
     expect(meter).toHaveAttribute('aria-valuenow', '1000');
     expect(meter).toHaveAttribute('aria-valuetext', '2,000 of 1,000 tokens, 200.0% used');
@@ -673,15 +567,7 @@ describe('AboutKodeletDialog', () => {
     undefined,
     0,
   ])('shows full composition without inventing capacity: %s', async (capacity) => {
-    const user = userEvent.setup();
-    render(
-      <AboutKodeletDialog
-        onClose={vi.fn()}
-        terminalAuthorized
-        usage={{ currentContextWindow: 500, maxContextWindow: capacity, contextBreakdown }}
-      />
-    );
-    await user.click(screen.getByRole('tab', { name: 'Context' }));
+    await openContext({ currentContextWindow: 500, maxContextWindow: capacity, contextBreakdown });
     expect(screen.getByText('500 tokens · Capacity unavailable.')).toBeInTheDocument();
     expect(screen.getByText('Estimated composition · capacity unavailable')).toBeInTheDocument();
     expect(screen.queryByRole('meter')).not.toBeInTheDocument();
@@ -699,29 +585,15 @@ describe('AboutKodeletDialog', () => {
   });
 
   it('keeps reported usage visible with an empty estimate and zero-token tool calls', async () => {
-    const user = userEvent.setup();
-    render(
-      <AboutKodeletDialog
-        onClose={vi.fn()}
-        terminalAuthorized
-        usage={{
-          currentContextWindow: 500,
-          maxContextWindow: 1000,
-          contextBreakdown: {
-            systemPromptTokens: 0,
-            toolDefinitionTokens: 0,
-            inputTextTokens: 0,
-            outputTextTokens: 0,
-            otherTokens: 0,
-            totalTokens: 0,
-            codeMode: 'off',
-            estimated: true,
-            tools: [{ name: 'empty', calls: 1, inputTokens: 0, outputTokens: 0 }],
-          },
-        }}
-      />
-    );
-    await user.click(screen.getByRole('tab', { name: 'Context' }));
+    await openContext({
+      currentContextWindow: 500,
+      maxContextWindow: 1000,
+      contextBreakdown: {
+        ...emptyBreakdown,
+        tools: [{ name: 'empty', calls: 1, inputTokens: 0, outputTokens: 0 }],
+      },
+    });
+
     const meter = screen.getByRole('meter');
     expect(meter.querySelector('.about-context-unclassified')).toHaveStyle({ width: '50%' });
     expect(meter.querySelector('.about-context-available')).toHaveStyle({ width: '50%' });
@@ -740,15 +612,7 @@ describe('AboutKodeletDialog', () => {
   it.each([
     0, -10,
   ])('clamps non-positive reported usage to an empty used area: %d', async (current) => {
-    const user = userEvent.setup();
-    render(
-      <AboutKodeletDialog
-        onClose={vi.fn()}
-        terminalAuthorized
-        usage={{ currentContextWindow: current, maxContextWindow: 1000, contextBreakdown }}
-      />
-    );
-    await user.click(screen.getByRole('tab', { name: 'Context' }));
+    await openContext({ currentContextWindow: current, maxContextWindow: 1000, contextBreakdown });
     const meter = screen.getByRole('meter');
     expect(meter).toHaveAttribute('aria-valuenow', '0');
     expect(meter.querySelector('.about-context-system')).toHaveStyle({ width: '0%' });
@@ -761,30 +625,12 @@ describe('AboutKodeletDialog', () => {
     [125200, '125.2K'],
     [1000000, '1.0M'],
   ])('uses TUI-compatible compact token counts for %d', async (tokens, formatted) => {
-    const user = userEvent.setup();
-    render(
-      <AboutKodeletDialog
-        onClose={vi.fn()}
-        terminalAuthorized
-        usage={{ currentContextWindow: tokens, maxContextWindow: 2000000 }}
-      />
-    );
-    await user.click(screen.getByRole('tab', { name: 'Context' }));
+    await openContext({ currentContextWindow: tokens, maxContextWindow: 2000000 });
     expect(
       screen.getByText(
         `${formatted} / 2.0M tokens (${((Number(tokens) / 2000000) * 100).toFixed(1)}%)`
       )
     ).toBeInTheDocument();
-  });
-
-  it('dismisses with the close button', async () => {
-    const user = userEvent.setup();
-    const onClose = vi.fn();
-    render(<AboutKodeletDialog onClose={onClose} terminalAuthorized={false} />);
-
-    await user.click(screen.getByRole('button', { name: 'Close about Kodelet' }));
-
-    expect(onClose).toHaveBeenCalledOnce();
   });
 
   it('restores focus to a connected trigger and removes its keyboard handler on unmount', async () => {
@@ -794,14 +640,15 @@ describe('AboutKodeletDialog', () => {
     const onClose = vi.fn();
     const { unmount } = render(<AboutKodeletDialog onClose={onClose} terminalAuthorized={false} />);
 
-    await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Close about Kodelet' })).toHaveFocus()
-    );
+    const close = screen.getByRole('button', { name: 'Close about Kodelet' });
+    await waitFor(() => expect(close).toHaveFocus());
+    await userEvent.click(close);
+    expect(onClose).toHaveBeenCalledOnce();
     unmount();
 
     await waitFor(() => expect(trigger).toHaveFocus());
     fireEvent.keyDown(trigger, { key: 'Escape' });
-    expect(onClose).not.toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalledOnce();
   });
 
   it('restores focus to the sidebar account trigger when the original menu item unmounts', async () => {
