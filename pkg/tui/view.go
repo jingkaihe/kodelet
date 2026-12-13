@@ -387,21 +387,9 @@ func (m model) overlayUINotifications(lines []string) []string {
 }
 
 func (m model) renderSlashCommandSuggestions() string {
-	if !m.slashCommandSuggestionsOpen() {
-		return ""
-	}
-
-	outerWidth := m.slashCommandSuggestionsWidth()
-	if outerWidth <= 0 {
-		return ""
-	}
-	contentWidth := outerWidth
-	if contentWidth <= 0 {
-		return ""
-	}
-
-	suggestions := m.filteredSlashCommands()
-	if len(suggestions) == 0 {
+	contentWidth := m.slashCommandSuggestionsWidth()
+	suggestions := m.slashCommandSuggestions()
+	if contentWidth <= 0 || len(suggestions) == 0 {
 		return ""
 	}
 	visibleSuggestions := visibleSlashCommandSuggestions(suggestions, m.slashCommandIndex, m.maxSlashCommandSuggestions())
@@ -732,22 +720,15 @@ func (m model) maxSlashCommandSuggestions() int {
 		return 1
 	}
 	rowLimit := slashCommandFilteredQueryMaxRows
-	if query, ok := m.slashCommandQuery(); ok && query == "" {
+	if strings.TrimLeft(m.textarea.Value(), slashCommandWhitespace) == "/" {
 		rowLimit = slashCommandBareQueryMaxRows
 	}
 	return min(rowLimit, availableHeight)
 }
 
 func (m model) slashCommandSuggestionsHeight() int {
-	if !m.slashCommandSuggestionsOpen() {
-		return 0
-	}
-	suggestionCount := min(len(m.filteredSlashCommands()), m.maxSlashCommandSuggestions())
-	if suggestionCount == 0 {
-		return 0
-	}
-	height := suggestionCount
-	if m.slashCommandErr != nil {
+	height := min(len(m.slashCommandSuggestions()), m.maxSlashCommandSuggestions())
+	if height > 0 && m.slashCommandErr != nil {
 		height++
 	}
 	return height

@@ -1858,20 +1858,21 @@ func TestSlashCommandIndexMovementAndMergeHelpers(t *testing.T) {
 	m.slashCommands = []slashcommands.Command{{Name: "goal", Description: "Set goal"}, {Name: "review", Description: "Review"}}
 	m.textarea.SetValue("/")
 
-	m.resetSlashCommandIndex()
+	m.resetSlashCommandIndex(m.textarea.Value())
 	assert.Equal(t, -1, m.slashCommandIndex)
 	m.slashCommandIndex = 4
-	m.resetSlashCommandIndex()
+	m.resetSlashCommandIndex(m.textarea.Value())
 	assert.Equal(t, -1, m.slashCommandIndex)
-	m.moveSlashCommandSelection(-1)
+	count := len(m.slashCommandSuggestions())
+	m.moveSlashCommandSelection(-1, count)
 	assert.Equal(t, 1, m.slashCommandIndex)
-	m.moveSlashCommandSelection(-1)
+	m.moveSlashCommandSelection(-1, count)
 	assert.Equal(t, 0, m.slashCommandIndex)
-	m.moveSlashCommandSelection(-1)
+	m.moveSlashCommandSelection(-1, count)
 	assert.Equal(t, -1, m.slashCommandIndex)
 
 	m.textarea.SetValue("no slash")
-	m.moveSlashCommandSelection(1)
+	m.moveSlashCommandSelection(1, len(m.slashCommandSuggestions()))
 	assert.Equal(t, -1, m.slashCommandIndex)
 
 	merged := mergeSlashCommands(

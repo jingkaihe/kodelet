@@ -476,28 +476,24 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.discoveryID != state.discoveryID || strings.TrimSpace(msg.cwd) != strings.TrimSpace(state.workspaceCWD()) {
 			break
 		}
-		active := state == m.conversationState
-		currentState := m.conversationState
-		m.conversationState = state
-		m.resourcesLoading = false
-		m.readinessStartedAt = time.Time{}
-		m.readyDuration = 0
-		m.extensionCount = nil
-		m.slashCommands = msg.commands
-		m.extensionShortcuts = nil
-		m.shortcutDigest = ""
+		state.resourcesLoading = false
+		state.readinessStartedAt = time.Time{}
+		state.readyDuration = 0
+		state.extensionCount = nil
+		state.slashCommands = msg.commands
+		state.extensionShortcuts = nil
+		state.shortcutDigest = ""
 		if msg.err == nil {
-			m.extensionCount = msg.extensionCount
-			if m.conversationID == "" || m.resourceReload {
-				m.readyDuration = msg.readyDuration
+			state.extensionCount = msg.extensionCount
+			if state.conversationID == "" || state.resourceReload {
+				state.readyDuration = msg.readyDuration
 			}
-			m.extensionShortcuts = effectiveExtensionShortcuts(m.ctx, msg.shortcuts)
-			m.shortcutDigest = msg.shortcutDigest
+			state.extensionShortcuts = effectiveExtensionShortcuts(m.ctx, msg.shortcuts)
+			state.shortcutDigest = msg.shortcutDigest
 		}
-		m.slashCommandErr = msg.err
-		m.resetSlashCommandIndex()
-		m.conversationState = currentState
-		if active {
+		state.slashCommandErr = msg.err
+		state.resetSlashCommandIndex(m.textarea.Value())
+		if state == m.conversationState {
 			m.resize()
 			m.refreshViewport(false)
 		}
@@ -737,31 +733,23 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if strings.TrimSpace(m.textarea.Value()) == "" {
 				return m, m.openShortcutsDialog()
 			}
-		case "up", "shift+tab":
-			if m.slashCommandSuggestionsOpen() {
-				m.moveSlashCommandSelection(-1)
-				m.refreshViewport(false)
-				return m, nil
+		case "up", "shift+tab", "down", "tab":
+			delta := 1
+			if key == "up" || key == "shift+tab" {
+				delta = -1
 			}
-			if m.reasoningPickerOpen {
-				m.moveReasoningPicker(-1)
-				m.refreshViewport(false)
-				return m, nil
-			}
-		case "down", "tab":
-			if m.slashCommandSuggestionsOpen() {
+			if suggestions := m.slashCommandSuggestions(); len(suggestions) > 0 {
 				if key == "tab" {
-					m.selectSlashCommand()
+					m.selectSlashCommand(suggestions)
 					m.resize()
-					m.refreshViewport(false)
 				} else {
-					m.moveSlashCommandSelection(1)
-					m.refreshViewport(false)
+					m.moveSlashCommandSelection(delta, len(suggestions))
 				}
+				m.refreshViewport(false)
 				return m, nil
 			}
 			if m.reasoningPickerOpen {
-				m.moveReasoningPicker(1)
+				m.moveReasoningPicker(delta)
 				m.refreshViewport(false)
 				return m, nil
 			}
@@ -772,8 +760,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if cmd, handled := m.handleLocalSlashCommand(strings.TrimSpace(m.textarea.Value())); handled {
 				return m, cmd
 			}
-			if m.slashCommandSuggestionsOpen() {
-				m.selectSlashCommand()
+			if suggestions := m.slashCommandSuggestions(); len(suggestions) > 0 {
+				m.selectSlashCommand(suggestions)
 				m.resize()
 				m.refreshViewport(false)
 				return m, nil
@@ -1609,52 +1597,44 @@ func (m *model) startConversationRunWithComposer(state *conversationState, messa
 	}
 }
 
-func (m model) slashCommandQuery() (string, bool) {
-	draft := strings.TrimLeft(m.textarea.Value(), " \t\r\n")
-	if !strings.HasPrefix(draft, "/") {
-		return "", false
-	}
-	withoutSlash := strings.TrimPrefix(draft, "/")
-	if strings.ContainsAny(withoutSlash, " \t\r\n") {
-		return "", false
-	}
-	return strings.ToLower(withoutSlash), true
-}
+const slashCommandWhitespace = " \t\r\n"
 
 func (m model) slashCommandSuggestionsOpen() bool {
-	if m.reasoningPickerOpen || m.modelPickerOpen || m.historySearch != nil {
-		return false
-	}
-	if m.textarea.Value() == m.slashDismissedDraft {
-		return false
-	}
-	_, ok := m.slashCommandQuery()
-	return ok && len(m.filteredSlashCommands()) > 0
+	return len(m.slashCommandSuggestions()) > 0
 }
 
-func (m model) filteredSlashCommands() []slashcommands.Command {
-	query, ok := m.slashCommandQuery()
-	if !ok {
+func (m model) slashCommandSuggestions() []slashcommands.Command {
+	if m.reasoningPickerOpen || m.modelPickerOpen || m.historySearch != nil {
 		return nil
 	}
-	commands := make([]slashcommands.Command, 0, len(m.slashCommands))
-	for _, command := range m.slashCommands {
-		name := strings.ToLower(command.Name)
-		description := strings.ToLower(command.Description)
-		if query == "" || strings.Contains(name, query) || strings.Contains(description, query) {
+	draft := m.textarea.Value()
+	if draft == m.slashDismissedDraft {
+		return nil
+	}
+	return m.filteredSlashCommands(draft)
+}
+
+func (state *conversationState) filteredSlashCommands(draft string) []slashcommands.Command {
+	query, ok := strings.CutPrefix(strings.TrimLeft(draft, slashCommandWhitespace), "/")
+	if !ok || strings.ContainsAny(query, slashCommandWhitespace) {
+		return nil
+	}
+	if query == "" {
+		return state.slashCommands
+	}
+	query = strings.ToLower(query)
+	commands := make([]slashcommands.Command, 0, len(state.slashCommands))
+	for _, command := range state.slashCommands {
+		if strings.Contains(strings.ToLower(command.Name), query) || strings.Contains(strings.ToLower(command.Description), query) {
 			commands = append(commands, command)
 		}
 	}
 	return commands
 }
 
-func (m *model) resetSlashCommandIndex() {
-	if len(m.filteredSlashCommands()) == 0 {
-		m.slashCommandIndex = -1
-		return
-	}
-	if m.slashCommandIndex >= len(m.filteredSlashCommands()) {
-		m.slashCommandIndex = -1
+func (state *conversationState) resetSlashCommandIndex(draft string) {
+	if state.slashCommandIndex >= 0 && state.slashCommandIndex >= len(state.filteredSlashCommands(draft)) {
+		state.slashCommandIndex = -1
 	}
 }
 
@@ -1663,32 +1643,17 @@ func (m *model) dismissSlashCommandSuggestions() {
 	m.slashDismissedDraft = m.textarea.Value()
 }
 
-func (m *model) moveSlashCommandSelection(delta int) {
-	suggestions := m.filteredSlashCommands()
-	if len(suggestions) == 0 {
-		m.slashCommandIndex = -1
-		return
+func (state *conversationState) moveSlashCommandSelection(delta, count int) {
+	next := state.slashCommandIndex + delta
+	if delta < 0 && state.slashCommandIndex < 0 {
+		next = count - 1
+	} else if next < 0 || next >= count {
+		next = -1
 	}
-	next := m.slashCommandIndex + delta
-	if delta > 0 {
-		if next >= len(suggestions) {
-			next = -1
-		}
-	} else if delta < 0 {
-		if m.slashCommandIndex < 0 {
-			next = len(suggestions) - 1
-		} else if next < 0 {
-			next = -1
-		}
-	}
-	m.slashCommandIndex = next
+	state.slashCommandIndex = next
 }
 
-func (m *model) selectSlashCommand() {
-	suggestions := m.filteredSlashCommands()
-	if len(suggestions) == 0 {
-		return
-	}
+func (m *model) selectSlashCommand(suggestions []slashcommands.Command) {
 	index := m.slashCommandIndex
 	if index < 0 || index >= len(suggestions) {
 		index = 0
@@ -1699,16 +1664,8 @@ func (m *model) selectSlashCommand() {
 }
 
 func insertSlashCommand(draft, commandName string) string {
-	leadingWhitespaceLength := 0
-	for leadingWhitespaceLength < len(draft) {
-		switch draft[leadingWhitespaceLength] {
-		case ' ', '\t', '\r', '\n':
-			leadingWhitespaceLength++
-		default:
-			return draft[:leadingWhitespaceLength] + "/" + strings.TrimSpace(commandName) + " "
-		}
-	}
-	return draft[:leadingWhitespaceLength] + "/" + strings.TrimSpace(commandName) + " "
+	start := len(draft) - len(strings.TrimLeft(draft, slashCommandWhitespace))
+	return draft[:start] + "/" + strings.TrimSpace(commandName) + " "
 }
 
 func mergeSlashCommands(base, additions []slashcommands.Command) []slashcommands.Command {
