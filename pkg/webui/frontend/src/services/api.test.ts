@@ -1,17 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type {
-  BrowserTarget,
-  Conversation,
-  ConversationListResponse,
-  CWDHintsResponse,
-  GitDiffResponse,
-} from '../types';
+import type { BrowserTarget, ContentBlock, GitDiffResponse } from '../types';
 import apiService from './api';
 import type { ChatEventSocket } from './chatEvents';
 
-// Mock fetch globally
 const mockFetch = vi.fn();
-global.fetch = mockFetch;
+
+const respondJSON = (body: unknown, status = 200) => {
+  mockFetch.mockResolvedValueOnce(Response.json(body, { status }));
+};
+
+const stubSocket = (protocol: string) => {
+  const socket = vi.fn();
+  vi.stubGlobal('WebSocket', socket);
+  vi.stubGlobal('location', { protocol, host: 'portal.example:8443' });
+  return socket;
+};
 
 const setTestCookie = (cookie: string) => {
   // biome-ignore lint/suspicious/noDocumentCookie: jsdom exposes cookie mutation through document.cookie.
@@ -19,12 +22,23 @@ const setTestCookie = (cookie: string) => {
 };
 
 describe('ApiService', () => {
+  beforeEach(() => {
+    vi.stubGlobal('fetch', mockFetch.mockReset());
+    apiService.setChatEventSocket(null);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    setTestCookie('kodelet_csrf=; Max-Age=0; Path=/');
+  });
+
   it.each([{}, undefined])('initializes without secure-context crypto APIs: %s', async (crypto) => {
     vi.resetModules();
     vi.stubGlobal('crypto', crypto);
     try {
       const { default: client } = await import('./api');
-      mockFetch.mockResolvedValue({ ok: true, status: 200, json: async () => ({}) });
+      respondJSON({});
+      mockFetch.mockResolvedValueOnce(new Response(null, { status: 204 }));
       await client.respondToUIInput('conversation-1', 'request-1', {
         status: 'dismissed',
       });
@@ -33,10 +47,10 @@ describe('ApiService', () => {
       expect(id).toMatch(/^client-.+/);
       expect(mockFetch.mock.calls[1][1].headers['X-Kodelet-Client-ID']).toBe(id);
     } finally {
-      vi.unstubAllGlobals();
       vi.resetModules();
     }
   });
+
   it('binds the full chat request and prompt replies to the event socket identity', async () => {
     vi.resetModules();
     setTestCookie('kodelet_csrf=socket-csrf; Path=/');
@@ -72,12 +86,7 @@ describe('ApiService', () => {
       await vi.waitFor(() => expect(socket.sent).toHaveLength(1));
       expect(socket.sent[0]).toMatchObject({ type: 'subscribe', capabilities: 'interactive' });
 
-      mockFetch.mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({ conversation_id: 'conversation-1', turn_id: 'turn-1', accepted: true }),
-          { status: 202 }
-        )
-      );
+      respondJSON({ conversation_id: 'conversation-1', turn_id: 'turn-1', accepted: true }, 202);
       const request = {
         message: 'describe this image',
         conversationId: 'conversation-1',
@@ -120,7 +129,7 @@ describe('ApiService', () => {
         turn_id: 'turn-1',
       });
 
-      mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({}) });
+      respondJSON({});
       await client.respondToUIInput('conversation-1', 'request-1', { status: 'dismissed' });
 
       const identity = new URL(socket.url).searchParams.get('clientId');
@@ -136,23 +145,14 @@ describe('ApiService', () => {
       socket.receive({ type: 'closed', id: 's1', reason: 'ended' });
       await watching;
     } finally {
-      vi.unstubAllGlobals();
       vi.resetModules();
     }
-  });
-  beforeEach(() => {
-    mockFetch.mockClear();
-    // Tests that follow events inject the event socket they need.
-    apiService.setChatEventSocket(null);
   });
 
   it('uses the same authenticated client to allocate, follow and close a call', async () => {
     setTestCookie('kodelet_csrf=call-csrf; Path=/');
     const chat = { message: '', conversationId: 'saved-chat' };
-    mockFetch.mockResolvedValueOnce({
-      ok: true,
-      json: async () => ({ id: 'call/one', conversationId: 'saved-chat', answer: 'answer' }),
-    });
+    respondJSON({ id: 'call/one', conversationId: 'saved-chat', answer: 'answer' });
     await apiService.startRealtime('offer', chat, { voice: 'cedar' });
     const attachRealtime = vi.fn(async () => {});
     apiService.setChatEventSocket({
@@ -163,7 +163,7 @@ describe('ApiService', () => {
     const options = { signal: new AbortController().signal, onEvent: vi.fn() };
     await apiService.streamRealtime('call/one', options);
     expect(attachRealtime).toHaveBeenCalledWith('call/one', options);
-    mockFetch.mockResolvedValueOnce({ ok: true, status: 204 });
+    mockFetch.mockResolvedValueOnce(new Response(null, { status: 204 }));
     await apiService.endRealtime('call/one');
     const identity = mockFetch.mock.calls[0][1].headers['X-Kodelet-Client-ID'];
     expect(identity).toEqual(expect.any(String));
@@ -184,11 +184,6 @@ describe('ApiService', () => {
     });
   });
 
-  afterEach(() => {
-    vi.clearAllMocks();
-    setTestCookie('kodelet_csrf=; Max-Age=0; Path=/');
-  });
-
   describe('request method', () => {
     it('discovers dictation capabilities with a cancellable request', async () => {
       const capabilities = {
@@ -198,7 +193,7 @@ describe('ApiService', () => {
         maxDurationSeconds: 120,
         mimeTypes: ['audio/wav'],
       };
-      mockFetch.mockResolvedValueOnce({ ok: true, json: async () => capabilities });
+      respondJSON(capabilities);
       const controller = new AbortController();
       expect(await apiService.getTranscriptionCapabilities(controller.signal)).toEqual(
         capabilities
@@ -211,7 +206,7 @@ describe('ApiService', () => {
 
     it('uploads dictation as multipart with CSRF, filename, MIME type and cancellation', async () => {
       setTestCookie('kodelet_csrf=dictation-csrf; Path=/');
-      mockFetch.mockResolvedValueOnce({ ok: true, json: async () => ({ text: 'hello' }) });
+      respondJSON({ text: 'hello' });
       const file = new File(['audio'], 'recording.m4a', { type: 'audio/mp4' });
       const controller = new AbortController();
       expect(await apiService.transcribeAudio(file, controller.signal, 'en')).toEqual({
@@ -233,54 +228,26 @@ describe('ApiService', () => {
     });
 
     it('surfaces transcription endpoint errors without retrying or sending a chat', async () => {
-      mockFetch.mockResolvedValueOnce({
-        ok: false,
-        status: 413,
-        json: async () => ({ error: 'Recording is too large' }),
-      });
+      respondJSON({ error: 'Recording is too large' }, 413);
       await expect(
         apiService.transcribeAudio(new File(['audio'], 'recording.wav', { type: 'audio/wav' }))
       ).rejects.toThrow('Recording is too large');
       expect(mockFetch).toHaveBeenCalledTimes(1);
     });
 
-    it('adds default headers', async () => {
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({ data: 'test' }),
-      });
+    it('adds JSON headers but sends the decoded CSRF cookie only on unsafe requests', async () => {
+      setTestCookie('kodelet_csrf=csrf%2Fapi; Path=/');
+      respondJSON({ conversations: [], total: 0 });
+      mockFetch.mockResolvedValueOnce(new Response(null, { status: 204 }));
 
       await apiService.getConversations();
-
-      expect(mockFetch).toHaveBeenCalledWith(
-        '/api/conversations',
-        expect.objectContaining({
-          headers: expect.objectContaining({
-            'Content-Type': 'application/json',
-          }),
-        })
-      );
-    });
-
-    it('adds CSRF headers only to unsafe requests', async () => {
-      setTestCookie('kodelet_csrf=csrf-api; Path=/');
-      mockFetch
-        .mockResolvedValueOnce({
-          ok: true,
-          json: async () => ({ conversations: [], total: 0 }),
-        })
-        .mockResolvedValueOnce({ ok: true, status: 204 });
-
-      await apiService.getConversations();
-      await apiService.deleteConversation('conv-123');
+      await expect(apiService.deleteConversation('conv-123')).resolves.toBeUndefined();
 
       expect(mockFetch).toHaveBeenNthCalledWith(
         1,
         '/api/conversations',
         expect.objectContaining({
-          headers: expect.not.objectContaining({
-            'X-CSRF-Token': expect.any(String),
-          }),
+          headers: { 'Content-Type': 'application/json' },
         })
       );
       expect(mockFetch).toHaveBeenNthCalledWith(
@@ -288,145 +255,52 @@ describe('ApiService', () => {
         '/api/conversations/conv-123',
         expect.objectContaining({
           method: 'DELETE',
-          headers: expect.objectContaining({ 'X-CSRF-Token': 'csrf-api' }),
+          headers: expect.objectContaining({ 'X-CSRF-Token': 'csrf/api' }),
         })
       );
     });
 
-    it('throws error for non-ok responses', async () => {
-      mockFetch.mockResolvedValueOnce({
-        ok: false,
-        status: 404,
-        json: async () => ({ error: 'Not found' }),
-      });
-
-      await expect(apiService.getConversation('123')).rejects.toThrow('Not found');
-    });
-
-    it('handles non-JSON error responses', async () => {
-      mockFetch.mockResolvedValueOnce({
-        ok: false,
-        status: 500,
-        json: async () => {
-          throw new Error('Invalid JSON');
-        },
-      });
-
-      await expect(apiService.getConversation('123')).rejects.toThrow('HTTP 500');
-    });
-
-    it('preserves the HTTP status on API errors', async () => {
-      mockFetch.mockResolvedValueOnce({
-        ok: false,
-        status: 409,
-        json: async () => ({ error: 'Request is no longer pending' }),
-      });
-
-      await expect(apiService.getConversation('stale')).rejects.toMatchObject({
-        message: 'Request is no longer pending',
-        status: 409,
-      });
+    it.each([
+      [409, '{"error":"Conflict"}', 'Conflict'],
+      [404, '{"message":"Not found"}', 'Not found'],
+      [502, '{}', 'HTTP 502'],
+      [500, 'not JSON', 'HTTP 500'],
+    ] as const)('preserves the HTTP %i status and chooses a useful error message', async (status, body, message) => {
+      mockFetch.mockResolvedValueOnce(new Response(body, { status }));
+      await expect(apiService.getConversation('123')).rejects.toMatchObject({ status, message });
     });
   });
 
-  describe('getServerStatus', () => {
-    it('loads the running server version, build metadata and readiness from the status endpoint', async () => {
-      const status = {
-        version: '1.2.3',
-        gitCommit: 'abcdef1234567890abcdef1234567890abcdef1234',
-        buildTime: '2026-09-27T23:45:00Z',
-        apiReady: true,
-        embeddedRunner: {
-          enabled: true,
-          ready: false,
-          runnerId: 'runner-1',
-          error: 'Waiting for runner connection',
-        },
-      };
-      setTestCookie('kodelet_csrf=csrf-status; Path=/');
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        json: async () => status,
-      });
-
-      await expect(apiService.getServerStatus()).resolves.toEqual(status);
-      expect(mockFetch).toHaveBeenCalledOnce();
-      expect(mockFetch).toHaveBeenCalledWith(
-        '/api/status',
-        expect.objectContaining({
-          headers: { 'Content-Type': 'application/json' },
-        })
-      );
-    });
+  it.each([
+    ['getServerStatus', '/api/status', { version: '1.2.3', ready: true }],
+    ['getAuthPrincipal', '/api/auth/me', { id: 'user' }],
+    ['getUserLoginPrincipal', '/api/auth/v1/device/context', { id: 'user' }],
+    ['getRunnerEnrollmentPrincipal', '/api/runner/v1/enrollment/context', { id: 'admin' }],
+    ['getCodexProviderStatus', '/api/providers/codex', { provider: 'codex', connected: true }],
+    [
+      'getCopilotProviderStatus',
+      '/api/providers/copilot',
+      { provider: 'copilot', connected: true },
+    ],
+    [
+      'getAnthropicProviderStatus',
+      '/api/providers/anthropic',
+      { provider: 'anthropic', connected: true },
+    ],
+    ['getRunners', '/api/runners', { runners: [{ id: 'runner-1' }] }],
+    ['getSlashCommands', '/api/chat/slash-commands', { commands: [{ name: 'init' }] }],
+    ['getChatSettings', '/api/chat/settings', { profiles: ['default'] }],
+  ] as const)('%s returns JSON from %s', async (method, path, body) => {
+    respondJSON(body);
+    await expect(apiService[method]()).resolves.toEqual(body);
+    expect(mockFetch).toHaveBeenCalledExactlyOnceWith(path, expect.any(Object));
+    expect(mockFetch.mock.calls[0][1].method ?? 'GET').toBe('GET');
   });
 
   describe('authentication approvals', () => {
-    it('loads the authenticated principal', async () => {
-      const principal = {
-        id: 'issuer|subject',
-        email: 'user@example.com',
-        roles: ['user'],
-      };
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        json: async () => principal,
-      });
-
-      await expect(apiService.getAuthPrincipal()).resolves.toEqual(principal);
-      expect(mockFetch).toHaveBeenCalledWith(
-        '/api/auth/me',
-        expect.objectContaining({
-          headers: expect.objectContaining({
-            'Content-Type': 'application/json',
-          }),
-        })
-      );
-    });
-
-    it('loads the user sign-in approval context', async () => {
-      const principal = {
-        id: 'issuer|subject',
-        email: 'user@example.com',
-        roles: ['user'],
-      };
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        json: async () => principal,
-      });
-
-      await expect(apiService.getUserLoginPrincipal()).resolves.toEqual(principal);
-      expect(mockFetch).toHaveBeenCalledWith('/api/auth/v1/device/context', expect.any(Object));
-    });
-
-    it('loads the runner enrollment approval context', async () => {
-      const principal = {
-        id: 'issuer|subject',
-        email: 'admin@example.com',
-        roles: ['runner-admin'],
-      };
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        json: async () => principal,
-      });
-
-      await expect(apiService.getRunnerEnrollmentPrincipal()).resolves.toEqual(principal);
-      expect(mockFetch).toHaveBeenCalledWith(
-        '/api/runner/v1/enrollment/context',
-        expect.any(Object)
-      );
-    });
-
     it('posts user sign-in decisions with the CSRF cookie', async () => {
       setTestCookie('kodelet_csrf=csrf-user; Path=/');
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        json: async () => ({ status: 'pending' }),
-      });
+      respondJSON({ status: 'pending' });
 
       await apiService.submitUserLoginDecision('ABCD-EFGH', 'lookup');
 
@@ -446,11 +320,7 @@ describe('ApiService', () => {
 
     it('posts runner approval replacement intent with the CSRF cookie', async () => {
       setTestCookie('kodelet_csrf=csrf-runner; Path=/');
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        json: async () => ({ status: 'approved' }),
-      });
+      respondJSON({ status: 'approved' });
 
       await apiService.submitRunnerEnrollmentDecision('WXYZ-2345', 'approve', true);
 
@@ -470,756 +340,230 @@ describe('ApiService', () => {
     });
   });
 
-  describe('Codex provider authentication', () => {
-    it('loads the ChatGPT subscription connection status', async () => {
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        json: async () => ({ provider: 'codex', connected: true }),
-      });
+  describe('provider authentication', () => {
+    const login = { id: 'login/123', status: 'pending' };
+    const headers = expect.objectContaining({ 'X-CSRF-Token': 'csrf-provider' });
 
-      await expect(apiService.getCodexProviderStatus()).resolves.toEqual({
-        provider: 'codex',
-        connected: true,
-      });
-      expect(mockFetch).toHaveBeenCalledWith('/api/providers/codex', expect.any(Object));
+    beforeEach(() => {
+      setTestCookie('kodelet_csrf=csrf-provider; Path=/');
     });
 
-    it('starts and polls device login with CSRF protection', async () => {
-      setTestCookie('kodelet_csrf=csrf-provider; Path=/');
-      const login = {
-        id: 'codex_login_123',
-        status: 'pending',
-        verificationUrl: 'https://auth.openai.com/codex/device',
-        userCode: 'ABCD-EFGH',
-      };
-      mockFetch
-        .mockResolvedValueOnce({
-          ok: true,
-          status: 200,
-          json: async () => login,
-        })
-        .mockResolvedValueOnce({
-          ok: true,
-          status: 200,
-          json: async () => ({ ...login, status: 'connected' }),
-        });
+    it.each([
+      ['codex', 'startCodexDeviceLogin', 'getCodexDeviceLogin'],
+      ['copilot', 'startCopilotDeviceLogin', 'getCopilotDeviceLogin'],
+    ] as const)('starts and polls %s device login', async (provider, start, poll) => {
+      respondJSON(login);
+      respondJSON({ ...login, status: 'connected' });
 
-      await expect(apiService.startCodexDeviceLogin()).resolves.toEqual(login);
-      await expect(apiService.getCodexDeviceLogin(login.id)).resolves.toMatchObject({
-        status: 'connected',
-      });
+      await expect(apiService[start]()).resolves.toEqual(login);
+      await expect(apiService[poll](login.id)).resolves.toMatchObject({ status: 'connected' });
 
+      const path = `/api/providers/${provider}/device-login`;
       expect(mockFetch).toHaveBeenNthCalledWith(
         1,
-        '/api/providers/codex/device-login',
-        expect.objectContaining({
-          method: 'POST',
-          headers: expect.objectContaining({ 'X-CSRF-Token': 'csrf-provider' }),
-        })
+        path,
+        expect.objectContaining({ method: 'POST', headers })
       );
-      expect(mockFetch).toHaveBeenNthCalledWith(
-        2,
-        '/api/providers/codex/device-login/codex_login_123',
-        expect.any(Object)
-      );
+      expect(mockFetch).toHaveBeenNthCalledWith(2, `${path}/login%2F123`, {
+        headers: { 'Content-Type': 'application/json' },
+      });
     });
 
-    it('cancels pending device login', async () => {
-      setTestCookie('kodelet_csrf=csrf-provider; Path=/');
-      mockFetch.mockResolvedValueOnce({ ok: true, status: 204 });
-
-      await apiService.cancelCodexDeviceLogin('codex_login_123');
-
-      expect(mockFetch).toHaveBeenCalledWith(
-        '/api/providers/codex/device-login/codex_login_123',
-        expect.objectContaining({
-          method: 'DELETE',
-          headers: expect.objectContaining({ 'X-CSRF-Token': 'csrf-provider' }),
-        })
-      );
-    });
-  });
-
-  describe('GitHub Copilot provider authentication', () => {
-    it('loads the GitHub Copilot subscription connection status', async () => {
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        json: async () => ({ provider: 'copilot', connected: true }),
-      });
-
-      await expect(apiService.getCopilotProviderStatus()).resolves.toEqual({
-        provider: 'copilot',
-        connected: true,
-      });
-      expect(mockFetch).toHaveBeenCalledWith('/api/providers/copilot', expect.any(Object));
-    });
-
-    it('starts and polls device login with CSRF protection', async () => {
-      setTestCookie('kodelet_csrf=csrf-provider; Path=/');
-      const login = {
-        id: 'copilot_login_123',
-        status: 'pending',
-        verificationUrl: 'https://github.com/login/device',
-        userCode: 'ABCD-EFGH',
-      };
-      mockFetch
-        .mockResolvedValueOnce({
-          ok: true,
-          status: 200,
-          json: async () => login,
-        })
-        .mockResolvedValueOnce({
-          ok: true,
-          status: 200,
-          json: async () => ({ ...login, status: 'connected' }),
-        });
-
-      await expect(apiService.startCopilotDeviceLogin()).resolves.toEqual(login);
-      await expect(apiService.getCopilotDeviceLogin(login.id)).resolves.toMatchObject({
-        status: 'connected',
-      });
-
-      expect(mockFetch).toHaveBeenNthCalledWith(
-        1,
-        '/api/providers/copilot/device-login',
-        expect.objectContaining({
-          method: 'POST',
-          headers: expect.objectContaining({ 'X-CSRF-Token': 'csrf-provider' }),
-        })
-      );
-      expect(mockFetch).toHaveBeenNthCalledWith(
-        2,
-        '/api/providers/copilot/device-login/copilot_login_123',
-        expect.any(Object)
-      );
-    });
-
-    it('cancels pending device login', async () => {
-      setTestCookie('kodelet_csrf=csrf-provider; Path=/');
-      mockFetch.mockResolvedValueOnce({ ok: true, status: 204 });
-
-      await apiService.cancelCopilotDeviceLogin('copilot_login_123');
-
-      expect(mockFetch).toHaveBeenCalledWith(
-        '/api/providers/copilot/device-login/copilot_login_123',
-        expect.objectContaining({
-          method: 'DELETE',
-          headers: expect.objectContaining({ 'X-CSRF-Token': 'csrf-provider' }),
-        })
-      );
-    });
-  });
-
-  describe('getConversations', () => {
-    it('fetches conversations without filters', async () => {
-      const mockResponse: ConversationListResponse = {
-        conversations: [],
-        hasMore: false,
-        total: 0,
-        limit: 25,
-        offset: 0,
-      };
-
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        json: async () => mockResponse,
-      });
-
-      const result = await apiService.getConversations();
-
-      expect(mockFetch).toHaveBeenCalledWith('/api/conversations', expect.any(Object));
-      expect(result).toEqual(mockResponse);
-    });
-
-    it('forwards cancellation for background conversation refreshes', async () => {
-      const controller = new AbortController();
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({ conversations: [], total: 0 }),
-      });
-
-      await apiService.getConversations({ limit: 100 }, controller.signal);
-
-      expect(mockFetch).toHaveBeenCalledWith(
-        '/api/conversations?limit=100',
-        expect.objectContaining({ signal: controller.signal })
-      );
-    });
-
-    it('applies search filters', async () => {
-      const mockResponse: ConversationListResponse = {
-        conversations: [],
-        hasMore: false,
-        total: 0,
-        limit: 25,
-        offset: 0,
-      };
-
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        json: async () => mockResponse,
-      });
-
-      await apiService.getConversations({
-        searchTerm: 'test',
-        cwd: '~/workspace/kodelet',
-        sortBy: 'created',
-        sortOrder: 'desc',
-        limit: 10,
-        offset: 20,
-      });
-
-      expect(mockFetch).toHaveBeenCalledWith(
-        '/api/conversations?search=test&cwd=%7E%2Fworkspace%2Fkodelet&sortBy=created&sortOrder=desc&limit=10&offset=20',
-        expect.any(Object)
-      );
-    });
-
-    it('omits undefined filter values', async () => {
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({ conversations: [], total: 0 }),
-      });
-
-      await apiService.getConversations({
-        searchTerm: 'test',
-        sortBy: undefined,
-        limit: undefined,
-      });
-
-      expect(mockFetch).toHaveBeenCalledWith('/api/conversations?search=test', expect.any(Object));
-    });
-
-    it('hydrates platform and api_mode from metadata', async () => {
-      const mockResponse: ConversationListResponse = {
-        conversations: [
-          {
-            id: 'conv-1',
-            createdAt: '2023-01-01T00:00:00Z',
-            updatedAt: '2023-01-02T00:00:00Z',
-            messageCount: 3,
-            provider: 'OpenAI',
-            metadata: {
-              platform: 'fireworks',
-              api_mode: 'chat_completions',
-            },
-          },
-        ],
-        hasMore: false,
-        total: 1,
-        limit: 25,
-        offset: 0,
-      };
-
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        json: async () => mockResponse,
-      });
-
-      const result = await apiService.getConversations();
-
-      expect(result.conversations[0].platform).toBe('fireworks');
-      expect(result.conversations[0].api_mode).toBe('chat_completions');
-    });
-  });
-
-  describe('Anthropic provider authentication', () => {
-    it('loads the Anthropic subscription connection status', async () => {
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        json: async () => ({ provider: 'anthropic', connected: true }),
-      });
-
-      await expect(apiService.getAnthropicProviderStatus()).resolves.toEqual({
-        provider: 'anthropic',
-        connected: true,
-      });
-      expect(mockFetch).toHaveBeenCalledWith('/api/providers/anthropic', expect.any(Object));
-    });
-
-    it('starts and completes OAuth login with CSRF protection', async () => {
-      setTestCookie('kodelet_csrf=csrf-provider; Path=/');
-      const login = {
-        id: 'anthropic_login_123',
-        status: 'pending',
-        authorizationUrl: 'https://claude.ai/oauth/authorize?test=1',
-      };
-      mockFetch
-        .mockResolvedValueOnce({
-          ok: true,
-          status: 200,
-          json: async () => login,
-        })
-        .mockResolvedValueOnce({
-          ok: true,
-          status: 200,
-          json: async () => ({ ...login, status: 'connected' }),
-        });
-
+    it('starts and completes Anthropic OAuth with the submitted code', async () => {
+      respondJSON(login);
+      respondJSON({ ...login, status: 'connected' });
       await expect(apiService.startAnthropicOAuthLogin()).resolves.toEqual(login);
       await expect(
         apiService.completeAnthropicOAuthLogin(login.id, 'code#state')
       ).resolves.toMatchObject({ status: 'connected' });
 
+      const path = '/api/providers/anthropic/oauth-login';
       expect(mockFetch).toHaveBeenNthCalledWith(
         1,
-        '/api/providers/anthropic/oauth-login',
-        expect.objectContaining({
-          method: 'POST',
-          headers: expect.objectContaining({ 'X-CSRF-Token': 'csrf-provider' }),
-        })
+        path,
+        expect.objectContaining({ method: 'POST', headers })
       );
       expect(mockFetch).toHaveBeenNthCalledWith(
         2,
-        '/api/providers/anthropic/oauth-login/anthropic_login_123/complete',
+        `${path}/login%2F123/complete`,
         expect.objectContaining({
           method: 'POST',
-          headers: expect.objectContaining({ 'X-CSRF-Token': 'csrf-provider' }),
+          headers,
           body: JSON.stringify({ code: 'code#state' }),
         })
       );
     });
 
-    it('cancels a pending OAuth login', async () => {
-      setTestCookie('kodelet_csrf=csrf-provider; Path=/');
-      mockFetch.mockResolvedValueOnce({ ok: true, status: 204 });
-
-      await apiService.cancelAnthropicOAuthLogin('anthropic_login_123');
-
+    it.each([
+      ['cancelCodexDeviceLogin', 'codex/device-login'],
+      ['cancelCopilotDeviceLogin', 'copilot/device-login'],
+      ['cancelAnthropicOAuthLogin', 'anthropic/oauth-login'],
+    ] as const)('%s deletes the pending login', async (cancel, path) => {
+      mockFetch.mockResolvedValueOnce(new Response(null, { status: 204 }));
+      await apiService[cancel](login.id);
       expect(mockFetch).toHaveBeenCalledWith(
-        '/api/providers/anthropic/oauth-login/anthropic_login_123',
-        expect.objectContaining({
-          method: 'DELETE',
-          headers: expect.objectContaining({ 'X-CSRF-Token': 'csrf-provider' }),
-        })
+        `/api/providers/${path}/login%2F123`,
+        expect.objectContaining({ method: 'DELETE', headers })
       );
     });
   });
 
-  describe('stopConversation', () => {
-    it('posts to the conversation stop endpoint', async () => {
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({
-          success: true,
-          conversation_id: 'conv-123',
-          stopped: true,
-        }),
-      });
-
-      const result = await apiService.stopConversation('conv-123');
-
+  describe('conversations', () => {
+    it('applies search filters and forwards cancellation for background refreshes', async () => {
+      const signal = new AbortController().signal;
+      const page = { conversations: [], total: 0, hasMore: false };
+      respondJSON(page);
+      const result = await apiService.getConversations(
+        {
+          searchTerm: 'test',
+          cwd: '~/workspace/kodelet',
+          sortBy: 'created',
+          sortOrder: 'desc',
+          limit: 10,
+          offset: 20,
+        },
+        signal
+      );
+      expect(result).toEqual(page);
       expect(mockFetch).toHaveBeenCalledWith(
-        '/api/conversations/conv-123/stop',
+        '/api/conversations?search=test&cwd=%7E%2Fworkspace%2Fkodelet&sortBy=created&sortOrder=desc&limit=10&offset=20',
+        expect.objectContaining({ signal })
+      );
+    });
+
+    it('omits undefined filters and defaults missing conversations to an empty list', async () => {
+      respondJSON({ total: 0 });
+      const result = await apiService.getConversations({ searchTerm: 'test', limit: undefined });
+      expect(mockFetch).toHaveBeenCalledWith('/api/conversations?search=test', expect.any(Object));
+      expect(result.conversations).toEqual([]);
+    });
+
+    it('uses normalized metadata only when platform and api_mode are missing', async () => {
+      const metadata = { platform: ' Fireworks ', api_mode: 'Chat_Completions' };
+      respondJSON({
+        conversations: [
+          { id: 'metadata', metadata },
+          { id: 'explicit', platform: 'openai', api_mode: 'responses', metadata },
+          { id: 'invalid', metadata: { platform: 123, api_mode: ' ' } },
+          { id: 'missing' },
+        ],
+      });
+      const { conversations } = await apiService.getConversations();
+      expect(conversations).toMatchObject([
+        { id: 'metadata', platform: 'fireworks', api_mode: 'chat_completions' },
+        { id: 'explicit', platform: 'openai', api_mode: 'responses' },
+        { id: 'invalid', platform: undefined, api_mode: undefined },
+        { id: 'missing', platform: undefined, api_mode: undefined },
+      ]);
+    });
+
+    it('fetches a single conversation with cancellation', async () => {
+      const signal = new AbortController().signal;
+      const conversation = { id: '123', messages: [] };
+      respondJSON(conversation);
+      await expect(apiService.getConversation('123', signal)).resolves.toEqual(conversation);
+      expect(mockFetch).toHaveBeenCalledWith(
+        '/api/conversations/123',
+        expect.objectContaining({ signal })
+      );
+    });
+
+    it.each([
+      ['stopConversation', 'stop', { success: true, conversation_id: 'conv-123', stopped: true }],
+      ['forkConversation', 'fork', { success: true, conversation_id: 'conv-456' }],
+    ] as const)('%s posts to the conversation endpoint', async (method, action, result) => {
+      respondJSON(result);
+      await expect(apiService[method]('conv-123')).resolves.toEqual(result);
+      expect(mockFetch).toHaveBeenCalledWith(
+        `/api/conversations/conv-123/${action}`,
         expect.objectContaining({ method: 'POST' })
       );
-      expect(result).toEqual({
-        success: true,
-        conversation_id: 'conv-123',
-        stopped: true,
-      });
+    });
+
+    it.each([
+      { message: 'Please focus on tests', content: undefined },
+      {
+        message: 'Use this screenshot',
+        content: [
+          { type: 'text', text: 'Use this screenshot' },
+          { type: 'image', source: { data: 'aGVsbG8=', media_type: 'image/png' } },
+        ] satisfies ContentBlock[],
+      },
+    ])('sends steering with optional image content: $message', async ({ message, content }) => {
+      const result = { success: true, conversation_id: 'conv-123', queued: true };
+      respondJSON(result);
+      await expect(apiService.steerConversation('conv-123', message, content)).resolves.toEqual(
+        result
+      );
+      expect(mockFetch).toHaveBeenCalledWith(
+        '/api/conversations/conv-123/steer',
+        expect.objectContaining({ method: 'POST', body: JSON.stringify({ message, content }) })
+      );
     });
   });
 
-  describe('getConversation', () => {
-    it('fetches a single conversation', async () => {
-      const mockConversation: Conversation = {
-        id: '123',
-        messages: [],
-        toolResults: {},
-        usage: {},
-        createdAt: '2023-01-01T00:00:00Z',
-        updatedAt: '2023-01-01T00:00:00Z',
-        messageCount: 0,
-      };
-
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        json: async () => mockConversation,
-      });
-
-      const result = await apiService.getConversation('123');
-
-      expect(mockFetch).toHaveBeenCalledWith('/api/conversations/123', expect.any(Object));
-      expect(result).toEqual(mockConversation);
-    });
+  it.each([
+    [undefined, undefined, { bootstrap: true }, 'bootstrap=true'],
+    ['anthropic', undefined, undefined, 'profile=anthropic'],
+    [undefined, 'runner/one', undefined, 'runnerId=runner%2Fone'],
+    ['code-search', 'runner/one', undefined, 'profile=code-search&runnerId=runner%2Fone'],
+    [
+      undefined,
+      'runner/one',
+      { cwd: '/workspace/project', environmentProfile: 'review' },
+      'runnerId=runner%2Fone&cwd=%2Fworkspace%2Fproject&environmentProfile=review',
+    ],
+  ] as const)('loads settings for profile %s, runner %s and workspace %j', async (profile, runnerId, workspace, query) => {
+    respondJSON({});
+    await apiService.getChatSettings(profile, runnerId, workspace);
+    expect(mockFetch).toHaveBeenCalledWith(`/api/chat/settings?${query}`, expect.any(Object));
   });
 
-  describe('getRunners', () => {
-    it('fetches registered runners', async () => {
-      const runners = [
-        {
-          id: 'runner-1',
-          host: {
-            instanceId: 'host-1',
-            hostname: 'worker',
-            os: 'linux',
-            arch: 'amd64',
-          },
-          workspace: { path: '/workspace/project', name: 'project' },
-          manifestChanged: false,
-          status: 'idle',
-          connected: true,
-          generation: 1,
-        },
-      ];
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({ runners }),
-      });
-
-      const result = await apiService.getRunners();
-
-      expect(mockFetch).toHaveBeenCalledWith('/api/runners', expect.any(Object));
-      expect(result.runners).toEqual(runners);
-    });
-  });
-
-  describe('getChatSettings', () => {
-    it('fetches bootstrap metadata without resolving a profile', async () => {
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({ currentProfile: '', profiles: [] }),
-      });
-      await apiService.getChatSettings(undefined, undefined, { bootstrap: true });
+  describe.each([
+    ['getSlashCommands', 'slash-commands', 'cwd'],
+    ['getCWDHints', 'cwd-suggestions', 'q'],
+  ] as const)('%s workspace discovery', (method, endpoint, key) => {
+    it.each([
+      [undefined, ''],
+      [{ runnerId: undefined, profile: 'work' }, '&profile=work'],
+      [{ runnerId: 'runner-1', profile: 'default' }, '&runnerId=runner-1&profile=default'],
+      [
+        { runnerId: 'runner-1', environmentProfile: 'review' },
+        '&runnerId=runner-1&environmentProfile=review',
+      ],
+    ] as const)('targets the selected workspace: %j', async (target, suffix) => {
+      respondJSON({});
+      await apiService[method]('~/project', target);
       expect(mockFetch).toHaveBeenCalledWith(
-        '/api/chat/settings?bootstrap=true',
+        `/api/chat/${endpoint}?${key}=%7E%2Fproject${suffix}`,
         expect.any(Object)
       );
-    });
-
-    it('uses the selected runner workspace and environment profile', async () => {
-      mockFetch.mockResolvedValueOnce({ ok: true, json: async () => ({ profiles: [] }) });
-      await apiService.getChatSettings(undefined, 'runner/one', {
-        cwd: '/workspace/project',
-        environmentProfile: 'review',
-      });
-      expect(mockFetch).toHaveBeenCalledWith(
-        '/api/chat/settings?runnerId=runner%2Fone&cwd=%2Fworkspace%2Fproject&environmentProfile=review',
-        expect.any(Object)
-      );
-    });
-
-    it('fetches chat settings', async () => {
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({
-          currentProfile: 'work',
-          defaultCWD: '/workspace/default',
-          profiles: [{ name: 'work', scope: 'global', active: true }],
-          reasoningEffort: 'high',
-          reasoningEffortOptions: ['low', 'medium', 'high'],
-        }),
-      });
-
-      const result = await apiService.getChatSettings();
-
-      expect(mockFetch).toHaveBeenCalledWith('/api/chat/settings', expect.any(Object));
-      expect(result.currentProfile).toBe('work');
-      expect(result.defaultCWD).toBe('/workspace/default');
-      expect(result.reasoningEffort).toBe('high');
-    });
-
-    it('fetches reasoning settings for a selected profile', async () => {
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({
-          currentProfile: 'anthropic',
-          profiles: [],
-          reasoningEffort: 'max',
-          reasoningEffortOptions: ['medium', 'high', 'max'],
-        }),
-      });
-
-      const result = await apiService.getChatSettings('anthropic');
-
-      expect(mockFetch).toHaveBeenCalledWith(
-        '/api/chat/settings?profile=anthropic',
-        expect.any(Object)
-      );
-      expect(result.reasoningEffortOptions).toEqual(['medium', 'high', 'max']);
     });
 
     it.each([
       undefined,
-      'code-search',
-    ])('targets runner profile discovery (%s)', async (profile) => {
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({ profiles: [] }),
-      });
-
-      await apiService.getChatSettings(profile, 'runner/one');
-
-      expect(mockFetch).toHaveBeenCalledWith(
-        `/api/chat/settings?${profile ? 'profile=code-search&' : ''}runnerId=runner%2Fone`,
-        expect.any(Object)
-      );
-    });
-  });
-
-  describe.each([
-    { method: 'getSlashCommands', endpoint: 'slash-commands', queryKey: 'cwd' },
-    { method: 'getCWDHints', endpoint: 'cwd-suggestions', queryKey: 'q' },
-  ] as const)('$method model profile discovery', ({ method, endpoint, queryKey }) => {
-    it.each([
-      { runnerId: undefined, profile: 'work' },
-      { runnerId: undefined, profile: 'default' },
-      { runnerId: 'runner-1', profile: 'work' },
-      { runnerId: 'runner-1', profile: 'default' },
-    ])('forwards $profile to the intended workspace ($runnerId)', async (target) => {
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({}),
-      });
-
-      await apiService[method]('/workspace/project', target);
-
-      expect(mockFetch).toHaveBeenCalledWith(
-        `/api/chat/${endpoint}?${queryKey}=%2Fworkspace%2Fproject${target.runnerId ? '&runnerId=runner-1' : ''}&profile=${target.profile}`,
-        expect.any(Object)
-      );
-    });
-
-    it.each([undefined, '', '   '])('omits a blank model profile (%s)', async (profile) => {
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({}),
-      });
-
-      await apiService[method]('', {
-        runnerId: 'runner-1',
-        environmentProfile: '',
-        profile,
-      });
-
+      '',
+      '   ',
+    ])('omits a blank profile (%s) but preserves an empty environment', async (profile) => {
+      respondJSON({});
+      await apiService[method]('', { runnerId: 'runner-1', environmentProfile: '', profile });
       expect(mockFetch).toHaveBeenCalledWith(
         `/api/chat/${endpoint}?runnerId=runner-1&environmentProfile=`,
         expect.any(Object)
       );
     });
 
-    it.each(['work', 'default'])('omits %s for a persisted conversation', async (profile) => {
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({}),
-      });
-
+    it('uses conversation affinity instead of the profile for persisted chats', async () => {
+      respondJSON({});
       await apiService[method]('', {
         runnerId: 'runner-1',
         conversationId: 'conv-1',
         environmentProfile: 'review',
-        profile,
+        profile: 'work',
       });
-
       expect(mockFetch).toHaveBeenCalledWith(
         `/api/chat/${endpoint}?runnerId=runner-1&conversationId=conv-1&environmentProfile=review`,
         expect.any(Object)
-      );
-    });
-  });
-
-  describe('getSlashCommands', () => {
-    it('uses durable conversation affinity for runner command discovery', async () => {
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({ commands: [] }),
-      });
-      await apiService.getSlashCommands(undefined, {
-        runnerId: 'runner-1',
-        conversationId: 'conv-1',
-        environmentProfile: '',
-      });
-      expect(mockFetch).toHaveBeenCalledWith(
-        '/api/chat/slash-commands?runnerId=runner-1&conversationId=conv-1&environmentProfile=',
-        expect.any(Object)
-      );
-    });
-
-    it('fetches available slash commands', async () => {
-      const mockResponse = {
-        commands: [
-          {
-            name: 'init',
-            description: 'Initialise project',
-            hint: 'additional instructions (optional)',
-            placeholder: '/init additional instructions (optional)',
-          },
-        ],
-      };
-
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        json: async () => mockResponse,
-      });
-
-      const result = await apiService.getSlashCommands();
-
-      expect(mockFetch).toHaveBeenCalledWith('/api/chat/slash-commands', expect.any(Object));
-      expect(result).toEqual(mockResponse);
-    });
-
-    it('fetches slash commands for a cwd', async () => {
-      const mockResponse = { commands: [] };
-
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        json: async () => mockResponse,
-      });
-
-      const result = await apiService.getSlashCommands('/workspace/project');
-
-      expect(mockFetch).toHaveBeenCalledWith(
-        '/api/chat/slash-commands?cwd=%2Fworkspace%2Fproject',
-        expect.any(Object)
-      );
-      expect(result).toEqual(mockResponse);
-    });
-  });
-
-  describe('getCWDHints', () => {
-    it('targets directory discovery at the selected runner and profile', async () => {
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({ hints: [] }),
-      });
-      await apiService.getCWDHints('~/project', {
-        runnerId: 'runner-1',
-        environmentProfile: 'review',
-      });
-      expect(mockFetch).toHaveBeenCalledWith(
-        '/api/chat/cwd-suggestions?q=%7E%2Fproject&runnerId=runner-1&environmentProfile=review',
-        expect.any(Object)
-      );
-    });
-
-    it('fetches cwd suggestions', async () => {
-      const mockResponse: CWDHintsResponse = {
-        baseDir: '/workspace',
-        query: '/workspace/ko',
-        hints: [{ path: '/workspace/kodelet' }],
-      };
-
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        json: async () => mockResponse,
-      });
-
-      const result = await apiService.getCWDHints('/workspace/ko');
-
-      expect(mockFetch).toHaveBeenCalledWith(
-        '/api/chat/cwd-suggestions?q=%2Fworkspace%2Fko',
-        expect.any(Object)
-      );
-      expect(result).toEqual(mockResponse);
-    });
-  });
-
-  describe('deleteConversation', () => {
-    it('sends DELETE request and handles no-content responses', async () => {
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        status: 204,
-      });
-
-      await apiService.deleteConversation('123');
-
-      expect(mockFetch).toHaveBeenCalledWith(
-        '/api/conversations/123',
-        expect.objectContaining({
-          method: 'DELETE',
-        })
-      );
-    });
-  });
-
-  describe('forkConversation', () => {
-    it('posts to the conversation fork endpoint', async () => {
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        json: async () => ({ success: true, conversation_id: 'conv-456' }),
-      });
-
-      const result = await apiService.forkConversation('conv-123');
-
-      expect(mockFetch).toHaveBeenCalledWith(
-        '/api/conversations/conv-123/fork',
-        expect.objectContaining({ method: 'POST' })
-      );
-      expect(result).toEqual({ success: true, conversation_id: 'conv-456' });
-    });
-  });
-
-  describe('steerConversation', () => {
-    it('queues steering for an existing conversation', async () => {
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({
-          success: true,
-          conversation_id: 'conv-123',
-          queued: true,
-        }),
-      });
-
-      const result = await apiService.steerConversation('conv-123', 'Please focus on tests');
-
-      expect(mockFetch).toHaveBeenCalledWith(
-        '/api/conversations/conv-123/steer',
-        expect.objectContaining({
-          method: 'POST',
-          body: JSON.stringify({ message: 'Please focus on tests' }),
-        })
-      );
-      expect(result).toEqual({
-        success: true,
-        conversation_id: 'conv-123',
-        queued: true,
-      });
-    });
-
-    it('includes image content in steering requests', async () => {
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({
-          success: true,
-          conversation_id: 'conv-123',
-          queued: false,
-        }),
-      });
-
-      await apiService.steerConversation('conv-123', 'Use this screenshot', [
-        { type: 'text', text: 'Use this screenshot' },
-        {
-          type: 'image',
-          source: {
-            data: 'aGVsbG8=',
-            media_type: 'image/png',
-          },
-        },
-      ]);
-
-      expect(mockFetch).toHaveBeenCalledWith(
-        '/api/conversations/conv-123/steer',
-        expect.objectContaining({
-          method: 'POST',
-          body: JSON.stringify({
-            message: 'Use this screenshot',
-            content: [
-              { type: 'text', text: 'Use this screenshot' },
-              {
-                type: 'image',
-                source: {
-                  data: 'aGVsbG8=',
-                  media_type: 'image/png',
-                },
-              },
-            ],
-          }),
-        })
       );
     });
   });
@@ -1234,10 +578,7 @@ describe('ApiService', () => {
         exit_code: 0,
       };
 
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        json: async () => mockGitDiff,
-      });
+      respondJSON(mockGitDiff);
 
       const result = await apiService.getGitDiff({
         kind: 'local',
@@ -1266,15 +607,7 @@ describe('ApiService', () => {
         query: '&conversationId=conv-123',
       },
     ])('fetches runner git diff for $name', async ({ cwd, conversationId, query }) => {
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({
-          cwd: '/runner/project',
-          diff: '',
-          has_diff: false,
-          exit_code: 0,
-        }),
-      });
+      respondJSON({ cwd: '/runner/project', diff: '', has_diff: false, exit_code: 0 });
 
       await apiService.getGitDiff({ kind: 'runner', runnerId: 'runner-1', cwd, conversationId });
 
@@ -1301,7 +634,7 @@ describe('ApiService', () => {
         cwd: '/workspace/project',
         devTools: false,
       };
-      mockFetch.mockResolvedValueOnce({ ok: true, json: async () => session });
+      respondJSON(session);
       setTestCookie('kodelet_csrf=browser-csrf; Path=/');
       const signal = new AbortController().signal;
       expect(await apiService.openBrowserSession(target, signal)).toEqual(session);
@@ -1330,7 +663,7 @@ describe('ApiService', () => {
     });
 
     it('stops the explicit session through the CSRF-protected API', async () => {
-      mockFetch.mockResolvedValueOnce({ ok: true, status: 204 });
+      mockFetch.mockResolvedValueOnce(new Response(null, { status: 204 }));
       setTestCookie('kodelet_csrf=browser-csrf; Path=/');
       await apiService.stopBrowserSession('handle/1');
       expect(mockFetch).toHaveBeenCalledWith(
@@ -1343,29 +676,15 @@ describe('ApiService', () => {
     });
 
     it.each(['http:', 'https:'])('uses the portal origin for %s CDP and DevTools', (protocol) => {
-      const originalLocation = window.location;
-      const socket = vi.fn();
-      vi.stubGlobal('WebSocket', socket);
-      Object.defineProperty(window, 'location', {
-        configurable: true,
-        value: { protocol, host: 'portal.example:8443' },
-      });
-      try {
-        apiService.createBrowserWebSocket('handle/1');
-        const scheme = protocol === 'https:' ? 'wss' : 'ws';
-        expect(socket).toHaveBeenCalledWith(
-          `${scheme}://portal.example:8443/api/browser/handle%2F1/ws`
-        );
-        const url = new URL(
-          apiService.browserDevToolsURL('handle/1'),
-          'https://portal.example:8443'
-        );
-        expect(url.pathname).toBe('/api/browser/handle%2F1/devtools/inspector.html');
-        expect(url.searchParams.get(scheme)).toBe('portal.example:8443/api/browser/handle%2F1/ws');
-      } finally {
-        Object.defineProperty(window, 'location', { configurable: true, value: originalLocation });
-        vi.unstubAllGlobals();
-      }
+      const socket = stubSocket(protocol);
+      apiService.createBrowserWebSocket('handle/1');
+      const scheme = protocol === 'https:' ? 'wss' : 'ws';
+      expect(socket).toHaveBeenCalledWith(
+        `${scheme}://portal.example:8443/api/browser/handle%2F1/ws`
+      );
+      const url = new URL(apiService.browserDevToolsURL('handle/1'), 'https://portal.example:8443');
+      expect(url.pathname).toBe('/api/browser/handle%2F1/devtools/inspector.html');
+      expect(url.searchParams.get(scheme)).toBe('portal.example:8443/api/browser/handle%2F1/ws');
     });
   });
 
@@ -1373,7 +692,7 @@ describe('ApiService', () => {
     ['discardDraftWorkspace', 'DELETE', '', true],
     ['heartbeatDraftWorkspace', 'POST', '/heartbeat', undefined],
   ] as const)('%s uses the CSRF-protected draft endpoint', async (operation, method, suffix, keepalive) => {
-    mockFetch.mockResolvedValueOnce({ ok: true, status: 204 });
+    mockFetch.mockResolvedValueOnce(new Response(null, { status: 204 }));
     setTestCookie('kodelet_csrf=draft-csrf; Path=/');
     await apiService[operation]({ runnerId: 'runner/1', conversationId: 'draft-id' });
     expect(mockFetch).toHaveBeenCalledWith(
@@ -1388,18 +707,7 @@ describe('ApiService', () => {
 
   describe('createTerminalWebSocket', () => {
     it('creates a websocket using the current host and query params', () => {
-      const originalLocation = window.location;
-      const websocketSpy = vi.fn();
-
-      // @ts-expect-error test shim
-      global.WebSocket = websocketSpy;
-      Object.defineProperty(window, 'location', {
-        configurable: true,
-        value: {
-          protocol: 'http:',
-          host: 'localhost:3000',
-        },
-      });
+      const websocketSpy = stubSocket('http:');
 
       apiService.createTerminalWebSocket({
         target: { kind: 'local', cwd: '/workspace/project' },
@@ -1408,13 +716,8 @@ describe('ApiService', () => {
       });
 
       expect(websocketSpy).toHaveBeenCalledWith(
-        'ws://localhost:3000/api/terminal/ws?cwd=%2Fworkspace%2Fproject&rows=24&cols=80'
+        'ws://portal.example:8443/api/terminal/ws?cwd=%2Fworkspace%2Fproject&rows=24&cols=80'
       );
-
-      Object.defineProperty(window, 'location', {
-        configurable: true,
-        value: originalLocation,
-      });
     });
 
     it.each([
@@ -1445,18 +748,7 @@ describe('ApiService', () => {
       terminalId,
       query,
     }) => {
-      const originalLocation = window.location;
-      const websocketSpy = vi.fn();
-
-      // @ts-expect-error test shim
-      global.WebSocket = websocketSpy;
-      Object.defineProperty(window, 'location', {
-        configurable: true,
-        value: {
-          protocol: 'https:',
-          host: 'kodelet.example',
-        },
-      });
+      const websocketSpy = stubSocket('https:');
 
       apiService.createTerminalWebSocket({
         target: { kind: 'runner', runnerId: 'runner-1', cwd, conversationId },
@@ -1466,19 +758,12 @@ describe('ApiService', () => {
       });
 
       expect(websocketSpy).toHaveBeenCalledWith(
-        `wss://kodelet.example/api/terminal/ws?runnerId=runner-1${query}&rows=30&cols=120${terminalId ? `&terminalId=${terminalId}` : ''}`
+        `wss://portal.example:8443/api/terminal/ws?runnerId=runner-1${query}&rows=30&cols=120${terminalId ? `&terminalId=${terminalId}` : ''}`
       );
-
-      Object.defineProperty(window, 'location', {
-        configurable: true,
-        value: originalLocation,
-      });
     });
 
     it('rejects remote terminals without runner and conversation identity', () => {
-      const websocketSpy = vi.fn();
-      // @ts-expect-error test shim
-      global.WebSocket = websocketSpy;
+      const websocketSpy = stubSocket('https:');
       for (const target of [
         { kind: 'runner', runnerId: 'runner-1', cwd: '/runner/project' },
         { kind: 'runner', runnerId: 'runner-1', conversationId: ' ' },
@@ -1555,11 +840,7 @@ describe('ApiService', () => {
     });
 
     it('propagates close failures so the tab can be retained for retry', async () => {
-      mockFetch.mockResolvedValueOnce({
-        ok: false,
-        status: 503,
-        json: async () => ({ error: 'Runner is offline' }),
-      });
+      respondJSON({ error: 'Runner is offline' }, 503);
       await expect(
         apiService.closeTerminal(
           { kind: 'runner', runnerId: 'runner-1', conversationId: 'conversation-1' },
@@ -1571,10 +852,7 @@ describe('ApiService', () => {
 
   describe('respondToUIInput', () => {
     it('posts extension UI input responses', async () => {
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({ success: true }),
-      });
+      respondJSON({ success: true });
 
       const result = await apiService.respondToUIInput('conv-123', 'input-1', {
         status: 'submitted',
