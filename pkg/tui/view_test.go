@@ -108,7 +108,6 @@ func TestCompactUsageAndQualifiedComposerLabel(t *testing.T) {
 func TestShortcutsDialogIncludesExtensionShortcuts(t *testing.T) {
 	m := newModel(context.Background(), Config{})
 	t.Cleanup(m.cancel)
-	t.Cleanup(func() { assert.NoError(t, m.extensionRuntimes.Close()) })
 	m.width = 100
 	m.height = 40
 	m.extensionShortcuts = []extensions.Shortcut{{
@@ -127,7 +126,6 @@ func TestShortcutsDialogIncludesExtensionShortcuts(t *testing.T) {
 func TestRemoteShortcutsDialogDescribesDetachAndExplicitStop(t *testing.T) {
 	m := newModel(context.Background(), Config{Remote: true})
 	t.Cleanup(m.cancel)
-	t.Cleanup(func() { assert.NoError(t, m.extensionRuntimes.Close()) })
 	m.width = 100
 	m.height = 40
 
@@ -142,7 +140,6 @@ func TestRemoteShortcutsDialogDescribesDetachAndExplicitStop(t *testing.T) {
 func TestShortcutsDialogShowsEffectiveOverrideOnce(t *testing.T) {
 	m := newModel(context.Background(), Config{})
 	t.Cleanup(m.cancel)
-	t.Cleanup(func() { assert.NoError(t, m.extensionRuntimes.Close()) })
 	m.width = 100
 	m.height = 40
 	m.extensionShortcuts = []extensions.Shortcut{{

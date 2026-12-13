@@ -297,11 +297,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		queuedHistoryPreserveComposer := m.submitAfterHistoryLoadPreserveComposer
 		m.submitAfterHistoryLoad = ""
 		m.submitAfterHistoryLoadPreserveComposer = false
-		reloadSlashCommands := wasInitialHistoryPending && !m.remote
-		m.extensionDiscoveryBlocked = m.remote || (wasInitialHistoryPending && msg.err != nil)
 		var reloadMessageHistory tea.Cmd
-		var remoteQueuedSubmit string
-		var remoteQueuedSubmitPreserveComposer bool
 		if msg.err != nil {
 			m.err = msg.err
 			m.status = "history load failed"
@@ -334,7 +330,6 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.reasoningPickerOpen = false
 			}
 			if strings.TrimSpace(msg.cwd) != "" {
-				reloadSlashCommands = reloadSlashCommands || (!m.remote && strings.TrimSpace(m.requestedCWD) == "" && strings.TrimSpace(m.cwd) != strings.TrimSpace(msg.cwd))
 				m.cwd = strings.TrimSpace(msg.cwd)
 				m.refreshNewConversationPromptCWD(m.cwd)
 				if !m.remote {
@@ -349,40 +344,17 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.prependMessageHistoryTexts(userMessagesFromEntries(msg.entries))
 			}
 		}
-		if reloadSlashCommands {
-			cmds = append(cmds, loadSlashCommandsForConversation(m.ctx, state.key, m.slashCommandCWD()))
-		}
-		if m.remote && msg.err == nil {
-			cmds = append(cmds, m.loadRemoteSlashCommands(state), m.loadRemoteMessageHistory(state))
-		}
-		if reloadMessageHistory != nil {
+		m.conversationState = currentState
+		if msg.err == nil {
+			cmds = append(cmds, m.loadRemoteSlashCommands(state))
+			if m.remote {
+				reloadMessageHistory = m.loadRemoteMessageHistory(state)
+			}
 			cmds = append(cmds, reloadMessageHistory)
 		}
-		if msg.loaded && wasInitialHistoryPending && !m.running && m.remote {
-			remoteQueuedSubmit = strings.TrimSpace(queuedHistoryMessage)
-			remoteQueuedSubmitPreserveComposer = queuedHistoryPreserveComposer
-		} else if msg.loaded && wasInitialHistoryPending && !m.running {
-			m.extensionLifecyclePending = true
-			if strings.TrimSpace(queuedHistoryMessage) != "" {
-				m.submitAfterExtensionLifecycle = queuedHistoryMessage
-				m.submitAfterExtensionLifecyclePreserveComposer = queuedHistoryPreserveComposer
-			}
-			lifecycleBroker := newTUIUIBrokerForConversation(m.runCh, 0, state.key)
-			lifecycleCtx := contextWithTUIConversation(m.ctx, state.key)
-			lifecycleCtx = extensions.ContextWithUIInputBroker(lifecycleCtx, lifecycleBroker)
-			cmds = append(cmds, closeTUIBrokerAfter(
-				startExtensionLifecycleForConversation(lifecycleCtx, state.key, m.cwd, m.conversationID, msg.provider, msg.model, msg.profile, m.extensionRuntimes),
-				lifecycleBroker,
-			))
-		}
-		m.conversationState = currentState
-		if remoteQueuedSubmit != "" {
-			if remoteQueuedSubmitPreserveComposer {
-				cmds = append(cmds, m.startConversationRunPreservingComposer(state, remoteQueuedSubmit))
-			} else {
-				cmds = append(cmds, m.startConversationRun(state, remoteQueuedSubmit))
-			}
-		} else if msg.loaded && m.remote {
+		if msg.loaded && wasInitialHistoryPending && !state.running && strings.TrimSpace(queuedHistoryMessage) != "" {
+			cmds = append(cmds, m.startConversationRunWithComposer(state, queuedHistoryMessage, !queuedHistoryPreserveComposer))
+		} else if msg.loaded {
 			cmds = append(cmds, m.startConversationStream(state))
 		}
 		if active {
@@ -534,44 +506,6 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.refreshViewport(true)
 		}
 
-	case extensionLifecycleMsg:
-		state := m.stateForKey(msg.conversationKey)
-		if state == nil || strings.TrimSpace(msg.conversationID) != strings.TrimSpace(state.conversationID) {
-			break
-		}
-		active := state == m.conversationState
-		currentState := m.conversationState
-		m.conversationState = state
-		m.extensionLifecyclePending = false
-		if msg.err != nil {
-			m.slashCommandErr = msg.err
-		}
-		queuedMessage := m.submitAfterExtensionLifecycle
-		queuedPreserveComposer := m.submitAfterExtensionLifecyclePreserveComposer
-		m.submitAfterExtensionLifecycle = ""
-		m.submitAfterExtensionLifecyclePreserveComposer = false
-		if strings.TrimSpace(queuedMessage) != "" {
-			if queuedPreserveComposer {
-				m.conversationState = currentState
-				cmds = append(cmds, m.startConversationRunPreservingComposer(state, queuedMessage))
-				m.conversationState = state
-			} else if active {
-				currentDraft := m.textarea.Value()
-				m.textarea.SetValue(queuedMessage)
-				cmds = append(cmds, m.submit())
-				if strings.TrimSpace(currentDraft) != "" && currentDraft != queuedMessage {
-					m.textarea.SetValue(currentDraft)
-				}
-			} else {
-				m.conversationState = currentState
-				cmds = append(cmds, m.startConversationRun(state, queuedMessage))
-				m.conversationState = state
-			}
-		} else if m.status == "restoring extensions" {
-			m.status = "ready"
-		}
-		m.conversationState = currentState
-
 	case slashCommandsMsg:
 		state := m.stateForKey(msg.conversationKey)
 		if state == nil {
@@ -579,45 +513,29 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		// Saved discovery uses server-pinned settings rather than the displayed
 		// profile. A new-conversation probe cannot populate a saved environment.
-		if msg.remote && (msg.conversationID != state.conversationID || (msg.conversationID == "" && msg.profile != state.profile)) {
+		if msg.conversationID != state.conversationID || (msg.conversationID == "" && msg.profile != state.profile) {
 			break
 		}
-		if msg.remote && msg.discoveryID != 0 && msg.discoveryID != state.discoveryID {
+		if msg.discoveryID != state.discoveryID || strings.TrimSpace(msg.cwd) != strings.TrimSpace(slashCommandCWDForState(state)) {
 			break
 		}
 		active := state == m.conversationState
 		currentState := m.conversationState
 		m.conversationState = state
-		if strings.TrimSpace(msg.cwd) != strings.TrimSpace(m.slashCommandCWD()) {
-			m.conversationState = currentState
-			break
-		}
-		if msg.remote {
-			m.resourcesLoading = false
-			m.readinessStartedAt = time.Time{}
-			m.readyDuration = 0
-			m.extensionCount = nil
-			if msg.err == nil {
-				m.extensionCount = msg.extensionCount
-				if m.conversationID == "" || m.resourceReload {
-					m.readyDuration = msg.readyDuration
-				}
+		m.resourcesLoading = false
+		m.readinessStartedAt = time.Time{}
+		m.readyDuration = 0
+		m.extensionCount = nil
+		m.slashCommands = msg.commands
+		m.extensionShortcuts = nil
+		m.shortcutDigest = ""
+		if msg.err == nil {
+			m.extensionCount = msg.extensionCount
+			if m.conversationID == "" || m.resourceReload {
+				m.readyDuration = msg.readyDuration
 			}
-		}
-		if msg.extensionsOnly {
-			m.slashCommands = mergeSlashCommands(m.slashCommands, msg.commands)
 			m.extensionShortcuts = effectiveExtensionShortcuts(m.ctx, msg.shortcuts)
-		} else {
-			m.slashCommands = msg.commands
-			m.extensionShortcuts = nil
-			m.shortcutDigest = ""
-			if msg.remote && msg.err == nil {
-				m.extensionShortcuts = effectiveExtensionShortcuts(m.ctx, msg.shortcuts)
-				m.shortcutDigest = msg.shortcutDigest
-			}
-			if !msg.remote && !m.extensionDiscoveryBlocked {
-				cmds = append(cmds, loadExtensionSlashCommandsForConversation(m.ctx, state.key, m.slashCommandCWD(), m.extensionRuntimes))
-			}
+			m.shortcutDigest = msg.shortcutDigest
 		}
 		m.slashCommandErr = msg.err
 		m.resetSlashCommandIndex()
@@ -641,9 +559,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if state.activeUIPrompt != nil && state.activeUIPrompt.runID == msg.callID {
 			promptFocusCmd = m.resolveUIPromptForState(state, extensions.UIInputResponse{Status: extensions.UIInputStatusDismissed})
 		}
-		if m.remote {
-			promptFocusCmd = tea.Batch(promptFocusCmd, m.loadRemoteSlashCommands(state))
-		}
+		promptFocusCmd = tea.Batch(promptFocusCmd, m.loadRemoteSlashCommands(state))
 		if msg.err == nil && msg.result != nil {
 			switch msg.result.Action {
 			case extensions.ShortcutActionSubmit:
@@ -669,9 +585,6 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				message:         message,
 			})
 			return m, tea.Batch(promptFocusCmd, notificationCmd)
-		}
-		if !msg.matched && !m.remote {
-			return m, tea.Batch(promptFocusCmd, loadExtensionSlashCommandsForConversation(m.ctx, state.key, slashCommandCWDForState(state), m.extensionRuntimes))
 		}
 		if msg.err == nil && msg.result != nil && msg.result.Action == extensions.ShortcutActionSubmit {
 			return m, tea.Batch(promptFocusCmd, m.submitShortcutMessage(state, msg.result.Message))
@@ -1108,7 +1021,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.unread = true
 		}
 		m.conversationState = currentState
-		if m.remote && msg.event.Kind == "resources-reloaded" {
+		if msg.event.Kind == "resources-reloaded" {
 			state.resourceReload = true
 			// Invalidate stale completions and shortcuts while runner discovery
 			// replaces them. Queued commands are resolved by the runner, not this list.
@@ -1816,14 +1729,6 @@ func (m *model) submit() tea.Cmd {
 		m.status = "loading conversation"
 		return nil
 	}
-	if m.extensionLifecyclePending {
-		if strings.TrimSpace(m.submitAfterExtensionLifecycle) == "" {
-			m.submitAfterExtensionLifecycle = message
-			m.submitAfterExtensionLifecyclePreserveComposer = false
-		}
-		m.status = "restoring extensions"
-		return nil
-	}
 	return m.startConversationRun(m.conversationState, message)
 }
 
@@ -1847,17 +1752,6 @@ func (m *model) submitShortcutMessage(state *conversationState, message string) 
 			state.submitAfterHistoryLoad = message
 			state.submitAfterHistoryLoadPreserveComposer = true
 			state.status = "loading conversation"
-		} else {
-			state.queuedFollowUps = append(state.queuedFollowUps, message)
-			state.status = "command queued"
-		}
-		return nil
-	}
-	if state.extensionLifecyclePending {
-		if strings.TrimSpace(state.submitAfterExtensionLifecycle) == "" {
-			state.submitAfterExtensionLifecycle = message
-			state.submitAfterExtensionLifecyclePreserveComposer = true
-			state.status = "restoring extensions"
 		} else {
 			state.queuedFollowUps = append(state.queuedFollowUps, message)
 			state.status = "command queued"

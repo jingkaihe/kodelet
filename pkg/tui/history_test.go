@@ -303,7 +303,6 @@ func TestLoadInitialHistoryUsesInjectedSource(t *testing.T) {
 	assert.Equal(t, "state-key", msg.conversationKey)
 	assert.Equal(t, "parent-id", msg.parentConversationID)
 	assert.Equal(t, "stored", msg.profile)
-	assert.Equal(t, "anthropic", msg.provider)
 	assert.Equal(t, "saved-model", msg.model)
 	assert.Equal(t, "high", msg.reasoningEffort)
 	assert.Equal(t, 42, msg.usage.CurrentContextWindow)

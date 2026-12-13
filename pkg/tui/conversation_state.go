@@ -12,7 +12,6 @@ import (
 	"github.com/jingkaihe/kodelet/pkg/conversations"
 	"github.com/jingkaihe/kodelet/pkg/extensions"
 	"github.com/jingkaihe/kodelet/pkg/messagehistory"
-	"github.com/jingkaihe/kodelet/pkg/slashcommands"
 	convtypes "github.com/jingkaihe/kodelet/pkg/types/conversations"
 	llmtypes "github.com/jingkaihe/kodelet/pkg/types/llm"
 	"github.com/pkg/errors"
@@ -62,7 +61,7 @@ func newConversationState(key, conversationID string, resumed bool, defaults con
 		reasoningEffortExplicit: defaults.reasoningEffortExplicit,
 		cwd:                     defaults.cwd,
 		requestedCWD:            defaults.requestedCWD,
-		slashCommands:           append([]slashcommands.Command(nil), defaults.slashCommands...),
+		slashCommands:           withTUIBuiltInSlashCommands(nil),
 		slashCommandIndex:       -1,
 		autoFollow:              true,
 		status:                  status,
@@ -161,7 +160,6 @@ func (m *model) createNewConversationAt(cwd string) tea.Cmd {
 	if !m.remote {
 		state.messageHistoryScopeCWD, _ = messagehistory.ResolveScopeCWD(state.cwd)
 	}
-	state.extensionDiscoveryBlocked = m.remote
 	m.conversations[key] = state
 	_, activateCmd := m.activateConversation(key)
 	cmds := []tea.Cmd{
@@ -169,13 +167,11 @@ func (m *model) createNewConversationAt(cwd string) tea.Cmd {
 		m.closeConversationPicker(),
 		textarea.Blink,
 	}
-	if !m.remote {
-		cmds = append(cmds,
-			loadSlashCommandsForConversation(m.ctx, key, m.slashCommandCWD()),
-			loadMessageHistoryForConversation(m.ctx, key, m.messageHistoryStore, state.messageHistoryScopeCWD),
-		)
+	cmds = append(cmds, m.loadRemoteSlashCommands(state))
+	if m.remote {
+		cmds = append(cmds, m.loadRemoteMessageHistory(state))
 	} else {
-		cmds = append(cmds, m.loadRemoteSlashCommands(state), m.loadRemoteMessageHistory(state))
+		cmds = append(cmds, loadMessageHistoryForConversation(m.ctx, key, m.messageHistoryStore, state.messageHistoryScopeCWD))
 	}
 	return tea.Batch(cmds...)
 }

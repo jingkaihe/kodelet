@@ -862,7 +862,6 @@ func TestRemoteHistoryQueuesSubmitWithoutLocalExtensionLifecycle(t *testing.T) {
 	})
 	m = updated.(model)
 	require.NotNil(t, cmd)
-	assert.False(t, m.extensionLifecyclePending)
 	assert.True(t, m.running)
 
 	if batch, ok := cmd().(tea.BatchMsg); ok {
@@ -1247,7 +1246,7 @@ func TestPickerSelectedConversationQueuesSubmitUntilHistoryLoads(t *testing.T) {
 	assert.Empty(t, state.entries)
 	assert.Equal(t, "continue after history", state.submitAfterHistoryLoad)
 
-	updated, _ := m.Update(initialHistoryMsg{
+	updated, cmd := m.Update(initialHistoryMsg{
 		conversationKey: state.key,
 		conversationID:  state.conversationID,
 		loaded:          true,
@@ -1255,15 +1254,12 @@ func TestPickerSelectedConversationQueuesSubmitUntilHistoryLoads(t *testing.T) {
 		entries:         []chatEntry{{kind: entryUser, content: "earlier prompt"}},
 	})
 	m = updated.(model)
-	assert.Equal(t, "continue after history", state.submitAfterExtensionLifecycle)
-	require.Len(t, state.entries, 1)
-	assert.Equal(t, "earlier prompt", state.entries[0].content)
-
-	updated, cmd := m.Update(extensionLifecycleMsg{conversationKey: state.key, conversationID: state.conversationID})
-	m = updated.(model)
 	require.NotNil(t, cmd)
 	assert.True(t, state.running)
+	assert.Empty(t, state.submitAfterHistoryLoad)
+	assert.Empty(t, m.textarea.Value())
 	require.Len(t, state.entries, 2)
+	assert.Equal(t, "earlier prompt", state.entries[0].content)
 	assert.Equal(t, "continue after history", state.entries[1].content)
 }
 
@@ -1496,7 +1492,6 @@ func TestConversationPickerPasteAlwaysInsertsText(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			m := newModel(context.Background(), Config{})
 			t.Cleanup(m.cancel)
-			t.Cleanup(func() { assert.NoError(t, m.extensionRuntimes.Close()) })
 			m.conversationPicker = &conversationPickerState{
 				query:       "prefix-",
 				selected:    1,
@@ -2156,20 +2151,21 @@ func TestGeneratedConversationIDKeepsStableStateKey(t *testing.T) {
 	assert.Equal(t, state.activeRunID, m.runByState[originalKey])
 }
 
-func TestBackgroundLifecycleQueuedSubmitPreservesActiveDraft(t *testing.T) {
+func TestBackgroundHistoryQueuedSubmitPreservesActiveDraft(t *testing.T) {
 	m := newModel(context.Background(), Config{Runner: &recordingRunner{}})
 	t.Cleanup(m.cancel)
 	active := m.conversationState
 	m.textarea.SetValue("active draft")
 
 	background := newConversationState("conversation-background", "conversation-background", true, m.conversationDefaults)
-	background.extensionLifecyclePending = true
-	background.submitAfterExtensionLifecycle = "queued background request"
-	background.submitAfterExtensionLifecyclePreserveComposer = true
+	background.initialHistoryPending = true
+	background.submitAfterHistoryLoad = "queued background request"
+	background.submitAfterHistoryLoadPreserveComposer = true
 	background.draft = "background draft"
 	m.conversations[background.key] = background
 
-	updated, cmd := m.Update(extensionLifecycleMsg{
+	updated, cmd := m.Update(initialHistoryMsg{
+		loaded:          true,
 		conversationKey: background.key,
 		conversationID:  background.conversationID,
 	})
@@ -2223,21 +2219,21 @@ func TestBackgroundConversationPromptWaitsForThatConversation(t *testing.T) {
 	}
 }
 
-func TestBackgroundLifecyclePromptRoutesByConversationKey(t *testing.T) {
+func TestBackgroundShortcutPromptRoutesByConversationKey(t *testing.T) {
 	m := newModel(context.Background(), Config{})
 	t.Cleanup(m.cancel)
 	active := m.conversationState
 	background := newConversationState("conversation-background", "conversation-background", true, m.conversationDefaults)
-	background.extensionLifecyclePending = true
+	m.shortcutCalls[7] = &extensionShortcutCall{conversationKey: background.key}
 	m.conversations[background.key] = background
 	responses := make(chan extensions.UIInputResponse, 1)
 
 	updated, _ := m.Update(uiPromptRequestMsg{
-		runID:           0,
+		runID:           7,
 		conversationKey: background.key,
 		prompt: uiPromptState{
 			mode:     uiPromptConfirm,
-			title:    "Lifecycle approval",
+			title:    "Shortcut approval",
 			response: responses,
 		},
 	})
@@ -2245,7 +2241,7 @@ func TestBackgroundLifecyclePromptRoutesByConversationKey(t *testing.T) {
 
 	assert.Nil(t, active.activeUIPrompt)
 	require.NotNil(t, background.activeUIPrompt)
-	assert.Equal(t, "Lifecycle approval", background.activeUIPrompt.title)
+	assert.Equal(t, "Shortcut approval", background.activeUIPrompt.title)
 	m.resolveUIPromptForState(background, extensions.UIInputResponse{Status: extensions.UIInputStatusDismissed})
 }
 

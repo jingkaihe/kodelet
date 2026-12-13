@@ -15,12 +15,9 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/colorprofile"
 	chat "github.com/jingkaihe/kodelet/pkg/chat"
-	"github.com/jingkaihe/kodelet/pkg/conversations"
 	"github.com/jingkaihe/kodelet/pkg/extensions"
-	"github.com/jingkaihe/kodelet/pkg/fragments"
 	"github.com/jingkaihe/kodelet/pkg/messagehistory"
 	"github.com/jingkaihe/kodelet/pkg/runner/protocol"
-	"github.com/jingkaihe/kodelet/pkg/slashcommands"
 	"github.com/jingkaihe/kodelet/pkg/tui/termimage"
 	"github.com/pkg/errors"
 	"golang.org/x/term"
@@ -262,10 +259,6 @@ func (m *model) configure(config Config) {
 	}
 	reasoningEffort = normalizeReasoningEffort(reasoningEffort)
 	reasoningEffortOptions = normalizeReasoningEffortOptions(reasoningEffortOptions, reasoningEffort)
-	var defaultSlashCommands []slashcommands.Command
-	if config.Remote {
-		defaultSlashCommands = withTUIBuiltInSlashCommands(nil)
-	}
 	defaults := conversationDefaults{
 		profile:                 profile,
 		profileOptions:          append([]string(nil), profileOptions...),
@@ -276,7 +269,6 @@ func (m *model) configure(config Config) {
 		reasoningEffortExplicit: config.ReasoningEffortExplicit,
 		cwd:                     cwd,
 		requestedCWD:            requestedCWD,
-		slashCommands:           defaultSlashCommands,
 	}
 	conversationKey := conversationID
 	if conversationKey == "" {
@@ -285,7 +277,6 @@ func (m *model) configure(config Config) {
 	conversation := newConversationState(conversationKey, conversationID, conversationWasResumed, defaults)
 	conversation.initialHistoryPending = initialHistoryPending
 	conversation.messageHistoryScopeCWD = messageHistoryScopeCWD
-	conversation.extensionDiscoveryBlocked = config.Remote
 	conversation.draft = m.textarea.Value()
 	if conversation.conversationID == "" {
 		conversation.readinessStartedAt = m.startupStartedAt
@@ -345,14 +336,7 @@ func (m model) initialResourceCommands() []tea.Cmd {
 	if !m.remote {
 		cmds = append(cmds, loadMessageHistoryForConversation(m.ctx, m.activeConversationKey, m.messageHistoryStore, m.messageHistoryScopeCWD))
 	}
-	if !m.initialHistoryPending && !m.remote {
-		cmds = append(cmds, loadSlashCommandsForConversation(m.ctx, m.activeConversationKey, m.slashCommandCWD()))
-	}
 	return cmds
-}
-
-func loadSlashCommands(ctx context.Context, cwd string) tea.Cmd {
-	return loadSlashCommandsForConversation(ctx, "", cwd)
 }
 
 func (m model) loadRemoteSlashCommands(state *conversationState) tea.Cmd {
@@ -391,122 +375,20 @@ func (m model) loadRemoteSlashCommands(state *conversationState) tea.Cmd {
 		if !startedAt.IsZero() {
 			readyDuration = time.Since(startedAt)
 		}
-		return slashCommandsMsg{conversationKey: key, conversationID: target.ConversationID, profile: target.Profile, cwd: cwd, commands: withTUIBuiltInSlashCommands(result.Commands), shortcuts: shortcuts, shortcutDigest: result.Digest, extensionCount: result.ExtensionCount, remote: true, discoveryID: discoveryID, readyDuration: readyDuration, err: err}
-	}
-}
-
-func loadSlashCommandsForConversation(ctx context.Context, conversationKey, cwd string) tea.Cmd {
-	return func() tea.Msg {
-		commands, err := listBaseSlashCommands(ctx, cwd)
-		return slashCommandsMsg{conversationKey: conversationKey, cwd: strings.TrimSpace(cwd), commands: commands, err: err}
-	}
-}
-
-func loadExtensionSlashCommands(ctx context.Context, cwd string, runtimeManager *extensions.RuntimeManager) tea.Cmd {
-	return loadExtensionSlashCommandsForConversation(ctx, "", cwd, runtimeManager)
-}
-
-func loadExtensionSlashCommandsForConversation(ctx context.Context, conversationKey, cwd string, runtimeManager *extensions.RuntimeManager) tea.Cmd {
-	return func() tea.Msg {
-		commands, shortcuts, err := listExtensionResources(ctx, cwd, runtimeManager)
 		return slashCommandsMsg{
-			conversationKey: conversationKey,
-			cwd:             strings.TrimSpace(cwd),
-			commands:        commands,
+			conversationKey: key,
+			conversationID:  target.ConversationID,
+			profile:         target.Profile,
+			cwd:             cwd,
+			commands:        withTUIBuiltInSlashCommands(result.Commands),
 			shortcuts:       shortcuts,
-			extensionsOnly:  true,
+			shortcutDigest:  result.Digest,
+			extensionCount:  result.ExtensionCount,
+			discoveryID:     discoveryID,
+			readyDuration:   readyDuration,
 			err:             err,
 		}
 	}
-}
-
-func startExtensionLifecycleForConversation(ctx context.Context, conversationKey, cwd, conversationID, provider, model, profile string, runtimeManager *extensions.RuntimeManager) tea.Cmd {
-	return func() tea.Msg {
-		resolvedCWD, err := resolveSlashCommandCWD(cwd)
-		if err == nil {
-			_, err = runtimeManager.RuntimeWithCallContext(ctx, resolvedCWD, extensions.ExtensionCallContext{
-				ConversationID: strings.TrimSpace(conversationID),
-				CWD:            resolvedCWD,
-				Provider:       strings.TrimSpace(provider),
-				Model:          strings.TrimSpace(model),
-				Profile:        strings.TrimSpace(profile),
-				InvokedBy:      "main",
-			})
-		}
-		return extensionLifecycleMsg{conversationKey: conversationKey, conversationID: strings.TrimSpace(conversationID), cwd: resolvedCWD, err: err}
-	}
-}
-
-func closeTUIBrokerAfter(cmd tea.Cmd, broker *tuiUIBroker) tea.Cmd {
-	if cmd == nil {
-		return nil
-	}
-	return func() tea.Msg {
-		if broker != nil {
-			defer broker.close()
-		}
-		return cmd()
-	}
-}
-
-func listBaseSlashCommands(ctx context.Context, cwd string) ([]slashcommands.Command, error) {
-	resolvedCWD, err := resolveSlashCommandCWD(cwd)
-	if err != nil {
-		return withTUIBuiltInSlashCommands(slashcommands.BuiltIns()), err
-	}
-
-	processor, err := fragments.NewFragmentProcessor(fragments.WithDefaultDirsForCWD(resolvedCWD))
-	if err != nil {
-		return withTUIBuiltInSlashCommands(slashcommands.BuiltIns()), errors.Wrap(err, "failed to initialize slash commands")
-	}
-
-	return withTUIBuiltInSlashCommands(slashcommands.List(ctx, processor)), nil
-}
-
-type extensionResourceRuntimeProvider interface {
-	RuntimeForCommandDiscovery(context.Context, string) (*extensions.Runtime, error)
-}
-
-func listExtensionResources(ctx context.Context, cwd string, runtimeManager extensionResourceRuntimeProvider) ([]slashcommands.Command, []extensions.Shortcut, error) {
-	resolvedCWD, err := resolveSlashCommandCWD(cwd)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	discoveryCtx, cancelDiscovery := context.WithCancel(ctx)
-	defer cancelDiscovery()
-	extensionRuntime, err := runtimeManager.RuntimeForCommandDiscovery(discoveryCtx, resolvedCWD)
-	if err != nil {
-		return nil, nil, errors.Wrap(err, "failed to initialize extensions for interactive resources")
-	}
-	if extensionRuntime == nil {
-		return nil, nil, nil
-	}
-
-	commands := extensionRuntime.SlashCommands()
-	shortcuts := extensionRuntime.Shortcuts()
-	return commands, shortcuts, nil
-}
-
-func resolveSlashCommandCWD(cwd string) (string, error) {
-	defaultCWD, err := chat.ResolveConfiguredDefaultCWD("")
-	if err != nil {
-		return "", err
-	}
-
-	expandedCWD, err := chat.ExpandCWDInput(cwd, defaultCWD)
-	if err != nil {
-		return "", err
-	}
-	if strings.TrimSpace(expandedCWD) == "" {
-		expandedCWD = defaultCWD
-	}
-
-	return conversations.NormalizeCWD(expandedCWD)
-}
-
-func (m model) slashCommandCWD() string {
-	return slashCommandCWDForState(m.conversationState)
 }
 
 // workspaceTargetForState addresses a saved conversation, or a draft's

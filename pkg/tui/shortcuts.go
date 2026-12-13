@@ -96,11 +96,7 @@ func (m *model) startExtensionShortcut(shortcut extensions.Shortcut) tea.Cmd {
 	m.nextRunID++
 	callID := m.nextRunID
 	conversationKey := state.key
-	conversationID := state.conversationID
-	cwd := state.requestedCWD
-	if strings.TrimSpace(cwd) == "" {
-		cwd = state.cwd
-	}
+	target := m.workspaceTargetForState(state)
 
 	baseCtx := m.ctx
 	if baseCtx == nil {
@@ -114,16 +110,17 @@ func (m *model) startExtensionShortcut(shortcut extensions.Shortcut) tea.Cmd {
 	}
 	m.shortcutCalls[callID] = &extensionShortcutCall{conversationKey: conversationKey, cancel: cancel}
 	runner, digest := m.runner, state.shortcutDigest
-	target := chat.WorkspaceTarget{ConversationID: conversationID}
-	if conversationID == "" {
-		target.CWD, target.Profile, target.EnvironmentProfile = cwd, state.profile, m.environmentProfile
-	}
-
 	return func() tea.Msg {
 		defer broker.close()
 		defer cancel()
 		result, err := executeRemoteShortcut(callCtx, runner, target, shortcut, digest)
-		return extensionShortcutDoneMsg{callID: callID, conversationKey: conversationKey, key: shortcut.Key, extensionID: shortcut.ExtensionID, matched: result.Matched, result: result.Result, err: err}
+		return extensionShortcutDoneMsg{
+			callID:      callID,
+			key:         shortcut.Key,
+			extensionID: shortcut.ExtensionID,
+			result:      result.Result,
+			err:         err,
+		}
 	}
 }
 

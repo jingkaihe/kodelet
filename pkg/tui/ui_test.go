@@ -361,9 +361,9 @@ func TestTUIUIBrokerUnavailableClosedAndContextCancellation(t *testing.T) {
 	assert.Empty(t, result.response.Status)
 
 	manualPrompt := uiPromptState{response: make(chan extensions.UIInputResponse, 1)}
-	assert.False(t, broker.respond(uiPromptState{}, extensions.UIInputResponse{Status: extensions.UIInputStatusSubmitted}))
-	assert.True(t, broker.respond(manualPrompt, extensions.UIInputResponse{Status: extensions.UIInputStatusSubmitted}))
-	assert.False(t, broker.respond(manualPrompt, extensions.UIInputResponse{Status: extensions.UIInputStatusSubmitted}))
+	assert.False(t, respondUIPrompt(uiPromptState{}, extensions.UIInputResponse{Status: extensions.UIInputStatusSubmitted}))
+	assert.True(t, respondUIPrompt(manualPrompt, extensions.UIInputResponse{Status: extensions.UIInputStatusSubmitted}))
+	assert.False(t, respondUIPrompt(manualPrompt, extensions.UIInputResponse{Status: extensions.UIInputStatusSubmitted}))
 }
 
 func TestUIPromptDefaultsRequiredDismissAndEmptySelect(t *testing.T) {
@@ -459,28 +459,11 @@ func TestSubmitAttachesTUIUIBrokerToRunContext(t *testing.T) {
 	assert.True(t, runner.hasNotify)
 }
 
-func TestIdleUIBrokerMessagesAreAcceptedOnlyBeforeRun(t *testing.T) {
+func TestIdleUIBrokerRejectsUnscopedPrompt(t *testing.T) {
 	m := newModel(context.Background(), Config{})
 	t.Cleanup(m.cancel)
-	t.Cleanup(func() { assert.NoError(t, m.extensionRuntimes.Close()) })
-
-	assert.False(t, m.acceptUIBrokerRunID(0))
-	m.extensionLifecyclePending = true
-	assert.True(t, m.acceptUIBrokerRunID(0))
-	m.running = true
-	m.activeRunID = 1
-	assert.False(t, m.acceptUIBrokerRunID(0))
-	assert.True(t, m.acceptUIBrokerRunID(1))
-	assert.False(t, m.acceptUIBrokerRunID(2))
-}
-
-func TestIdleUIBrokerOpensStartupPrompt(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
-	t.Cleanup(func() { assert.NoError(t, m.extensionRuntimes.Close()) })
 	broker, ok := extensions.UIInputBrokerFromContext(m.ctx)
 	require.True(t, ok)
-	m.extensionLifecyclePending = true
 	resultCh := make(chan uiBrokerResult, 1)
 
 	go func() {
@@ -493,22 +476,17 @@ func TestIdleUIBrokerOpensStartupPrompt(t *testing.T) {
 	assert.Zero(t, msg.runID)
 	updated, _ := m.Update(msg)
 	m = updated.(model)
-	require.NotNil(t, m.activeUIPrompt)
-	assert.Equal(t, "Startup question", m.activeUIPrompt.title)
-
-	m.dismissUIPrompt()
+	assert.Nil(t, m.activeUIPrompt)
 	result := receiveUIBrokerResult(t, resultCh)
 	require.NoError(t, result.err)
-	assert.Equal(t, extensions.UIInputStatusDismissed, result.response.Status)
+	assert.Equal(t, extensions.UIInputStatusUnavailable, result.response.Status)
 }
 
-func TestIdleUIBrokerNotificationIsAcknowledgedOrRejected(t *testing.T) {
+func TestShortcutUIBrokerNotificationIsAcknowledgedOrRejected(t *testing.T) {
 	m := newModel(context.Background(), Config{})
 	t.Cleanup(m.cancel)
-	t.Cleanup(func() { assert.NoError(t, m.extensionRuntimes.Close()) })
-	broker, ok := extensions.UINotifyBrokerFromContext(m.ctx)
-	require.True(t, ok)
-	m.extensionLifecyclePending = true
+	m.shortcutCalls[7] = &extensionShortcutCall{conversationKey: m.key}
+	broker := newTUIUIBrokerForConversation(m.runCh, 7, m.key)
 	resultCh := make(chan uiBrokerResult, 1)
 
 	go func() {
@@ -529,15 +507,14 @@ func TestIdleUIBrokerNotificationIsAcknowledgedOrRejected(t *testing.T) {
 	require.NoError(t, accepted.err)
 	assert.Equal(t, extensions.UIInputStatusSubmitted, accepted.response.Status)
 
-	m.extensionLifecyclePending = false
+	delete(m.shortcutCalls, 7)
 	go func() {
 		response, err := broker.Notify(m.ctx, extensions.UINotifyRequest{Title: "Stale", Message: "Ignore"})
 		resultCh <- uiBrokerResult{response: response, err: err}
 	}()
 	msg, ok = receiveRunMsg(t, m.runCh).(uiNotificationMsg)
 	require.True(t, ok)
-	updated, _ = m.Update(msg)
-	m = updated.(model)
+	_, _ = m.Update(msg)
 	rejected := receiveUIBrokerResult(t, resultCh)
 	require.NoError(t, rejected.err)
 	assert.Equal(t, extensions.UIInputStatusUnavailable, rejected.response.Status)

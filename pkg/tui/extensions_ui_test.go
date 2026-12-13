@@ -518,7 +518,6 @@ func TestTUIExtensionUIHostRejectsNoncanonicalIDs(t *testing.T) {
 func TestTUIExtensionWidgetsRenderAboveAndBelowComposer(t *testing.T) {
 	m := newModel(context.Background(), Config{})
 	t.Cleanup(m.cancel)
-	t.Cleanup(func() { assert.NoError(t, m.extensionRuntimes.Close()) })
 	m.width = 80
 	m.height = 30
 	m.resize()
@@ -556,7 +555,6 @@ func TestTUIExtensionWidgetsRenderAboveAndBelowComposer(t *testing.T) {
 func TestTUIExtensionWidgetsRenderOnlyForActiveConversation(t *testing.T) {
 	m := newModel(context.Background(), Config{})
 	t.Cleanup(m.cancel)
-	t.Cleanup(func() { assert.NoError(t, m.extensionRuntimes.Close()) })
 	m.width = 80
 	m.height = 30
 	first := m.conversationState
@@ -610,7 +608,6 @@ func TestTUIExtensionWidgetsAboveComposerOffsetSettingsHitTargets(t *testing.T) 
 		ReasoningEffortOptions: []string{"low", "medium", "high"},
 	})
 	t.Cleanup(m.cancel)
-	t.Cleanup(func() { assert.NoError(t, m.extensionRuntimes.Close()) })
 	m.width = 100
 	m.height = 30
 	key := extensionUIKey{owner: extensions.UIExtensionOwner{ExtensionID: "widgets", Generation: 1}, id: "above"}
@@ -650,7 +647,6 @@ func TestTUIExtensionWidgetsFoldFromFirstLine(t *testing.T) {
 		t.Run(placement, func(t *testing.T) {
 			m := newModel(context.Background(), Config{})
 			t.Cleanup(m.cancel)
-			t.Cleanup(func() { assert.NoError(t, m.extensionRuntimes.Close()) })
 			m.width = 80
 			m.height = 24
 			key := extensionUIKey{owner: extensions.UIExtensionOwner{ExtensionID: "widgets", Generation: 1}, id: "status"}
@@ -713,7 +709,6 @@ func TestTUIExtensionWidgetsFoldFromFirstLine(t *testing.T) {
 func TestTUIExtensionWidgetFoldStateSurvivesUpdatesAndClearsOnRemoval(t *testing.T) {
 	m := newModel(context.Background(), Config{})
 	t.Cleanup(m.cancel)
-	t.Cleanup(func() { assert.NoError(t, m.extensionRuntimes.Close()) })
 	m.width = 80
 	m.height = 24
 	m.resize()
@@ -758,7 +753,6 @@ func TestTUIExtensionWidgetFoldStateSurvivesUpdatesAndClearsOnRemoval(t *testing
 func TestToggleAllDetailsOnlyChangesVisibleConversationWidgets(t *testing.T) {
 	m := newModel(context.Background(), Config{})
 	t.Cleanup(m.cancel)
-	t.Cleanup(func() { assert.NoError(t, m.extensionRuntimes.Close()) })
 	first := m.conversationState
 	second := newConversationState("conversation-second", "conversation-second", true, m.conversationDefaults)
 	m.conversations[second.key] = second
@@ -788,7 +782,6 @@ func TestToggleAllDetailsOnlyChangesVisibleConversationWidgets(t *testing.T) {
 func TestTUIExtensionWidgetsContainScrollingWithinTenLines(t *testing.T) {
 	m := newModel(context.Background(), Config{Profile: "default", Model: "main", ModelOptions: []string{"main", "second"}})
 	t.Cleanup(m.cancel)
-	t.Cleanup(func() { assert.NoError(t, m.extensionRuntimes.Close()) })
 	m.width = 80
 	m.height = 40
 	m.modelPickerOpen = true
@@ -859,7 +852,6 @@ func TestTUIExtensionWidgetsContainScrollingWithinTenLines(t *testing.T) {
 func TestTUIExtensionWidgetScrollOffsetsClampAfterUpdatesAndRemoval(t *testing.T) {
 	m := newModel(context.Background(), Config{})
 	t.Cleanup(m.cancel)
-	t.Cleanup(func() { assert.NoError(t, m.extensionRuntimes.Close()) })
 	m.width = 80
 	m.height = 24
 	m.resize()
@@ -884,7 +876,6 @@ func TestTUIExtensionWidgetScrollOffsetsClampAfterUpdatesAndRemoval(t *testing.T
 func TestTUIExtensionSurfaceLayoutFocusAndInputRouting(t *testing.T) {
 	m := newModel(context.Background(), Config{})
 	t.Cleanup(m.cancel)
-	t.Cleanup(func() { assert.NoError(t, m.extensionRuntimes.Close()) })
 	m.width = 100
 	m.height = 40
 	m.resize()
@@ -945,7 +936,6 @@ func TestTUIExtensionSurfaceLayoutFocusAndInputRouting(t *testing.T) {
 func TestTUIExtensionSurfaceCapturesBracketedPaste(t *testing.T) {
 	m := newModel(context.Background(), Config{})
 	t.Cleanup(m.cancel)
-	t.Cleanup(func() { assert.NoError(t, m.extensionRuntimes.Close()) })
 	m.width = 80
 	m.height = 30
 	m.resize()
@@ -973,7 +963,6 @@ func TestTUIExtensionSurfaceCapturesBracketedPaste(t *testing.T) {
 func TestTUIExtensionSurfacesRenderAndCaptureInputOnlyForActiveConversation(t *testing.T) {
 	m := newModel(context.Background(), Config{})
 	t.Cleanup(m.cancel)
-	t.Cleanup(func() { assert.NoError(t, m.extensionRuntimes.Close()) })
 	m.width = 100
 	m.height = 40
 	m.resize()
@@ -1322,7 +1311,6 @@ func TestTUIExtensionSurfaceKeyRoutingPreservesV1NamesAndModifiers(t *testing.T)
 func TestTUIExtensionSurfaceFocusStackAndFailureCleanup(t *testing.T) {
 	m := newModel(context.Background(), Config{})
 	t.Cleanup(m.cancel)
-	t.Cleanup(func() { assert.NoError(t, m.extensionRuntimes.Close()) })
 	m.width = 80
 	m.height = 30
 	m.resize()
@@ -1365,7 +1353,6 @@ func TestTUIExtensionSurfaceFocusStackAndFailureCleanup(t *testing.T) {
 func TestTUIExtensionSurfaceBatchUsesOpenOrderAndPreservesUpdatedFrames(t *testing.T) {
 	m := newModel(context.Background(), Config{})
 	t.Cleanup(m.cancel)
-	t.Cleanup(func() { assert.NoError(t, m.extensionRuntimes.Close()) })
 	m.width = 80
 	m.height = 30
 	m.resize()
@@ -1394,7 +1381,6 @@ func TestTUIExtensionSurfaceBatchUsesOpenOrderAndPreservesUpdatedFrames(t *testi
 func TestTUIExtensionSurfaceReopenReallocatesAndRefocusesSameID(t *testing.T) {
 	m := newModel(context.Background(), Config{})
 	t.Cleanup(m.cancel)
-	t.Cleanup(func() { assert.NoError(t, m.extensionRuntimes.Close()) })
 	m.width = 80
 	m.height = 30
 	m.resize()
@@ -1469,7 +1455,6 @@ func TestTUIExtensionSurfaceClampsOversizedMarginsInsideTerminal(t *testing.T) {
 func TestTUIExtensionSurfacePreservesGlobalControlC(t *testing.T) {
 	m := newModel(context.Background(), Config{})
 	t.Cleanup(m.cancel)
-	t.Cleanup(func() { assert.NoError(t, m.extensionRuntimes.Close()) })
 	m.width = 80
 	m.height = 30
 	m.resize()

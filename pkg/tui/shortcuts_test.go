@@ -38,7 +38,6 @@ func TestRemoteShortcutNewAndActiveUseRunnerThenExistingSubmit(t *testing.T) {
 			runner := &remoteShortcutRunner{discovery: protocol.WorkspaceDiscoverResult{CWD: "/only/on/runner", EnvironmentProfile: "review", Digest: "sha256:discovery", Shortcuts: []protocol.ShortcutDescriptor{{Key: "ctrl+r", ExtensionID: "review", Generation: 4}}}}
 			m := newModel(t.Context(), Config{Runner: runner, Remote: true, CWD: "../only-on-runner", Profile: "model-profile", EnvironmentProfile: "review"})
 			t.Cleanup(m.cancel)
-			t.Cleanup(func() { assert.NoError(t, m.extensionRuntimes.Close()) })
 			message := m.loadRemoteSlashCommands(m.conversationState)().(slashCommandsMsg)
 			updated, _ := m.Update(message)
 			m = updated.(model)

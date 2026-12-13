@@ -209,17 +209,13 @@ type conversationState struct {
 	readinessStartedAt   time.Time
 	readyDuration        time.Duration
 
-	messageHistoryScopeCWD                        string
-	initialHistoryPending                         bool
-	deferSubmitUntilHistory                       bool
-	submitAfterHistoryLoad                        string
-	submitAfterHistoryLoadPreserveComposer        bool
-	extensionDiscoveryBlocked                     bool
-	extensionLifecyclePending                     bool
-	submitAfterExtensionLifecycle                 string
-	submitAfterExtensionLifecyclePreserveComposer bool
-	messageHistory                                []string
-	historySearch                                 *historySearchState
+	messageHistoryScopeCWD                 string
+	initialHistoryPending                  bool
+	deferSubmitUntilHistory                bool
+	submitAfterHistoryLoad                 string
+	submitAfterHistoryLoadPreserveComposer bool
+	messageHistory                         []string
+	historySearch                          *historySearchState
 
 	draft          string
 	pastePending   bool
@@ -262,7 +258,6 @@ type conversationDefaults struct {
 	reasoningEffortExplicit bool
 	cwd                     string
 	requestedCWD            string
-	slashCommands           []slashcommands.Command
 }
 
 type conversationRun struct {
@@ -305,7 +300,6 @@ type model struct {
 	remoteDefaultCWD   string
 	environmentProfile string
 	profileSettings    map[string]ProfileSettings
-	extensionRuntimes  *extensions.RuntimeManager
 	extensionUI        *tuiExtensionUIHost
 	extensionWidgets   map[extensionUIKey]tuiExtensionWidget
 	widgetOrder        []extensionUIKey
@@ -430,28 +424,18 @@ type initialHistoryMsg struct {
 	title                  string
 	updatedAt              time.Time
 	profile                string
-	provider               string
 	model                  string
 	reasoningEffort        string
 	reasoningEffortOptions []string
 	err                    error
 }
 
-type extensionLifecycleMsg struct {
-	conversationKey string
-	conversationID  string
-	cwd             string
-	err             error
-}
-
 type extensionShortcutDoneMsg struct {
-	callID          int
-	conversationKey string
-	key             string
-	extensionID     string
-	matched         bool
-	result          *extensions.ShortcutResult
-	err             error
+	callID      int
+	key         string
+	extensionID string
+	result      *extensions.ShortcutResult
+	err         error
 }
 
 type transcriptRefreshMsg struct{}
@@ -471,8 +455,6 @@ type slashCommandsMsg struct {
 	shortcuts       []extensions.Shortcut
 	shortcutDigest  string
 	extensionCount  *int
-	extensionsOnly  bool
-	remote          bool
 	discoveryID     uint64
 	readyDuration   time.Duration
 	err             error

@@ -371,30 +371,8 @@ func (b *tuiUIBroker) isClosed() bool {
 	return b.closed
 }
 
-func (m model) acceptUIBrokerRunID(runID int) bool {
-	if runID == 0 {
-		return m.extensionLifecyclePending && !m.running && m.activeRunID == 0
-	}
-	if m.runs[runID] != nil {
-		return true
-	}
-	return runID == m.activeRunID
-}
-
 func (m *model) uiBrokerState(runID int, conversationKey string) *conversationState {
 	if m == nil {
-		return nil
-	}
-	if runID == 0 {
-		if state := m.stateForKey(conversationKey); strings.TrimSpace(conversationKey) != "" && state != nil {
-			if state.extensionLifecyclePending && !state.running && state.activeRunID == 0 {
-				return state
-			}
-			return nil
-		}
-		if m.acceptUIBrokerRunID(runID) {
-			return m.conversationState
-		}
 		return nil
 	}
 	if call := m.shortcutCalls[runID]; call != nil {
@@ -437,10 +415,6 @@ func respondUINotification(msg uiNotificationMsg, response extensions.UIInputRes
 	case msg.response <- response:
 	default:
 	}
-}
-
-func (b *tuiUIBroker) respond(prompt uiPromptState, response extensions.UIInputResponse) bool {
-	return respondUIPrompt(prompt, response)
 }
 
 func newInputPromptModel(prompt uiPromptState, width int) uiPromptState {

@@ -1244,9 +1244,6 @@ func (m model) inputBottomLeftLabel() string {
 	if m.initialHistoryPending {
 		return "Loading conversation…"
 	}
-	if m.extensionLifecyclePending {
-		return "Restoring extensions…"
-	}
 	if m.status == "editing" {
 		return "Editing…"
 	}

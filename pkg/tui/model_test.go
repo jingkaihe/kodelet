@@ -278,11 +278,15 @@ func TestDeferredInitializationInstallsResumedHistorySource(t *testing.T) {
 
 type remoteDiscoveryRunner struct {
 	recordingRunner
-	target chat.WorkspaceTarget
+	target       chat.WorkspaceTarget
+	discoveryErr error
 }
 
 func (r *remoteDiscoveryRunner) DiscoverWorkspace(_ context.Context, target chat.WorkspaceTarget) (protocol.WorkspaceDiscoverResult, error) {
 	r.target = target
+	if r.discoveryErr != nil {
+		return protocol.WorkspaceDiscoverResult{}, r.discoveryErr
+	}
 	return protocol.WorkspaceDiscoverResult{CWD: "/only/on/runner", Commands: []slashcommands.Command{{Name: "runner-only", Description: "Remote extension"}}}, nil
 }
 
@@ -297,7 +301,6 @@ func TestRemoteSlashDiscoveryUsesRunnerTargetAndDiscardsStaleDirectory(t *testin
 	updated, next := m.Update(message)
 	m = updated.(model)
 	assert.Contains(t, slashCommandNames(m.slashCommands), "runner-only")
-	assert.True(t, m.extensionDiscoveryBlocked, "remote discovery must not schedule a client extension runtime")
 	assert.Nil(t, next)
 	m.requestedCWD = "/different/runner-directory"
 	m.slashCommands = withTUIBuiltInSlashCommands(nil)
@@ -604,11 +607,10 @@ func TestRemoteSlashDiscoveryMatchesConversationTargetNotDisplayProfile(t *testi
 	}
 }
 
-func TestNewModelDoesNotConstructRunnerOrExtensionRuntime(t *testing.T) {
+func TestNewModelDoesNotConstructRunner(t *testing.T) {
 	m := newModel(context.Background(), Config{})
 	t.Cleanup(m.cancel)
 	assert.Nil(t, m.runner)
-	assert.Nil(t, m.extensionRuntimes)
 }
 
 func TestNewModelRemoteModeKeepsDisplayWorkspaceWithoutLocalDiscovery(t *testing.T) {
@@ -619,15 +621,12 @@ func TestNewModelRemoteModeKeepsDisplayWorkspaceWithoutLocalDiscovery(t *testing
 		Remote:     true,
 	})
 	t.Cleanup(m.cancel)
-	t.Cleanup(func() { assert.NoError(t, m.extensionRuntimes.Close()) })
 
 	assert.True(t, m.remote)
-	assert.Nil(t, m.extensionRuntimes)
 	assert.Nil(t, m.messageHistoryStore)
 	assert.Equal(t, "~/runner/kodelet", m.cwd)
 	assert.Empty(t, m.requestedCWD)
 	assert.Empty(t, m.messageHistoryScopeCWD)
-	assert.True(t, m.extensionDiscoveryBlocked)
 	assert.Equal(t, "~/runner/kodelet", displayCWD(m.cwd))
 	assert.ElementsMatch(t, []string{
 		"about", "model", "new", "reload", "rename", "sessions", "stop", "talk", "theme", "voice",
@@ -660,7 +659,6 @@ func TestDisplayCWDPreservesServerCompactedWorkspace(t *testing.T) {
 func TestRemoteModelCanSelectTUISlashCommand(t *testing.T) {
 	m := newModel(context.Background(), Config{Runner: &recordingRunner{}, Remote: true})
 	t.Cleanup(m.cancel)
-	t.Cleanup(func() { assert.NoError(t, m.extensionRuntimes.Close()) })
 	m.textarea.SetValue("/sess")
 
 	assert.True(t, m.slashCommandSuggestionsOpen())
@@ -676,7 +674,6 @@ func TestRemoteModelCanSelectTUISlashCommand(t *testing.T) {
 func TestNewModelProvidesIdleExtensionUIBroker(t *testing.T) {
 	m := newModel(context.Background(), Config{})
 	t.Cleanup(m.cancel)
-	t.Cleanup(func() { assert.NoError(t, m.extensionRuntimes.Close()) })
 
 	_, hasInput := extensions.UIInputBrokerFromContext(m.ctx)
 	_, hasConfirm := extensions.UIConfirmBrokerFromContext(m.ctx)

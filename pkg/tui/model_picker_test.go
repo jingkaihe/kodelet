@@ -31,7 +31,6 @@ func TestModelSlashCommandIsLocalBeforeDiscoveryReadiness(t *testing.T) {
 	runner := &recordingRunner{}
 	m := newThemeTestModel(t, Config{Remote: true, Runner: runner, Model: "first", ModelOptions: []string{"first", "second"}})
 	assert.Contains(t, slashCommandNames(m.slashCommands), "model")
-	m.extensionLifecyclePending = true
 	m.initialHistoryPending = true
 	m.deferSubmitUntilHistory = true
 	m.reasoningPickerOpen = true
@@ -45,7 +44,6 @@ func TestModelSlashCommandIsLocalBeforeDiscoveryReadiness(t *testing.T) {
 	assert.False(t, m.slashCommandSuggestionsOpen())
 	assert.Empty(t, m.textarea.Value())
 	assert.Empty(t, m.submitAfterHistoryLoad)
-	assert.Empty(t, m.submitAfterExtensionLifecycle)
 	assert.Empty(t, m.conversationID)
 	assert.False(t, m.running)
 	assert.Empty(t, runner.req.Message)

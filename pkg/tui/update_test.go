@@ -34,19 +34,6 @@ type recordingRunner struct {
 	err            error
 }
 
-type recordingExtensionResourceRuntimeProvider struct {
-	ctx     context.Context
-	cwd     string
-	runtime *extensions.Runtime
-	err     error
-}
-
-func (p *recordingExtensionResourceRuntimeProvider) RuntimeForCommandDiscovery(ctx context.Context, cwd string) (*extensions.Runtime, error) {
-	p.ctx = ctx
-	p.cwd = cwd
-	return p.runtime, p.err
-}
-
 type remoteControlRecordingRunner struct {
 	recordingRunner
 	actions             []string
@@ -463,7 +450,7 @@ func TestCtrlCAfterCancelQuitsAfterRunCleanup(t *testing.T) {
 }
 
 func TestWaitForMsgAndInitCommands(t *testing.T) {
-	m := newModel(context.Background(), Config{CWD: t.TempDir()})
+	m := newModel(t.Context(), Config{Remote: true})
 	t.Cleanup(m.cancel)
 
 	cmd := waitForMsg(m.runCh)
@@ -477,25 +464,28 @@ func TestWaitForMsgAndInitCommands(t *testing.T) {
 	initMsg := m.Init()()
 	batch, ok := initMsg.(tea.BatchMsg)
 	require.True(t, ok)
-	assert.Len(t, batch, 7)
+	assert.Len(t, batch, 5)
 }
 
 func TestInitDefersSlashCommandsUntilResumedHistoryLoads(t *testing.T) {
-	workspace := t.TempDir()
-	m := newModel(context.Background(), Config{ConversationID: "conversation-123", CWD: workspace})
+	runner := &remoteDiscoveryRunner{}
+	m := newModel(t.Context(), Config{ConversationID: "conversation-123", Runner: runner, Remote: true})
 	t.Cleanup(m.cancel)
-	t.Cleanup(func() { assert.NoError(t, m.extensionRuntimes.Close()) })
 
 	initMsg := m.Init()()
 	batch, ok := initMsg.(tea.BatchMsg)
 	require.True(t, ok)
-	assert.Len(t, batch, 6)
+	assert.Len(t, batch, 5)
+	assert.Empty(t, runner.target)
 
-	updated, cmd := m.Update(initialHistoryMsg{loaded: true, cwd: workspace})
+	updated, cmd := m.Update(initialHistoryMsg{loaded: true, cwd: "/runner/project"})
 	m = updated.(model)
 	require.NotNil(t, cmd)
 	assert.False(t, m.initialHistoryPending)
-	assert.True(t, m.extensionLifecyclePending)
+	updated, _ = m.Update(cmd())
+	m = updated.(model)
+	assert.Equal(t, chat.WorkspaceTarget{ConversationID: "conversation-123"}, runner.target)
+	assert.Contains(t, slashCommandNames(m.slashCommands), "runner-only")
 }
 
 func TestInitRequestsBackgroundColorOnlyForAutoTheme(t *testing.T) {
@@ -513,60 +503,17 @@ func TestInitRequestsBackgroundColorOnlyForAutoTheme(t *testing.T) {
 	assert.Len(t, autoBatch, len(explicitBatch)+1)
 }
 
-func TestSubmitWaitsForPendingStartupLifecycle(t *testing.T) {
-	runner := &recordingRunner{conversationID: "conversation-123"}
-	m := newModel(context.Background(), Config{ConversationID: "conversation-123", Runner: runner})
-	t.Cleanup(m.cancel)
-	t.Cleanup(func() { assert.NoError(t, m.extensionRuntimes.Close()) })
-	m.extensionLifecyclePending = true
-	m.textarea.SetValue("continue")
-
-	assert.Nil(t, m.submit())
-	assert.Equal(t, "continue", m.submitAfterExtensionLifecycle)
-	assert.False(t, m.running)
-	assert.Equal(t, "continue", m.textarea.Value())
-
-	updated, cmd := m.Update(extensionLifecycleMsg{conversationID: m.conversationID})
-	m = updated.(model)
-
-	require.NotNil(t, cmd)
-	assert.False(t, m.extensionLifecyclePending)
-	assert.Empty(t, m.submitAfterExtensionLifecycle)
-	assert.True(t, m.running)
-	assert.Empty(t, m.textarea.Value())
-}
-
-func TestQueuedStartupSubmitPreservesLaterDraft(t *testing.T) {
-	runner := &recordingRunner{conversationID: "conversation-123"}
-	m := newModel(context.Background(), Config{ConversationID: "conversation-123", Runner: runner})
-	t.Cleanup(m.cancel)
-	t.Cleanup(func() { assert.NoError(t, m.extensionRuntimes.Close()) })
-	m.extensionLifecyclePending = true
-	m.textarea.SetValue("first message")
-
-	assert.Nil(t, m.submit())
-	m.textarea.SetValue("next draft")
-	updated, cmd := m.Update(extensionLifecycleMsg{conversationID: m.conversationID})
-	m = updated.(model)
-
-	require.NotNil(t, cmd)
-	assert.True(t, m.running)
-	assert.Equal(t, "next draft", m.textarea.Value())
-}
-
 func TestHistoryFailureBlocksExtensionDiscovery(t *testing.T) {
-	m := newModel(context.Background(), Config{ConversationID: "conversation-123", CWD: t.TempDir()})
+	runner := &remoteDiscoveryRunner{}
+	m := newModel(t.Context(), Config{ConversationID: "conversation-123", Runner: runner, Remote: true})
 	t.Cleanup(m.cancel)
-	t.Cleanup(func() { assert.NoError(t, m.extensionRuntimes.Close()) })
 
 	updated, cmd := m.Update(initialHistoryMsg{err: conversations.ErrCWDConflict})
 	m = updated.(model)
-	require.NotNil(t, cmd)
-	assert.True(t, m.extensionDiscoveryBlocked)
-
-	updated, cmd = m.Update(slashCommandsMsg{cwd: m.slashCommandCWD()})
-	m = updated.(model)
 	assert.Nil(t, cmd)
+	assert.ErrorIs(t, m.err, conversations.ErrCWDConflict)
+	assert.Zero(t, m.discoveryID)
+	assert.Empty(t, runner.target)
 }
 
 func TestUpdateIgnoresStaleRunEvents(t *testing.T) {
@@ -1158,74 +1105,6 @@ func TestSlashCommandEscapeDismissesUntilDraftChanges(t *testing.T) {
 	assert.True(t, m.slashCommandSuggestionsOpen())
 }
 
-func TestSlashCommandLoaderUsesRequestedCWDRecipes(t *testing.T) {
-	workspace := t.TempDir()
-	writeTUIRecipe(t, workspace, "workspace-only", `---
-description: Workspace recipe
----
-Body
-`)
-
-	commands, err := listBaseSlashCommands(context.Background(), workspace)
-
-	require.NoError(t, err)
-	assert.NotContains(t, slashCommandNames(commands), "goal")
-	assert.Contains(t, slashCommandNames(commands), "rename")
-	assert.Contains(t, slashCommandNames(commands), "stop")
-	assert.Contains(t, slashCommandNames(commands), "theme")
-	assert.Contains(t, slashCommandNames(commands), "workspace-only")
-}
-
-func TestSlashCommandLoadCommandsAndCWDHelpers(t *testing.T) {
-	workspace := t.TempDir()
-	withTUIViper(t, map[string]any{
-		"extensions.enabled":         false,
-		"extensions.local_dir":       filepath.Join(workspace, ".kodelet", "extensions"),
-		"extensions.global_dir":      filepath.Join(t.TempDir(), "global-extensions"),
-		"extensions.max_output_size": 102400,
-	})
-
-	baseMsg, ok := loadSlashCommands(context.Background(), "  "+workspace+"  ")().(slashCommandsMsg)
-	require.True(t, ok)
-	assert.Equal(t, workspace, baseMsg.cwd)
-	assert.NoError(t, baseMsg.err)
-	assert.NotContains(t, slashCommandNames(baseMsg.commands), "goal")
-	assert.Contains(t, slashCommandNames(baseMsg.commands), "rename")
-	assert.False(t, baseMsg.extensionsOnly)
-
-	runtimeManager := extensions.NewRuntimeManager()
-	t.Cleanup(func() { assert.NoError(t, runtimeManager.Close()) })
-	extensionMsg, ok := loadExtensionSlashCommands(context.Background(), workspace, runtimeManager)().(slashCommandsMsg)
-	require.True(t, ok)
-	assert.Equal(t, workspace, extensionMsg.cwd)
-	assert.True(t, extensionMsg.extensionsOnly)
-	assert.NoError(t, extensionMsg.err)
-	assert.Empty(t, extensionMsg.commands)
-	assert.Empty(t, extensionMsg.shortcuts)
-
-	m := newModel(context.Background(), Config{CWD: workspace})
-	t.Cleanup(m.cancel)
-	assert.Equal(t, workspace, m.slashCommandCWD())
-	m.requestedCWD = "./requested"
-	assert.Equal(t, "./requested", m.slashCommandCWD())
-}
-
-func TestListExtensionResourcesReleasesDiscoveryLease(t *testing.T) {
-	workspace := t.TempDir()
-	runtime := extensions.EmptyRuntime()
-	t.Cleanup(func() { assert.NoError(t, runtime.Close()) })
-	provider := &recordingExtensionResourceRuntimeProvider{runtime: runtime}
-
-	commands, shortcuts, err := listExtensionResources(t.Context(), workspace, provider)
-
-	require.NoError(t, err)
-	assert.Empty(t, commands)
-	assert.Empty(t, shortcuts)
-	assert.Equal(t, workspace, provider.cwd)
-	require.NotNil(t, provider.ctx)
-	assert.ErrorIs(t, provider.ctx.Err(), context.Canceled)
-}
-
 func TestEffectiveExtensionShortcutsFiltersReservedBindings(t *testing.T) {
 	shortcuts := effectiveExtensionShortcuts(context.Background(), []extensions.Shortcut{
 		{Key: "ctrl+c", Description: "Unsafe", ExtensionID: "first"},
@@ -1244,7 +1123,6 @@ func TestEffectiveExtensionShortcutsFiltersReservedBindings(t *testing.T) {
 func TestExtensionShortcutOverridesBuiltInComposerBinding(t *testing.T) {
 	m := newModel(context.Background(), Config{Runner: &remoteShortcutRunner{}, Remote: true})
 	t.Cleanup(m.cancel)
-	t.Cleanup(func() { assert.NoError(t, m.extensionRuntimes.Close()) })
 	m.extensionShortcuts = []extensions.Shortcut{{Key: "ctrl+r", Description: "Refresh", ExtensionID: "workspace"}}
 
 	updated, cmd := m.Update(keyPressWithMod('r', tea.ModCtrl))
@@ -1273,7 +1151,6 @@ func TestExtensionShortcutDispatchesSupportedTeaKeyMessages(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			m := newModel(context.Background(), Config{Runner: &remoteShortcutRunner{}, Remote: true})
 			t.Cleanup(m.cancel)
-			t.Cleanup(func() { assert.NoError(t, m.extensionRuntimes.Close()) })
 			m.extensionShortcuts = []extensions.Shortcut{{Key: test.key, Description: "Action", ExtensionID: "workspace"}}
 
 			updated, cmd := m.Update(test.msg)
@@ -1308,7 +1185,6 @@ func TestExtensionShortcutCommandUsesInjectedRunnerWithoutLocalRuntime(t *testin
 
 	m := newModel(t.Context(), Config{CWD: workspace, Profile: "default", Runner: runner, Remote: true})
 	t.Cleanup(m.cancel)
-	t.Cleanup(func() { assert.NoError(t, m.extensionRuntimes.Close()) })
 	m.extensionShortcuts = []extensions.Shortcut{{Key: "ctrl+r", Description: "Refresh", ExtensionID: "shortcut-test"}}
 	m.shortcutDigest = "sha256:runner"
 
@@ -1318,13 +1194,11 @@ func TestExtensionShortcutCommandUsesInjectedRunnerWithoutLocalRuntime(t *testin
 	done, ok := cmd().(extensionShortcutDoneMsg)
 	require.True(t, ok)
 	require.NoError(t, done.err)
-	assert.True(t, done.matched)
 	assert.Equal(t, &extensions.ShortcutResult{Action: extensions.ShortcutActionSubmit, Message: "/review"}, done.result)
 	require.NotNil(t, runner.request)
 	assert.Equal(t, workspace, runner.request.Target.CWD)
 	assert.Equal(t, "ctrl+r", runner.request.Shortcut.Key)
 	assert.Equal(t, uint64(2), runner.request.Shortcut.Generation)
-	assert.Nil(t, m.extensionRuntimes)
 	assert.NoFileExists(t, contextPath, "shortcut must not start the discoverable client extension")
 
 	updated, followUp := m.Update(done)
@@ -1339,18 +1213,15 @@ func TestExtensionShortcutCommandUsesInjectedRunnerWithoutLocalRuntime(t *testin
 func TestExtensionShortcutSubmitPreservesComposerAndQueuesDuringRun(t *testing.T) {
 	m := newModel(context.Background(), Config{})
 	t.Cleanup(m.cancel)
-	t.Cleanup(func() { assert.NoError(t, m.extensionRuntimes.Close()) })
 	m.running = true
 	m.textarea.SetValue("keep this draft")
 	m.shortcutCalls[7] = &extensionShortcutCall{conversationKey: m.key}
 
 	updated, cmd := m.Update(extensionShortcutDoneMsg{
-		callID:          7,
-		conversationKey: m.key,
-		key:             "ctrl+alt+r",
-		extensionID:     "dictate",
-		matched:         true,
-		result:          &extensions.ShortcutResult{Action: extensions.ShortcutActionSubmit, Message: "/dictate"},
+		callID:      7,
+		key:         "ctrl+alt+r",
+		extensionID: "dictate",
+		result:      &extensions.ShortcutResult{Action: extensions.ShortcutActionSubmit, Message: "/dictate"},
 	})
 	m = updated.(model)
 
@@ -1360,50 +1231,50 @@ func TestExtensionShortcutSubmitPreservesComposerAndQueuesDuringRun(t *testing.T
 	assert.Equal(t, "command queued", m.status)
 }
 
-func TestExtensionShortcutSubmitDefersUntilLifecycleWithoutClearingDraft(t *testing.T) {
-	m := newModel(context.Background(), Config{})
+func TestExtensionShortcutSubmitDefersUntilHistoryWithoutClearingDraft(t *testing.T) {
+	m := newModel(t.Context(), Config{ConversationID: "saved", Runner: &recordingRunner{}})
 	t.Cleanup(m.cancel)
-	t.Cleanup(func() { assert.NoError(t, m.extensionRuntimes.Close()) })
-	m.extensionLifecyclePending = true
+	m.deferSubmitUntilHistory = true
 	m.textarea.SetValue("keep this draft")
 	m.shortcutCalls[7] = &extensionShortcutCall{conversationKey: m.key}
 
 	updated, cmd := m.Update(extensionShortcutDoneMsg{
-		callID:          7,
-		conversationKey: m.key,
-		key:             "ctrl+alt+r",
-		extensionID:     "dictate",
-		matched:         true,
-		result:          &extensions.ShortcutResult{Action: extensions.ShortcutActionSubmit, Message: "/dictate"},
+		callID:      7,
+		key:         "ctrl+alt+r",
+		extensionID: "dictate",
+		result:      &extensions.ShortcutResult{Action: extensions.ShortcutActionSubmit, Message: "/dictate"},
 	})
 	m = updated.(model)
 
 	assert.Nil(t, cmd)
-	assert.Equal(t, "/dictate", m.submitAfterExtensionLifecycle)
-	assert.True(t, m.submitAfterExtensionLifecyclePreserveComposer)
-	assert.Equal(t, "keep this draft", m.textarea.Value())
+	assert.Equal(t, "/dictate", m.submitAfterHistoryLoad)
+	assert.True(t, m.submitAfterHistoryLoadPreserveComposer)
+	m.textarea.SetValue("next draft")
+	updated, cmd = m.Update(initialHistoryMsg{loaded: true})
+	m = updated.(model)
+	require.NotNil(t, cmd)
+	assert.True(t, m.running)
+	assert.Empty(t, m.submitAfterHistoryLoad)
+	assert.Equal(t, "next draft", m.textarea.Value())
 }
 
-func TestExtensionShortcutSubmitQueuesWhenLifecycleAlreadyHasDeferredMessage(t *testing.T) {
-	m := newModel(context.Background(), Config{})
+func TestExtensionShortcutSubmitQueuesWhenHistoryAlreadyHasDeferredMessage(t *testing.T) {
+	m := newModel(t.Context(), Config{ConversationID: "saved"})
 	t.Cleanup(m.cancel)
-	t.Cleanup(func() { assert.NoError(t, m.extensionRuntimes.Close()) })
-	m.extensionLifecyclePending = true
-	m.submitAfterExtensionLifecycle = "first message"
+	m.deferSubmitUntilHistory = true
+	m.submitAfterHistoryLoad = "first message"
 	m.shortcutCalls[7] = &extensionShortcutCall{conversationKey: m.key}
 
 	updated, cmd := m.Update(extensionShortcutDoneMsg{
-		callID:          7,
-		conversationKey: m.key,
-		key:             "ctrl+alt+r",
-		extensionID:     "dictate",
-		matched:         true,
-		result:          &extensions.ShortcutResult{Action: extensions.ShortcutActionSubmit, Message: "/dictate"},
+		callID:      7,
+		key:         "ctrl+alt+r",
+		extensionID: "dictate",
+		result:      &extensions.ShortcutResult{Action: extensions.ShortcutActionSubmit, Message: "/dictate"},
 	})
 	m = updated.(model)
 
 	assert.Nil(t, cmd)
-	assert.Equal(t, "first message", m.submitAfterExtensionLifecycle)
+	assert.Equal(t, "first message", m.submitAfterHistoryLoad)
 	assert.Equal(t, []string{"/dictate"}, m.queuedFollowUps)
 	assert.Equal(t, "command queued", m.status)
 }
@@ -1411,16 +1282,13 @@ func TestExtensionShortcutSubmitQueuesWhenLifecycleAlreadyHasDeferredMessage(t *
 func TestExtensionShortcutRejectsInvalidSubmitResult(t *testing.T) {
 	m := newModel(context.Background(), Config{})
 	t.Cleanup(m.cancel)
-	t.Cleanup(func() { assert.NoError(t, m.extensionRuntimes.Close()) })
 	m.shortcutCalls[7] = &extensionShortcutCall{conversationKey: m.key}
 
 	updated, cmd := m.Update(extensionShortcutDoneMsg{
-		callID:          7,
-		conversationKey: m.key,
-		key:             "ctrl+alt+r",
-		extensionID:     "dictate",
-		matched:         true,
-		result:          &extensions.ShortcutResult{Action: extensions.ShortcutActionSubmit},
+		callID:      7,
+		key:         "ctrl+alt+r",
+		extensionID: "dictate",
+		result:      &extensions.ShortcutResult{Action: extensions.ShortcutActionSubmit},
 	})
 	m = updated.(model)
 
@@ -1433,7 +1301,6 @@ func TestExtensionShortcutRejectsInvalidSubmitResult(t *testing.T) {
 func TestExtensionShortcutDoesNotOverrideActiveSlashSuggestions(t *testing.T) {
 	m := newModel(context.Background(), Config{})
 	t.Cleanup(m.cancel)
-	t.Cleanup(func() { assert.NoError(t, m.extensionRuntimes.Close()) })
 	m.extensionShortcuts = []extensions.Shortcut{{Key: "ctrl+r", Description: "Refresh", ExtensionID: "workspace"}}
 	m.slashCommands = []slashcommands.Command{{Name: "review", Description: "Review code"}}
 	m.textarea.SetValue("/")
@@ -1449,16 +1316,13 @@ func TestExtensionShortcutDoesNotOverrideActiveSlashSuggestions(t *testing.T) {
 func TestExtensionShortcutCompletionReportsErrorsWithoutFailingConversation(t *testing.T) {
 	m := newModel(context.Background(), Config{})
 	t.Cleanup(m.cancel)
-	t.Cleanup(func() { assert.NoError(t, m.extensionRuntimes.Close()) })
 	m.shortcutCalls[7] = &extensionShortcutCall{conversationKey: m.key}
 
 	updated, cmd := m.Update(extensionShortcutDoneMsg{
-		callID:          7,
-		conversationKey: m.key,
-		key:             "ctrl+r",
-		extensionID:     "workspace",
-		matched:         true,
-		err:             errors.New("refresh failed"),
+		callID:      7,
+		key:         "ctrl+r",
+		extensionID: "workspace",
+		err:         errors.New("refresh failed"),
 	})
 	m = updated.(model)
 
@@ -1471,15 +1335,15 @@ func TestExtensionShortcutCompletionReportsErrorsWithoutFailingConversation(t *t
 	assert.Contains(t, m.uiNotifications[len(m.uiNotifications)-1].message, "workspace")
 }
 
-func TestSlashCommandLoaderErrorsForInvalidCWD(t *testing.T) {
-	missing := filepath.Join(t.TempDir(), "missing")
-
-	baseCommands, err := listBaseSlashCommands(context.Background(), missing)
-	assert.ErrorContains(t, err, "cwd directory does not exist")
-	assert.NotContains(t, slashCommandNames(baseCommands), "goal")
-	assert.Contains(t, slashCommandNames(baseCommands), "rename")
-	assert.Contains(t, slashCommandNames(baseCommands), "stop")
-	assert.Contains(t, slashCommandNames(baseCommands), "theme")
+func TestSlashCommandDiscoveryErrorKeepsBuiltIns(t *testing.T) {
+	runner := &remoteDiscoveryRunner{discoveryErr: assert.AnError}
+	m := newModel(t.Context(), Config{Runner: runner, CWD: "../runner-only"})
+	t.Cleanup(m.cancel)
+	updated, _ := m.Update(m.loadRemoteSlashCommands(m.conversationState)())
+	m = updated.(model)
+	assert.ErrorIs(t, m.slashCommandErr, assert.AnError)
+	assert.Equal(t, "../runner-only", runner.target.CWD)
+	assert.Equal(t, withTUIBuiltInSlashCommands(nil), m.slashCommands)
 }
 
 func slashCommandNames(commands []slashcommands.Command) []string {
@@ -1488,13 +1352,6 @@ func slashCommandNames(commands []slashcommands.Command) []string {
 		names = append(names, command.Name)
 	}
 	return names
-}
-
-func writeTUIRecipe(t *testing.T, workspace, name, content string) {
-	t.Helper()
-	recipeDir := filepath.Join(workspace, ".kodelet", "recipes")
-	require.NoError(t, os.MkdirAll(recipeDir, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(recipeDir, name+".md"), []byte(content), 0o644))
 }
 
 func TestTUIShortcutExtensionHelperProcess(t *testing.T) {
@@ -1955,7 +1812,6 @@ func TestHistorySearchPasteAlwaysInsertsText(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			m := newModel(context.Background(), Config{})
 			t.Cleanup(m.cancel)
-			t.Cleanup(func() { assert.NoError(t, m.extensionRuntimes.Close()) })
 			m.textarea.SetValue("draft")
 			m.historySearch = &historySearchState{originalDraft: "draft", query: "prefix-"}
 
