@@ -50,10 +50,8 @@ func TestRunRequiresExplicitDaemonRunnerBeforeLocalInitialization(t *testing.T) 
 	base := filepath.Join(t.TempDir(), "not-a-directory")
 	require.NoError(t, os.WriteFile(base, []byte("unchanged"), 0o600))
 	t.Setenv("KODELET_BASE_PATH", base)
-	for _, remote := range []bool{false, true} {
-		err := Run(t.Context(), Config{Remote: remote, CWD: "/only/on/runner", Profile: "missing-profile"})
-		require.ErrorContains(t, err, "chat requires a server connection")
-	}
+	err := Run(t.Context(), Config{CWD: "/only/on/runner", Profile: "missing-profile"})
+	require.ErrorContains(t, err, "chat requires a server connection")
 	data, err := os.ReadFile(base)
 	require.NoError(t, err)
 	assert.Equal(t, "unchanged", string(data))

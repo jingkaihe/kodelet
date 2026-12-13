@@ -39,8 +39,6 @@ type Config struct {
 	// Initialize optionally prepares the daemon connection after the TUI renders.
 	// Until it succeeds, typing and quitting remain available but submission is disabled.
 	Initialize func(context.Context) (Config, error)
-	// Deprecated: the TUI always uses daemon-backed discovery and history.
-	Remote bool
 }
 
 // ProfileSettings contains control-plane-owned model and reasoning settings for one profile.
