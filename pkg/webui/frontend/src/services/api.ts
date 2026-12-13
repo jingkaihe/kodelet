@@ -10,14 +10,13 @@ import type {
   ChatRequest,
   ChatSettings,
   ChatStreamEvent,
-  CodexDeviceLogin,
   CodexProviderStatus,
   ContentBlock,
   Conversation,
   ConversationListResponse,
-  CopilotDeviceLogin,
   CopilotProviderStatus,
   CWDHintsResponse,
+  DeviceLogin,
   ForkConversationResponse,
   GitDiffResponse,
   RealtimeCapabilities,
@@ -48,7 +47,6 @@ import {
 } from './chatEvents';
 
 class ApiService {
-  private baseUrl = '';
   private csrfCookieName = 'kodelet_csrf';
   private csrfHeaderName = 'X-CSRF-Token';
   private clientId =
@@ -60,7 +58,7 @@ class ApiService {
 
   private async request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
     const { headers, ...requestOptions } = options;
-    const response = await fetch(`${this.baseUrl}${endpoint}`, {
+    const response = await fetch(endpoint, {
       ...requestOptions,
       headers: {
         ...(requestOptions.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
@@ -146,16 +144,14 @@ class ApiService {
     return this.request<CodexProviderStatus>('/api/providers/codex');
   }
 
-  async startCodexDeviceLogin(): Promise<CodexDeviceLogin> {
-    return this.request<CodexDeviceLogin>('/api/providers/codex/device-login', {
+  async startCodexDeviceLogin(): Promise<DeviceLogin> {
+    return this.request<DeviceLogin>('/api/providers/codex/device-login', {
       method: 'POST',
     });
   }
 
-  async getCodexDeviceLogin(id: string): Promise<CodexDeviceLogin> {
-    return this.request<CodexDeviceLogin>(
-      `/api/providers/codex/device-login/${encodeURIComponent(id)}`
-    );
+  async getCodexDeviceLogin(id: string): Promise<DeviceLogin> {
+    return this.request<DeviceLogin>(`/api/providers/codex/device-login/${encodeURIComponent(id)}`);
   }
 
   async cancelCodexDeviceLogin(id: string): Promise<void> {
@@ -168,14 +164,14 @@ class ApiService {
     return this.request<CopilotProviderStatus>('/api/providers/copilot');
   }
 
-  async startCopilotDeviceLogin(): Promise<CopilotDeviceLogin> {
-    return this.request<CopilotDeviceLogin>('/api/providers/copilot/device-login', {
+  async startCopilotDeviceLogin(): Promise<DeviceLogin> {
+    return this.request<DeviceLogin>('/api/providers/copilot/device-login', {
       method: 'POST',
     });
   }
 
-  async getCopilotDeviceLogin(id: string): Promise<CopilotDeviceLogin> {
-    return this.request<CopilotDeviceLogin>(
+  async getCopilotDeviceLogin(id: string): Promise<DeviceLogin> {
+    return this.request<DeviceLogin>(
       `/api/providers/copilot/device-login/${encodeURIComponent(id)}`
     );
   }

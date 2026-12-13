@@ -324,6 +324,35 @@ describe('ProviderSettingsDialog', () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
+  it('retries a rate-limited device login and cancels only the active provider on Escape', async () => {
+    const pending = { id: 'pending-copilot', status: 'pending' };
+    mockStartCopilotDeviceLogin.mockResolvedValueOnce(pending);
+    mockGetCopilotDeviceLogin
+      .mockRejectedValueOnce(Object.assign(new Error('Retry later'), { status: 429 }))
+      .mockResolvedValueOnce({ ...pending, userCode: 'UPDATED' });
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const onClose = vi.fn();
+      render(<ProviderSettingsDialog onClose={onClose} />);
+      await flushPromises();
+      fireEvent.click(screen.getByRole('button', { name: 'Connect GitHub Copilot' }));
+      await flushPromises();
+
+      await act(() => vi.advanceTimersByTimeAsync(1200));
+      expect(screen.getByText(/temporarily unavailable/)).toBeInTheDocument();
+      await act(() => vi.advanceTimersByTimeAsync(1200));
+      expect(screen.getByLabelText('GitHub Copilot device code')).toHaveTextContent('UPDATED');
+      expect(screen.getByText('Waiting for sign-in…')).toBeInTheDocument();
+
+      fireEvent.keyDown(document, { key: 'Escape' });
+      expect(mockCancelCopilotDeviceLogin).toHaveBeenCalledWith(pending.id);
+      expect(mockCancelCodexDeviceLogin).not.toHaveBeenCalled();
+      expect(onClose).toHaveBeenCalledOnce();
+    } finally {
+      error.mockRestore();
+    }
+  });
+
   it('stops polling when the server reports a terminal session error', async () => {
     mockStartCodexDeviceLogin.mockResolvedValue({
       id: 'codex_login_123',

@@ -223,11 +223,9 @@ export interface CodexProviderStatus {
   connected: boolean;
 }
 
-export type CodexDeviceLoginStatus = 'pending' | 'connected' | 'failed' | 'canceled';
-
-export interface CodexDeviceLogin {
+export interface DeviceLogin {
   id: string;
-  status: CodexDeviceLoginStatus;
+  status: 'pending' | 'connected' | 'failed' | 'canceled';
   verificationUrl?: string;
   userCode?: string;
   message?: string;
@@ -236,16 +234,6 @@ export interface CodexDeviceLogin {
 export interface CopilotProviderStatus {
   provider: 'copilot';
   connected: boolean;
-}
-
-export type CopilotDeviceLoginStatus = 'pending' | 'connected' | 'failed' | 'canceled';
-
-export interface CopilotDeviceLogin {
-  id: string;
-  status: CopilotDeviceLoginStatus;
-  verificationUrl?: string;
-  userCode?: string;
-  message?: string;
 }
 
 export interface AnthropicProviderStatus {

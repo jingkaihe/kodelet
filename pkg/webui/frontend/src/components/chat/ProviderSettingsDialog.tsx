@@ -1,23 +1,12 @@
 import { Check, CircleAlert, ExternalLink, X } from 'lucide-react';
 import React from 'react';
+import { trapTabFocus } from '../../features/chat/useDialogFocus';
 import apiService from '../../services/api';
-import type {
-  AnthropicOAuthLogin,
-  AnthropicProviderStatus,
-  CodexDeviceLogin,
-  CodexProviderStatus,
-  CopilotDeviceLogin,
-  CopilotProviderStatus,
-} from '../../types';
+import type { AnthropicOAuthLogin, DeviceLogin } from '../../types';
+import { cn } from '../../utils';
 import Spinner from '../Spinner';
 import { CopyButton } from '../tool-renderers/shared';
 
-const PROVIDER_DIALOG_FOCUSABLE_SELECTOR = [
-  'button:not([disabled])',
-  'input:not([disabled])',
-  '[href]',
-  "[tabindex]:not([tabindex='-1'])",
-].join(',');
 const DEVICE_LOGIN_POLL_INTERVAL = 1200;
 
 const formatProviderURL = (value?: string): string => {
@@ -50,123 +39,164 @@ const GitHubIcon: React.FC<{ className?: string }> = ({ className }) => (
   </svg>
 );
 
-type ProviderLogin = 'codex' | 'copilot' | 'anthropic';
+const providers = {
+  codex: {
+    name: 'ChatGPT',
+    description: 'Use your subscription for Codex.',
+    Icon: OpenAIIcon,
+    status: () => apiService.getCodexProviderStatus(),
+    start: () => apiService.startCodexDeviceLogin(),
+    poll: (id: string) => apiService.getCodexDeviceLogin(id),
+    cancel: (id: string) => apiService.cancelCodexDeviceLogin(id),
+  },
+  anthropic: {
+    name: 'Anthropic',
+    description: 'Use your Claude subscription.',
+    Icon: AnthropicIcon,
+    status: () => apiService.getAnthropicProviderStatus(),
+    cancel: (id: string) => apiService.cancelAnthropicOAuthLogin(id),
+  },
+  copilot: {
+    name: 'GitHub Copilot',
+    description: 'Use your Copilot subscription.',
+    Icon: GitHubIcon,
+    status: () => apiService.getCopilotProviderStatus(),
+    start: () => apiService.startCopilotDeviceLogin(),
+    poll: (id: string) => apiService.getCopilotDeviceLogin(id),
+    cancel: (id: string) => apiService.cancelCopilotDeviceLogin(id),
+  },
+};
+
+type Provider = keyof typeof providers;
+const providerIds = Object.keys(providers) as Provider[];
+type Login =
+  | (DeviceLogin & { provider: 'codex' | 'copilot' })
+  | (AnthropicOAuthLogin & { provider: 'anthropic' });
+
+function ProviderRow({
+  provider,
+  connected,
+  loginStarting,
+  onConnect,
+}: {
+  provider: Provider;
+  connected?: boolean;
+  loginStarting: Provider | null;
+  onConnect: () => void;
+}) {
+  const { name, description, Icon } = providers[provider];
+  const loading = connected === undefined;
+  const starting = loginStarting === provider;
+  const action = connected ? 'Reconnect' : 'Connect';
+  return (
+    <article aria-label={name} className="provider-settings-provider">
+      <div className="provider-settings-provider-icon" aria-hidden="true">
+        <Icon className="h-4 w-4" />
+      </div>
+      <div className="provider-settings-provider-body">
+        <div className="provider-settings-provider-copy">
+          <h3>{name}</h3>
+          <p>{description}</p>
+        </div>
+        <div className="provider-settings-provider-controls">
+          <output className={cn('provider-settings-status', connected && 'is-connected')}>
+            {loading ? (
+              <>
+                <Spinner className="provider-settings-status-spinner" />
+                Checking
+              </>
+            ) : connected ? (
+              <>
+                <Check aria-hidden="true" className="h-3.5 w-3.5" strokeWidth={2.2} />
+                Connected
+              </>
+            ) : (
+              'Not connected'
+            )}
+          </output>
+          <button
+            aria-label={`${action} ${name}`}
+            className={cn(
+              'panel-action-button provider-settings-provider-action',
+              connected && 'is-reconnect'
+            )}
+            disabled={loading || loginStarting !== null}
+            onClick={onConnect}
+            type="button"
+          >
+            {starting ? <Spinner className="provider-settings-button-spinner" /> : null}
+            {starting ? 'Connecting…' : action}
+          </button>
+        </div>
+      </div>
+    </article>
+  );
+}
+
+function SignInLink({ url }: { url?: string }) {
+  return (
+    <li className="provider-device-step">
+      <span className="provider-device-step-index" aria-hidden="true">
+        1
+      </span>
+      <div className="provider-device-step-content">
+        <span className="provider-device-step-label">Open this link</span>
+        <a
+          className="tool-action-link provider-device-link"
+          href={url}
+          rel="noreferrer"
+          target="_blank"
+        >
+          <span>{formatProviderURL(url)}</span>
+          <ExternalLink aria-hidden="true" className="h-3.5 w-3.5" strokeWidth={1.9} />
+        </a>
+      </div>
+    </li>
+  );
+}
 
 interface ProviderSettingsDialogProps {
   onClose: () => void;
 }
 
 const ProviderSettingsDialog: React.FC<ProviderSettingsDialogProps> = ({ onClose }) => {
-  const [codexStatus, setCodexStatus] = React.useState<CodexProviderStatus | null>(null);
-  const [copilotStatus, setCopilotStatus] = React.useState<CopilotProviderStatus | null>(null);
-  const [anthropicStatus, setAnthropicStatus] = React.useState<AnthropicProviderStatus | null>(
-    null
-  );
-  const [codexLoading, setCodexLoading] = React.useState(true);
-  const [copilotLoading, setCopilotLoading] = React.useState(true);
-  const [anthropicLoading, setAnthropicLoading] = React.useState(true);
+  const [connected, setConnected] = React.useState<Partial<Record<Provider, boolean>>>({});
   const [providerError, setProviderError] = React.useState<string | null>(null);
-  const [activeProvider, setActiveProvider] = React.useState<ProviderLogin | null>(null);
-  const [codexLogin, setCodexLogin] = React.useState<CodexDeviceLogin | null>(null);
-  const [copilotLogin, setCopilotLogin] = React.useState<CopilotDeviceLogin | null>(null);
-  const [anthropicLogin, setAnthropicLogin] = React.useState<AnthropicOAuthLogin | null>(null);
+  const [login, setLogin] = React.useState<Login | null>(null);
+  const [loginStarting, setLoginStarting] = React.useState<Provider | null>(null);
   const [anthropicCode, setAnthropicCode] = React.useState('');
-  const [loginStarting, setLoginStarting] = React.useState<ProviderLogin | null>(null);
   const [anthropicSubmitting, setAnthropicSubmitting] = React.useState(false);
   const [pollError, setPollError] = React.useState<string | null>(null);
   const dialogRef = React.useRef<HTMLDivElement | null>(null);
   const closeButtonRef = React.useRef<HTMLButtonElement | null>(null);
-  const onCloseRef = React.useRef(onClose);
 
-  const closeDialog = React.useCallback(() => {
-    if (activeProvider === 'codex' && codexLogin?.status === 'pending') {
-      void apiService.cancelCodexDeviceLogin(codexLogin.id).catch((error) => {
-        console.error('Failed to cancel Codex device login', error);
-      });
-    }
-    if (activeProvider === 'copilot' && copilotLogin?.status === 'pending') {
-      void apiService.cancelCopilotDeviceLogin(copilotLogin.id).catch((error) => {
-        console.error('Failed to cancel GitHub Copilot device login', error);
-      });
-    }
-    if (
-      activeProvider === 'anthropic' &&
-      anthropicLogin?.status === 'pending' &&
-      !anthropicSubmitting
-    ) {
-      void apiService.cancelAnthropicOAuthLogin(anthropicLogin.id).catch((error) => {
-        console.error('Failed to cancel Anthropic OAuth login', error);
+  const closeDialog = () => {
+    if (login?.status === 'pending' && !(login.provider === 'anthropic' && anthropicSubmitting)) {
+      void providers[login.provider].cancel(login.id).catch((error) => {
+        console.error(`Failed to cancel ${login.provider} login`, error);
       });
     }
     onClose();
-  }, [activeProvider, anthropicLogin, anthropicSubmitting, codexLogin, copilotLogin, onClose]);
-  onCloseRef.current = closeDialog;
+  };
+  const closeOnEscape = React.useEffectEvent(closeDialog);
 
   React.useEffect(() => {
     let disposed = false;
-    void apiService
-      .getCodexProviderStatus()
-      .then((status) => {
-        if (!disposed) {
-          setCodexStatus(status);
-        }
-      })
-      .catch((error) => {
-        if (!disposed) {
-          console.error('Failed to load Codex provider status', error);
-          setProviderError(
-            error instanceof Error ? error.message : 'Could not load provider status.'
-          );
-        }
-      })
-      .finally(() => {
-        if (!disposed) {
-          setCodexLoading(false);
-        }
-      });
-
-    void apiService
-      .getAnthropicProviderStatus()
-      .then((status) => {
-        if (!disposed) {
-          setAnthropicStatus(status);
-        }
-      })
-      .catch((error) => {
-        if (!disposed) {
-          console.error('Failed to load Anthropic provider status', error);
-          setProviderError(
-            error instanceof Error ? error.message : 'Could not load provider status.'
-          );
-        }
-      })
-      .finally(() => {
-        if (!disposed) {
-          setAnthropicLoading(false);
-        }
-      });
-
-    void apiService
-      .getCopilotProviderStatus()
-      .then((status) => {
-        if (!disposed) {
-          setCopilotStatus(status);
-        }
-      })
-      .catch((error) => {
-        if (!disposed) {
-          console.error('Failed to load GitHub Copilot provider status', error);
-          setProviderError(
-            error instanceof Error ? error.message : 'Could not load provider status.'
-          );
-        }
-      })
-      .finally(() => {
-        if (!disposed) {
-          setCopilotLoading(false);
-        }
-      });
-
+    const checkStatus = async (provider: Provider) => {
+      let isConnected = false;
+      try {
+        const status = await providers[provider].status();
+        isConnected = status?.connected === true;
+      } catch (error) {
+        if (disposed) return;
+        console.error(`Failed to load ${provider} provider status`, error);
+        setProviderError(
+          error instanceof Error ? error.message : 'Could not load provider status.'
+        );
+      }
+      if (!disposed) setConnected((current) => ({ ...current, [provider]: isConnected }));
+    };
+    for (const provider of providerIds) void checkStatus(provider);
     return () => {
       disposed = true;
     };
@@ -180,38 +210,13 @@ const ProviderSettingsDialog: React.FC<ProviderSettingsDialogProps> = ({ onClose
     const focusTimer = window.setTimeout(() => closeButtonRef.current?.focus(), 0);
     const handleKeyDown = (event: KeyboardEvent) => {
       const dialog = dialogRef.current;
-      if (!dialog) {
-        return;
-      }
-
+      if (!dialog) return;
       if (event.key === 'Escape') {
         event.preventDefault();
         event.stopPropagation();
-        onCloseRef.current();
-        return;
-      }
-
-      if (event.key !== 'Tab') {
-        return;
-      }
-
-      const focusable = Array.from(
-        dialog.querySelectorAll<HTMLElement>(PROVIDER_DIALOG_FOCUSABLE_SELECTOR)
-      ).filter((element) => element.getClientRects().length > 0);
-      if (focusable.length === 0) {
-        event.preventDefault();
-        dialog.focus();
-        return;
-      }
-
-      const first = focusable[0];
-      const last = focusable[focusable.length - 1];
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first.focus();
+        closeOnEscape();
+      } else if (event.key === 'Tab') {
+        trapTabFocus(event, dialog, { filter: (element) => element.getClientRects().length > 0 });
       }
     };
 
@@ -223,42 +228,37 @@ const ProviderSettingsDialog: React.FC<ProviderSettingsDialogProps> = ({ onClose
     };
   }, []);
 
-  const codexLoginID = codexLogin?.id;
-  const codexLoginStatus = codexLogin?.status;
-  React.useEffect(() => {
-    if (activeProvider !== 'codex' || !codexLoginID || codexLoginStatus !== 'pending') {
-      return undefined;
+  const updateLogin = React.useCallback((next: Login) => {
+    if (next.status === 'connected') {
+      setConnected((current) => ({ ...current, [next.provider]: true }));
+      setLogin(null);
+    } else {
+      setLogin(next);
     }
+  }, []);
+
+  // Only a change of session should restart polling, not each pending response.
+  const pendingDevice =
+    login?.status === 'pending' && login.provider !== 'anthropic' ? login : null;
+  const deviceProvider = pendingDevice?.provider;
+  const deviceId = pendingDevice?.id;
+  React.useEffect(() => {
+    if (!deviceProvider || !deviceId) return;
 
     let disposed = false;
-    let pollTimer = 0;
     const poll = async () => {
       try {
-        const nextLogin = await apiService.getCodexDeviceLogin(codexLoginID);
-        if (disposed) {
-          return;
-        }
-        setCodexLogin(nextLogin);
+        const next = await providers[deviceProvider].poll(deviceId);
+        if (disposed) return;
+        updateLogin({ ...next, provider: deviceProvider });
         setPollError(null);
-        if (nextLogin.status === 'connected') {
-          setCodexStatus({ provider: 'codex', connected: true });
-          setCodexLogin(null);
-          setActiveProvider(null);
-          return;
-        }
-        if (nextLogin.status === 'pending') {
-          pollTimer = window.setTimeout(poll, DEVICE_LOGIN_POLL_INTERVAL);
-        }
+        if (next.status !== 'pending') return;
       } catch (error) {
-        if (disposed) {
-          return;
-        }
+        if (disposed) return;
         const status =
-          typeof error === 'object' && error !== null && 'status' in error
-            ? Number((error as { status?: unknown }).status)
-            : 0;
+          typeof error === 'object' && error && 'status' in error ? Number(error.status) : 0;
         if (status >= 400 && status < 500 && status !== 429) {
-          setCodexLogin(
+          setLogin(
             (current) =>
               current && {
                 ...current,
@@ -271,144 +271,36 @@ const ProviderSettingsDialog: React.FC<ProviderSettingsDialogProps> = ({ onClose
           );
           return;
         }
-        console.error('Failed to poll Codex device login', error);
+        console.error(`Failed to poll ${deviceProvider} device login`, error);
         setPollError('Connection status is temporarily unavailable. Still waiting…');
-        pollTimer = window.setTimeout(poll, DEVICE_LOGIN_POLL_INTERVAL);
       }
+      pollTimer = window.setTimeout(poll, DEVICE_LOGIN_POLL_INTERVAL);
     };
 
-    pollTimer = window.setTimeout(poll, DEVICE_LOGIN_POLL_INTERVAL);
+    let pollTimer = window.setTimeout(poll, DEVICE_LOGIN_POLL_INTERVAL);
     return () => {
       disposed = true;
       window.clearTimeout(pollTimer);
     };
-  }, [activeProvider, codexLoginID, codexLoginStatus]);
+  }, [deviceProvider, deviceId, updateLogin]);
 
-  const copilotLoginID = copilotLogin?.id;
-  const copilotLoginStatus = copilotLogin?.status;
-  React.useEffect(() => {
-    if (activeProvider !== 'copilot' || !copilotLoginID || copilotLoginStatus !== 'pending') {
-      return undefined;
-    }
-
-    let disposed = false;
-    let pollTimer = 0;
-    const poll = async () => {
-      try {
-        const nextLogin = await apiService.getCopilotDeviceLogin(copilotLoginID);
-        if (disposed) {
-          return;
-        }
-        setCopilotLogin(nextLogin);
-        setPollError(null);
-        if (nextLogin.status === 'connected') {
-          setCopilotStatus({ provider: 'copilot', connected: true });
-          setCopilotLogin(null);
-          setActiveProvider(null);
-          return;
-        }
-        if (nextLogin.status === 'pending') {
-          pollTimer = window.setTimeout(poll, DEVICE_LOGIN_POLL_INTERVAL);
-        }
-      } catch (error) {
-        if (disposed) {
-          return;
-        }
-        const status =
-          typeof error === 'object' && error !== null && 'status' in error
-            ? Number((error as { status?: unknown }).status)
-            : 0;
-        if (status >= 400 && status < 500 && status !== 429) {
-          setCopilotLogin(
-            (current) =>
-              current && {
-                ...current,
-                status: 'failed',
-                message:
-                  error instanceof Error
-                    ? error.message
-                    : 'The device sign-in session is no longer available.',
-              }
-          );
-          return;
-        }
-        console.error('Failed to poll GitHub Copilot device login', error);
-        setPollError('Connection status is temporarily unavailable. Still waiting…');
-        pollTimer = window.setTimeout(poll, DEVICE_LOGIN_POLL_INTERVAL);
-      }
-    };
-
-    pollTimer = window.setTimeout(poll, DEVICE_LOGIN_POLL_INTERVAL);
-    return () => {
-      disposed = true;
-      window.clearTimeout(pollTimer);
-    };
-  }, [activeProvider, copilotLoginID, copilotLoginStatus]);
-
-  const startCodexLogin = async () => {
-    setLoginStarting('codex');
+  const startLogin = async (provider: Provider) => {
+    setLoginStarting(provider);
     setProviderError(null);
     setPollError(null);
     try {
-      const nextLogin = await apiService.startCodexDeviceLogin();
-      if (nextLogin.status === 'connected') {
-        setCodexStatus({ provider: 'codex', connected: true });
-        setCodexLogin(null);
-        setActiveProvider(null);
+      if (provider === 'anthropic') {
+        setAnthropicCode('');
+        updateLogin({ ...(await apiService.startAnthropicOAuthLogin()), provider });
       } else {
-        setCodexLogin(nextLogin);
-        setActiveProvider('codex');
+        updateLogin({ ...(await providers[provider].start()), provider });
       }
     } catch (error) {
-      console.error('Failed to start Codex device login', error);
-      setProviderError(error instanceof Error ? error.message : 'Could not start ChatGPT sign-in.');
-    } finally {
-      setLoginStarting(null);
-    }
-  };
-
-  const startCopilotLogin = async () => {
-    setLoginStarting('copilot');
-    setProviderError(null);
-    setPollError(null);
-    try {
-      const nextLogin = await apiService.startCopilotDeviceLogin();
-      if (nextLogin.status === 'connected') {
-        setCopilotStatus({ provider: 'copilot', connected: true });
-        setCopilotLogin(null);
-        setActiveProvider(null);
-      } else {
-        setCopilotLogin(nextLogin);
-        setActiveProvider('copilot');
-      }
-    } catch (error) {
-      console.error('Failed to start GitHub Copilot device login', error);
+      console.error(`Failed to start ${provider} login`, error);
       setProviderError(
-        error instanceof Error ? error.message : 'Could not start GitHub Copilot sign-in.'
-      );
-    } finally {
-      setLoginStarting(null);
-    }
-  };
-
-  const startAnthropicLogin = async () => {
-    setLoginStarting('anthropic');
-    setProviderError(null);
-    setAnthropicCode('');
-    try {
-      const nextLogin = await apiService.startAnthropicOAuthLogin();
-      if (nextLogin.status === 'connected') {
-        setAnthropicStatus({ provider: 'anthropic', connected: true });
-        setAnthropicLogin(null);
-        setActiveProvider(null);
-      } else {
-        setAnthropicLogin(nextLogin);
-        setActiveProvider('anthropic');
-      }
-    } catch (error) {
-      console.error('Failed to start Anthropic OAuth login', error);
-      setProviderError(
-        error instanceof Error ? error.message : 'Could not start Anthropic sign-in.'
+        error instanceof Error
+          ? error.message
+          : `Could not start ${providers[provider].name} sign-in.`
       );
     } finally {
       setLoginStarting(null);
@@ -416,28 +308,17 @@ const ProviderSettingsDialog: React.FC<ProviderSettingsDialogProps> = ({ onClose
   };
 
   const completeAnthropicLogin = async () => {
-    if (!anthropicLogin || !anthropicCode.trim()) {
-      return;
-    }
+    if (login?.provider !== 'anthropic' || !anthropicCode.trim()) return;
     setAnthropicSubmitting(true);
     setProviderError(null);
     try {
-      const nextLogin = await apiService.completeAnthropicOAuthLogin(
-        anthropicLogin.id,
-        anthropicCode.trim()
-      );
-      if (nextLogin.status === 'connected') {
-        setAnthropicStatus({ provider: 'anthropic', connected: true });
-        setAnthropicLogin(null);
-        setAnthropicCode('');
-        setActiveProvider(null);
-      } else {
-        setAnthropicLogin(nextLogin);
-      }
+      const next = await apiService.completeAnthropicOAuthLogin(login.id, anthropicCode.trim());
+      updateLogin({ ...next, provider: 'anthropic' });
+      if (next.status === 'connected') setAnthropicCode('');
     } catch (error) {
       console.error('Failed to complete Anthropic OAuth login', error);
-      setAnthropicLogin({
-        ...anthropicLogin,
+      setLogin({
+        ...login,
         status: 'failed',
         message: error instanceof Error ? error.message : 'Could not complete Anthropic sign-in.',
       });
@@ -446,23 +327,7 @@ const ProviderSettingsDialog: React.FC<ProviderSettingsDialogProps> = ({ onClose
     }
   };
 
-  const codexConnected = codexStatus?.connected === true;
-  const copilotConnected = copilotStatus?.connected === true;
-  const anthropicConnected = anthropicStatus?.connected === true;
-  const activeProviderName =
-    activeProvider === 'anthropic'
-      ? 'Anthropic'
-      : activeProvider === 'copilot'
-        ? 'GitHub Copilot'
-        : 'ChatGPT';
-  const activeDeviceLogin =
-    activeProvider === 'copilot' ? copilotLogin : activeProvider === 'codex' ? codexLogin : null;
-  const activeLoginMessage =
-    activeProvider === 'anthropic'
-      ? anthropicLogin?.message
-      : activeProvider === 'copilot'
-        ? copilotLogin?.message
-        : codexLogin?.message;
+  const activeProviderName = login && providers[login.provider].name;
 
   return (
     <div className="new-chat-dialog-backdrop provider-settings-backdrop">
@@ -491,168 +356,23 @@ const ProviderSettingsDialog: React.FC<ProviderSettingsDialogProps> = ({ onClose
         </header>
 
         <div className="provider-settings-content">
-          {!activeProvider ? (
+          {!login ? (
             <section className="provider-settings-list" aria-label="Providers">
-              <article aria-label="ChatGPT" className="provider-settings-provider">
-                <div className="provider-settings-provider-icon" aria-hidden="true">
-                  <OpenAIIcon className="h-4 w-4" />
-                </div>
-                <div className="provider-settings-provider-body">
-                  <div className="provider-settings-provider-copy">
-                    <h3>ChatGPT</h3>
-                    <p>Use your subscription for Codex.</p>
-                  </div>
-                  <div className="provider-settings-provider-controls">
-                    <output
-                      className={`provider-settings-status${codexConnected ? ' is-connected' : ''}`}
-                    >
-                      {codexLoading ? (
-                        <>
-                          <Spinner className="provider-settings-status-spinner" />
-                          Checking
-                        </>
-                      ) : codexConnected ? (
-                        <>
-                          <Check aria-hidden="true" className="h-3.5 w-3.5" strokeWidth={2.2} />
-                          Connected
-                        </>
-                      ) : (
-                        'Not connected'
-                      )}
-                    </output>
-                    <button
-                      aria-label={`${codexConnected ? 'Reconnect' : 'Connect'} ChatGPT`}
-                      className={`panel-action-button provider-settings-provider-action${codexConnected ? ' is-reconnect' : ''}`}
-                      disabled={codexLoading || loginStarting !== null}
-                      onClick={() => void startCodexLogin()}
-                      type="button"
-                    >
-                      {loginStarting === 'codex' ? (
-                        <Spinner className="provider-settings-button-spinner" />
-                      ) : null}
-                      {loginStarting === 'codex'
-                        ? 'Connecting…'
-                        : codexConnected
-                          ? 'Reconnect'
-                          : 'Connect'}
-                    </button>
-                  </div>
-                </div>
-              </article>
-              <article aria-label="Anthropic" className="provider-settings-provider">
-                <div className="provider-settings-provider-icon" aria-hidden="true">
-                  <AnthropicIcon className="h-4 w-4" />
-                </div>
-                <div className="provider-settings-provider-body">
-                  <div className="provider-settings-provider-copy">
-                    <h3>Anthropic</h3>
-                    <p>Use your Claude subscription.</p>
-                  </div>
-                  <div className="provider-settings-provider-controls">
-                    <output
-                      className={`provider-settings-status${anthropicConnected ? ' is-connected' : ''}`}
-                    >
-                      {anthropicLoading ? (
-                        <>
-                          <Spinner className="provider-settings-status-spinner" />
-                          Checking
-                        </>
-                      ) : anthropicConnected ? (
-                        <>
-                          <Check aria-hidden="true" className="h-3.5 w-3.5" strokeWidth={2.2} />
-                          Connected
-                        </>
-                      ) : (
-                        'Not connected'
-                      )}
-                    </output>
-                    <button
-                      aria-label={`${anthropicConnected ? 'Reconnect' : 'Connect'} Anthropic`}
-                      className={`panel-action-button provider-settings-provider-action${anthropicConnected ? ' is-reconnect' : ''}`}
-                      disabled={anthropicLoading || loginStarting !== null}
-                      onClick={() => void startAnthropicLogin()}
-                      type="button"
-                    >
-                      {loginStarting === 'anthropic' ? (
-                        <Spinner className="provider-settings-button-spinner" />
-                      ) : null}
-                      {loginStarting === 'anthropic'
-                        ? 'Connecting…'
-                        : anthropicConnected
-                          ? 'Reconnect'
-                          : 'Connect'}
-                    </button>
-                  </div>
-                </div>
-              </article>
-              <article aria-label="GitHub Copilot" className="provider-settings-provider">
-                <div className="provider-settings-provider-icon" aria-hidden="true">
-                  <GitHubIcon className="h-4 w-4" />
-                </div>
-                <div className="provider-settings-provider-body">
-                  <div className="provider-settings-provider-copy">
-                    <h3>GitHub Copilot</h3>
-                    <p>Use your Copilot subscription.</p>
-                  </div>
-                  <div className="provider-settings-provider-controls">
-                    <output
-                      className={`provider-settings-status${copilotConnected ? ' is-connected' : ''}`}
-                    >
-                      {copilotLoading ? (
-                        <>
-                          <Spinner className="provider-settings-status-spinner" />
-                          Checking
-                        </>
-                      ) : copilotConnected ? (
-                        <>
-                          <Check aria-hidden="true" className="h-3.5 w-3.5" strokeWidth={2.2} />
-                          Connected
-                        </>
-                      ) : (
-                        'Not connected'
-                      )}
-                    </output>
-                    <button
-                      aria-label={`${copilotConnected ? 'Reconnect' : 'Connect'} GitHub Copilot`}
-                      className={`panel-action-button provider-settings-provider-action${copilotConnected ? ' is-reconnect' : ''}`}
-                      disabled={copilotLoading || loginStarting !== null}
-                      onClick={() => void startCopilotLogin()}
-                      type="button"
-                    >
-                      {loginStarting === 'copilot' ? (
-                        <Spinner className="provider-settings-button-spinner" />
-                      ) : null}
-                      {loginStarting === 'copilot'
-                        ? 'Connecting…'
-                        : copilotConnected
-                          ? 'Reconnect'
-                          : 'Connect'}
-                    </button>
-                  </div>
-                </div>
-              </article>
+              {providerIds.map((provider) => (
+                <ProviderRow
+                  key={provider}
+                  provider={provider}
+                  connected={connected[provider]}
+                  loginStarting={loginStarting}
+                  onConnect={() => void startLogin(provider)}
+                />
+              ))}
             </section>
-          ) : activeDeviceLogin?.status === 'pending' ? (
+          ) : pendingDevice ? (
             <section className="provider-device-flow" aria-label={`Connect ${activeProviderName}`}>
               <h3 className="provider-device-title">Connect {activeProviderName}</h3>
               <ol className="provider-device-steps">
-                <li className="provider-device-step">
-                  <span className="provider-device-step-index" aria-hidden="true">
-                    1
-                  </span>
-                  <div className="provider-device-step-content">
-                    <span className="provider-device-step-label">Open this link</span>
-                    <a
-                      className="tool-action-link provider-device-link"
-                      href={activeDeviceLogin.verificationUrl}
-                      rel="noreferrer"
-                      target="_blank"
-                    >
-                      <span>{formatProviderURL(activeDeviceLogin.verificationUrl)}</span>
-                      <ExternalLink aria-hidden="true" className="h-3.5 w-3.5" strokeWidth={1.9} />
-                    </a>
-                  </div>
-                </li>
+                <SignInLink url={pendingDevice.verificationUrl} />
                 <li className="provider-device-step">
                   <span className="provider-device-step-index" aria-hidden="true">
                     2
@@ -663,12 +383,12 @@ const ProviderSettingsDialog: React.FC<ProviderSettingsDialogProps> = ({ onClose
                       aria-label={`${activeProviderName} device code`}
                       className="provider-device-code"
                     >
-                      {activeDeviceLogin.userCode}
+                      {pendingDevice.userCode}
                     </output>
                   </div>
                   <CopyButton
                     className="provider-device-step-action provider-device-code-copy"
-                    content={activeDeviceLogin.userCode || ''}
+                    content={pendingDevice.userCode || ''}
                     label="Copy device code"
                   />
                 </li>
@@ -679,7 +399,7 @@ const ProviderSettingsDialog: React.FC<ProviderSettingsDialogProps> = ({ onClose
                 <span>{pollError || 'Waiting for sign-in…'}</span>
               </output>
             </section>
-          ) : activeProvider === 'anthropic' && anthropicLogin?.status === 'pending' ? (
+          ) : login.provider === 'anthropic' && login.status === 'pending' ? (
             <form
               aria-label="Connect Anthropic"
               className="provider-device-flow"
@@ -690,23 +410,7 @@ const ProviderSettingsDialog: React.FC<ProviderSettingsDialogProps> = ({ onClose
             >
               <h3 className="provider-device-title">Connect Anthropic</h3>
               <ol className="provider-device-steps">
-                <li className="provider-device-step">
-                  <span className="provider-device-step-index" aria-hidden="true">
-                    1
-                  </span>
-                  <div className="provider-device-step-content">
-                    <span className="provider-device-step-label">Open this link</span>
-                    <a
-                      className="tool-action-link provider-device-link"
-                      href={anthropicLogin.authorizationUrl}
-                      rel="noreferrer"
-                      target="_blank"
-                    >
-                      <span>{formatProviderURL(anthropicLogin.authorizationUrl)}</span>
-                      <ExternalLink aria-hidden="true" className="h-3.5 w-3.5" strokeWidth={1.9} />
-                    </a>
-                  </div>
-                </li>
+                <SignInLink url={login.authorizationUrl} />
                 <li className="provider-device-step">
                   <span className="provider-device-step-index" aria-hidden="true">
                     2
@@ -753,18 +457,12 @@ const ProviderSettingsDialog: React.FC<ProviderSettingsDialogProps> = ({ onClose
               <h3 className="provider-device-title">Couldn’t connect {activeProviderName}</h3>
               <div className="provider-settings-error" role="alert">
                 <CircleAlert aria-hidden="true" className="h-4 w-4" strokeWidth={1.9} />
-                <span>{activeLoginMessage || 'Sign-in did not complete.'}</span>
+                <span>{login.message || 'Sign-in did not complete.'}</span>
               </div>
               <button
                 className="panel-action-button provider-device-retry"
                 disabled={loginStarting !== null}
-                onClick={() =>
-                  void (activeProvider === 'anthropic'
-                    ? startAnthropicLogin()
-                    : activeProvider === 'copilot'
-                      ? startCopilotLogin()
-                      : startCodexLogin())
-                }
+                onClick={() => void startLogin(login.provider)}
                 type="button"
               >
                 {loginStarting !== null ? (
