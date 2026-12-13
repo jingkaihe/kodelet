@@ -75,26 +75,6 @@ func receiveRunMsg(t *testing.T, ch <-chan tea.Msg) tea.Msg {
 	}
 }
 
-func executeRemoteStopCmd(t *testing.T, cmd tea.Cmd) remoteStopMsg {
-	t.Helper()
-	require.NotNil(t, cmd)
-	switch message := cmd().(type) {
-	case remoteStopMsg:
-		return message
-	case tea.BatchMsg:
-		for _, child := range message {
-			if child == nil {
-				continue
-			}
-			if childMessage, ok := child().(remoteStopMsg); ok {
-				return childMessage
-			}
-		}
-	}
-	t.Fatal("remote stop command did not produce a remoteStopMsg")
-	return remoteStopMsg{}
-}
-
 func TestCancelActiveRunFinishesActiveBlocks(t *testing.T) {
 	m := newSizedTestModel(t, Config{}, 100, 30)
 
@@ -140,39 +120,30 @@ func TestCancelActiveRunFinishesActiveBlocks(t *testing.T) {
 	assert.NotContains(t, content, "Thinking")
 }
 
-func TestRemoteCancelStopsControlPlaneBeforeClosingStream(t *testing.T) {
+func TestRemoteTurnRequiresExplicitStop(t *testing.T) {
 	runner := &remoteControlRecordingRunner{}
-	m := newTestModel(t, Config{Runner: runner})
-	m.running = true
-	m.conversationID = "conversation-1"
-	m.activeRunID = 1
-	m.runs[1] = &conversationRun{conversationKey: m.activeConversationKey, turnID: "turn-1"}
+	m := newTestModel(t, Config{Runner: runner, ConversationID: "conversation-1"})
+	require.NotNil(t, m.startConversationRun(m.conversationState, "work"))
+	turnID := m.runs[m.activeRunID].turnID
+	require.NotEmpty(t, turnID)
 	m.cancelRun = func() { runner.actions = append(runner.actions, "cancel-stream") }
 
-	cmd := m.cancelActiveRun()
-	stopMessage := executeRemoteStopCmd(t, cmd)
-	assert.NoError(t, stopMessage.err)
-	assert.Equal(t, []string{"stop-turn", "cancel-stream"}, runner.actions)
-	assert.Equal(t, "conversation-1", runner.stoppedConversation)
-	assert.Equal(t, "turn-1", runner.stoppedTurnID)
-}
+	assert.Nil(t, m.step(keyPress(tea.KeyEsc)))
+	assert.Empty(t, runner.actions)
+	assert.False(t, m.runCancelling)
+	assert.NoError(t, m.ctx.Err())
 
-func TestStopSlashCommandStopsActiveRemoteTurn(t *testing.T) {
-	runner := &remoteControlRecordingRunner{}
-	m := newTestModel(t, Config{Runner: runner})
-	m.running = true
-	m.conversationID = "conversation-1"
-	m.activeRunID = 1
-	m.runs[1] = &conversationRun{conversationKey: m.activeConversationKey, turnID: "turn-1"}
-	m.cancelRun = func() { runner.actions = append(runner.actions, "cancel-stream") }
 	m.textarea.SetValue("/stop")
-
-	stopMessage := executeRemoteStopCmd(t, m.submit())
-
-	assert.NoError(t, stopMessage.err)
-	assert.Equal(t, []string{"stop-turn", "cancel-stream"}, runner.actions)
+	stop := m.submit()
+	require.NotNil(t, stop)
 	assert.True(t, m.runCancelling)
 	assert.Empty(t, m.textarea.Value())
+	assert.Nil(t, m.cancelActiveRun(), "a second stop must not race the first")
+	result := stop().(remoteStopMsg)
+	require.NoError(t, result.err)
+	assert.Equal(t, []string{"stop-turn", "cancel-stream"}, runner.actions)
+	assert.Equal(t, "conversation-1", runner.stoppedConversation)
+	assert.Equal(t, turnID, runner.stoppedTurnID)
 }
 
 func TestLocalSlashCommandKeepsComposerAnchoredToBottom(t *testing.T) {
@@ -187,11 +158,7 @@ func TestLocalSlashCommandKeepsComposerAnchoredToBottom(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			m := newTestModel(t, Config{})
-			m.slashCommands = withTUIBuiltInSlashCommands(nil)
-			m.width = 80
-			m.height = 24
-			m.resize()
+			m := newSizedTestModel(t, Config{}, 80, 24)
 			baseHeight := m.viewport.Height()
 			m.running = tt.running
 			if tt.running {
@@ -216,11 +183,8 @@ func TestLocalSlashCommandKeepsComposerAnchoredToBottom(t *testing.T) {
 
 func TestRemoteCtrlCDetachesWithoutStoppingActiveTurn(t *testing.T) {
 	runner := &remoteControlRecordingRunner{}
-	m := newTestModel(t, Config{Runner: runner})
-	m.running = true
-	m.conversationID = "conversation-1"
-	m.activeRunID = 1
-	m.runs[1] = &conversationRun{conversationKey: m.activeConversationKey, turnID: "turn-1"}
+	m := newTestModel(t, Config{Runner: runner, ConversationID: "conversation-1"})
+	require.NotNil(t, m.startConversationRun(m.conversationState, "work"))
 	m.cancelRun = func() { runner.actions = append(runner.actions, "cancel-stream") }
 	m.shortcutsOpen = true
 
@@ -232,23 +196,6 @@ func TestRemoteCtrlCDetachesWithoutStoppingActiveTurn(t *testing.T) {
 	require.NotNil(t, cmd)
 	_, ok := cmd().(tea.QuitMsg)
 	assert.True(t, ok)
-}
-
-func TestRemoteEscapeDoesNotStopActiveTurn(t *testing.T) {
-	runner := &remoteControlRecordingRunner{}
-	m := newTestModel(t, Config{Runner: runner})
-	m.running = true
-	m.conversationID = "conversation-1"
-	m.activeRunID = 1
-	m.runs[1] = &conversationRun{conversationKey: m.activeConversationKey, turnID: "turn-1"}
-	m.cancelRun = func() { runner.actions = append(runner.actions, "cancel-stream") }
-
-	cmd := m.step(keyPress(tea.KeyEsc))
-
-	assert.Nil(t, cmd)
-	assert.Empty(t, runner.actions)
-	assert.False(t, m.runCancelling)
-	assert.NoError(t, m.ctx.Err())
 }
 
 func TestRemoteCancelledCompletionDiscardsQueuedSlashFollowUps(t *testing.T) {
@@ -272,58 +219,42 @@ func TestRemoteCancelledCompletionDiscardsQueuedSlashFollowUps(t *testing.T) {
 	assert.Zero(t, state.activeRunID)
 }
 
-func TestObservedRemoteStopFailureKeepsConversationStreamActive(t *testing.T) {
-	m := newTestModel(t, Config{})
-	m.running = true
-	m.runCancelling = true
-	m.activeRunID = 1
-	m.streamRunID = 1
-	m.runs[1] = &conversationRun{conversationKey: m.activeConversationKey, observed: true}
+func TestObservedTurnCanRetryFailedStop(t *testing.T) {
+	for _, state := range []string{"connected", "disconnected"} {
+		t.Run(state, func(t *testing.T) {
+			runner := &remoteControlRecordingRunner{stopErr: errors.New("stop failed")}
+			m := newTestModel(t, Config{Runner: runner, ConversationID: "observed"})
+			m.running = true
+			m.activeRunID = 1
+			if state == "connected" {
+				m.streamRunID = 1
+				m.runs[1] = &conversationRun{conversationKey: m.key, observed: true}
+			} else {
+				m.streamTurnUncertain = true
+			}
 
-	m.step(remoteStopMsg{conversationKey: m.activeConversationKey, err: errors.New("stop failed")})
+			stop := m.cancelActiveRun()
+			require.NotNil(t, stop)
+			m.step(stop())
+			assert.True(t, m.running)
+			assert.False(t, m.runCancelling)
+			assert.Equal(t, "cancellation failed", m.status)
+			assert.ErrorIs(t, m.err, runner.stopErr)
 
-	assert.True(t, m.running)
-	assert.False(t, m.runCancelling)
-	assert.Equal(t, "cancellation failed", m.status)
-	assert.ErrorContains(t, m.err, "stop failed")
-}
-
-func TestDisconnectedObservedRemoteStopFailureCanBeRetried(t *testing.T) {
-	m := newTestModel(t, Config{})
-	m.running = true
-	m.runCancelling = true
-	m.activeRunID = 1
-	m.streamTurnUncertain = true
-
-	m.step(remoteStopMsg{conversationKey: m.activeConversationKey, err: errors.New("stop failed")})
-
-	assert.True(t, m.running)
-	assert.False(t, m.runCancelling)
-	assert.Equal(t, "cancellation failed", m.status)
-	assert.ErrorContains(t, m.err, "stop failed")
-}
-
-func TestRemoteSubmitPinsTurnIDForScopedCancellation(t *testing.T) {
-	runner := &remoteControlRecordingRunner{}
-	m := newTestModel(t, Config{ConversationID: "conversation-1", Runner: runner})
-	m.textarea.SetValue("work")
-
-	cmd := m.submit()
-	require.NotNil(t, cmd)
-	run := m.runs[m.activeRunID]
-	require.NotNil(t, run)
-	assert.NotEmpty(t, run.turnID)
-	assert.Nil(t, cmd())
-	receiveRunMsg(t, m.runCh)
-	receiveRunMsg(t, m.runCh)
-	assert.Equal(t, run.turnID, runner.req.TurnID)
+			runner.stopErr = nil
+			retry := m.cancelActiveRun()
+			require.NotNil(t, retry)
+			assert.NoError(t, retry().(remoteStopMsg).err)
+			assert.Equal(t, []string{"stop", "stop"}, runner.actions)
+			assert.Equal(t, "observed", runner.stoppedConversation)
+		})
+	}
 }
 
 func TestRemoteSteeringUsesControlPlaneRunner(t *testing.T) {
 	runner := &remoteControlRecordingRunner{steerQueued: true}
-	m := newTestModel(t, Config{Runner: runner})
+	m := newSizedTestModel(t, Config{Runner: runner, ConversationID: "conversation-1"}, 100, 30)
 	m.running = true
-	m.conversationID = "conversation-1"
 	m.textarea.SetValue(" focus on tests ")
 
 	cmd := m.submitSteering()
@@ -336,31 +267,9 @@ func TestRemoteSteeringUsesControlPlaneRunner(t *testing.T) {
 	assert.Equal(t, []string{"steer"}, runner.actions)
 	assert.Equal(t, []string{"focus on tests"}, m.queuedSteering)
 	assert.Equal(t, "steering queued", m.status)
-	m.width = 100
-	m.height = 30
-	m.resize()
 	content, _ := m.renderTranscript()
 	assert.Contains(t, content, "queued steering")
 	assert.Contains(t, content, "focus on tests")
-}
-
-func TestRemoteModelUsesControlPlaneProfileSettings(t *testing.T) {
-	m := newTestModel(t, Config{
-		Profile:        "work",
-		ProfileOptions: []string{"default", "work"},
-		ProfileSettings: map[string]ProfileSettings{
-			"default": {ReasoningEffort: "low", ReasoningEffortOptions: []string{"low", "medium"}},
-			"work":    {ReasoningEffort: "high", ReasoningEffortOptions: []string{"medium", "high"}},
-		},
-	})
-	assert.Equal(t, "work", m.profile)
-	assert.Equal(t, "high", m.reasoningEffort)
-	assert.Equal(t, []string{"medium", "high"}, m.reasoningEffortOptions)
-
-	m.selectModelOption(modelOption{profile: "default", model: "default-model"})
-	assert.Equal(t, "default", m.profile)
-	assert.Equal(t, "low", m.reasoningEffort)
-	assert.Equal(t, []string{"low", "medium"}, m.reasoningEffortOptions)
 }
 
 func TestCancelledRunFinishesOnDone(t *testing.T) {
@@ -496,75 +405,29 @@ func TestDoneFinishesActiveBlocks(t *testing.T) {
 	assert.NotContains(t, content, "Thinking")
 }
 
-func TestTextareaNewlineKeysInsertNewline(t *testing.T) {
-	tests := []struct {
-		name string
-		msg  tea.Msg
-	}{
-		{name: "shift enter", msg: keyPressWithMod(tea.KeyEnter, tea.ModShift)},
-		{name: "alt enter", msg: keyPressWithMod(tea.KeyEnter, tea.ModAlt)},
-		{name: "ctrl j", msg: keyPressWithMod('j', tea.ModCtrl)},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
+func TestComposerNewlineKeys(t *testing.T) {
+	for _, key := range []tea.KeyPressMsg{
+		keyPressWithMod(tea.KeyEnter, tea.ModShift),
+		keyPressWithMod(tea.KeyEnter, tea.ModAlt),
+		keyPressWithMod('j', tea.ModCtrl),
+	} {
+		t.Run(key.String(), func(t *testing.T) {
 			m := newTestModel(t, Config{})
 			m.textarea.SetValue("first line")
-
-			cmd := m.step(tt.msg)
-
-			require.NotNil(t, cmd)
+			m.step(key)
 			assert.Equal(t, "first line\n", m.textarea.Value())
 			assert.Empty(t, m.entries)
-		})
-	}
-}
 
-func TestTextareaNewlineKeysReplaceSelection(t *testing.T) {
-	tests := []struct {
-		name string
-		msg  tea.Msg
-	}{
-		{name: "shift enter", msg: keyPressWithMod(tea.KeyEnter, tea.ModShift)},
-		{name: "alt enter", msg: keyPressWithMod(tea.KeyEnter, tea.ModAlt)},
-		{name: "ctrl j", msg: keyPressWithMod('j', tea.ModCtrl)},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			m := newTestModel(t, Config{})
 			m.textarea.SetValue("replace me")
 			m.textarea.SelectAll()
 			require.True(t, m.textarea.HasSelection())
-
-			cmd := m.step(tt.msg)
-
-			require.NotNil(t, cmd)
+			m.step(key)
 			assert.Equal(t, "\n", m.textarea.Value())
 			assert.False(t, m.textarea.HasSelection())
-		})
-	}
-}
 
-func TestTextareaNewlineKeysRespectMaxHeight(t *testing.T) {
-	tests := []struct {
-		name string
-		msg  tea.Msg
-	}{
-		{name: "shift enter", msg: keyPressWithMod(tea.KeyEnter, tea.ModShift)},
-		{name: "alt enter", msg: keyPressWithMod(tea.KeyEnter, tea.ModAlt)},
-		{name: "ctrl j", msg: keyPressWithMod('j', tea.ModCtrl)},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			m := newTestModel(t, Config{})
 			m.textarea.MaxHeight = 2
 			m.textarea.SetValue("first\nsecond")
-
-			cmd := m.step(tt.msg)
-
-			assert.Nil(t, cmd)
+			assert.Nil(t, m.step(key))
 			assert.Equal(t, "first\nsecond", m.textarea.Value())
 		})
 	}
@@ -825,19 +688,30 @@ func TestApplyEditorResultHandlesFailureAndReadError(t *testing.T) {
 
 func TestProfileSelectionRefreshesReasoningEffortOptions(t *testing.T) {
 	m := newTestModel(t, Config{
-		Profile:        "flair",
-		ProfileOptions: []string{"flair", "work"},
+		Profile:        "default",
+		ProfileOptions: []string{"default", "work"},
 		ProfileSettings: map[string]ProfileSettings{
-			"flair":  {ReasoningEffort: "medium", ReasoningEffortOptions: []string{"low", "medium"}},
-			" WORK ": {ReasoningEffort: "max", ReasoningEffortOptions: []string{"high", "max"}},
+			"default": {ReasoningEffort: "medium", ReasoningEffortOptions: []string{"minimal", "medium"}},
+			" WORK ":  {ReasoningEffort: "max", ReasoningEffortOptions: []string{"high", "max"}},
 		},
 	})
+	assert.Equal(t, "default", m.profile)
+	assert.Equal(t, "medium", m.reasoningEffort)
+	assert.Equal(t, []string{"minimal", "medium"}, m.reasoningEffortOptions)
 
 	m.selectModelOption(modelOption{profile: "work", model: "work-model"})
-
 	assert.Equal(t, "work", m.profile)
 	assert.Equal(t, "max", m.reasoningEffort)
 	assert.Equal(t, []string{"high", "max"}, m.reasoningEffortOptions)
+
+	m.setReasoningEffort("high", true)
+	require.True(t, m.reasoningEffortExplicit)
+	assert.Equal(t, "high", m.reasoningEffort)
+	m.selectModelOption(modelOption{profile: "default", model: "default-model"})
+	assert.Equal(t, "default", m.profile)
+	assert.Equal(t, "medium", m.reasoningEffort)
+	assert.False(t, m.reasoningEffortExplicit, "drop an override the new profile doesn't support")
+	assert.Equal(t, []string{"minimal", "medium"}, m.reasoningEffortOptions)
 }
 
 func TestProfileSelectionRestoresAvailableReasoningEfforts(t *testing.T) {
@@ -859,27 +733,6 @@ func TestProfileSelectionRestoresAvailableReasoningEfforts(t *testing.T) {
 	assert.Equal(t, "high", m.reasoningEffort)
 	assert.Equal(t, []string{"none", "low", "medium", "high", "xhigh", "max"}, m.reasoningEffortOptions)
 	assert.True(t, m.canChangeReasoningEffort())
-}
-
-func TestProfileSelectionDropsUnsupportedExplicitReasoningEffort(t *testing.T) {
-	m := newTestModel(t, Config{
-		Profile:        "flair",
-		ProfileOptions: []string{"flair", "anthropic"},
-		ProfileSettings: map[string]ProfileSettings{
-			"flair":     {ReasoningEffort: "medium", ReasoningEffortOptions: []string{"minimal", "medium"}},
-			"anthropic": {ReasoningEffort: "high", ReasoningEffortOptions: []string{"none", "low", "medium", "high", "xhigh", "max"}},
-		},
-	})
-
-	m.setReasoningEffort("minimal", true)
-	assert.Equal(t, "minimal", m.reasoningEffort)
-
-	m.selectModelOption(modelOption{profile: "anthropic", model: "claude-test"})
-
-	assert.Equal(t, "anthropic", m.profile)
-	assert.Equal(t, "high", m.reasoningEffort)
-	assert.False(t, m.reasoningEffortExplicit)
-	assert.Equal(t, []string{"none", "low", "medium", "high", "xhigh", "max"}, m.reasoningEffortOptions)
 }
 
 func TestSlashCommandKeyboardCompletion(t *testing.T) {
@@ -1190,9 +1043,11 @@ func TestSubmitStartsRunAndStreamsRunnerMessages(t *testing.T) {
 	assert.Equal(t, "conversation-done", done.conversationID)
 	assert.NoError(t, done.err)
 
-	require.NotEmpty(t, runner.req.TurnID)
+	run := m.runs[m.activeRunID]
+	require.NotNil(t, run)
+	require.NotEmpty(t, run.turnID)
 	assert.Equal(t, chat.ChatRequest{
-		TurnID:         runner.req.TurnID,
+		TurnID:         run.turnID,
 		Message:        "hello",
 		ConversationID: "conversation-123",
 		Profile:        "work",
@@ -1397,36 +1252,29 @@ func TestSubmitSlashCommandDisplaysRawInputUntilRunnerResponds(t *testing.T) {
 	assert.Equal(t, "/goal run ls -la", runner.req.Message)
 }
 
-func TestSubmitWithInjectedRunnerKeepsRelativeCWDAsRequestOnly(t *testing.T) {
-	runner := &recordingRunner{conversationID: "conversation-done"}
-	m := newTestModel(t, Config{Runner: runner, ConversationID: "conversation-123", CWD: "./backend"})
-	m.textarea.SetValue("hello")
-
-	cmd := m.submit()
-	require.NotNil(t, cmd)
-	assert.Nil(t, cmd())
-
-	_ = receiveRunMsg(t, m.runCh)
-	_ = receiveRunMsg(t, m.runCh)
-
-	assert.Equal(t, "./backend", runner.req.CWD)
-}
-
-func TestSubmitResumedChatWithoutExplicitCWDDoesNotSendCurrentDirectory(t *testing.T) {
-	runner := &recordingRunner{conversationID: "conversation-done"}
-	m := newTestModel(t, Config{ConversationID: "conversation-123", DefaultCWD: "/runner/default", Runner: runner})
-	m.textarea.SetValue("hello")
-
-	cmd := m.submit()
-	require.NotNil(t, cmd)
-	assert.Nil(t, cmd())
-
-	_ = receiveRunMsg(t, m.runCh)
-	_ = receiveRunMsg(t, m.runCh)
-
-	assert.Equal(t, "conversation-123", runner.req.ConversationID)
-	assert.Empty(t, runner.req.CWD)
-	assert.Equal(t, "/runner/default", m.cwd)
+func TestResumedChatOnlySendsExplicitWorkspace(t *testing.T) {
+	for _, test := range []struct{ name, requested, display string }{
+		{"relative override", "./backend", "./backend"},
+		{"runner default", "", "~/runner/kodelet"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			runner := &recordingRunner{}
+			m := newTestModel(t, Config{
+				Runner: runner, ConversationID: "saved",
+				DefaultCWD: "~/runner/kodelet", CWD: test.requested,
+			})
+			assert.Equal(t, test.display, m.cwd)
+			assert.Equal(t, test.requested, m.requestedCWD)
+			m.textarea.SetValue("hello")
+			cmd := m.submit()
+			require.NotNil(t, cmd)
+			assert.Nil(t, cmd())
+			receiveRunMsg(t, m.runCh)
+			receiveRunMsg(t, m.runCh)
+			assert.Equal(t, "saved", runner.req.ConversationID)
+			assert.Equal(t, test.requested, runner.req.CWD)
+		})
+	}
 }
 
 func TestSubmitIgnoresEmptyComposer(t *testing.T) {

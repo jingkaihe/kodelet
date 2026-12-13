@@ -581,40 +581,13 @@ func TestRemoteSlashDiscoveryMatchesConversationTargetNotDisplayProfile(t *testi
 	}
 }
 
-func TestNewModelDoesNotConstructRunner(t *testing.T) {
-	m := newTestModel(t, Config{})
-	assert.Nil(t, m.runner)
-}
-
-func TestNewModelRemoteModeKeepsDisplayWorkspaceWithoutLocalDiscovery(t *testing.T) {
-	runner := &recordingRunner{}
-	m := newTestModel(t, Config{
-		DefaultCWD: "~/runner/kodelet",
-		Runner:     runner,
-	})
-
-	assert.Equal(t, "~/runner/kodelet", m.cwd)
-	assert.Empty(t, m.requestedCWD)
-	assert.Equal(t, "~/runner/kodelet", displayCWD(m.cwd))
-	assert.ElementsMatch(t, []string{
-		"about", "model", "new", "reload", "rename", "sessions", "stop", "talk", "theme", "voice",
-	}, slashCommandNames(m.slashCommands))
-
+func TestNewConversationsStartWithOnlyBuiltInCommands(t *testing.T) {
+	m := newTestModel(t, Config{Runner: &recordingRunner{}})
+	builtins := []string{"about", "model", "new", "reload", "rename", "sessions", "stop", "talk", "theme", "voice"}
+	assert.ElementsMatch(t, builtins, slashCommandNames(m.slashCommands))
+	m.slashCommands = append(m.slashCommands, slashcommands.Command{Name: "other-workspace"})
 	m.createNewConversationAt("")
-	assert.ElementsMatch(t, []string{
-		"about", "model", "new", "reload", "rename", "sessions", "stop", "talk", "theme", "voice",
-	}, slashCommandNames(m.slashCommands))
-}
-
-func TestNewModelRemoteModeKeepsExplicitRequestedCWD(t *testing.T) {
-	m := newTestModel(t, Config{
-		CWD:        "../other-project",
-		DefaultCWD: "~/runner/kodelet",
-		Runner:     &recordingRunner{},
-	})
-
-	assert.Equal(t, "../other-project", m.cwd)
-	assert.Equal(t, "../other-project", m.requestedCWD)
+	assert.ElementsMatch(t, builtins, slashCommandNames(m.slashCommands))
 }
 
 func TestDisplayCWDPreservesServerCompactedWorkspace(t *testing.T) {
@@ -636,6 +609,7 @@ func TestRemoteModelCanSelectTUISlashCommand(t *testing.T) {
 
 func TestNewModelProvidesIdleExtensionUIBroker(t *testing.T) {
 	m := newTestModel(t, Config{})
+	assert.Nil(t, m.runner, "the TUI must not create its own runner")
 
 	_, hasInput := extensions.UIInputBrokerFromContext(m.ctx)
 	_, hasConfirm := extensions.UIConfirmBrokerFromContext(m.ctx)
