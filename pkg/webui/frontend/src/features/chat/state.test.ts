@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import type { ChatRenderMessage, CompactionMarker, Conversation, Message } from '../../types';
+import type {
+  ChatRenderMessage,
+  ChatStreamEvent,
+  CompactionMarker,
+  ContentBlock,
+  Conversation,
+  Message,
+} from '../../types';
 import { applyChatStreamEvent, applyRealtimeTranscript, conversationToChatMessages } from './state';
 
 describe('live conversation projection', () => {
@@ -488,335 +495,123 @@ describe('applyChatStreamEvent', () => {
     expect(updated.tools[0]).toBe(original.tools[0]);
   });
 
-  it('appends repeated text deltas into the same assistant message', () => {
-    let messages: ChatRenderMessage[] = [
-      {
-        role: 'user',
-        content: 'say thanks',
-      },
-    ];
+  const project = (events: ChatStreamEvent[], initial: ChatRenderMessage[] = []) =>
+    events.reduce(applyChatStreamEvent, initial);
 
-    messages = applyChatStreamEvent(messages, {
-      kind: 'text-delta',
-      delta: "You're ",
-      conversation_id: 'conv-123',
-      role: 'assistant',
-    });
-    messages = applyChatStreamEvent(messages, {
-      kind: 'text-delta',
-      delta: 'welcome',
-      conversation_id: 'conv-123',
-      role: 'assistant',
-    });
-    messages = applyChatStreamEvent(messages, {
-      kind: 'content-end',
-      conversation_id: 'conv-123',
-      role: 'assistant',
-    });
+  it.each([
+    {
+      form: 'streamed deltas',
+      thinking: [
+        { kind: 'thinking-start' },
+        { kind: 'thinking-delta', delta: 'Looking around' },
+        { kind: 'thinking-end' },
+      ],
+      reply: [
+        { kind: 'text-delta', delta: 'All ' },
+        { kind: 'text-delta', delta: 'set.' },
+        { kind: 'content-end' },
+      ],
+    },
+    {
+      form: 'complete blocks',
+      thinking: [{ kind: 'thinking', content: 'Looking around' }],
+      reply: [{ kind: 'text', content: 'All set.' }],
+    },
+  ] as const)('keeps thoughts, tools and $form in a single assistant reply', ({
+    thinking,
+    reply,
+  }) => {
+    const input = '{"command":"ls"}';
+    const result = freeze({ toolName: 'bash', success: true, timestamp: '2026-03-08T00:00:00Z' });
+    const messages = project(
+      [
+        ...thinking,
+        { kind: 'tool-use', tool_call_id: 'tool-1', tool_name: 'bash', input },
+        { kind: 'tool-result', tool_call_id: 'tool-1', tool_result: result },
+        ...reply,
+      ],
+      [{ role: 'user', content: 'inspect the repo' }]
+    );
 
-    expect(messages).toHaveLength(2);
-    expect(messages[1].blocks).toEqual([
+    expect(messages).toEqual([
+      { role: 'user', content: 'inspect the repo' },
       {
-        type: 'message',
-        content: "You're welcome",
-        inProgress: false,
-      },
-    ]);
-  });
-
-  it('builds an assistant reply from streamed deltas and tool events', () => {
-    let messages: ChatRenderMessage[] = [
-      {
-        role: 'user',
-        content: 'inspect the repo',
-      },
-    ];
-
-    messages = applyChatStreamEvent(messages, {
-      kind: 'thinking-start',
-      conversation_id: 'conv-123',
-      role: 'assistant',
-    });
-    messages = applyChatStreamEvent(messages, {
-      kind: 'thinking-delta',
-      delta: 'Looking around',
-      conversation_id: 'conv-123',
-      role: 'assistant',
-    });
-    messages = applyChatStreamEvent(messages, {
-      kind: 'thinking-end',
-      conversation_id: 'conv-123',
-      role: 'assistant',
-    });
-    messages = applyChatStreamEvent(messages, {
-      kind: 'tool-use',
-      tool_call_id: 'tool-1',
-      tool_name: 'bash',
-      input: '{"command":"ls"}',
-      conversation_id: 'conv-123',
-      role: 'assistant',
-    });
-    messages = applyChatStreamEvent(messages, {
-      kind: 'tool-result',
-      tool_call_id: 'tool-1',
-      conversation_id: 'conv-123',
-      role: 'assistant',
-      tool_result: {
-        toolName: 'bash',
-        success: true,
-        timestamp: '2026-03-08T00:00:00Z',
-      },
-    });
-    messages = applyChatStreamEvent(messages, {
-      kind: 'text-delta',
-      delta: 'All set.',
-      conversation_id: 'conv-123',
-      role: 'assistant',
-    });
-    messages = applyChatStreamEvent(messages, {
-      kind: 'content-end',
-      conversation_id: 'conv-123',
-      role: 'assistant',
-    });
-
-    expect(messages).toHaveLength(2);
-    expect(messages[1].role).toBe('assistant');
-    expect(messages[1].blocks).toEqual([
-      {
-        type: 'thinking',
-        content: 'Looking around',
-        inProgress: false,
-      },
-      {
-        type: 'tools',
-        tools: [
-          {
-            callId: 'tool-1',
-            name: 'bash',
-            input: '{"command":"ls"}',
-            result: {
-              toolName: 'bash',
-              success: true,
-              timestamp: '2026-03-08T00:00:00Z',
-            },
-          },
+        role: 'assistant',
+        blocks: [
+          { type: 'thinking', content: 'Looking around', inProgress: false },
+          { type: 'tools', tools: [{ callId: 'tool-1', name: 'bash', input, result }] },
+          { type: 'message', content: 'All set.', inProgress: false },
         ],
-      },
-      {
-        type: 'message',
-        content: 'All set.',
-        inProgress: false,
       },
     ]);
   });
 
   it('replaces tool updates with the final result using canonical names', () => {
-    let messages: ChatRenderMessage[] = [];
-
-    messages = applyChatStreamEvent(messages, {
-      kind: 'tool-use',
-      tool_call_id: 'tool-1',
-      tool_name: 'Bash',
-      input: '{"command":"printf hello"}',
-      role: 'assistant',
-    });
-    messages = applyChatStreamEvent(messages, {
-      kind: 'tool-update',
-      tool_call_id: 'tool-1',
-      tool_name: 'Bash',
-      role: 'assistant',
-      tool_result: {
+    const call = { tool_call_id: 'tool-1', tool_name: 'Bash' };
+    const input = '{"command":"printf hello"}';
+    const tool = { callId: 'tool-1', name: 'bash', input };
+    const result = (output: string) =>
+      freeze({
         toolName: 'bash',
         success: true,
-        metadata: {
-          command: 'printf hello',
-          output: 'hel',
-          exitCode: 0,
-        },
-      },
-    });
+        metadata: { command: 'printf hello', output, exitCode: 0 },
+      });
+    const partial = project([
+      { kind: 'tool-use', ...call, input },
+      { kind: 'tool-update', ...call, tool_result: result('hel') },
+    ]);
+    expect(partial[0].blocks).toEqual([
+      { type: 'tools', tools: [{ ...tool, inProgress: true, result: result('hel') }] },
+    ]);
 
-    expect(messages[0].blocks?.[0]).toEqual({
-      type: 'tools',
-      tools: [
-        {
-          callId: 'tool-1',
-          name: 'bash',
-          input: '{"command":"printf hello"}',
-          inProgress: true,
-          result: {
-            toolName: 'bash',
-            success: true,
-            metadata: {
-              command: 'printf hello',
-              output: 'hel',
-              exitCode: 0,
-            },
-          },
-        },
-      ],
-    });
-
-    messages = applyChatStreamEvent(messages, {
+    const complete = applyChatStreamEvent(partial, {
       kind: 'tool-result',
-      tool_call_id: 'tool-1',
-      tool_name: 'Bash',
-      role: 'assistant',
-      tool_result: {
-        toolName: 'bash',
-        success: true,
-        metadata: {
-          command: 'printf hello',
-          output: 'hello',
-          exitCode: 0,
-        },
-      },
+      ...call,
+      tool_result: result('hello'),
     });
-
-    expect(messages[0].blocks?.[0]).toEqual({
-      type: 'tools',
-      tools: [
-        {
-          callId: 'tool-1',
-          name: 'bash',
-          input: '{"command":"printf hello"}',
-          result: {
-            toolName: 'bash',
-            success: true,
-            metadata: {
-              command: 'printf hello',
-              output: 'hello',
-              exitCode: 0,
-            },
-          },
-        },
-      ],
-    });
+    expect(complete[0].blocks).toEqual([
+      { type: 'tools', tools: [{ ...tool, result: result('hello') }] },
+    ]);
   });
 
   it('tracks interleaved parallel subagent updates independently', () => {
-    let messages: ChatRenderMessage[] = [];
-
-    messages = applyChatStreamEvent(messages, {
-      kind: 'tool-use',
-      tool_call_id: 'subagent-1',
-      tool_name: 'subagent',
-      input: '{"task":"first"}',
-      role: 'assistant',
-    });
-    messages = applyChatStreamEvent(messages, {
-      kind: 'tool-use',
-      tool_call_id: 'subagent-2',
-      tool_name: 'subagent',
-      input: '{"task":"second"}',
-      role: 'assistant',
-    });
-    messages = applyChatStreamEvent(messages, {
-      kind: 'tool-update',
-      tool_call_id: 'subagent-2',
-      tool_name: 'subagent',
-      role: 'assistant',
-      tool_result: {
+    const first = { tool_call_id: 'subagent-1', tool_name: 'subagent' };
+    const second = { tool_call_id: 'subagent-2', tool_name: 'subagent' };
+    const task = (title: string, detail: string, status: string, output = '') =>
+      freeze({
         toolName: 'subagent',
         success: true,
         metadata: {
           extensionId: 'subagent',
           toolName: 'subagent',
-          output: '',
-          data: {
-            taskRun: {
-              title: 'Second task',
-              detail: 'reviewing',
-              status: 'running',
-            },
-          },
+          output,
+          data: { taskRun: { title, detail, status } },
         },
-      },
-    });
-    messages = applyChatStreamEvent(messages, {
-      kind: 'tool-update',
-      tool_call_id: 'subagent-1',
-      tool_name: 'subagent',
-      role: 'assistant',
-      tool_result: {
-        toolName: 'subagent',
-        success: true,
-        metadata: {
-          extensionId: 'subagent',
-          toolName: 'subagent',
-          output: '',
-          data: {
-            taskRun: {
-              title: 'First task',
-              detail: 'testing',
-              status: 'running',
-            },
+      });
+    const running = task('First task', 'testing', 'running');
+    const finished = task('Second task complete', '', 'completed', 'second result');
+    const messages = project([
+      { kind: 'tool-use', ...first, input: '{"task":"first"}' },
+      { kind: 'tool-use', ...second, input: '{"task":"second"}' },
+      { kind: 'tool-update', ...second, tool_result: task('Second task', 'reviewing', 'running') },
+      { kind: 'tool-update', ...first, tool_result: running },
+      { kind: 'tool-result', ...second, tool_result: finished },
+    ]);
+    expect(messages[0].blocks).toStrictEqual([
+      {
+        type: 'tools',
+        tools: [
+          {
+            callId: 'subagent-1',
+            name: 'subagent',
+            input: '{"task":"first"}',
+            inProgress: true,
+            result: running,
           },
-        },
+          { callId: 'subagent-2', name: 'subagent', input: '{"task":"second"}', result: finished },
+        ],
       },
-    });
-    messages = applyChatStreamEvent(messages, {
-      kind: 'tool-result',
-      tool_call_id: 'subagent-2',
-      tool_name: 'subagent',
-      role: 'assistant',
-      tool_result: {
-        toolName: 'subagent',
-        success: true,
-        metadata: {
-          extensionId: 'subagent',
-          toolName: 'subagent',
-          output: 'second result',
-          data: {
-            taskRun: {
-              title: 'Second task complete',
-              detail: '',
-              status: 'completed',
-            },
-          },
-        },
-      },
-    });
-
-    const toolsBlock = messages[0].blocks?.find((block) => block.type === 'tools');
-    expect(toolsBlock?.type).toBe('tools');
-    if (!toolsBlock || toolsBlock.type !== 'tools') {
-      throw new Error('expected tools block');
-    }
-
-    expect(toolsBlock.tools).toHaveLength(2);
-    expect(toolsBlock.tools[0]).toMatchObject({
-      callId: 'subagent-1',
-      name: 'subagent',
-      inProgress: true,
-      result: {
-        metadata: {
-          data: {
-            taskRun: {
-              title: 'First task',
-              detail: 'testing',
-              status: 'running',
-            },
-          },
-        },
-      },
-    });
-    expect(toolsBlock.tools[1]).toMatchObject({
-      callId: 'subagent-2',
-      name: 'subagent',
-      result: {
-        metadata: {
-          output: 'second result',
-          data: {
-            taskRun: {
-              title: 'Second task complete',
-              status: 'completed',
-            },
-          },
-        },
-      },
-    });
-    expect(toolsBlock.tools[1]).not.toHaveProperty('inProgress');
+    ]);
   });
 
   it.each([
@@ -861,56 +656,21 @@ describe('applyChatStreamEvent', () => {
   });
 
   it('ignores usage events for transcript rendering', () => {
-    const messages: ChatRenderMessage[] = [
-      {
-        role: 'user',
-        content: 'hello',
-      },
-    ];
-
-    const nextMessages = applyChatStreamEvent(messages, {
+    const messages: ChatRenderMessage[] = [{ role: 'user', content: 'hello' }];
+    const next = applyChatStreamEvent(messages, {
       kind: 'usage',
-      conversation_id: 'conv-123',
-      role: 'assistant',
-      usage: {
-        inputTokens: 100,
-        outputTokens: 50,
-      },
+      usage: { inputTokens: 100, outputTokens: 50 },
     });
-
-    expect(nextMessages).toBe(messages);
+    expect(next).toBe(messages);
   });
 
-  it('appends streamed user-message events as user blocks', () => {
-    const messages = applyChatStreamEvent([], {
-      kind: 'user-message',
-      role: 'user',
-      content: [
-        { type: 'text', text: 'Use this image' },
-        {
-          type: 'image',
-          source: {
-            data: 'aGVsbG8=',
-            media_type: 'image/png',
-          },
-        },
-      ],
-    });
-
-    expect(messages).toEqual([
-      {
-        role: 'user',
-        content: [
-          { type: 'text', text: 'Use this image' },
-          {
-            type: 'image',
-            source: {
-              data: 'aGVsbG8=',
-              media_type: 'image/png',
-            },
-          },
-        ],
-      },
+  it('preserves streamed user text and images together', () => {
+    const content = freeze<ContentBlock[]>([
+      { type: 'text', text: 'Use this image' },
+      { type: 'image', source: { data: 'aGVsbG8=', media_type: 'image/png' } },
+    ]);
+    expect(applyChatStreamEvent([], { kind: 'user-message', role: 'user', content })).toEqual([
+      { role: 'user', content },
     ]);
   });
 
@@ -961,119 +721,18 @@ describe('applyChatStreamEvent', () => {
     ]);
   });
 
-  it('keeps later streamed text in the same assistant container after tool events', () => {
-    let messages: ChatRenderMessage[] = [
-      {
-        role: 'user',
-        content: 'inspect the machine',
-      },
-    ];
-
-    messages = applyChatStreamEvent(messages, {
-      kind: 'thinking',
-      content: 'Gathering system overview',
-      conversation_id: 'conv-456',
-      role: 'assistant',
-    });
-    messages = applyChatStreamEvent(messages, {
-      kind: 'tool-use',
-      tool_call_id: 'tool-1',
-      tool_name: 'bash',
-      input: '{"command":"uname -a"}',
-      conversation_id: 'conv-456',
-      role: 'assistant',
-    });
-    messages = applyChatStreamEvent(messages, {
-      kind: 'tool-result',
-      tool_call_id: 'tool-1',
-      conversation_id: 'conv-456',
-      role: 'assistant',
-      tool_result: {
-        toolName: 'bash',
-        success: true,
-        timestamp: '2026-03-08T00:00:00Z',
-      },
-    });
-    messages = applyChatStreamEvent(messages, {
-      kind: 'text',
-      content: 'Here is the summary.',
-      conversation_id: 'conv-456',
-      role: 'assistant',
-    });
-
-    expect(messages).toHaveLength(2);
-    expect(messages[1]).toEqual({
-      role: 'assistant',
-      blocks: [
-        {
-          type: 'thinking',
-          content: 'Gathering system overview',
-          inProgress: false,
-        },
-        {
-          type: 'tools',
-          tools: [
-            {
-              callId: 'tool-1',
-              name: 'bash',
-              input: '{"command":"uname -a"}',
-              result: {
-                toolName: 'bash',
-                success: true,
-                timestamp: '2026-03-08T00:00:00Z',
-              },
-            },
-          ],
-        },
-        {
-          type: 'message',
-          content: 'Here is the summary.',
-          inProgress: false,
-        },
-      ],
-    });
-  });
-
   it('renders repeated non-streamed assistant replies in later turns', () => {
-    let messages: ChatRenderMessage[] = [
-      {
-        role: 'user',
-        content: 'first check',
-      },
-      {
-        role: 'assistant',
-        blocks: [
-          {
-            type: 'message',
-            content: 'Done.',
-            inProgress: false,
-          },
-        ],
-      },
-      {
-        role: 'user',
-        content: 'second check',
-      },
+    const reply: ChatRenderMessage = {
+      role: 'assistant',
+      blocks: [{ type: 'message', content: 'Done.', inProgress: false }],
+    };
+    const history: ChatRenderMessage[] = [
+      { role: 'user', content: 'first check' },
+      reply,
+      { role: 'user', content: 'second check' },
     ];
-
-    messages = applyChatStreamEvent(messages, {
-      kind: 'text',
-      content: 'Done.',
-      conversation_id: 'conv-789',
-      role: 'assistant',
-    });
-
-    expect(messages).toHaveLength(4);
-    expect(messages[3]).toEqual({
-      role: 'assistant',
-      blocks: [
-        {
-          type: 'message',
-          content: 'Done.',
-          inProgress: false,
-        },
-      ],
-    });
+    const messages = applyChatStreamEvent(freeze(history), { kind: 'text', content: 'Done.' });
+    expect(messages).toEqual([...history, reply]);
   });
 });
 
