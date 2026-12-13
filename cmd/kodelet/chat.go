@@ -67,7 +67,6 @@ var chatCmd = &cobra.Command{
 		logger.SetLogOutput(io.Discard)
 		stdlog.SetOutput(io.Discard)
 		return errors.Wrap(tui.Run(cmd.Context(), tui.Config{
-			Remote:        true,
 			Theme:         theme,
 			WelcomeEffect: welcomeEffect,
 			WelcomeStyle:  welcomeStyle,
@@ -402,7 +401,6 @@ func prepareDaemonChat(ctx context.Context, cmd *cobra.Command) (tui.Config, err
 		config.ResumeConvID = history[0].ID
 	}
 	result = tui.Config{
-		Remote:                  true,
 		Runner:                  runner,
 		ServerURL:               config.Server,
 		Theme:                   config.Theme,

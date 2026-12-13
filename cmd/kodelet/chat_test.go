@@ -650,7 +650,7 @@ func TestPrepareDaemonChatUsesRunnerDirectoriesAndTypedRestrictions(t *testing.T
 	)
 	config, err := prepareDaemonChat(t.Context(), cmd)
 	require.NoError(t, err)
-	assert.True(t, config.Remote)
+	assert.Implements(t, (*chatpkg.ConversationSource)(nil), config.Runner)
 	assert.Equal(t, "/runner-only/selected", config.CWD)
 	assert.Equal(t, "daemon", config.Profile)
 	assert.Equal(t, "central", config.Model, "the picker starts from the explicit CLI model")
