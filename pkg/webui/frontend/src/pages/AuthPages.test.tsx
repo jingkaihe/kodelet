@@ -24,6 +24,42 @@ const principal = {
   roles: ['user', 'runner-admin'],
 };
 
+const pendingSignIn = {
+  status: 'pending',
+  authorization: {
+    status: 'pending',
+    userCode: 'ABCD-EFGH',
+    clientName: 'kodelet',
+    clientOS: 'linux',
+    clientArch: 'amd64',
+    kodeletVersion: 'v-test',
+    expiresAt: '2030-01-02T03:14:05Z',
+  },
+};
+
+const pendingReplacement = {
+  status: 'pending',
+  enrollment: {
+    status: 'pending',
+    userCode: 'WXYZ-2345',
+    displayName: 'Build runner',
+    host: {
+      instanceId: 'host-one',
+      hostname: 'runner.example.test',
+      os: 'linux',
+      arch: 'arm64',
+    },
+    workspace: {
+      path: '/work/project',
+      name: 'project',
+    },
+    kodeletVersion: 'v-runner',
+    fingerprint: 'SHA256:runner-fingerprint',
+    expiresAt: '2030-01-02T03:14:05Z',
+    replaceNeeded: true,
+  },
+};
+
 describe('authentication approval pages', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -53,23 +89,10 @@ describe('authentication approval pages', () => {
 
   it('reviews and approves a Kodelet client sign-in', async () => {
     const user = userEvent.setup();
-    apiMocks.submitUserLoginDecision
-      .mockResolvedValueOnce({
-        status: 'pending',
-        authorization: {
-          status: 'pending',
-          userCode: 'ABCD-EFGH',
-          clientName: 'kodelet',
-          clientOS: 'linux',
-          clientArch: 'amd64',
-          kodeletVersion: 'v-test',
-          expiresAt: '2030-01-02T03:14:05Z',
-        },
-      })
-      .mockResolvedValueOnce({
-        status: 'approved',
-        message: 'Sign-in approved. You can return to the Kodelet client.',
-      });
+    apiMocks.submitUserLoginDecision.mockResolvedValueOnce(pendingSignIn).mockResolvedValueOnce({
+      status: 'approved',
+      message: 'Sign-in approved. You can return to the Kodelet client.',
+    });
 
     render(<UserLoginPage />);
 
@@ -184,25 +207,12 @@ describe('authentication approval pages', () => {
   it('shows the active denial action without implying approval', async () => {
     const user = userEvent.setup();
     let completeDenial: ((value: { status: string; message: string }) => void) | undefined;
-    apiMocks.submitUserLoginDecision
-      .mockResolvedValueOnce({
-        status: 'pending',
-        authorization: {
-          status: 'pending',
-          userCode: 'ABCD-EFGH',
-          clientName: 'kodelet',
-          clientOS: 'linux',
-          clientArch: 'amd64',
-          kodeletVersion: 'v-test',
-          expiresAt: '2030-01-02T03:14:05Z',
-        },
-      })
-      .mockImplementationOnce(
-        () =>
-          new Promise((resolve) => {
-            completeDenial = resolve;
-          })
-      );
+    apiMocks.submitUserLoginDecision.mockResolvedValueOnce(pendingSignIn).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          completeDenial = resolve;
+        })
+    );
 
     render(<UserLoginPage />);
     await user.type(await screen.findByLabelText('Sign-in code'), 'abcdefgh');
@@ -218,28 +228,7 @@ describe('authentication approval pages', () => {
   it('requires explicit confirmation before replacing a runner credential', async () => {
     const user = userEvent.setup();
     apiMocks.submitRunnerEnrollmentDecision
-      .mockResolvedValueOnce({
-        status: 'pending',
-        enrollment: {
-          status: 'pending',
-          userCode: 'WXYZ-2345',
-          displayName: 'Build runner',
-          host: {
-            instanceId: 'host-one',
-            hostname: 'runner.example.test',
-            os: 'linux',
-            arch: 'arm64',
-          },
-          workspace: {
-            path: '/work/project',
-            name: 'project',
-          },
-          kodeletVersion: 'v-runner',
-          fingerprint: 'SHA256:runner-fingerprint',
-          expiresAt: '2030-01-02T03:14:05Z',
-          replaceNeeded: true,
-        },
-      })
+      .mockResolvedValueOnce(pendingReplacement)
       .mockResolvedValueOnce({
         status: 'approved',
         message: 'Runner enrollment approved. You can return to the runner terminal.',
@@ -273,6 +262,34 @@ describe('authentication approval pages', () => {
     ).toBeInTheDocument();
   });
 
+  it('does not carry replacement consent to another code or send it on denial', async () => {
+    const user = userEvent.setup();
+    apiMocks.submitRunnerEnrollmentDecision
+      .mockResolvedValueOnce(pendingReplacement)
+      .mockResolvedValueOnce({
+        ...pendingReplacement,
+        enrollment: { ...pendingReplacement.enrollment, userCode: 'ABCD-EFGH' },
+      })
+      .mockResolvedValueOnce({ status: 'denied' });
+
+    render(<RunnerEnrollmentPage />);
+    await user.type(await screen.findByLabelText('Enrollment code'), 'wxyz2345');
+    await user.click(await screen.findByRole('checkbox'));
+    await user.click(screen.getByRole('button', { name: 'Use a different code' }));
+    await user.type(screen.getByLabelText('Enrollment code'), 'abcdefgh');
+
+    expect(await screen.findByRole('checkbox')).not.toBeChecked();
+    expect(screen.getByRole('button', { name: 'Approve runner' })).toBeDisabled();
+    await user.click(screen.getByRole('checkbox'));
+    await user.click(screen.getByRole('button', { name: 'Deny' }));
+    expect(apiMocks.submitRunnerEnrollmentDecision).toHaveBeenLastCalledWith(
+      'ABCD-EFGH',
+      'deny',
+      false
+    );
+    expect(await screen.findByText('This runner enrollment has been denied.')).toBeInTheDocument();
+  });
+
   it('hides runner controls when the enrollment context is forbidden', async () => {
     apiMocks.getRunnerEnrollmentPrincipal.mockRejectedValueOnce(
       Object.assign(new Error('insufficient permissions'), { status: 403 })
@@ -302,18 +319,7 @@ describe('authentication approval pages', () => {
   it('clears stale sign-in approval controls after a conflict', async () => {
     const user = userEvent.setup();
     apiMocks.submitUserLoginDecision
-      .mockResolvedValueOnce({
-        status: 'pending',
-        authorization: {
-          status: 'pending',
-          userCode: 'ABCD-EFGH',
-          clientName: 'kodelet',
-          clientOS: 'linux',
-          clientArch: 'amd64',
-          kodeletVersion: 'v-test',
-          expiresAt: '2030-01-02T03:14:05Z',
-        },
-      })
+      .mockResolvedValueOnce(pendingSignIn)
       .mockRejectedValueOnce(
         Object.assign(new Error('User login request is no longer pending.'), { status: 409 })
       );
@@ -331,16 +337,8 @@ describe('authentication approval pages', () => {
     const user = userEvent.setup();
     apiMocks.submitRunnerEnrollmentDecision
       .mockResolvedValueOnce({
-        status: 'pending',
-        enrollment: {
-          status: 'pending',
-          userCode: 'WXYZ-2345',
-          host: { hostname: 'runner.example.test', os: 'linux', arch: 'arm64' },
-          workspace: { path: '/work/project' },
-          fingerprint: 'SHA256:runner-fingerprint',
-          expiresAt: '2030-01-02T03:14:05Z',
-          replaceNeeded: false,
-        },
+        ...pendingReplacement,
+        enrollment: { ...pendingReplacement.enrollment, replaceNeeded: false },
       })
       .mockRejectedValueOnce(
         Object.assign(new Error('Runner enrollment request has expired.'), { status: 409 })
