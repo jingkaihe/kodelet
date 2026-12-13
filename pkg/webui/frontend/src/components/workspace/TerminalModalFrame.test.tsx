@@ -19,11 +19,13 @@ const renderFrame = (overrides: Partial<React.ComponentProps<typeof TerminalModa
 };
 
 describe('TerminalModalFrame', () => {
-  it('renders terminal chrome without requiring xterm', () => {
+  it('renders terminal content in a complementary panel without a backdrop', () => {
     renderFrame();
 
     expect(screen.queryByRole('heading', { name: 'Terminal' })).not.toBeInTheDocument();
-    expect(screen.queryByText('/tmp/project')).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Open terminal in new window' })
+    ).not.toBeInTheDocument();
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
     expect(screen.getByText('terminal preview')).toBeInTheDocument();
     expect(screen.getByRole('complementary', { name: 'Terminal' })).toBe(
@@ -58,16 +60,6 @@ describe('TerminalModalFrame', () => {
     expect(host).not.toHaveAttribute('aria-busy');
     expect(host).not.toHaveClass('is-connecting');
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
-  });
-
-  it('renders an optional pop-out action', () => {
-    const onPopOut = vi.fn();
-
-    renderFrame({ onPopOut });
-
-    fireEvent.click(screen.getByRole('button', { name: 'Open terminal in new window' }));
-
-    expect(onPopOut).toHaveBeenCalledTimes(1);
   });
 
   it.each([

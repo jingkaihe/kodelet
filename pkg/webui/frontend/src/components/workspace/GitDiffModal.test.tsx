@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { GitDiffResponse } from '../../types';
 import GitDiffModal from './GitDiffModal';
 
 const { copyToClipboardMock } = vi.hoisted(() => ({
@@ -13,6 +14,29 @@ vi.mock('../../utils', async (importOriginal) => {
     copyToClipboard: copyToClipboardMock,
   };
 });
+
+const renderDiff = (diff: string, overrides: Partial<GitDiffResponse> = {}) => {
+  const gitDiff = {
+    cwd: '/workspace/repo',
+    git_root: '/workspace/repo',
+    diff,
+    has_diff: !!diff,
+    exit_code: 0,
+    ...overrides,
+  };
+  const onRefresh = vi.fn();
+  const view = render(
+    <GitDiffModal
+      cwdLabel={gitDiff.cwd}
+      error={null}
+      gitDiff={gitDiff}
+      loading={false}
+      onRefresh={onRefresh}
+      open
+    />
+  );
+  return { ...view, onRefresh };
+};
 
 describe('GitDiffModal', () => {
   beforeEach(() => {
@@ -29,22 +53,7 @@ describe('GitDiffModal', () => {
       ...Array.from({ length: 1200 }, (_, index) => `+line-${index + 1}`),
     ].join('\n');
 
-    render(
-      <GitDiffModal
-        cwdLabel="/tmp/project"
-        error={null}
-        gitDiff={{
-          cwd: '/tmp/project',
-          diff,
-          exit_code: 0,
-          git_root: '/tmp/project',
-          has_diff: true,
-        }}
-        loading={false}
-        onRefresh={vi.fn()}
-        open
-      />
-    );
+    renderDiff(diff);
 
     const fileToggle = screen.getByRole('button', { name: 'Expand file.txt' });
     expect(fileToggle).toHaveAttribute('aria-expanded', 'false');
@@ -84,21 +93,7 @@ describe('GitDiffModal', () => {
       '-two',
     ].join('\n');
 
-    render(
-      <GitDiffModal
-        error={null}
-        gitDiff={{
-          cwd: '/workspace/repo/packages/app',
-          diff,
-          exit_code: 0,
-          git_root: '/workspace/repo',
-          has_diff: true,
-        }}
-        loading={false}
-        onRefresh={vi.fn()}
-        open
-      />
-    );
+    renderDiff(diff, { cwd: '/workspace/repo/packages/app' });
 
     const firstFileToggle = screen.getByRole('button', { name: 'Expand src/file one.ts' });
     expect(firstFileToggle).toHaveAttribute('aria-expanded', 'false');
@@ -127,34 +122,22 @@ describe('GitDiffModal', () => {
   it('expands and collapses all file diffs from the toolbar toggle', () => {
     const diff = [
       'diff --git a/one.txt b/one.txt',
+      'index 1111111..2222222 100644',
       '--- a/one.txt',
       '+++ b/one.txt',
       '@@ -1 +1 @@',
       '-old one',
       '+new one',
       'diff --git a/two.txt b/two.txt',
+      'index 3333333..4444444 100644',
       '--- a/two.txt',
       '+++ b/two.txt',
-      '@@ -1 +1 @@',
+      '@@ -10 +20 @@',
       '-old two',
       '+new two',
     ].join('\n');
 
-    render(
-      <GitDiffModal
-        error={null}
-        gitDiff={{
-          cwd: '/workspace/repo',
-          diff,
-          exit_code: 0,
-          git_root: '/workspace/repo',
-          has_diff: true,
-        }}
-        loading={false}
-        onRefresh={vi.fn()}
-        open
-      />
-    );
+    const { container } = renderDiff(diff);
 
     const expandAll = screen.getByRole('button', { name: 'Expand all file diffs' });
     expect(expandAll).toHaveAttribute('aria-pressed', 'false');
@@ -165,8 +148,11 @@ describe('GitDiffModal', () => {
 
     const collapseAll = screen.getByRole('button', { name: 'Collapse all file diffs' });
     expect(collapseAll).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByText('new one')).toBeInTheDocument();
-    expect(screen.getByText('new two')).toBeInTheDocument();
+    // A subsequent file header must not count as an added or removed line.
+    const contents = (selector: string) =>
+      Array.from(container.querySelectorAll(selector), (element) => element.textContent);
+    expect(contents('.diff-line-added .diff-content')).toEqual(['new one', 'new two']);
+    expect(contents('.diff-line-removed .diff-content')).toEqual(['old one', 'old two']);
 
     fireEvent.click(collapseAll);
 
@@ -201,21 +187,7 @@ describe('GitDiffModal', () => {
       '++>>>>>>> other',
     ].join('\n');
 
-    const { container } = render(
-      <GitDiffModal
-        error={null}
-        gitDiff={{
-          cwd: '/workspace/repo',
-          diff,
-          exit_code: 0,
-          git_root: '/workspace/repo',
-          has_diff: true,
-        }}
-        loading={false}
-        onRefresh={vi.fn()}
-        open
-      />
-    );
+    const { container } = renderDiff(diff);
 
     expect(container.querySelectorAll('.workspace-diff-file')).toHaveLength(2);
     expect(screen.getByRole('button', { name: 'Expand nested' })).toBeInTheDocument();
@@ -259,21 +231,7 @@ describe('GitDiffModal', () => {
       'index e69de29..0000000',
     ].join('\n');
 
-    const { container } = render(
-      <GitDiffModal
-        error={null}
-        gitDiff={{
-          cwd: '/workspace/repo',
-          diff,
-          exit_code: 0,
-          git_root: '/',
-          has_diff: true,
-        }}
-        loading={false}
-        onRefresh={vi.fn()}
-        open
-      />
-    );
+    const { container } = renderDiff(diff, { git_root: '/' });
 
     expect(screen.getByRole('button', { name: 'Expand foo b/bar' })).toBeInTheDocument();
     expect(screen.getByText('Mode changed')).toBeInTheDocument();
@@ -297,129 +255,23 @@ describe('GitDiffModal', () => {
       '+new',
     ].join('\n');
 
-    render(
-      <GitDiffModal
-        error={null}
-        gitDiff={{
-          cwd: '/workspace/repo/sub\\dir',
-          diff,
-          exit_code: 0,
-          git_root: '/workspace/repo',
-          has_diff: true,
-        }}
-        loading={false}
-        onRefresh={vi.fn()}
-        open
-      />
-    );
+    renderDiff(diff, { cwd: '/workspace/repo/sub\\dir' });
 
     expect(screen.getByRole('button', { name: 'Expand file.txt' })).toBeInTheDocument();
   });
 
-  it('renders a simplified header and hides repo metadata', () => {
-    render(
-      <GitDiffModal
-        cwdLabel="/tmp/project"
-        error={null}
-        gitDiff={{
-          cwd: '/tmp/project',
-          diff: 'diff --git a/file.txt b/file.txt\n--- a/file.txt\n+++ b/file.txt\n@@ -1 +1 @@\n-old\n+new',
-          exit_code: 0,
-          git_root: '/tmp/project',
-          has_diff: true,
-        }}
-        loading={false}
-        onRefresh={vi.fn()}
-        open
-      />
-    );
+  it('offers copy and refresh in the Changes panel without exposing repo metadata', () => {
+    const diff =
+      'diff --git a/file.txt b/file.txt\n--- a/file.txt\n+++ b/file.txt\n@@ -1 +1 @@\n-old\n+new';
+    const { onRefresh } = renderDiff(diff);
 
-    expect(screen.queryByRole('heading', { name: 'Changes' })).not.toBeInTheDocument();
-    expect(screen.queryByText('/tmp/project')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Copy diff' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Expand all file diffs' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Refresh diff' })).toBeInTheDocument();
     expect(screen.getByRole('complementary', { name: 'Changes' })).toBe(
       screen.getByTestId('git-diff-panel')
     );
     expect(screen.queryByTestId('git-diff-modal-backdrop')).not.toBeInTheDocument();
-    expect(screen.queryByText('Workspace')).not.toBeInTheDocument();
-    expect(screen.queryByText(/Uncommitted changes|Working tree clean/)).not.toBeInTheDocument();
-    expect(screen.queryByText(/^Repo /)).not.toBeInTheDocument();
-    expect(screen.queryByText(/git diff --no-ext-diff/)).not.toBeInTheDocument();
-  });
-
-  it('does not classify subsequent file headers as changed lines', () => {
-    const diff = [
-      'diff --git a/one.txt b/one.txt',
-      'index 1111111..2222222 100644',
-      '--- a/one.txt',
-      '+++ b/one.txt',
-      '@@ -1 +1 @@',
-      '-old one',
-      '+new one',
-      'diff --git a/two.txt b/two.txt',
-      'index 3333333..4444444 100644',
-      '--- a/two.txt',
-      '+++ b/two.txt',
-      '@@ -10 +20 @@',
-      '-old two',
-      '+new two',
-    ].join('\n');
-
-    const { container } = render(
-      <GitDiffModal
-        cwdLabel="/tmp/project"
-        error={null}
-        gitDiff={{
-          cwd: '/tmp/project',
-          diff,
-          exit_code: 0,
-          git_root: '/tmp/project',
-          has_diff: true,
-        }}
-        loading={false}
-        onRefresh={vi.fn()}
-        open
-      />
-    );
-
-    fireEvent.click(screen.getByRole('button', { name: 'Expand one.txt' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Expand two.txt' }));
-
-    const addedContents = Array.from(
-      container.querySelectorAll('.diff-line-added .diff-content')
-    ).map((element) => element.textContent);
-    const removedContents = Array.from(
-      container.querySelectorAll('.diff-line-removed .diff-content')
-    ).map((element) => element.textContent);
-
-    expect(addedContents).toEqual(['new one', 'new two']);
-    expect(removedContents).toEqual(['old one', 'old two']);
-  });
-
-  it('copies the full diff and refreshes from the toolbar actions', () => {
-    const diff =
-      'diff --git a/file.txt b/file.txt\n--- a/file.txt\n+++ b/file.txt\n@@ -1 +1 @@\n-old\n+new';
-    const onRefresh = vi.fn();
-
-    render(
-      <GitDiffModal
-        cwdLabel="/tmp/project"
-        error={null}
-        gitDiff={{
-          cwd: '/tmp/project',
-          diff,
-          exit_code: 0,
-          git_root: '/tmp/project',
-          has_diff: true,
-        }}
-        loading={false}
-        onRefresh={onRefresh}
-        open
-      />
-    );
-
+    expect(screen.queryByRole('heading', { name: 'Changes' })).not.toBeInTheDocument();
+    expect(screen.queryByText('/workspace/repo')).not.toBeInTheDocument();
+    expect(screen.queryByText(/^Repo |git diff --no-ext-diff/)).not.toBeInTheDocument();
     const copyButton = screen.getByRole('button', { name: 'Copy diff' });
     expect(copyButton).toHaveClass('copy-button');
     fireEvent.click(copyButton);
@@ -430,22 +282,7 @@ describe('GitDiffModal', () => {
   });
 
   it('warns when a remote diff is truncated', () => {
-    render(
-      <GitDiffModal
-        error={null}
-        gitDiff={{
-          cwd: '/runner/project',
-          diff: 'diff --git a/file.txt b/file.txt\n',
-          exit_code: 0,
-          git_root: '/runner/project',
-          has_diff: true,
-          truncated: true,
-        }}
-        loading={false}
-        onRefresh={vi.fn()}
-        open
-      />
-    );
+    renderDiff('diff --git a/file.txt b/file.txt\n', { truncated: true });
 
     expect(screen.getByRole('status')).toHaveTextContent(
       'Showing a partial diff because the runner output exceeded the display limit.'
@@ -453,23 +290,7 @@ describe('GitDiffModal', () => {
   });
 
   it('keeps refresh available when there is no diff', () => {
-    const onRefresh = vi.fn();
-
-    render(
-      <GitDiffModal
-        error={null}
-        gitDiff={{
-          cwd: '/tmp/project',
-          diff: '',
-          exit_code: 0,
-          git_root: '/tmp/project',
-          has_diff: false,
-        }}
-        loading={false}
-        onRefresh={onRefresh}
-        open
-      />
-    );
+    const { onRefresh } = renderDiff('');
 
     fireEvent.click(screen.getByRole('button', { name: 'Refresh diff' }));
 

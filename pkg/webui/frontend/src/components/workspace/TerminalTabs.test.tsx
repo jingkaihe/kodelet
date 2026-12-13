@@ -1,10 +1,13 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { useEffect } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import apiService from '../../services/api';
 import type { WorkspaceTarget } from '../../types';
-import TerminalTabs, { getTerminalTabsKey, TERMINAL_TAB_TITLES_CHANNEL } from './TerminalTabs';
+import TerminalTabs, {
+  getTerminalTabsKey,
+  TERMINAL_TAB_TITLES_CHANNEL,
+  type TerminalTabSessionProps,
+} from './TerminalTabs';
 
 const target: WorkspaceTarget = {
   kind: 'runner',
@@ -12,97 +15,79 @@ const target: WorkspaceTarget = {
   conversationId: 'conversation-1',
   cwd: '/workspace/project',
 };
+const targetKey = getTerminalTabsKey(target);
 const unknownDirectory: WorkspaceTarget = { kind: 'local' };
 
-const PopOutReporter = ({
-  active,
-  onChange,
-}: {
-  active: boolean;
-  onChange: (active: boolean) => void;
-}) => {
-  useEffect(() => onChange(active), [active, onChange]);
-  return null;
+const renderTabs = (initial: WorkspaceTarget = target) => {
+  // Drive the same session callbacks as TerminalModal, without synthetic controls.
+  let session: TerminalTabSessionProps;
+  const tabs = (workspace: WorkspaceTarget, popOutActive = false) => (
+    <TerminalTabs key={getTerminalTabsKey(workspace)} open target={workspace}>
+      {(current) => {
+        session = current;
+        return (
+          <>
+            {current.tabBar(popOutActive)}
+            <div
+              data-connecting-enabled={String(current.connectingEnabled)}
+              data-terminal-id={current.terminalId}
+              data-testid="session"
+            />
+          </>
+        );
+      }}
+    </TerminalTabs>
+  );
+  const { unmount, rerender } = render(tabs(initial));
+  return {
+    unmount,
+    rerender(workspace: WorkspaceTarget, popOutActive = false) {
+      rerender(tabs(workspace, popOutActive));
+      act(() => session.onPopOutChange(popOutActive));
+    },
+    directory: (cwd: string, homeDir?: string) =>
+      act(() => session.onDirectoryChange(cwd, homeDir)),
+    title: (title: string, homeDir?: string) => act(() => session.onTitleChange(title, homeDir)),
+    ready: (cwd: string, sessionId?: string) =>
+      act(() => {
+        session.onSessionReady({
+          type: 'ready',
+          cwd,
+          name: 'bash',
+          git: true,
+          pid: 123,
+          sessionId,
+        });
+        session.onDirectoryChange(cwd);
+      }),
+  };
 };
-
-const Tabs = ({
-  popOutActive = false,
-  directory = '/workspace/build',
-  title = 'nvim main.go',
-  workspace = target,
-  sessionId,
-  homeDir,
-}: {
-  popOutActive?: boolean;
-  directory?: string;
-  title?: string;
-  workspace?: WorkspaceTarget;
-  sessionId?: string;
-  homeDir?: string;
-}) => (
-  <TerminalTabs key={getTerminalTabsKey(workspace)} open target={workspace}>
-    {({
-      terminalId,
-      connectingEnabled,
-      tabBar,
-      onPopOutChange,
-      onDirectoryChange,
-      onTitleChange,
-      onSessionReady,
-    }) => (
-      <>
-        {tabBar(popOutActive)}
-        <PopOutReporter active={popOutActive} onChange={onPopOutChange} />
-        <div
-          data-connecting-enabled={String(connectingEnabled)}
-          data-terminal-id={terminalId}
-          data-testid="session"
-        />
-        <button onClick={() => onDirectoryChange(directory, homeDir)} type="button">
-          Update directory
-        </button>
-        <button onClick={() => onTitleChange(title, homeDir)} type="button">
-          Update title
-        </button>
-        <button
-          onClick={() => {
-            onSessionReady({
-              type: 'ready',
-              cwd: directory,
-              name: 'bash',
-              git: true,
-              pid: 123,
-              sessionId,
-            });
-            onDirectoryChange(directory, homeDir);
-          }}
-          type="button"
-        >
-          Session ready
-        </button>
-      </>
-    )}
-  </TerminalTabs>
-);
 
 const activeId = () => screen.getByTestId('session').getAttribute('data-terminal-id');
 const tabNames = () => screen.getAllByRole('tab').map((tab) => tab.textContent);
-const addTab = () => fireEvent.click(screen.getByRole('button', { name: 'New terminal tab' }));
+const button = (name: string) => screen.getByRole('button', { name });
+const tab = (name: string) => screen.getByRole('tab', { name });
+const addTab = () => {
+  fireEvent.click(button('New terminal tab'));
+  return activeId();
+};
+const keyFor = (cwd: string) => getTerminalTabsKey({ ...target, cwd });
+const savedState = (key: string) => JSON.parse(window.localStorage.getItem(key) || 'null');
 const savedText = () =>
   Array.from({ length: window.localStorage.length }, (_, index) => {
     const key = window.localStorage.key(index) ?? '';
     return `${key}=${window.localStorage.getItem(key)}`;
   }).join('\n');
 
-const renameTab = (name: string, key = 'Enter') => {
-  fireEvent.click(screen.getByRole('button', { name: 'Rename terminal tab' }));
+const renameTab = (name: string) => {
+  fireEvent.click(button('Rename terminal tab'));
   const input = screen.getByRole('textbox', { name: 'Terminal tab name' });
   fireEvent.change(input, { target: { value: name } });
-  fireEvent.keyDown(input, { key });
+  fireEvent.keyDown(input, { key: 'Enter' });
 };
 
 const confirmClose = async (name: string) => {
-  fireEvent.click(screen.getByRole('button', { name: `Close ${name}` }));
+  fireEvent.click(button(`Close ${name}`));
   fireEvent.click(
     within(screen.getByRole('dialog', { name: 'Close tab?' })).getByRole('button', {
       name: 'Close',
@@ -122,66 +107,63 @@ describe('TerminalTabs', () => {
   });
 
   it('uses sequential Shell names while the directory is unknown and preserves tab identity', () => {
-    render(<Tabs workspace={unknownDirectory} />);
+    renderTabs(unknownDirectory);
     expect(activeId()).toBe('');
-    expect(screen.getByRole('tab', { name: 'Shell 1' })).toHaveAttribute('aria-selected', 'true');
+    expect(tab('Shell 1')).toHaveAttribute('aria-selected', 'true');
 
-    addTab();
-    const secondId = activeId();
+    const secondId = addTab();
     expect(secondId).toMatch(/^[a-zA-Z0-9_-]+$/);
-    addTab();
-    const thirdId = activeId();
+    const thirdId = addTab();
     expect(thirdId).not.toBe(secondId);
     expect(tabNames()).toEqual(['Shell 1', 'Shell 2', 'Shell 3']);
 
-    fireEvent.click(screen.getByRole('tab', { name: 'Shell 2' }));
+    fireEvent.click(tab('Shell 2'));
     expect(activeId()).toBe(secondId);
-    expect(screen.getByRole('tab', { name: 'Shell 3' })).toHaveAttribute('aria-selected', 'false');
-    fireEvent.click(screen.getByRole('tab', { name: 'Shell 1' }));
+    expect(tab('Shell 3')).toHaveAttribute('aria-selected', 'false');
+    fireEvent.click(tab('Shell 1'));
     expect(activeId()).toBe('');
-    fireEvent.click(screen.getByRole('tab', { name: 'Shell 3' }));
+    fireEvent.click(tab('Shell 3'));
     expect(activeId()).toBe(thirdId);
     expect(apiService.closeTerminal).not.toHaveBeenCalled();
   });
 
   it('saves a trimmed name with Enter and cancels edits with Escape', async () => {
     const user = userEvent.setup();
-    render(<Tabs />);
-    await user.dblClick(screen.getByRole('tab', { name: '/workspace/project' }));
+    renderTabs();
+    await user.dblClick(tab('/workspace/project'));
     const input = screen.getByRole('textbox', { name: 'Terminal tab name' });
     expect(input).toHaveFocus();
     await user.clear(input);
     await user.type(input, '  Build logs  {Enter}');
-    expect(screen.getByRole('tab', { name: 'Build logs' })).toBeInTheDocument();
+    expect(tab('Build logs')).toBeInTheDocument();
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: 'Rename terminal tab' }));
+    await user.click(button('Rename terminal tab'));
     await user.clear(screen.getByRole('textbox'));
     await user.type(screen.getByRole('textbox'), 'Discard this{Escape}');
-    expect(screen.getByRole('tab', { name: 'Build logs' })).toBeInTheDocument();
+    expect(tab('Build logs')).toBeInTheDocument();
     expect(screen.queryByRole('tab', { name: 'Discard this' })).not.toBeInTheDocument();
     expect(activeId()).toBe('');
   });
 
   it('uses the full directory without replacing custom names and restores it on empty rename', () => {
-    const { rerender } = render(<Tabs />);
-    fireEvent.click(screen.getByRole('button', { name: 'Update directory' }));
-    expect(screen.getByRole('tab', { name: '/workspace/build' })).toBeInTheDocument();
+    const { directory } = renderTabs();
+    directory('/workspace/build');
+    expect(tab('/workspace/build')).toBeInTheDocument();
     renameTab('Server');
-    rerender(<Tabs directory="/workspace/server logs/" />);
-    fireEvent.click(screen.getByRole('button', { name: 'Update directory' }));
-    expect(screen.getByRole('tab', { name: 'Server' })).toBeInTheDocument();
+    directory('/workspace/server logs/');
+    expect(tab('Server')).toBeInTheDocument();
 
     renameTab('  ');
-    expect(screen.getByRole('tab', { name: '/workspace/server logs' })).toBeInTheDocument();
+    expect(tab('/workspace/server logs')).toBeInTheDocument();
     expect(activeId()).toBe('');
   });
 
   it('replaces the fallback name when the directory becomes available, only for that tab', () => {
-    render(<Tabs workspace={unknownDirectory} directory="/resolved/workspace/project" />);
+    const { directory } = renderTabs(unknownDirectory);
     addTab();
     expect(tabNames()).toEqual(['Shell 1', 'Shell 2']);
-    fireEvent.click(screen.getByRole('button', { name: 'Update directory' }));
+    directory('/resolved/workspace/project');
     expect(tabNames()).toEqual(['Shell 1', '/resolved/workspace/project']);
   });
 
@@ -195,26 +177,22 @@ describe('TerminalTabs', () => {
     ['/home/user/project', undefined, '/home/user/project'],
     ['/home/user/my project/café', '/home/user', '~/my project/café'],
   ])('displays directory %s relative only to the runner home %s', (directory, homeDir, expected) => {
-    render(<Tabs directory={directory} homeDir={homeDir} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Update directory' }));
+    renderTabs().directory(directory, homeDir);
     expect(tabNames()).toEqual([expected]);
   });
 
   it('abbreviates absolute shell title paths but leaves command arguments unchanged', () => {
-    const { rerender } = render(
-      <Tabs title="user@runner:/home/user/workspace/kodelet" homeDir="/home/user" />
-    );
-    fireEvent.click(screen.getByRole('button', { name: 'Update title' }));
+    const { title } = renderTabs();
+    title('user@runner:/home/user/workspace/kodelet', '/home/user');
     expect(tabNames()).toEqual(['~/workspace/kodelet']);
-    rerender(<Tabs title="nvim /home/user/file.txt" homeDir="/home/user" />);
-    fireEvent.click(screen.getByRole('button', { name: 'Update title' }));
+    title('nvim /home/user/file.txt', '/home/user');
     expect(tabNames()).toEqual(['nvim /home/user/file.txt']);
   });
 
   it('does not strip user/host prefixes from manually named tabs', () => {
-    render(<Tabs title="user@runner:~/workspace" />);
+    const { title } = renderTabs();
     renameTab('user@runner:~/custom');
-    fireEvent.click(screen.getByRole('button', { name: 'Update title' }));
+    title('user@runner:~/workspace');
     expect(tabNames()).toEqual(['user@runner:~/custom']);
     renameTab('');
     expect(tabNames()).toEqual(['~/workspace']);
@@ -224,62 +202,54 @@ describe('TerminalTabs', () => {
     '/canonical/project',
     target.cwd,
   ])('persists names, selection and IDs after readiness canonicalizes the directory, reopening %s', (cwd) => {
-    const { unmount } = render(<Tabs directory="/canonical/project" />);
-    addTab();
-    const secondId = activeId();
+    const { unmount, ready } = renderTabs();
+    const secondId = addTab();
     renameTab('Build');
-    fireEvent.click(screen.getByRole('button', { name: 'Session ready' }));
+    ready('/canonical/project');
 
-    const canonicalKey = getTerminalTabsKey({ ...target, cwd: '/canonical/project' });
-    expect(JSON.parse(window.localStorage.getItem(getTerminalTabsKey(target)) || 'null')).toEqual({
-      canonicalKey,
-    });
-    expect(JSON.parse(window.localStorage.getItem(canonicalKey) || 'null')).toMatchObject({
+    const canonicalKey = keyFor('/canonical/project');
+    expect(savedState(targetKey)).toEqual({ canonicalKey });
+    expect(savedState(canonicalKey)).toMatchObject({
       activeId: secondId,
       tabs: [{ id: '' }, { id: secondId, directory: '/canonical/project', customTitle: 'Build' }],
     });
     unmount();
 
-    render(<Tabs workspace={{ ...target, cwd }} />);
+    renderTabs({ ...target, cwd });
     expect(tabNames()).toEqual([cwd, 'Build']);
-    expect(screen.getByRole('tab', { name: 'Build' })).toHaveAttribute('aria-selected', 'true');
+    expect(tab('Build')).toHaveAttribute('aria-selected', 'true');
     expect(activeId()).toBe(secondId);
     addTab();
     expect(tabNames()).toEqual([cwd, 'Build', cwd]);
     expect(screen.getAllByRole('tab')[2]).toHaveAttribute('aria-selected', 'true');
-    expect(JSON.parse(window.localStorage.getItem(getTerminalTabsKey(target)) || 'null')).toEqual({
-      canonicalKey,
-    });
+    expect(savedState(targetKey)).toEqual({ canonicalKey });
   });
 
   it('keeps different directories in the same conversation isolated when switching targets', () => {
     const directoryA = { ...target, cwd: '/workspace/dirA' };
     const directoryB = { ...target, cwd: '/workspace/dirB' };
-    const { rerender } = render(<Tabs workspace={directoryA} />);
-    addTab();
-    const secondIdA = activeId();
+    const { rerender } = renderTabs(directoryA);
+    const secondIdA = addTab();
     renameTab('Build A');
 
-    rerender(<Tabs workspace={directoryB} />);
+    rerender(directoryB);
     expect(tabNames()).toEqual(['/workspace/dirB']);
     expect(activeId()).toBe('');
-    addTab();
-    const secondIdB = activeId();
+    const secondIdB = addTab();
     renameTab('Build B');
     expect(secondIdB).not.toBe(secondIdA);
 
-    rerender(<Tabs workspace={directoryA} />);
+    rerender(directoryA);
     expect(tabNames()).toEqual(['/workspace/dirA', 'Build A']);
     expect(activeId()).toBe(secondIdA);
-    rerender(<Tabs workspace={directoryB} />);
+    rerender(directoryB);
     expect(tabNames()).toEqual(['/workspace/dirB', 'Build B']);
     expect(activeId()).toBe(secondIdB);
     expect(apiService.closeTerminal).not.toHaveBeenCalled();
   });
 
   it('uses the canonical directory when closing a session after readiness', async () => {
-    render(<Tabs directory="/canonical/project" />);
-    fireEvent.click(screen.getByRole('button', { name: 'Session ready' }));
+    renderTabs().ready('/canonical/project');
     await confirmClose('/canonical/project');
     expect(apiService.closeTerminal).toHaveBeenCalledExactlyOnceWith(
       { ...target, cwd: '/canonical/project' },
@@ -292,11 +262,9 @@ describe('TerminalTabs', () => {
     false,
     true,
   ])('synchronizes pop-out storage without echoing after canonicalization=%s', (ready) => {
-    render(<Tabs directory="/canonical/project" />);
-    if (ready) fireEvent.click(screen.getByRole('button', { name: 'Session ready' }));
-    const storageKey = getTerminalTabsKey(
-      ready ? { ...target, cwd: '/canonical/project' } : target
-    );
+    const tabs = renderTabs();
+    if (ready) tabs.ready('/canonical/project');
+    const storageKey = ready ? keyFor('/canonical/project') : targetKey;
     const setItem = vi.spyOn(Storage.prototype, 'setItem');
     const nextState = {
       tabs: [
@@ -312,7 +280,7 @@ describe('TerminalTabs', () => {
       });
     };
 
-    receive(getTerminalTabsKey({ ...target, cwd: '/another/project' }), JSON.stringify(nextState));
+    receive(keyFor('/another/project'), JSON.stringify(nextState));
     expect(tabNames()).toEqual([ready ? '/canonical/project' : '/workspace/project']);
     receive(storageKey, JSON.stringify(nextState));
     expect(tabNames()).toEqual(['/workspace/project', 'Remote build']);
@@ -323,29 +291,29 @@ describe('TerminalTabs', () => {
   });
 
   it('shows program titles without saving them, and saves directories', () => {
-    render(<Tabs title="mysql -uroot -pS3cret app" />);
-    fireEvent.click(screen.getByRole('button', { name: 'Update title' }));
+    const { title, directory } = renderTabs();
+    title('mysql -uroot -pS3cret app');
     expect(tabNames()).toEqual(['mysql -uroot -pS3cret app']);
     addTab();
     renameTab('Build');
     expect(savedText()).not.toContain('S3cret');
 
-    fireEvent.click(screen.getByRole('tab', { name: 'mysql -uroot -pS3cret app' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Update directory' }));
+    fireEvent.click(tab('mysql -uroot -pS3cret app'));
+    directory('/workspace/build');
     expect(tabNames()).toEqual(['/workspace/build', 'Build']);
     expect(savedText()).toContain('"directory":"/workspace/build"');
   });
 
   it('removes program titles saved by earlier versions', () => {
     window.localStorage.setItem(
-      getTerminalTabsKey(target),
+      targetKey,
       JSON.stringify({
         tabs: [{ id: '', number: 1, title: 'mysql -pS3cret', customTitle: 'Database' }],
         activeId: '',
         nextNumber: 2,
       })
     );
-    render(<Tabs />);
+    renderTabs();
     expect(tabNames()).toEqual(['Database']);
     expect(savedText()).not.toContain('S3cret');
     expect(savedText()).toContain('"customTitle":"Database"');
@@ -356,22 +324,21 @@ describe('TerminalTabs', () => {
     const received: unknown[] = [];
     otherWindow.onmessage = (event) => received.push(event.data);
     try {
-      render(<Tabs />);
-      fireEvent.click(screen.getByRole('button', { name: 'Update title' }));
+      renderTabs().title('nvim main.go');
       await waitFor(() =>
         expect(received).toContainEqual({
-          key: getTerminalTabsKey(target),
+          key: targetKey,
           id: '',
           title: 'nvim main.go',
         })
       );
 
       otherWindow.postMessage({
-        key: getTerminalTabsKey({ ...target, cwd: '/elsewhere' }),
+        key: keyFor('/elsewhere'),
         id: '',
         title: 'ignored',
       });
-      otherWindow.postMessage({ key: getTerminalTabsKey(target), id: '', title: 'cargo build' });
+      otherWindow.postMessage({ key: targetKey, id: '', title: 'cargo build' });
       await waitFor(() => expect(tabNames()).toEqual(['cargo build']));
       expect(savedText()).not.toContain('cargo build');
     } finally {
@@ -381,7 +348,6 @@ describe('TerminalTabs', () => {
 
   describe('saved state cleanup', () => {
     const day = 24 * 60 * 60 * 1000;
-    const keyFor = (cwd: string) => getTerminalTabsKey({ ...target, cwd });
     const save = (key: string, updatedAt?: number) =>
       window.localStorage.setItem(
         key,
@@ -389,15 +355,14 @@ describe('TerminalTabs', () => {
           tabs: [{ id: '', number: 1, customTitle: '' }],
           activeId: '',
           nextNumber: 2,
-          ...(updatedAt === undefined ? {} : { updatedAt }),
+          updatedAt,
         })
       );
-    const savedAt = (key: string) =>
-      JSON.parse(window.localStorage.getItem(key) || 'null')?.updatedAt;
+    const savedAt = (key: string) => savedState(key)?.updatedAt;
 
     it('removes unused, broken and orphaned entries but keeps current and recent tabs', () => {
       const now = Date.now();
-      save(getTerminalTabsKey(target), now - 40 * day);
+      save(targetKey, now - 40 * day);
       save(keyFor('/expired'), now - 31 * day);
       window.localStorage.setItem(
         keyFor('/expired-alias'),
@@ -412,7 +377,7 @@ describe('TerminalTabs', () => {
       window.localStorage.setItem(keyFor('/broken'), '{broken');
       window.localStorage.setItem('unrelated', 'kept');
 
-      render(<Tabs />);
+      renderTabs();
 
       for (const cwd of ['/expired', '/expired-alias', '/broken']) {
         expect(window.localStorage.getItem(keyFor(cwd))).toBeNull();
@@ -420,14 +385,14 @@ describe('TerminalTabs', () => {
       expect(window.localStorage.getItem(keyFor('/recent-alias'))).not.toBeNull();
       expect(savedAt(keyFor('/recent'))).toBe(now - day);
       expect(savedAt(keyFor('/legacy'))).toBeGreaterThanOrEqual(now);
-      expect(savedAt(getTerminalTabsKey(target))).toBeGreaterThanOrEqual(now);
+      expect(savedAt(targetKey)).toBeGreaterThanOrEqual(now);
       expect(window.localStorage.getItem('unrelated')).toBe('kept');
     });
 
     it('keeps only the 50 most recently used entries', () => {
       const now = Date.now();
       for (let index = 0; index < 52; index++) save(keyFor(`/project-${index}`), now - index);
-      render(<Tabs />);
+      renderTabs();
       expect(window.localStorage.getItem(keyFor('/project-49'))).not.toBeNull();
       expect(window.localStorage.getItem(keyFor('/project-50'))).toBeNull();
       expect(window.localStorage.getItem(keyFor('/project-51'))).toBeNull();
@@ -436,11 +401,11 @@ describe('TerminalTabs', () => {
     it('refreshes the saved timestamp when tabs change', () => {
       const now = Date.now();
       const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
-      save(getTerminalTabsKey(target), now - day);
-      render(<Tabs />);
+      save(targetKey, now - day);
+      renderTabs();
       clock.mockReturnValue(now + day);
       addTab();
-      expect(savedAt(getTerminalTabsKey(target))).toBe(now + day);
+      expect(savedAt(targetKey)).toBe(now + day);
     });
   });
 
@@ -449,22 +414,21 @@ describe('TerminalTabs', () => {
     'null',
     '{"tabs":[]}',
   ])('recovers safely from invalid persisted state: %s', (stored) => {
-    window.localStorage.setItem(getTerminalTabsKey(target), stored);
-    render(<Tabs />);
+    window.localStorage.setItem(targetKey, stored);
+    renderTabs();
     expect(tabNames()).toEqual(['/workspace/project']);
     addTab();
     expect(tabNames()).toEqual(['/workspace/project', '/workspace/project']);
   });
 
   it('cancels tab close without terminating or changing the active shell', () => {
-    render(<Tabs />);
-    addTab();
-    const secondId = activeId();
+    renderTabs();
+    const secondId = addTab();
     renameTab('Build');
-    fireEvent.click(screen.getByRole('button', { name: 'Close Build' }));
+    fireEvent.click(button('Close Build'));
     const dialog = screen.getByRole('dialog', { name: 'Close tab?' });
     expect(dialog).toHaveTextContent(/stop the shell and any running processes/i);
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(button('Cancel'));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(apiService.closeTerminal).not.toHaveBeenCalled();
     expect(activeId()).toBe(secondId);
@@ -472,12 +436,10 @@ describe('TerminalTabs', () => {
   });
 
   it('closes the selected session, selects a neighbor and never reuses a fallback number', async () => {
-    render(<Tabs workspace={unknownDirectory} />);
-    addTab();
-    const secondId = activeId();
-    addTab();
-    const thirdId = activeId();
-    fireEvent.click(screen.getByRole('tab', { name: 'Shell 2' }));
+    renderTabs(unknownDirectory);
+    const secondId = addTab();
+    const thirdId = addTab();
+    fireEvent.click(tab('Shell 2'));
     await confirmClose('Shell 2');
     expect(apiService.closeTerminal).toHaveBeenCalledExactlyOnceWith(
       unknownDirectory,
@@ -485,23 +447,16 @@ describe('TerminalTabs', () => {
       undefined
     );
     expect(tabNames()).toEqual(['Shell 1', 'Shell 3']);
-    expect(screen.getByRole('tab', { name: 'Shell 3' })).toHaveAttribute(
-      'aria-keyshortcuts',
-      'Alt+2'
-    );
+    expect(tab('Shell 3')).toHaveAttribute('aria-keyshortcuts', 'Alt+2');
     expect(activeId()).toBe(thirdId);
     addTab();
     expect(tabNames()).toEqual(['Shell 1', 'Shell 3', 'Shell 4']);
-    expect(screen.getByRole('tab', { name: 'Shell 4' })).toHaveAttribute(
-      'aria-keyshortcuts',
-      'Alt+3'
-    );
+    expect(tab('Shell 4')).toHaveAttribute('aria-keyshortcuts', 'Alt+3');
   });
 
   it('closes an inactive tab without replacing the active session', async () => {
-    render(<Tabs />);
-    addTab();
-    const secondId = activeId();
+    renderTabs();
+    const secondId = addTab();
     renameTab('Build');
     await confirmClose('/workspace/project');
     expect(apiService.closeTerminal).toHaveBeenCalledExactlyOnceWith(target, '', undefined);
@@ -510,15 +465,12 @@ describe('TerminalTabs', () => {
   });
 
   it('retains exact session identity and canonical scope for close after reload and directory changes', async () => {
-    const { rerender, unmount } = render(
-      <Tabs directory="/canonical/project" sessionId="terminal-original" />
-    );
-    fireEvent.click(screen.getByRole('button', { name: 'Session ready' }));
-    rerender(<Tabs directory="/other/path" sessionId="terminal-original" />);
-    fireEvent.click(screen.getByRole('button', { name: 'Update directory' }));
+    const { ready, directory, unmount } = renderTabs();
+    ready('/canonical/project', 'terminal-original');
+    directory('/other/path');
     expect(tabNames()).toEqual(['/other/path']);
     unmount();
-    render(<Tabs />);
+    renderTabs();
     await confirmClose('/other/path');
     expect(apiService.closeTerminal).toHaveBeenCalledExactlyOnceWith(
       { ...target, cwd: '/canonical/project' },
@@ -535,12 +487,12 @@ describe('TerminalTabs', () => {
           rejectClose = reject;
         })
     );
-    render(<Tabs />);
-    fireEvent.click(screen.getByRole('button', { name: 'Close /workspace/project' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    renderTabs();
+    fireEvent.click(button('Close /workspace/project'));
+    fireEvent.click(button('Close'));
     expect(screen.getByTestId('session')).toHaveAttribute('data-connecting-enabled', 'false');
-    expect(screen.getByRole('button', { name: 'New terminal tab' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    expect(button('New terminal tab')).toBeDisabled();
+    expect(button('Cancel')).toBeDisabled();
 
     await act(async () => {
       rejectClose(new Error('Runner is offline'));
@@ -549,21 +501,21 @@ describe('TerminalTabs', () => {
     expect(tabNames()).toEqual(['/workspace/project']);
     expect(activeId()).toBe('');
     expect(screen.getByTestId('session')).toHaveAttribute('data-connecting-enabled', 'true');
-    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    fireEvent.click(button('Close'));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(apiService.closeTerminal).toHaveBeenCalledTimes(2);
   });
 
   it('persists an empty state after closing the last tab and starts a fresh identity on add', async () => {
-    const { unmount } = render(<Tabs />);
+    const { unmount } = renderTabs();
     await confirmClose('/workspace/project');
     expect(screen.queryByRole('tab')).not.toBeInTheDocument();
     expect(screen.queryByTestId('session')).not.toBeInTheDocument();
     expect(screen.getByText(/No terminal tabs/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Rename terminal tab' })).toBeDisabled();
+    expect(button('Rename terminal tab')).toBeDisabled();
     unmount();
 
-    render(<Tabs />);
+    renderTabs();
     expect(screen.queryByRole('tab')).not.toBeInTheDocument();
     addTab();
     expect(tabNames()).toEqual(['/workspace/project']);
@@ -571,73 +523,61 @@ describe('TerminalTabs', () => {
   });
 
   it('supports accessible arrow, Home and End navigation', async () => {
-    render(<Tabs workspace={unknownDirectory} />);
+    renderTabs(unknownDirectory);
     addTab();
-    addTab();
-    const thirdId = activeId();
-    fireEvent.keyDown(screen.getByRole('tab', { name: 'Shell 3' }), { key: 'ArrowRight' });
-    await waitFor(() => expect(screen.getByRole('tab', { name: 'Shell 1' })).toHaveFocus());
+    const thirdId = addTab();
+    fireEvent.keyDown(tab('Shell 3'), { key: 'ArrowRight' });
+    await waitFor(() => expect(tab('Shell 1')).toHaveFocus());
     expect(activeId()).toBe('');
-    fireEvent.keyDown(screen.getByRole('tab', { name: 'Shell 1' }), { key: 'ArrowLeft' });
+    fireEvent.keyDown(tab('Shell 1'), { key: 'ArrowLeft' });
     expect(activeId()).toBe(thirdId);
-    fireEvent.keyDown(screen.getByRole('tab', { name: 'Shell 3' }), { key: 'Home' });
-    await waitFor(() => expect(screen.getByRole('tab', { name: 'Shell 1' })).toHaveFocus());
-    fireEvent.keyDown(screen.getByRole('tab', { name: 'Shell 1' }), { key: 'End' });
-    await waitFor(() => expect(screen.getByRole('tab', { name: 'Shell 3' })).toHaveFocus());
+    fireEvent.keyDown(tab('Shell 3'), { key: 'Home' });
+    await waitFor(() => expect(tab('Shell 1')).toHaveFocus());
+    fireEvent.keyDown(tab('Shell 1'), { key: 'End' });
+    await waitFor(() => expect(tab('Shell 3')).toHaveFocus());
   });
 
   it('persists dragged tab order and identity while keeping Alt shortcuts positional and invisible', () => {
-    const { unmount } = render(<Tabs />);
+    const { unmount } = renderTabs();
     addTab();
-    addTab();
-    const thirdId = activeId();
+    const thirdId = addTab();
     renameTab('Server');
-    fireEvent.dragStart(screen.getByRole('tab', { name: 'Server' }), {
+    fireEvent.dragStart(tab('Server'), {
       dataTransfer: { setData: vi.fn() },
     });
     fireEvent.drop(screen.getAllByRole('tab')[0]);
     expect(tabNames()).toEqual(['Server', '/workspace/project', '/workspace/project']);
-    expect(screen.getByRole('tab', { name: 'Server' })).toHaveAttribute(
-      'aria-keyshortcuts',
-      'Alt+1'
-    );
+    expect(tab('Server')).toHaveAttribute('aria-keyshortcuts', 'Alt+1');
     fireEvent.keyDown(screen.getByTestId('session'), { key: '2', altKey: true });
     expect(activeId()).toBe('');
     fireEvent.keyDown(screen.getByTestId('session'), { key: '1', altKey: true });
     expect(activeId()).toBe(thirdId);
     unmount();
-    render(<Tabs />);
+    renderTabs();
     expect(tabNames()).toEqual(['Server', '/workspace/project', '/workspace/project']);
     expect(activeId()).toBe(thirdId);
   });
 
   it('handles tab shortcuts without consuming ordinary terminal input', () => {
-    render(<Tabs />);
-    addTab();
-    const secondId = activeId();
-    expect(
-      fireEvent.keyDown(screen.getByTestId('session'), {
-        key: 'ArrowLeft',
-        ctrlKey: true,
-        altKey: true,
-      })
-    ).toBe(true);
-    expect(
-      fireEvent.keyDown(screen.getByTestId('session'), { key: '1', ctrlKey: true, altKey: true })
-    ).toBe(true);
-    for (const key of ['1', 'ArrowLeft']) {
-      expect(fireEvent.keyDown(screen.getByTestId('session'), { key })).toBe(true);
+    renderTabs();
+    const secondId = addTab();
+    for (const event of [
+      { key: 'ArrowLeft', ctrlKey: true, altKey: true },
+      { key: '1', ctrlKey: true, altKey: true },
+      { key: '1' },
+      { key: 'ArrowLeft' },
+      { key: '8', altKey: true },
+    ]) {
+      expect(fireEvent.keyDown(screen.getByTestId('session'), event)).toBe(true);
+      expect(activeId()).toBe(secondId);
     }
-    expect(fireEvent.keyDown(screen.getByTestId('session'), { key: '8', altKey: true })).toBe(true);
-    expect(activeId()).toBe(secondId);
     expect(tabNames()).toHaveLength(2);
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
   it('handles macOS Option-transformed digit keys without showing shortcut labels', () => {
-    render(<Tabs />);
-    addTab();
-    const secondId = activeId();
+    renderTabs();
+    const secondId = addTab();
     expect(
       fireEvent.keyDown(screen.getByTestId('session'), { key: '¡', code: 'Digit1', altKey: true })
     ).toBe(false);
@@ -647,11 +587,10 @@ describe('TerminalTabs', () => {
   });
 
   it('selects all eight positions with Alt+1 through Alt+8 and enforces the tab limit', () => {
-    render(<Tabs />);
+    renderTabs();
     const ids = [activeId()];
     for (let index = 1; index < 8; index++) {
-      addTab();
-      ids.push(activeId());
+      ids.push(addTab());
     }
     ids.forEach((id, index) => {
       const key = String(index + 1);
@@ -661,32 +600,31 @@ describe('TerminalTabs', () => {
       expect(screen.getAllByRole('tab')[index]).toHaveAttribute('aria-selected', 'true');
     });
     expect(tabNames()).toHaveLength(8);
-    expect(screen.getByRole('button', { name: 'New terminal tab' })).toBeDisabled();
+    expect(button('New terminal tab')).toBeDisabled();
     addTab();
     expect(tabNames()).toHaveLength(8);
   });
 
   it('disables tab mutations and shortcuts while a pop-out owns the terminal', () => {
-    const { rerender } = render(<Tabs />);
-    addTab();
-    const secondId = activeId();
+    const { rerender } = renderTabs();
+    const secondId = addTab();
     renameTab('Build');
-    rerender(<Tabs popOutActive />);
+    rerender(target, true);
     for (const tab of screen.getAllByRole('tab')) expect(tab).toBeDisabled();
     for (const name of ['New terminal tab', 'Rename terminal tab', 'Close /workspace/project']) {
-      expect(screen.getByRole('button', { name })).toBeDisabled();
+      expect(button(name)).toBeDisabled();
     }
-    fireEvent.click(screen.getByRole('tab', { name: '/workspace/project' }));
+    fireEvent.click(tab('/workspace/project'));
     addTab();
-    fireEvent.click(screen.getByRole('button', { name: 'Close /workspace/project' }));
+    fireEvent.click(button('Close /workspace/project'));
     fireEvent.keyDown(screen.getByTestId('session'), { key: '1', altKey: true });
     expect(tabNames()).toHaveLength(2);
     expect(activeId()).toBe(secondId);
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(apiService.closeTerminal).not.toHaveBeenCalled();
 
-    rerender(<Tabs />);
-    expect(screen.getByRole('button', { name: 'New terminal tab' })).toBeEnabled();
+    rerender(target);
+    expect(button('New terminal tab')).toBeEnabled();
     addTab();
     expect(tabNames()).toHaveLength(3);
   });
