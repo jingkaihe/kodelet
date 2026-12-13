@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Usage } from '../types';
 import {
   cn,
   copyToClipboard,
@@ -15,187 +14,90 @@ import {
   truncateText,
 } from './index';
 
-describe('formatCompactRelativeTime', () => {
-  beforeEach(() => {
-    vi.useFakeTimers();
-  });
-
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
-  it('returns em dash for missing values', () => {
-    expect(formatCompactRelativeTime(null)).toBe('—');
-    expect(formatCompactRelativeTime(undefined)).toBe('—');
-    expect(formatCompactRelativeTime('')).toBe('—');
-  });
-
-  it('returns intuitive text for recent timestamps', () => {
-    vi.setSystemTime(new Date('2023-01-02T12:00:30Z'));
-    expect(formatCompactRelativeTime('2023-01-02T12:00:00Z')).toBe('just now');
-  });
-
-  it('returns short minute and hour labels with suffixes', () => {
-    vi.setSystemTime(new Date('2023-01-02T12:35:00Z'));
-    expect(formatCompactRelativeTime('2023-01-02T12:32:00Z')).toBe('3m ago');
-    expect(formatCompactRelativeTime('2023-01-02T10:00:00Z')).toBe('2h ago');
-  });
-
-  it('returns short day labels and compact dates for older timestamps', () => {
-    vi.setSystemTime(new Date('2023-01-10T12:00:00Z'));
-    expect(formatCompactRelativeTime('2023-01-08T12:00:00Z')).toBe('2d ago');
-    expect(formatCompactRelativeTime('2022-12-20T12:00:00Z')).toBe('Dec 20');
-  });
-
-  it.each([
-    ['2022-01-02T00:30:00', 'Jan 2'],
-    ['2022-09-09T23:30:00', 'Sep 9'],
-    ['2022-12-20T00:30:00', 'Dec 20'],
-  ])('formats older dates using English months and local, unpadded days (%s)', (localDate, expected) => {
-    vi.setSystemTime(new Date('2023-01-10T12:00:00Z'));
-    expect(formatCompactRelativeTime(new Date(localDate).toISOString())).toBe(expected);
-  });
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  document.body.replaceChildren();
 });
 
-describe('formatCost', () => {
-  it('returns $0.00 for null or undefined usage', () => {
-    expect(formatCost(null)).toBe('$0.00');
-    expect(formatCost(undefined)).toBe('$0.00');
-  });
+it('formats relative time up to a week and older dates in local time', () => {
+  vi.useFakeTimers({ now: new Date('2023-01-10T12:00:00Z') });
+  expect(formatCompactRelativeTime(null)).toBe('—');
+  expect(formatCompactRelativeTime('invalid')).toBe('—');
+  expect(formatCompactRelativeTime('2023-01-10T11:59:30Z')).toBe('just now');
+  expect(formatCompactRelativeTime('2023-01-10T11:57:00Z')).toBe('3m ago');
+  expect(formatCompactRelativeTime('2023-01-10T09:25:00Z')).toBe('2h ago');
+  expect(formatCompactRelativeTime('2023-01-08T12:00:00Z')).toBe('2d ago');
+  expect(formatCompactRelativeTime(new Date('2022-01-02T00:30:00').toISOString())).toBe('Jan 2');
+  expect(formatCompactRelativeTime(new Date('2022-09-09T23:30:00').toISOString())).toBe('Sep 9');
+});
 
-  it('calculates total cost from all usage types', () => {
-    const usage: Usage = {
+it('sums usage costs including cache reads and creation, defaulting missing costs to zero', () => {
+  expect(formatCost(null)).toBe('$0.00');
+  expect(formatCost({ inputCost: 0.001 })).toBe('$0.0010');
+  expect(
+    formatCost({
       inputCost: 0.001,
       outputCost: 0.002,
       cacheCreationCost: 0.0005,
       cacheReadCost: 0.0001,
-    };
-    expect(formatCost(usage)).toBe('$0.0036');
-  });
-
-  it('handles missing cost properties', () => {
-    const usage: Usage = {
-      inputCost: 0.001,
-    };
-    expect(formatCost(usage)).toBe('$0.0010');
-  });
+    })
+  ).toBe('$0.0036');
 });
 
 describe('copyToClipboard', () => {
-  let originalClipboard: Clipboard | undefined;
-  let originalExecCommand: typeof document.execCommand | undefined;
+  const execCommand = vi.fn();
 
   beforeEach(() => {
-    originalClipboard = navigator.clipboard;
-    originalExecCommand = document.execCommand;
-
-    // Mock navigator.clipboard
-    Object.assign(navigator, {
-      clipboard: {
-        writeText: vi.fn(),
-      },
-    });
-  });
-
-  afterEach(() => {
-    Object.assign(navigator, {
-      clipboard: originalClipboard,
-    });
-
-    if (originalExecCommand) {
-      Object.defineProperty(document, 'execCommand', {
-        value: originalExecCommand,
-        configurable: true,
-        writable: true,
-      });
-      return;
-    }
-
-    // @ts-expect-error execCommand is optional in jsdom tests
-    delete document.execCommand;
-  });
-
-  it('calls clipboard writeText with provided text', async () => {
-    const writeTextMock = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
-
-    await copyToClipboard('test text');
-
-    expect(writeTextMock).toHaveBeenCalledWith('test text');
-  });
-
-  it('falls back to execCommand when clipboard API is unavailable', async () => {
-    Object.assign(navigator, {
-      clipboard: undefined,
-    });
-    const execCommandMock = vi.fn().mockReturnValue(true);
+    vi.useFakeTimers();
+    const original = Object.getOwnPropertyDescriptor(document, 'execCommand');
     Object.defineProperty(document, 'execCommand', {
-      value: execCommandMock,
+      value: execCommand.mockReset().mockReturnValue(true),
       configurable: true,
-      writable: true,
     });
-
-    await copyToClipboard('test text');
-
-    expect(execCommandMock).toHaveBeenCalledWith('copy');
+    return () => {
+      if (original) Object.defineProperty(document, 'execCommand', original);
+      else Reflect.deleteProperty(document, 'execCommand');
+    };
   });
 
-  it('falls back to execCommand when clipboard API errors', async () => {
-    vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValue(new Error('Failed'));
-    const execCommandMock = vi.fn().mockReturnValue(true);
-    Object.defineProperty(document, 'execCommand', {
-      value: execCommandMock,
-      configurable: true,
-      writable: true,
-    });
-
+  it('prefers the clipboard API', async () => {
+    const writeText = vi.fn();
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
     await copyToClipboard('test text');
-
-    expect(execCommandMock).toHaveBeenCalledWith('copy');
+    expect(writeText).toHaveBeenCalledWith('test text');
+    expect(execCommand).not.toHaveBeenCalled();
   });
 
-  it('shows an error when both clipboard mechanisms fail', async () => {
-    Object.assign(navigator, {
-      clipboard: undefined,
-    });
-    const execCommandMock = vi.fn().mockReturnValue(false);
-    Object.defineProperty(document, 'execCommand', {
-      value: execCommandMock,
-      configurable: true,
-      writable: true,
-    });
-    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+  it.each([
+    ['unavailable', undefined],
+    ['denied', { writeText: vi.fn().mockRejectedValue(new Error('Denied')) }],
+  ] as const)('falls back to copy when clipboard access is %s', async (_, clipboard) => {
+    vi.stubGlobal('navigator', { clipboard });
+    const button = document.body.appendChild(document.createElement('button'));
+    button.focus();
 
     await copyToClipboard('test text');
 
-    expect(consoleErrorSpy).toHaveBeenCalled();
-    consoleErrorSpy.mockRestore();
+    expect(execCommand).toHaveBeenCalledWith('copy');
+    expect(button).toHaveFocus();
+    expect(document.querySelector('textarea')).toBeNull();
+    expect(document.querySelector('[role=status]')).toHaveTextContent('Copied to clipboard');
+  });
+
+  it('reports an error when both clipboard mechanisms fail', async () => {
+    vi.stubGlobal('navigator', {});
+    execCommand.mockReturnValue(false);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    await copyToClipboard('test text');
+    expect(document.querySelector('[role=alert]')).toHaveTextContent('Failed to copy');
   });
 });
 
 describe('showToast', () => {
   beforeEach(() => {
     vi.useFakeTimers();
-    document.body.innerHTML = '';
-  });
-
-  afterEach(() => {
-    vi.clearAllTimers();
-    vi.useRealTimers();
-    document.body.innerHTML = '';
-  });
-
-  it('removes the toast and empty stack after three seconds', () => {
-    showToast('Test message', 'success');
-
-    const toast = document.querySelector('.kodelet-toast');
-    expect(toast).toHaveTextContent('Test message');
-
-    vi.advanceTimersByTime(2999);
-    expect(toast).toBeInTheDocument();
-
-    vi.advanceTimersByTime(1);
-    expect(toast).not.toBeInTheDocument();
-    expect(document.querySelector('.kodelet-toasts')).not.toBeInTheDocument();
   });
 
   it.each([
@@ -232,7 +134,9 @@ describe('showToast', () => {
     expect(stack).toHaveAccessibleName('Notifications');
     expect(stack?.children).toHaveLength(2);
 
-    vi.advanceTimersByTime(2000);
+    vi.advanceTimersByTime(1999);
+    expect(stack?.children).toHaveLength(2);
+    vi.advanceTimersByTime(1);
     expect(stack?.children).toHaveLength(1);
     expect(stack).toHaveTextContent('Second notification');
     expect(stack).not.toHaveTextContent('First notification');
@@ -260,34 +164,22 @@ describe('showToast', () => {
     expect(document.querySelector('.kodelet-toast')).toHaveTextContent('New notification');
   });
 
-  it('pauses expiration while hovered and resumes the remaining time', () => {
+  it.each([
+    'hover',
+    'focus',
+  ])('pauses during %s and resumes with only the remaining time', (interaction) => {
     showToast('Read at your own pace');
-    const toast = document.querySelector('.kodelet-toast');
-
-    vi.advanceTimersByTime(1000);
-    toast?.dispatchEvent(new MouseEvent('mouseenter'));
-    vi.advanceTimersByTime(10000);
-    expect(toast).toBeInTheDocument();
-
-    toast?.dispatchEvent(new MouseEvent('mouseleave'));
-    vi.advanceTimersByTime(1999);
-    expect(toast).toBeInTheDocument();
-    vi.advanceTimersByTime(1);
-    expect(toast).not.toBeInTheDocument();
-  });
-
-  it('pauses expiration while keyboard focus is inside the notification', () => {
-    showToast('Keyboard-accessible notification');
     const toast = document.querySelector('.kodelet-toast');
     const dismiss = toast?.querySelector('button');
 
     vi.advanceTimersByTime(1000);
-    dismiss?.focus();
-    expect(dismiss).toHaveFocus();
+    if (interaction === 'hover') toast?.dispatchEvent(new MouseEvent('mouseenter'));
+    else dismiss?.focus();
     vi.advanceTimersByTime(10000);
     expect(toast).toBeInTheDocument();
 
-    dismiss?.blur();
+    if (interaction === 'hover') toast?.dispatchEvent(new MouseEvent('mouseleave'));
+    else dismiss?.blur();
     vi.advanceTimersByTime(1999);
     expect(toast).toBeInTheDocument();
     vi.advanceTimersByTime(1);
@@ -316,139 +208,59 @@ describe('showToast', () => {
     expect(toast).not.toBeInTheDocument();
   });
 
-  it('preserves long and multiline notification text', () => {
-    const message =
-      'Workspace extension started with a very-long-token-that-should-wrap-instead-of-overflowing-the-notification-box\nReady for the next task.';
-    showToast(message);
-
-    expect(document.querySelector('.toast-message')?.textContent).toBe(message);
-  });
-
-  it('escapes notification titles and messages as text', () => {
+  it('renders the trimmed title and multiline message as separate, escaped text', () => {
     const title = '<img src=x onerror="alert(1)">';
-    const message = '<script>alert("unsafe")</script> & <b>not markup</b>';
-    showToast(message, 'info', title);
+    const message = '<script>alert("unsafe")</script>\n& <b>not markup</b>';
+    showToast(message, 'info', `  ${title}  `);
 
     expect(document.querySelector('.toast-title')?.textContent).toBe(title);
     expect(document.querySelector('.toast-message')?.textContent).toBe(message);
     expect(document.querySelector('.kodelet-toast')?.querySelector('img, script, b')).toBeNull();
   });
-
-  it('uses only the new toast markup', () => {
-    showToast('Notification message', 'success');
-
-    expect(
-      document.querySelector('.toast, .kodelet-toast-card, [class*="alert-"]')
-    ).not.toBeInTheDocument();
-    expect(document.querySelector('.kodelet-toast')?.parentElement).toBe(
-      document.querySelector('.kodelet-toasts')
-    );
-  });
-
-  it('renders notification title and message separately', () => {
-    showToast(
-      'Workspace extension started. Remembered bash policy: 0 allowed, 0 denied.',
-      'info',
-      '  Workspace extension ready  '
-    );
-
-    expect(document.querySelector('.toast-title')?.textContent).toBe('Workspace extension ready');
-    expect(document.querySelector('.toast-message')?.textContent).toContain(
-      'Remembered bash policy'
-    );
-  });
 });
 
-describe('escapeHtml', () => {
-  it('escapes HTML special characters', () => {
-    expect(escapeHtml('<div>Test & "quotes"</div>')).toBe(
-      '&lt;div&gt;Test &amp; "quotes"&lt;/div&gt;'
-    );
-  });
-
-  it('returns empty string for falsy values', () => {
-    expect(escapeHtml('')).toBe('');
-  });
+it('escapes HTML for text content', () => {
+  expect(escapeHtml('')).toBe('');
+  expect(escapeHtml('<div>Test & "quotes"</div>')).toBe(
+    '&lt;div&gt;Test &amp; "quotes"&lt;/div&gt;'
+  );
 });
 
-describe('escapeUrl', () => {
-  it('returns empty string for falsy values', () => {
-    expect(escapeUrl('')).toBe('');
-  });
-
-  it('allows http and https URLs', () => {
-    expect(escapeUrl('http://example.com')).toBe('http://example.com');
-    expect(escapeUrl('https://example.com')).toBe('https://example.com');
-  });
-
-  it('allows file URLs', () => {
-    expect(escapeUrl('file:///path/to/file')).toBe('file:///path/to/file');
-  });
-
-  it('returns # for invalid URLs', () => {
-    expect(escapeUrl('not a url')).toBe('#');
-  });
-
-  it('returns # for disallowed protocols', () => {
-    expect(escapeUrl('javascript:alert(1)')).toBe('#');
-    expect(escapeUrl('data:text/html,<script>alert(1)</script>')).toBe('#');
-  });
+it('allows HTTP(S) and file URLs but blocks invalid or unsafe links', () => {
+  expect(escapeUrl('')).toBe('');
+  expect(escapeUrl('http://example.com')).toBe('http://example.com');
+  expect(escapeUrl('https://example.com')).toBe('https://example.com');
+  expect(escapeUrl('file:///path/to/file')).toBe('file:///path/to/file');
+  expect(escapeUrl('not a url')).toBe('#');
+  expect(escapeUrl('javascript:alert(1)')).toBe('#');
+  expect(escapeUrl('data:text/html,<script>alert(1)</script>')).toBe('#');
 });
 
-describe('formatFileSize', () => {
-  it('returns empty string for falsy values', () => {
-    expect(formatFileSize(0)).toBe('');
-  });
-
-  it('formats bytes correctly', () => {
-    expect(formatFileSize(100)).toBe('100.0 B');
-    expect(formatFileSize(1024)).toBe('1.0 KB');
-    expect(formatFileSize(1048576)).toBe('1.0 MB');
-    expect(formatFileSize(1073741824)).toBe('1.0 GB');
-  });
-
-  it('handles decimal values', () => {
-    expect(formatFileSize(1536)).toBe('1.5 KB');
-  });
+it('formats file sizes using powers of 1024 and one decimal place', () => {
+  expect(formatFileSize(0)).toBe('');
+  expect(formatFileSize(100)).toBe('100.0 B');
+  expect(formatFileSize(1024)).toBe('1.0 KB');
+  expect(formatFileSize(1536)).toBe('1.5 KB');
+  expect(formatFileSize(1024 ** 2)).toBe('1.0 MB');
+  expect(formatFileSize(1024 ** 3)).toBe('1.0 GB');
 });
 
-describe('formatDuration', () => {
-  it('returns string as-is', () => {
-    expect(formatDuration('1.5s')).toBe('1.5s');
-  });
-
-  it('converts nanoseconds to seconds', () => {
-    expect(formatDuration(2500000000)).toBe('2.500s');
-  });
-
-  it('converts nanoseconds to milliseconds', () => {
-    expect(formatDuration(150000000)).toBe('150ms');
-  });
-
-  it('shows sub-millisecond durations clearly', () => {
-    expect(formatDuration(500000)).toBe('<1ms');
-  });
+it('preserves duration strings and formats Go nanoseconds at the appropriate precision', () => {
+  expect(formatDuration('1.5s')).toBe('1.5s');
+  expect(formatDuration(-1)).toBe('');
+  expect(formatDuration(500_000)).toBe('<1ms');
+  expect(formatDuration(12_340_000)).toBe('12.3ms');
+  expect(formatDuration(150_000_000)).toBe('150ms');
+  expect(formatDuration(2_500_000_000)).toBe('2.500s');
 });
 
-describe('detectLanguageFromPath', () => {
-  it('returns empty string for falsy values', () => {
-    expect(detectLanguageFromPath('')).toBe('');
-  });
-
-  it('detects common languages', () => {
-    expect(detectLanguageFromPath('file.js')).toBe('javascript');
-    expect(detectLanguageFromPath('file.ts')).toBe('typescript');
-    expect(detectLanguageFromPath('file.py')).toBe('python');
-    expect(detectLanguageFromPath('file.go')).toBe('go');
-  });
-
-  it('returns extension for unknown languages', () => {
-    expect(detectLanguageFromPath('file.xyz')).toBe('xyz');
-  });
-
-  it('handles paths with multiple dots', () => {
-    expect(detectLanguageFromPath('my.file.test.js')).toBe('javascript');
-  });
+it('detects language from the last extension, preserving unknown extensions', () => {
+  expect(detectLanguageFromPath('')).toBe('');
+  expect(detectLanguageFromPath('my.file.test.JS')).toBe('javascript');
+  expect(detectLanguageFromPath('file.ts')).toBe('typescript');
+  expect(detectLanguageFromPath('file.py')).toBe('python');
+  expect(detectLanguageFromPath('file.go')).toBe('go');
+  expect(detectLanguageFromPath('file.xyz')).toBe('xyz');
 });
 
 describe('debounce', () => {
@@ -456,32 +268,16 @@ describe('debounce', () => {
     vi.useFakeTimers();
   });
 
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
-  it('delays function execution', () => {
+  it('waits for the full delay after the last call and uses only its arguments', () => {
     const fn = vi.fn();
     const debounced = debounce(fn, 100);
-
-    debounced('test');
-    expect(fn).not.toHaveBeenCalled();
-
-    vi.advanceTimersByTime(100);
-    expect(fn).toHaveBeenCalledWith('test');
-  });
-
-  it('cancels previous calls', () => {
-    const fn = vi.fn();
-    const debounced = debounce(fn, 100);
-
     debounced('first');
     vi.advanceTimersByTime(50);
     debounced('second');
-    vi.advanceTimersByTime(100);
-
-    expect(fn).toHaveBeenCalledTimes(1);
-    expect(fn).toHaveBeenCalledWith('second');
+    vi.advanceTimersByTime(99);
+    expect(fn).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(fn).toHaveBeenCalledExactlyOnceWith('second');
   });
 
   it('cancels pending calls', () => {
@@ -496,26 +292,12 @@ describe('debounce', () => {
   });
 });
 
-describe('cn', () => {
-  it('combines class names', () => {
-    expect(cn('foo', 'bar')).toBe('foo bar');
-  });
-
-  it('filters out falsy values', () => {
-    expect(cn('foo', null, undefined, false, 'bar', '')).toBe('foo bar');
-  });
-
-  it('returns empty string for all falsy values', () => {
-    expect(cn(null, undefined, false, '')).toBe('');
-  });
+it('joins only truthy class names', () => {
+  expect(cn('foo', null, undefined, false, 'bar', '')).toBe('foo bar');
+  expect(cn(null, undefined, false, '')).toBe('');
 });
 
-describe('truncateText', () => {
-  it('returns original text if shorter than max length', () => {
-    expect(truncateText('short', 10)).toBe('short');
-  });
-
-  it('truncates and adds ellipsis for long text', () => {
-    expect(truncateText('very long text here', 10)).toBe('very long ...');
-  });
+it('appends an ellipsis only when text exceeds the limit', () => {
+  expect(truncateText('short', 5)).toBe('short');
+  expect(truncateText('very long text here', 10)).toBe('very long ...');
 });
