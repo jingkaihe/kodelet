@@ -91,12 +91,10 @@ func TestAboutSlashCommandShowsClientAndServerDetails(t *testing.T) {
 
 	m.textarea.SetValue("/ab")
 	require.True(t, m.slashCommandSuggestionsOpen())
-	updated, _ := m.Update(keyPress(tea.KeyEnter))
-	*m = updated.(model)
+	m.step(keyPress(tea.KeyEnter))
 	require.Equal(t, "/about ", m.textarea.Value())
 
-	updated, cmd := m.Update(keyPress(tea.KeyEnter))
-	*m = updated.(model)
+	cmd := m.step(keyPress(tea.KeyEnter))
 	require.NotNil(t, m.aboutDialog)
 	assert.False(t, m.running)
 	assert.Empty(t, m.conversationID)
@@ -105,8 +103,7 @@ func TestAboutSlashCommandShowsClientAndServerDetails(t *testing.T) {
 	assert.Contains(t, loading, "About Kodelet")
 	assert.Contains(t, loading, "Loading…")
 
-	updated, _ = m.Update(serverStatusMsgFromCmd(t, cmd))
-	*m = updated.(model)
+	m.step(serverStatusMsgFromCmd(t, cmd))
 	assert.Equal(t, 1, runner.calls)
 	view := xansi.Strip(m.View().Content)
 	for _, expected := range []string{
@@ -126,8 +123,7 @@ func TestAboutSlashCommandShowsClientAndServerDetails(t *testing.T) {
 	assert.NotContains(t, view, "abcdef01")
 	assert.NotContains(t, view, "Loading…")
 
-	updated, cmd = m.Update(keyPress(tea.KeyEsc))
-	*m = updated.(model)
+	cmd = m.step(keyPress(tea.KeyEsc))
 	assert.Nil(t, cmd)
 	assert.Nil(t, m.aboutDialog)
 	assert.NotContains(t, xansi.Strip(m.View().Content), "About Kodelet")
@@ -139,13 +135,11 @@ func TestAboutDialogRetriesFailedServerStatusAndIgnoresStaleResponses(t *testing
 	m.running = true
 	m.textarea.SetValue("/about")
 
-	updated, cmd := m.Update(keyPress(tea.KeyEnter))
-	*m = updated.(model)
+	cmd := m.step(keyPress(tea.KeyEnter))
 	require.NotNil(t, m.aboutDialog, "/about opens immediately during an active turn")
 	assert.Empty(t, m.queuedFollowUps)
 	failed := serverStatusMsgFromCmd(t, cmd)
-	updated, _ = m.Update(failed)
-	*m = updated.(model)
+	m.step(failed)
 
 	view := xansi.Strip(m.View().Content)
 	assert.Contains(t, view, "Unavailable")
@@ -154,24 +148,20 @@ func TestAboutDialogRetriesFailedServerStatusAndIgnoresStaleResponses(t *testing
 
 	runner.err = nil
 	runner.status = chat.ServerStatus{Version: "0.6.24-beta", GitCommit: "unknown", BuildTime: "unknown"}
-	updated, cmd = m.Update(textKeyPress("r"))
-	*m = updated.(model)
+	cmd = m.step(textKeyPress("r"))
 	require.True(t, m.aboutDialog.loading)
 	retried := serverStatusMsgFromCmd(t, cmd)
 
-	updated, _ = m.Update(failed)
-	*m = updated.(model)
+	m.step(failed)
 	assert.True(t, m.aboutDialog.loading, "a stale response must not replace the retry")
 
-	updated, _ = m.Update(retried)
-	*m = updated.(model)
+	m.step(retried)
 	view = xansi.Strip(m.View().Content)
 	assert.Contains(t, view, "0.6.24-beta")
 	assert.Contains(t, view, "Unknown")
 	assert.NotContains(t, view, "connection refused")
 
-	updated, cmd = m.Update(textKeyPress("r"))
-	*m = updated.(model)
+	cmd = m.step(textKeyPress("r"))
 	assert.Nil(t, cmd, "retry is only available after a failure")
 	assert.Equal(t, 2, runner.calls)
 }
@@ -189,12 +179,10 @@ func TestAboutDialogWithoutServerStatusSupport(t *testing.T) {
 	assert.Contains(t, view, "Press Esc, Enter, or q to close.")
 	assert.NotContains(t, view, "Press r")
 
-	updated, _ := m.Update(tea.PasteMsg{Content: "ignored"})
-	*m = updated.(model)
+	m.step(tea.PasteMsg{Content: "ignored"})
 	assert.Empty(t, m.textarea.Value())
 
-	updated, _ = m.Update(tea.MouseClickMsg{Button: tea.MouseLeft})
-	*m = updated.(model)
+	m.step(tea.MouseClickMsg{Button: tea.MouseLeft})
 	assert.Nil(t, m.aboutDialog)
 }
 
@@ -249,8 +237,7 @@ func TestAboutDialogScrollsOnShortTerminals(t *testing.T) {
 		{name: "home", msg: keyPress(tea.KeyHome), offset: 0},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			updated, cmd := m.Update(test.msg)
-			*m = updated.(model)
+			cmd := m.step(test.msg)
 			assert.Nil(t, cmd)
 			assert.Equal(t, test.offset, m.aboutDialog.scrollOffset)
 			view := xansi.Strip(m.View().Content)
@@ -266,8 +253,7 @@ func TestAboutDialogScrollsOnShortTerminals(t *testing.T) {
 
 	// Resizing must clamp the displayed offset without losing any build details.
 	m.updateAboutDialogKey("end")
-	updated, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
-	*m = updated.(model)
+	m.step(tea.WindowSizeMsg{Width: 80, Height: 24})
 	view := xansi.Strip(m.View().Content)
 	assert.Contains(t, view, "Client")
 	assert.Contains(t, view, "Sep 20, 2026")
@@ -285,8 +271,7 @@ func TestAboutDialogKeepsRetryVisibleForLongErrors(t *testing.T) {
 	assert.Contains(t, xansi.Strip(m.View().Content), footer)
 	assert.LessOrEqual(t, len(strings.Split(m.renderAboutDialog(), "\n")), m.height)
 
-	updated, _ := m.Update(keyPress(tea.KeyEnd))
-	*m = updated.(model)
+	m.step(keyPress(tea.KeyEnd))
 	assert.Positive(t, m.aboutDialog.scrollOffset)
 	view := xansi.Strip(m.View().Content)
 	assert.Contains(t, view, "last error detail")
@@ -294,19 +279,16 @@ func TestAboutDialogKeepsRetryVisibleForLongErrors(t *testing.T) {
 	assert.Contains(t, view, "╰")
 
 	// Rewrapping at a wider width must clamp an offset from the narrower view.
-	updated, _ = m.Update(tea.WindowSizeMsg{Width: 42, Height: 12})
-	*m = updated.(model)
+	m.step(tea.WindowSizeMsg{Width: 42, Height: 12})
 	m.updateAboutDialogKey("end")
 	assert.Contains(t, xansi.Strip(m.View().Content), footer)
-	updated, _ = m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
-	*m = updated.(model)
+	m.step(tea.WindowSizeMsg{Width: 80, Height: 24})
 	assert.Contains(t, xansi.Strip(m.View().Content), "last error detail")
 	assert.Contains(t, xansi.Strip(m.View().Content), footer)
 
 	runner.err = nil
 	runner.status = chat.ServerStatus{Version: "0.6.24-beta"}
-	updated, cmd := m.Update(textKeyPress("r"))
-	*m = updated.(model)
+	cmd := m.step(textKeyPress("r"))
 	assert.Zero(t, m.aboutDialog.scrollOffset)
 	assert.True(t, m.aboutDialog.loading)
 	m.applyServerStatus(serverStatusMsgFromCmd(t, cmd))
@@ -355,8 +337,7 @@ func TestAboutDialogShowsRunnerCapabilities(t *testing.T) {
 				m.aboutDialog.runnerStatus.Runner = nil
 			}
 			// The capability section remains accessible at the normal terminal height.
-			updated, _ := m.Update(keyPress(tea.KeyEnd))
-			*m = updated.(model)
+			m.step(keyPress(tea.KeyEnd))
 			view := xansi.Strip(m.View().Content)
 			assert.Contains(t, view, "Capabilities")
 			if test.status == runnerregistry.RunnerStatusBusy {
@@ -383,8 +364,7 @@ func TestAboutRunnerDetailsUseActiveConversationAndIgnoreStaleResponses(t *testi
 	failed := aboutMessagesFromCmd(t, m.openAboutDialog())
 	assert.Equal(t, chat.WorkspaceTarget{Profile: "work"}, runner.targets[0])
 	for _, msg := range failed {
-		updated, _ := m.Update(msg)
-		*m = updated.(model)
+		m.step(msg)
 	}
 	assert.Contains(t, xansi.Strip(m.View().Content), "server-build")
 	m.updateAboutDialogKey("end")
@@ -401,17 +381,14 @@ func TestAboutRunnerDetailsUseActiveConversationAndIgnoreStaleResponses(t *testi
 		Status:           runnerregistry.RunnerStatusBusy,
 		WorkspaceGitDiff: true,
 	}}
-	updated, cmd := m.Update(textKeyPress("r"))
-	*m = updated.(model)
+	cmd := m.step(textKeyPress("r"))
 	assert.True(t, m.aboutDialog.runnerLoading)
 	for _, msg := range failed {
-		updated, _ = m.Update(msg)
-		*m = updated.(model)
+		m.step(msg)
 	}
 	assert.True(t, m.aboutDialog.runnerLoading, "stale results must not replace a retry")
 	for _, msg := range aboutMessagesFromCmd(t, cmd) {
-		updated, _ = m.Update(msg)
-		*m = updated.(model)
+		m.step(msg)
 	}
 	assert.Nil(t, m.aboutDialog.runnerErr)
 	assert.Contains(t, xansi.Strip(m.View().Content), "Workspace name")
@@ -428,8 +405,7 @@ func TestAboutRunnerDetailsUseActiveConversationAndIgnoreStaleResponses(t *testi
 	messages := aboutMessagesFromCmd(t, cmd)
 	assert.Equal(t, chat.WorkspaceTarget{ConversationID: "active-session"}, runner.targets[len(runner.targets)-1])
 	for _, msg := range messages {
-		updated, _ = m.Update(msg)
-		*m = updated.(model)
+		m.step(msg)
 	}
 	m.updateAboutDialogKey("end")
 	view = xansi.Strip(m.View().Content)
@@ -439,8 +415,7 @@ func TestAboutRunnerDetailsUseActiveConversationAndIgnoreStaleResponses(t *testi
 
 	m.dismissInfoDialogs()
 	for _, msg := range messages {
-		updated, _ = m.Update(msg)
-		*m = updated.(model)
+		m.step(msg)
 	}
 	assert.Nil(t, m.aboutDialog, "late responses must not reopen a dismissed dialog")
 }
@@ -481,8 +456,7 @@ func TestAboutDialogTabNavigationResetsScroll(t *testing.T) {
 		wasContext := m.aboutDialog.tab == aboutTabContext
 		m.updateAboutDialogKey("end")
 		require.Positive(t, m.aboutDialog.scrollOffset)
-		updated, cmd := m.Update(key)
-		*m = updated.(model)
+		cmd := m.step(key)
 		assert.Nil(t, cmd)
 		assert.Equal(t, !wasContext, m.aboutDialog.tab == aboutTabContext)
 		assert.Zero(t, m.aboutDialog.scrollOffset)

@@ -96,11 +96,7 @@ func executeRemoteStopCmd(t *testing.T, cmd tea.Cmd) remoteStopMsg {
 }
 
 func TestCancelActiveRunFinishesActiveBlocks(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
-	m.width = 100
-	m.height = 30
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 100, 30)
 
 	cancelled := false
 	m.running = true
@@ -146,8 +142,7 @@ func TestCancelActiveRunFinishesActiveBlocks(t *testing.T) {
 
 func TestRemoteCancelStopsControlPlaneBeforeClosingStream(t *testing.T) {
 	runner := &remoteControlRecordingRunner{}
-	m := newModel(context.Background(), Config{Runner: runner})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{Runner: runner})
 	m.running = true
 	m.conversationID = "conversation-1"
 	m.activeRunID = 1
@@ -164,8 +159,7 @@ func TestRemoteCancelStopsControlPlaneBeforeClosingStream(t *testing.T) {
 
 func TestStopSlashCommandStopsActiveRemoteTurn(t *testing.T) {
 	runner := &remoteControlRecordingRunner{}
-	m := newModel(context.Background(), Config{Runner: runner})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{Runner: runner})
 	m.running = true
 	m.conversationID = "conversation-1"
 	m.activeRunID = 1
@@ -193,8 +187,7 @@ func TestLocalSlashCommandKeepsComposerAnchoredToBottom(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			m := newModel(context.Background(), Config{})
-			t.Cleanup(m.cancel)
+			m := newTestModel(t, Config{})
 			m.slashCommands = withTUIBuiltInSlashCommands(nil)
 			m.width = 80
 			m.height = 24
@@ -205,14 +198,12 @@ func TestLocalSlashCommandKeepsComposerAnchoredToBottom(t *testing.T) {
 				m.cancelRun = func() {}
 			}
 			for _, r := range tt.draft {
-				updated, _ := m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
-				m = updated.(model)
+				m.step(tea.KeyPressMsg{Code: r, Text: string(r)})
 			}
 			require.Equal(t, tt.draft, m.textarea.Value())
 			require.Less(t, m.viewport.Height(), baseHeight, "typing the command opens suggestions above the composer")
 
-			updated, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-			m = updated.(model)
+			m.step(tea.KeyPressMsg{Code: tea.KeyEnter})
 
 			assert.Empty(t, m.textarea.Value())
 			assert.Equal(t, baseHeight, m.viewport.Height())
@@ -225,7 +216,7 @@ func TestLocalSlashCommandKeepsComposerAnchoredToBottom(t *testing.T) {
 
 func TestRemoteCtrlCDetachesWithoutStoppingActiveTurn(t *testing.T) {
 	runner := &remoteControlRecordingRunner{}
-	m := newModel(context.Background(), Config{Runner: runner})
+	m := newTestModel(t, Config{Runner: runner})
 	m.running = true
 	m.conversationID = "conversation-1"
 	m.activeRunID = 1
@@ -233,8 +224,7 @@ func TestRemoteCtrlCDetachesWithoutStoppingActiveTurn(t *testing.T) {
 	m.cancelRun = func() { runner.actions = append(runner.actions, "cancel-stream") }
 	m.shortcutsOpen = true
 
-	updated, cmd := m.Update(keyPressWithMod('c', tea.ModCtrl))
-	m = updated.(model)
+	cmd := m.step(keyPressWithMod('c', tea.ModCtrl))
 
 	assert.Empty(t, runner.actions)
 	assert.False(t, m.runCancelling)
@@ -246,16 +236,14 @@ func TestRemoteCtrlCDetachesWithoutStoppingActiveTurn(t *testing.T) {
 
 func TestRemoteEscapeDoesNotStopActiveTurn(t *testing.T) {
 	runner := &remoteControlRecordingRunner{}
-	m := newModel(context.Background(), Config{Runner: runner})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{Runner: runner})
 	m.running = true
 	m.conversationID = "conversation-1"
 	m.activeRunID = 1
 	m.runs[1] = &conversationRun{conversationKey: m.activeConversationKey, turnID: "turn-1"}
 	m.cancelRun = func() { runner.actions = append(runner.actions, "cancel-stream") }
 
-	updated, cmd := m.Update(keyPress(tea.KeyEsc))
-	m = updated.(model)
+	cmd := m.step(keyPress(tea.KeyEsc))
 
 	assert.Nil(t, cmd)
 	assert.Empty(t, runner.actions)
@@ -264,22 +252,19 @@ func TestRemoteEscapeDoesNotStopActiveTurn(t *testing.T) {
 }
 
 func TestRemoteCancelledCompletionDiscardsQueuedSlashFollowUps(t *testing.T) {
-	m := newModel(context.Background(), Config{Runner: &recordingRunner{}})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{Runner: &recordingRunner{}})
 	state := m.conversationState
 	state.running = true
 	state.activeRunID = 1
 	state.queuedFollowUps = []string{"/goal should not run"}
 	m.runs[1] = &conversationRun{conversationKey: state.key}
 
-	updated, _ := m.Update(chatEventMsg{
+	m.step(chatEventMsg{
 		runID:           1,
 		conversationKey: state.key,
 		event:           chat.ChatEvent{Kind: "done", ConversationID: state.conversationID, Cancelled: true},
 	})
-	m = updated.(model)
-	updated, _ = m.Update(chatDoneMsg{runID: 1, conversationKey: state.key, conversationID: state.conversationID})
-	m = updated.(model)
+	m.step(chatDoneMsg{runID: 1, conversationKey: state.key, conversationID: state.conversationID})
 
 	assert.False(t, state.running)
 	assert.Equal(t, "cancelled", state.status)
@@ -288,16 +273,14 @@ func TestRemoteCancelledCompletionDiscardsQueuedSlashFollowUps(t *testing.T) {
 }
 
 func TestObservedRemoteStopFailureKeepsConversationStreamActive(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{})
 	m.running = true
 	m.runCancelling = true
 	m.activeRunID = 1
 	m.streamRunID = 1
 	m.runs[1] = &conversationRun{conversationKey: m.activeConversationKey, observed: true}
 
-	updated, _ := m.Update(remoteStopMsg{conversationKey: m.activeConversationKey, err: errors.New("stop failed")})
-	m = updated.(model)
+	m.step(remoteStopMsg{conversationKey: m.activeConversationKey, err: errors.New("stop failed")})
 
 	assert.True(t, m.running)
 	assert.False(t, m.runCancelling)
@@ -306,15 +289,13 @@ func TestObservedRemoteStopFailureKeepsConversationStreamActive(t *testing.T) {
 }
 
 func TestDisconnectedObservedRemoteStopFailureCanBeRetried(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{})
 	m.running = true
 	m.runCancelling = true
 	m.activeRunID = 1
 	m.streamTurnUncertain = true
 
-	updated, _ := m.Update(remoteStopMsg{conversationKey: m.activeConversationKey, err: errors.New("stop failed")})
-	m = updated.(model)
+	m.step(remoteStopMsg{conversationKey: m.activeConversationKey, err: errors.New("stop failed")})
 
 	assert.True(t, m.running)
 	assert.False(t, m.runCancelling)
@@ -324,8 +305,7 @@ func TestDisconnectedObservedRemoteStopFailureCanBeRetried(t *testing.T) {
 
 func TestRemoteSubmitPinsTurnIDForScopedCancellation(t *testing.T) {
 	runner := &remoteControlRecordingRunner{}
-	m := newModel(context.Background(), Config{ConversationID: "conversation-1", Runner: runner})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{ConversationID: "conversation-1", Runner: runner})
 	m.textarea.SetValue("work")
 
 	cmd := m.submit()
@@ -341,8 +321,7 @@ func TestRemoteSubmitPinsTurnIDForScopedCancellation(t *testing.T) {
 
 func TestRemoteSteeringUsesControlPlaneRunner(t *testing.T) {
 	runner := &remoteControlRecordingRunner{steerQueued: true}
-	m := newModel(context.Background(), Config{Runner: runner})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{Runner: runner})
 	m.running = true
 	m.conversationID = "conversation-1"
 	m.textarea.SetValue(" focus on tests ")
@@ -351,8 +330,7 @@ func TestRemoteSteeringUsesControlPlaneRunner(t *testing.T) {
 	require.NotNil(t, cmd)
 	message, ok := cmd().(remoteSteerMsg)
 	require.True(t, ok)
-	updated, _ := m.Update(message)
-	m = updated.(model)
+	m.step(message)
 
 	assert.Equal(t, "focus on tests", runner.steerMessage)
 	assert.Equal(t, []string{"steer"}, runner.actions)
@@ -367,7 +345,7 @@ func TestRemoteSteeringUsesControlPlaneRunner(t *testing.T) {
 }
 
 func TestRemoteModelUsesControlPlaneProfileSettings(t *testing.T) {
-	m := newModel(context.Background(), Config{
+	m := newTestModel(t, Config{
 		Profile:        "work",
 		ProfileOptions: []string{"default", "work"},
 		ProfileSettings: map[string]ProfileSettings{
@@ -375,7 +353,6 @@ func TestRemoteModelUsesControlPlaneProfileSettings(t *testing.T) {
 			"work":    {ReasoningEffort: "high", ReasoningEffortOptions: []string{"medium", "high"}},
 		},
 	})
-	t.Cleanup(m.cancel)
 	assert.Equal(t, "work", m.profile)
 	assert.Equal(t, "high", m.reasoningEffort)
 	assert.Equal(t, []string{"medium", "high"}, m.reasoningEffortOptions)
@@ -387,17 +364,12 @@ func TestRemoteModelUsesControlPlaneProfileSettings(t *testing.T) {
 }
 
 func TestCancelledRunFinishesOnDone(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
-	m.width = 100
-	m.height = 30
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 100, 30)
 	m.activeRunID = 1
 	m.running = true
 	m.runCancelling = true
 
-	updated, cmd := m.Update(chatDoneMsg{runID: 1, conversationID: "conv-1", err: context.Canceled})
-	m = updated.(model)
+	cmd := m.step(chatDoneMsg{runID: 1, conversationID: "conv-1", err: context.Canceled})
 
 	assert.NotNil(t, cmd)
 	assert.False(t, m.running)
@@ -409,13 +381,11 @@ func TestCancelledRunFinishesOnDone(t *testing.T) {
 }
 
 func TestQuitKeysWhileCancelling(t *testing.T) {
-	m := newModel(t.Context(), Config{})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{})
 	m.running = true
 	m.runCancelling = true
 
-	updated, cmd := m.Update(keyPressWithMod('d', tea.ModCtrl))
-	m = updated.(model)
+	cmd := m.step(keyPressWithMod('d', tea.ModCtrl))
 	assert.Nil(t, cmd)
 	assert.NoError(t, m.ctx.Err())
 
@@ -426,8 +396,7 @@ func TestQuitKeysWhileCancelling(t *testing.T) {
 }
 
 func TestWaitForMsgAndInitCommands(t *testing.T) {
-	m := newModel(t.Context(), Config{})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{})
 
 	cmd := waitForMsg(m.runCh)
 	m.runCh <- chatEventMsg{runID: 1, event: chat.ChatEvent{Kind: "text", Delta: "hello"}}
@@ -445,8 +414,7 @@ func TestWaitForMsgAndInitCommands(t *testing.T) {
 
 func TestInitDefersSlashCommandsUntilResumedHistoryLoads(t *testing.T) {
 	runner := &remoteDiscoveryRunner{}
-	m := newModel(t.Context(), Config{ConversationID: "conversation-123", Runner: runner})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{ConversationID: "conversation-123", Runner: runner})
 
 	initMsg := m.Init()()
 	batch, ok := initMsg.(tea.BatchMsg)
@@ -454,22 +422,18 @@ func TestInitDefersSlashCommandsUntilResumedHistoryLoads(t *testing.T) {
 	assert.Len(t, batch, 5)
 	assert.Empty(t, runner.target)
 
-	updated, cmd := m.Update(initialHistoryMsg{loaded: true, cwd: "/runner/project"})
-	m = updated.(model)
+	cmd := m.step(initialHistoryMsg{loaded: true, cwd: "/runner/project"})
 	require.NotNil(t, cmd)
 	assert.False(t, m.initialHistoryPending)
-	updated, _ = m.Update(cmd())
-	m = updated.(model)
+	m.step(cmd())
 	assert.Equal(t, chat.WorkspaceTarget{ConversationID: "conversation-123"}, runner.target)
 	assert.Contains(t, slashCommandNames(m.slashCommands), "runner-only")
 }
 
 func TestInitRequestsBackgroundColorOnlyForAutoTheme(t *testing.T) {
 	workspace := t.TempDir()
-	auto := newModel(context.Background(), Config{CWD: workspace, Theme: AutoThemeName})
-	explicit := newModel(context.Background(), Config{CWD: workspace, Theme: DefaultThemeName})
-	t.Cleanup(auto.cancel)
-	t.Cleanup(explicit.cancel)
+	auto := newTestModel(t, Config{CWD: workspace, Theme: AutoThemeName})
+	explicit := newTestModel(t, Config{CWD: workspace, Theme: DefaultThemeName})
 
 	autoBatch, ok := auto.Init()().(tea.BatchMsg)
 	require.True(t, ok)
@@ -481,11 +445,9 @@ func TestInitRequestsBackgroundColorOnlyForAutoTheme(t *testing.T) {
 
 func TestHistoryFailureBlocksExtensionDiscovery(t *testing.T) {
 	runner := &remoteDiscoveryRunner{}
-	m := newModel(t.Context(), Config{ConversationID: "conversation-123", Runner: runner})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{ConversationID: "conversation-123", Runner: runner})
 
-	updated, cmd := m.Update(initialHistoryMsg{err: conversations.ErrCWDConflict})
-	m = updated.(model)
+	cmd := m.step(initialHistoryMsg{err: conversations.ErrCWDConflict})
 	assert.Nil(t, cmd)
 	assert.ErrorIs(t, m.err, conversations.ErrCWDConflict)
 	assert.Zero(t, m.discoveryID)
@@ -493,32 +455,22 @@ func TestHistoryFailureBlocksExtensionDiscovery(t *testing.T) {
 }
 
 func TestUpdateIgnoresStaleRunEvents(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
-	m.width = 100
-	m.height = 30
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 100, 30)
 	m.entries = []chatEntry{{kind: entryUser, content: "first"}}
 	m.activeRunID = 2
 	m.running = true
 
-	updated, _ := m.Update(chatEventMsg{runID: 1, event: chat.ChatEvent{Kind: "text", Delta: "stale"}})
-	m = updated.(model)
+	m.step(chatEventMsg{runID: 1, event: chat.ChatEvent{Kind: "text", Delta: "stale"}})
 	content, _ := m.renderTranscript()
 	assert.NotContains(t, content, "stale")
 
-	updated, _ = m.Update(chatEventMsg{runID: 2, event: chat.ChatEvent{Kind: "text", Delta: "fresh"}})
-	m = updated.(model)
+	m.step(chatEventMsg{runID: 2, event: chat.ChatEvent{Kind: "text", Delta: "fresh"}})
 	content, _ = m.renderTranscript()
 	assert.Contains(t, content, "fresh")
 }
 
 func TestDoneFinishesActiveBlocks(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
-	m.width = 100
-	m.height = 30
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 100, 30)
 	m.activeRunID = 1
 	m.running = true
 	m.entries = []chatEntry{
@@ -532,8 +484,7 @@ func TestDoneFinishesActiveBlocks(t *testing.T) {
 		},
 	}
 
-	updated, _ := m.Update(chatDoneMsg{runID: 1, conversationID: "conv-1"})
-	m = updated.(model)
+	m.step(chatDoneMsg{runID: 1, conversationID: "conv-1"})
 	content, _ := m.renderTranscript()
 
 	assert.False(t, m.running)
@@ -557,12 +508,10 @@ func TestTextareaNewlineKeysInsertNewline(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			m := newModel(context.Background(), Config{})
-			t.Cleanup(m.cancel)
+			m := newTestModel(t, Config{})
 			m.textarea.SetValue("first line")
 
-			updated, cmd := m.Update(tt.msg)
-			m = updated.(model)
+			cmd := m.step(tt.msg)
 
 			require.NotNil(t, cmd)
 			assert.Equal(t, "first line\n", m.textarea.Value())
@@ -583,14 +532,12 @@ func TestTextareaNewlineKeysReplaceSelection(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			m := newModel(context.Background(), Config{})
-			t.Cleanup(m.cancel)
+			m := newTestModel(t, Config{})
 			m.textarea.SetValue("replace me")
 			m.textarea.SelectAll()
 			require.True(t, m.textarea.HasSelection())
 
-			updated, cmd := m.Update(tt.msg)
-			m = updated.(model)
+			cmd := m.step(tt.msg)
 
 			require.NotNil(t, cmd)
 			assert.Equal(t, "\n", m.textarea.Value())
@@ -611,13 +558,11 @@ func TestTextareaNewlineKeysRespectMaxHeight(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			m := newModel(context.Background(), Config{})
-			t.Cleanup(m.cancel)
+			m := newTestModel(t, Config{})
 			m.textarea.MaxHeight = 2
 			m.textarea.SetValue("first\nsecond")
 
-			updated, cmd := m.Update(tt.msg)
-			m = updated.(model)
+			cmd := m.step(tt.msg)
 
 			assert.Nil(t, cmd)
 			assert.Equal(t, "first\nsecond", m.textarea.Value())
@@ -626,14 +571,12 @@ func TestTextareaNewlineKeysRespectMaxHeight(t *testing.T) {
 }
 
 func TestRunningShiftEnterInsertsSteeringNewline(t *testing.T) {
-	m := newModel(context.Background(), Config{ConversationID: "conversation-123456789"})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{ConversationID: "conversation-123456789"})
 	m.running = true
 	m.activeRunID = 1
 	m.textarea.SetValue("first line")
 
-	updated, cmd := m.Update(keyPressWithMod(tea.KeyEnter, tea.ModShift))
-	m = updated.(model)
+	cmd := m.step(keyPressWithMod(tea.KeyEnter, tea.ModShift))
 
 	require.NotNil(t, cmd)
 	assert.True(t, m.running)
@@ -642,23 +585,17 @@ func TestRunningShiftEnterInsertsSteeringNewline(t *testing.T) {
 }
 
 func TestBracketedPasteInsertsMultilineComposerText(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{})
 	m.textarea.SetValue("before ")
 
-	updated, _ := m.Update(tea.PasteMsg{Content: "first\nsecond"})
-	m = updated.(model)
+	m.step(tea.PasteMsg{Content: "first\nsecond"})
 
 	assert.Equal(t, "before first\nsecond", m.textarea.Value())
 	assert.Empty(t, m.entries)
 }
 
 func TestCtrlOTogglesDetails(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
-	m.width = 80
-	m.height = 24
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 80, 24)
 	m.entries = []chatEntry{{
 		kind: entryAssistant,
 		blocks: []assistantBlock{{
@@ -679,8 +616,7 @@ func TestCtrlOTogglesDetails(t *testing.T) {
 	m.resize()
 	assert.NotContains(t, xansi.Strip(m.renderExtensionWidgets(extensions.UIWidgetPlacementAboveComposer)), "widget detail")
 
-	updated, cmd := m.Update(keyPressWithMod('o', tea.ModCtrl))
-	m = updated.(model)
+	cmd := m.step(keyPressWithMod('o', tea.ModCtrl))
 	content, _ := m.renderTranscript()
 
 	assert.Nil(t, cmd)
@@ -689,8 +625,7 @@ func TestCtrlOTogglesDetails(t *testing.T) {
 	assert.Contains(t, content, "toggle me")
 	assert.Contains(t, xansi.Strip(m.renderExtensionWidgets(extensions.UIWidgetPlacementAboveComposer)), "widget detail")
 
-	updated, cmd = m.Update(keyPressWithMod('o', tea.ModCtrl))
-	m = updated.(model)
+	cmd = m.step(keyPressWithMod('o', tea.ModCtrl))
 	content, _ = m.renderTranscript()
 
 	assert.Nil(t, cmd)
@@ -701,36 +636,25 @@ func TestCtrlOTogglesDetails(t *testing.T) {
 }
 
 func TestQuestionMarkOpensShortcutsDialogWhenComposerEmpty(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
-	m.width = 80
-	m.height = 24
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 80, 24)
 
-	updated, cmd := m.Update(textKeyPress("?"))
-	m = updated.(model)
+	cmd := m.step(textKeyPress("?"))
 	require.Nil(t, cmd)
 	assert.True(t, m.shortcutsOpen)
 	assert.Contains(t, xansi.Strip(m.View().Content), "Shortcuts")
 
-	updated, cmd = m.Update(keyPress(tea.KeyEsc))
-	m = updated.(model)
+	cmd = m.step(keyPress(tea.KeyEsc))
 	require.Nil(t, cmd)
 	assert.False(t, m.shortcutsOpen)
 
 	m.textarea.SetValue("what")
-	updated, _ = m.Update(textKeyPress("?"))
-	m = updated.(model)
+	m.step(textKeyPress("?"))
 	assert.False(t, m.shortcutsOpen)
 	assert.Equal(t, "what?", m.textarea.Value())
 }
 
 func TestApplyEditorResultUpdatesComposerAndCleansUpFile(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
-	m.width = 80
-	m.height = 24
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 80, 24)
 
 	path := filepath.Join(t.TempDir(), "draft.md")
 	require.NoError(t, os.WriteFile(path, []byte("edited draft\n"), 0o644))
@@ -746,11 +670,7 @@ func TestApplyEditorResultUpdatesComposerAndCleansUpFile(t *testing.T) {
 }
 
 func TestOpenComposerInEditorRequiresEditorAndIgnoresRunning(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
-	m.width = 80
-	m.height = 24
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 80, 24)
 	t.Setenv("EDITOR", "")
 	t.Setenv("VISUAL", "")
 
@@ -777,8 +697,7 @@ func TestOpenComposerInEditorRequiresEditorAndIgnoresRunning(t *testing.T) {
 }
 
 func TestOpenComposerInEditorCreatesDraftAndClearsTransientUI(t *testing.T) {
-	m := newModel(context.Background(), Config{ProfileOptions: []string{"default", "work"}})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{ProfileOptions: []string{"default", "work"}})
 	beforeDrafts, err := filepath.Glob(filepath.Join(os.TempDir(), "kodelet-composer-*.md"))
 	require.NoError(t, err)
 	beforeDraftSet := map[string]struct{}{}
@@ -828,26 +747,19 @@ func TestWriteComposerEditorFileRoundTripsDraft(t *testing.T) {
 }
 
 func TestEditorShortcutUsesCtrlGAndCtrlEPreservesLineEnd(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
-	m.width = 80
-	m.height = 24
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 80, 24)
 	t.Setenv("EDITOR", "")
 	t.Setenv("VISUAL", "")
 	m.textarea.SetValue("hello")
 	m.textarea.SetCursorColumn(0)
 
-	updated, _ := m.Update(keyPressWithMod('e', tea.ModCtrl))
-	m = updated.(model)
-	updated, _ = m.Update(textKeyPress("!"))
-	m = updated.(model)
+	m.step(keyPressWithMod('e', tea.ModCtrl))
+	m.step(textKeyPress("!"))
 
 	assert.Equal(t, "hello!", m.textarea.Value())
 	assert.Empty(t, m.steerError)
 
-	updated, cmd := m.Update(keyPressWithMod('g', tea.ModCtrl))
-	m = updated.(model)
+	cmd := m.step(keyPressWithMod('g', tea.ModCtrl))
 
 	assert.NotNil(t, cmd)
 	assert.Empty(t, m.steerError)
@@ -870,11 +782,7 @@ func TestEditorExecCommandParsesEditorArgs(t *testing.T) {
 }
 
 func TestApplyEditorResultHandlesFailureAndReadError(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
-	m.width = 80
-	m.height = 24
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 80, 24)
 
 	failedPath := filepath.Join(t.TempDir(), "failed.md")
 	require.NoError(t, os.WriteFile(failedPath, []byte("ignored"), 0o644))
@@ -916,7 +824,7 @@ func TestApplyEditorResultHandlesFailureAndReadError(t *testing.T) {
 }
 
 func TestProfileSelectionRefreshesReasoningEffortOptions(t *testing.T) {
-	m := newModel(t.Context(), Config{
+	m := newTestModel(t, Config{
 		Profile:        "flair",
 		ProfileOptions: []string{"flair", "work"},
 		ProfileSettings: map[string]ProfileSettings{
@@ -924,7 +832,6 @@ func TestProfileSelectionRefreshesReasoningEffortOptions(t *testing.T) {
 			" WORK ": {ReasoningEffort: "max", ReasoningEffortOptions: []string{"high", "max"}},
 		},
 	})
-	t.Cleanup(m.cancel)
 
 	m.selectModelOption(modelOption{profile: "work", model: "work-model"})
 
@@ -934,7 +841,7 @@ func TestProfileSelectionRefreshesReasoningEffortOptions(t *testing.T) {
 }
 
 func TestProfileSelectionRestoresAvailableReasoningEfforts(t *testing.T) {
-	m := newModel(t.Context(), Config{
+	m := newTestModel(t, Config{
 		Profile:        "flair",
 		ProfileOptions: []string{"flair", "unrestricted"},
 		ProfileSettings: map[string]ProfileSettings{
@@ -942,7 +849,6 @@ func TestProfileSelectionRestoresAvailableReasoningEfforts(t *testing.T) {
 			"unrestricted": {ReasoningEffort: "high", ReasoningEffortOptions: []string{"none", "low", "medium", "high", "xhigh", "max"}},
 		},
 	})
-	t.Cleanup(m.cancel)
 
 	assert.Equal(t, []string{"medium"}, m.reasoningEffortOptions)
 	assert.False(t, m.canChangeReasoningEffort())
@@ -956,7 +862,7 @@ func TestProfileSelectionRestoresAvailableReasoningEfforts(t *testing.T) {
 }
 
 func TestProfileSelectionDropsUnsupportedExplicitReasoningEffort(t *testing.T) {
-	m := newModel(t.Context(), Config{
+	m := newTestModel(t, Config{
 		Profile:        "flair",
 		ProfileOptions: []string{"flair", "anthropic"},
 		ProfileSettings: map[string]ProfileSettings{
@@ -964,7 +870,6 @@ func TestProfileSelectionDropsUnsupportedExplicitReasoningEffort(t *testing.T) {
 			"anthropic": {ReasoningEffort: "high", ReasoningEffortOptions: []string{"none", "low", "medium", "high", "xhigh", "max"}},
 		},
 	})
-	t.Cleanup(m.cancel)
 
 	m.setReasoningEffort("minimal", true)
 	assert.Equal(t, "minimal", m.reasoningEffort)
@@ -978,11 +883,7 @@ func TestProfileSelectionDropsUnsupportedExplicitReasoningEffort(t *testing.T) {
 }
 
 func TestSlashCommandKeyboardCompletion(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
-	m.width = 80
-	m.height = 24
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 80, 24)
 	m.slashCommands = []slashcommands.Command{
 		{Name: "goal", Description: "Set the active goal"},
 		{Name: "review", Description: "Review changes", Hint: "target"},
@@ -990,18 +891,15 @@ func TestSlashCommandKeyboardCompletion(t *testing.T) {
 	m.textarea.SetValue("/")
 	m.resize()
 
-	updated, cmd := m.Update(keyPress(tea.KeyDown))
-	m = updated.(model)
+	cmd := m.step(keyPress(tea.KeyDown))
 	require.Nil(t, cmd)
 	assert.Equal(t, 0, m.slashCommandIndex)
 
-	updated, cmd = m.Update(keyPress(tea.KeyDown))
-	m = updated.(model)
+	cmd = m.step(keyPress(tea.KeyDown))
 	require.Nil(t, cmd)
 	assert.Equal(t, 1, m.slashCommandIndex)
 
-	updated, cmd = m.Update(keyPress(tea.KeyEnter))
-	m = updated.(model)
+	cmd = m.step(keyPress(tea.KeyEnter))
 	require.Nil(t, cmd)
 	assert.Equal(t, "/review ", m.textarea.Value())
 	assert.Equal(t, -1, m.slashCommandIndex)
@@ -1009,11 +907,7 @@ func TestSlashCommandKeyboardCompletion(t *testing.T) {
 }
 
 func TestSlashCommandTabSelectsFirstMatchAndPreservesIndent(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
-	m.width = 80
-	m.height = 24
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 80, 24)
 	m.slashCommands = []slashcommands.Command{
 		{Name: "goal", Description: "Set the active goal"},
 		{Name: "review", Description: "Review changes"},
@@ -1021,31 +915,24 @@ func TestSlashCommandTabSelectsFirstMatchAndPreservesIndent(t *testing.T) {
 	m.textarea.SetValue("  /rev")
 	m.resize()
 
-	updated, cmd := m.Update(keyPress(tea.KeyTab))
-	m = updated.(model)
+	cmd := m.step(keyPress(tea.KeyTab))
 
 	require.Nil(t, cmd)
 	assert.Equal(t, "  /review ", m.textarea.Value())
 }
 
 func TestSlashCommandEscapeDismissesUntilDraftChanges(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
-	m.width = 80
-	m.height = 24
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 80, 24)
 	m.slashCommands = []slashcommands.Command{{Name: "goal", Description: "Set the active goal"}}
 	m.textarea.SetValue("/")
 	m.resize()
 	require.True(t, m.slashCommandSuggestionsOpen())
 
-	updated, cmd := m.Update(keyPress(tea.KeyEsc))
-	m = updated.(model)
+	cmd := m.step(keyPress(tea.KeyEsc))
 	require.Nil(t, cmd)
 	assert.False(t, m.slashCommandSuggestionsOpen())
 
-	updated, cmd = m.Update(textKeyPress("g"))
-	m = updated.(model)
+	cmd = m.step(textKeyPress("g"))
 	require.NotNil(t, cmd)
 	assert.Equal(t, "/g", m.textarea.Value())
 	assert.True(t, m.slashCommandSuggestionsOpen())
@@ -1078,12 +965,10 @@ func TestExtensionShortcutDispatchesSupportedTeaKeyMessages(t *testing.T) {
 		{name: "function key", key: "f5", msg: keyPress(tea.KeyF5)},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			m := newModel(context.Background(), Config{Runner: &remoteShortcutRunner{}})
-			t.Cleanup(m.cancel)
+			m := newTestModel(t, Config{Runner: &remoteShortcutRunner{}})
 			m.extensionShortcuts = []extensions.Shortcut{{Key: test.key, Description: "Action", ExtensionID: "workspace"}}
 
-			updated, cmd := m.Update(test.msg)
-			m = updated.(model)
+			cmd := m.step(test.msg)
 
 			require.NotNil(t, cmd)
 			require.Len(t, m.shortcutCalls, 1)
@@ -1092,25 +977,22 @@ func TestExtensionShortcutDispatchesSupportedTeaKeyMessages(t *testing.T) {
 }
 
 func TestShortcutSubmissionsWaitForHistoryInOrder(t *testing.T) {
-	m := newModel(t.Context(), Config{ConversationID: "saved", Runner: &recordingRunner{}})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{ConversationID: "saved", Runner: &recordingRunner{}})
 	m.deferSubmitUntilHistory = true
 	m.textarea.SetValue("keep this draft")
 	for id, message := range []string{"/first", "/second"} {
 		m.shortcutCalls[id+1] = m.key
-		updated, cmd := m.Update(extensionShortcutDoneMsg{
+		cmd := m.step(extensionShortcutDoneMsg{
 			callID: id + 1,
 			result: &extensions.ShortcutResult{Action: extensions.ShortcutActionSubmit, Message: message},
 		})
-		m = updated.(model)
 		assert.Nil(t, cmd)
 		assert.Equal(t, "keep this draft", m.textarea.Value())
 	}
 	assert.Equal(t, "/first", m.submitAfterHistoryLoad)
 	assert.Equal(t, []string{"/second"}, m.queuedFollowUps)
 	m.textarea.SetValue("next draft")
-	updated, cmd := m.Update(initialHistoryMsg{loaded: true})
-	m = updated.(model)
+	cmd := m.step(initialHistoryMsg{loaded: true})
 	require.NotNil(t, cmd)
 	require.Len(t, m.entries, 1)
 	assert.Equal(t, "/first", m.entries[0].content)
@@ -1120,15 +1002,13 @@ func TestShortcutSubmissionsWaitForHistoryInOrder(t *testing.T) {
 }
 
 func TestExtensionShortcutDoesNotOverrideActiveSlashSuggestions(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{})
 	m.extensionShortcuts = []extensions.Shortcut{{Key: "ctrl+r", Description: "Refresh", ExtensionID: "workspace"}}
 	m.slashCommands = []slashcommands.Command{{Name: "review", Description: "Review code"}}
 	m.textarea.SetValue("/")
 	require.True(t, m.slashCommandSuggestionsOpen())
 
-	updated, _ := m.Update(keyPressWithMod('r', tea.ModCtrl))
-	m = updated.(model)
+	m.step(keyPressWithMod('r', tea.ModCtrl))
 
 	assert.NotNil(t, m.historySearch)
 	assert.Empty(t, m.shortcutCalls)
@@ -1145,14 +1025,12 @@ func TestExtensionShortcutErrorsDoNotFailConversation(t *testing.T) {
 		{want: "refresh failed", err: errors.New("refresh failed")},
 	} {
 		t.Run(test.want, func(t *testing.T) {
-			m := newModel(t.Context(), Config{})
-			t.Cleanup(m.cancel)
+			m := newTestModel(t, Config{})
 			m.shortcutCalls[7] = m.key
-			updated, cmd := m.Update(extensionShortcutDoneMsg{
+			cmd := m.step(extensionShortcutDoneMsg{
 				callID: 7, key: "ctrl+r", extensionID: "workspace",
 				result: test.result, err: test.err,
 			})
-			m = updated.(model)
 			require.NotNil(t, cmd)
 			assert.Empty(t, m.shortcutCalls)
 			assert.NoError(t, m.err)
@@ -1167,10 +1045,8 @@ func TestExtensionShortcutErrorsDoNotFailConversation(t *testing.T) {
 
 func TestSlashCommandDiscoveryErrorKeepsBuiltIns(t *testing.T) {
 	runner := &remoteDiscoveryRunner{discoveryErr: assert.AnError}
-	m := newModel(t.Context(), Config{Runner: runner, CWD: "../runner-only"})
-	t.Cleanup(m.cancel)
-	updated, _ := m.Update(m.loadRemoteSlashCommands(m.conversationState)())
-	m = updated.(model)
+	m := newTestModel(t, Config{Runner: runner, CWD: "../runner-only"})
+	m.step(m.loadRemoteSlashCommands(m.conversationState)())
 	assert.ErrorIs(t, m.slashCommandErr, assert.AnError)
 	assert.Equal(t, "../runner-only", runner.target.CWD)
 	assert.Equal(t, withTUIBuiltInSlashCommands(nil), m.slashCommands)
@@ -1185,40 +1061,34 @@ func slashCommandNames(commands []slashcommands.Command) []string {
 }
 
 func TestClickModelPickerSelectsProfileAndModelForNewConversation(t *testing.T) {
-	m := newModel(context.Background(), Config{
+	m := newSizedTestModel(t, Config{
 		Profile: "default", ProfileOptions: []string{"default", "work", "prod"},
 		ProfileSettings: map[string]ProfileSettings{
 			"default": {Model: "default-model"},
 			"work":    {Model: "work-model"},
 			"prod":    {Model: "prod-model"},
 		},
-	})
-	t.Cleanup(m.cancel)
-	m.width = 80
-	m.height = 24
-	m.resize()
+	}, 80, 24)
 
 	// Clicking the label toggles the picker; the label row moves below the open picker.
 	for _, wantOpen := range []bool{true, false, true} {
 		modelStart, _, ok := m.modelLabelBoundsInBlock()
 		require.True(t, ok)
-		updated, cmd := m.Update(tea.MouseClickMsg{
+		cmd := m.step(tea.MouseClickMsg{
 			Button: tea.MouseLeft,
 			X:      tuiLeftMargin + modelStart,
 			Y:      m.viewport.Height() + m.modelPickerHeight(),
 		})
-		m = updated.(model)
 		require.Nil(t, cmd)
 		assert.Equal(t, wantOpen, m.modelPickerOpen)
 		assert.Equal(t, "default/default-model", m.modelLabel())
 	}
 
-	updated, cmd := m.Update(tea.MouseClickMsg{
+	cmd := m.step(tea.MouseClickMsg{
 		Button: tea.MouseLeft,
 		X:      tuiLeftMargin,
 		Y:      m.viewport.Height() + 3,
 	})
-	m = updated.(model)
 	require.Nil(t, cmd)
 	assert.False(t, m.modelPickerOpen)
 	assert.Equal(t, "prod", m.profile)
@@ -1226,45 +1096,35 @@ func TestClickModelPickerSelectsProfileAndModelForNewConversation(t *testing.T) 
 }
 
 func TestClickReasoningPickerSelectsEffortForNewConversation(t *testing.T) {
-	m := newModel(context.Background(), Config{
+	m := newSizedTestModel(t, Config{
 		ReasoningEffort:        "medium",
 		ReasoningEffortOptions: []string{"low", "medium", "high"},
-	})
-	t.Cleanup(m.cancel)
-	m.width = 100
-	m.height = 24
-	m.resize()
+	}, 100, 24)
 
 	effortStart, _, ok := m.reasoningEffortLabelBoundsInBlock()
 	require.True(t, ok)
-	updated, cmd := m.Update(tea.MouseClickMsg{
+	cmd := m.step(tea.MouseClickMsg{
 		Button: tea.MouseLeft,
 		X:      tuiLeftMargin + effortStart,
 		Y:      m.viewport.Height(),
 	})
-	m = updated.(model)
 	require.Nil(t, cmd)
 	assert.True(t, m.reasoningPickerOpen)
 
 	pickerStart, _, ok := m.reasoningPickerBoundsInBlock()
 	require.True(t, ok)
-	updated, cmd = m.Update(tea.MouseClickMsg{
+	cmd = m.step(tea.MouseClickMsg{
 		Button: tea.MouseLeft,
 		X:      tuiLeftMargin + pickerStart,
 		Y:      m.viewport.Height() + 2,
 	})
-	m = updated.(model)
 	require.Nil(t, cmd)
 	assert.False(t, m.reasoningPickerOpen)
 	assert.Equal(t, "high", m.reasoningEffort)
 }
 
 func TestTypingInComposerDoesNotMoveViewport(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
-	m.width = 80
-	m.height = 14
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 80, 14)
 	m.entries = []chatEntry{{
 		kind:   entryAssistant,
 		blocks: []assistantBlock{{kind: blockText, text: numberedLines(30)}},
@@ -1273,27 +1133,22 @@ func TestTypingInComposerDoesNotMoveViewport(t *testing.T) {
 	bottomOffset := m.viewport.YOffset()
 	require.Greater(t, bottomOffset, 0)
 
-	updated, _ := m.Update(keyPress(tea.KeyPgUp))
-	m = updated.(model)
+	m.step(keyPress(tea.KeyPgUp))
 	scrolledOffset := m.viewport.YOffset()
 	require.Less(t, scrolledOffset, bottomOffset)
 
-	updated, _ = m.Update(textKeyPress("x"))
-	m = updated.(model)
+	m.step(textKeyPress("x"))
 	assert.Equal(t, scrolledOffset, m.viewport.YOffset())
 	assert.Equal(t, "x", m.textarea.Value())
 
-	updated, _ = m.Update(keyPress(tea.KeyDown))
-	m = updated.(model)
+	m.step(keyPress(tea.KeyDown))
 	assert.Equal(t, scrolledOffset, m.viewport.YOffset())
 
-	updated, _ = m.Update(keyPressWithMod('u', tea.ModCtrl))
-	m = updated.(model)
+	m.step(keyPressWithMod('u', tea.ModCtrl))
 	assert.Equal(t, scrolledOffset, m.viewport.YOffset())
 	assert.Empty(t, m.textarea.Value())
 
-	updated, _ = m.Update(keyPress(tea.KeyPgDown))
-	m = updated.(model)
+	m.step(keyPress(tea.KeyPgDown))
 	assert.Greater(t, m.viewport.YOffset(), scrolledOffset)
 }
 
@@ -1308,11 +1163,7 @@ func TestHorizontalViewportMouseNavigation(t *testing.T) {
 
 func TestSubmitStartsRunAndStreamsRunnerMessages(t *testing.T) {
 	runner := &recordingRunner{conversationID: "conversation-done"}
-	m := newModel(context.Background(), Config{ConversationID: "conversation-123", Profile: "work", CWD: "/tmp", Runner: runner})
-	t.Cleanup(m.cancel)
-	m.width = 100
-	m.height = 30
-	m.resize()
+	m := newSizedTestModel(t, Config{ConversationID: "conversation-123", Profile: "work", CWD: "/tmp", Runner: runner}, 100, 30)
 	m.textarea.SetValue(" hello ")
 
 	cmd := m.submit()
@@ -1351,31 +1202,24 @@ func TestSubmitStartsRunAndStreamsRunnerMessages(t *testing.T) {
 
 func TestCtrlYReasoningPickerSelectsEffortForNewConversation(t *testing.T) {
 	runner := &recordingRunner{conversationID: "conversation-done"}
-	m := newModel(context.Background(), Config{
+	m := newSizedTestModel(t, Config{
 		Profile:                "default",
 		ProfileOptions:         []string{"default", "work"},
 		ReasoningEffort:        "medium",
 		ReasoningEffortOptions: []string{"low", "medium", "high"},
 		Runner:                 runner,
-	})
-	t.Cleanup(m.cancel)
-	m.width = 100
-	m.height = 30
-	m.resize()
+	}, 100, 30)
 
-	updated, cmd := m.Update(keyPressWithMod('y', tea.ModCtrl))
-	m = updated.(model)
+	cmd := m.step(keyPressWithMod('y', tea.ModCtrl))
 	require.Nil(t, cmd)
 	assert.True(t, m.reasoningPickerOpen)
 	assert.Equal(t, 1, m.reasoningPickerIndex)
 
-	updated, cmd = m.Update(keyPress(tea.KeyDown))
-	m = updated.(model)
+	cmd = m.step(keyPress(tea.KeyDown))
 	require.Nil(t, cmd)
 	assert.Equal(t, 2, m.reasoningPickerIndex)
 
-	updated, cmd = m.Update(keyPress(tea.KeyEnter))
-	m = updated.(model)
+	cmd = m.step(keyPress(tea.KeyEnter))
 	require.Nil(t, cmd)
 	assert.False(t, m.reasoningPickerOpen)
 	assert.Equal(t, "high", m.reasoningEffort)
@@ -1391,31 +1235,24 @@ func TestCtrlYReasoningPickerSelectsEffortForNewConversation(t *testing.T) {
 
 func TestReasoningPickerChangesExistingConversationBetweenRuns(t *testing.T) {
 	runner := &recordingRunner{conversationID: "conversation-123"}
-	m := newModel(context.Background(), Config{
+	m := newSizedTestModel(t, Config{
 		ConversationID:         "conversation-123",
 		CWD:                    "/tmp",
 		ReasoningEffort:        "high",
 		ReasoningEffortOptions: []string{"low", "high"},
 		Runner:                 runner,
-	})
-	t.Cleanup(m.cancel)
-	m.width = 100
-	m.height = 30
-	m.resize()
+	}, 100, 30)
 
 	m.running = true
 	assert.False(t, m.canChangeReasoningEffort(), "effort is fixed while a run is in progress")
 	m.running = false
 	require.True(t, m.canChangeReasoningEffort())
 
-	updated, cmd := m.Update(keyPressWithMod('y', tea.ModCtrl))
-	m = updated.(model)
+	cmd := m.step(keyPressWithMod('y', tea.ModCtrl))
 	require.Nil(t, cmd)
 	require.True(t, m.reasoningPickerOpen)
-	updated, _ = m.Update(keyPress(tea.KeyUp))
-	m = updated.(model)
-	updated, _ = m.Update(keyPress(tea.KeyEnter))
-	m = updated.(model)
+	m.step(keyPress(tea.KeyUp))
+	m.step(keyPress(tea.KeyEnter))
 	assert.Equal(t, "low", m.reasoningEffort)
 
 	m.adoptConversationReasoningEffort("high", []string{"low", "high"})
@@ -1431,8 +1268,7 @@ func TestReasoningPickerChangesExistingConversationBetweenRuns(t *testing.T) {
 }
 
 func TestHistorySearchOpensSearchesCyclesAcceptsAndCancels(t *testing.T) {
-	m := newModel(context.Background(), Config{CWD: t.TempDir()})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{CWD: t.TempDir()})
 	m.width = 100
 	m.height = 30
 	m.messageHistory = []string{
@@ -1445,55 +1281,42 @@ func TestHistorySearchOpensSearchesCyclesAcceptsAndCancels(t *testing.T) {
 	m.textarea.SetValue("draft")
 	m.resize()
 
-	updated, cmd := m.Update(keyPressWithMod('r', tea.ModCtrl))
-	m = updated.(model)
+	cmd := m.step(keyPressWithMod('r', tea.ModCtrl))
 	assert.Nil(t, cmd)
 	require.NotNil(t, m.historySearch)
 	assert.Equal(t, "draft", m.textarea.Value())
 	assert.Equal(t, 1, m.historySearchHeight())
 
-	updated, _ = m.Update(textKeyPress("run"))
-	m = updated.(model)
+	m.step(textKeyPress("run"))
 	assert.Equal(t, "run unit tests", m.textarea.Value())
 	require.NotNil(t, m.historySearch)
 	assert.Equal(t, []string{"run unit tests", "run frontend tests"}, m.historySearch.matches)
 
-	updated, _ = m.Update(keyPressWithMod('r', tea.ModCtrl))
-	m = updated.(model)
+	m.step(keyPressWithMod('r', tea.ModCtrl))
 	assert.Equal(t, "run frontend tests", m.textarea.Value())
 
-	updated, _ = m.Update(keyPress(tea.KeyDown))
-	m = updated.(model)
+	m.step(keyPress(tea.KeyDown))
 	assert.Equal(t, "run unit tests", m.textarea.Value())
 
-	updated, _ = m.Update(keyPressWithMod('r', tea.ModCtrl))
-	m = updated.(model)
+	m.step(keyPressWithMod('r', tea.ModCtrl))
 	assert.Equal(t, "run frontend tests", m.textarea.Value())
 
-	updated, _ = m.Update(keyPress(tea.KeyEnter))
-	m = updated.(model)
+	m.step(keyPress(tea.KeyEnter))
 	assert.Nil(t, m.historySearch)
 	assert.Equal(t, "run frontend tests", m.textarea.Value())
 
 	m.textarea.SetValue("another draft")
-	updated, _ = m.Update(keyPressWithMod('r', tea.ModCtrl))
-	m = updated.(model)
-	updated, _ = m.Update(textKeyPress("missing"))
-	m = updated.(model)
+	m.step(keyPressWithMod('r', tea.ModCtrl))
+	m.step(textKeyPress("missing"))
 	assert.Equal(t, "another draft", m.textarea.Value())
-	updated, _ = m.Update(keyPress(tea.KeyEsc))
-	m = updated.(model)
+	m.step(keyPress(tea.KeyEsc))
 	assert.Nil(t, m.historySearch)
 	assert.Equal(t, "another draft", m.textarea.Value())
 
-	updated, _ = m.Update(keyPressWithMod('r', tea.ModCtrl))
-	m = updated.(model)
-	updated, _ = m.Update(textKeyPress("many"))
-	m = updated.(model)
-	updated, _ = m.Update(textKeyPress(" "))
-	m = updated.(model)
-	updated, _ = m.Update(textKeyPress("cores"))
-	m = updated.(model)
+	m.step(keyPressWithMod('r', tea.ModCtrl))
+	m.step(textKeyPress("many"))
+	m.step(textKeyPress(" "))
+	m.step(textKeyPress("cores"))
 	assert.Equal(t, "many cores", m.historySearch.query)
 	assert.Equal(t, "how many cores and rams on this machine?", m.textarea.Value())
 }
@@ -1516,13 +1339,11 @@ func TestHistorySearchPasteAlwaysInsertsText(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			m := newModel(context.Background(), Config{})
-			t.Cleanup(m.cancel)
+			m := newTestModel(t, Config{})
 			m.textarea.SetValue("draft")
 			m.historySearch = &historySearchState{originalDraft: "draft", query: "prefix-"}
 
-			updated, cmd := m.Update(tea.PasteMsg{Content: tt.content})
-			m = updated.(model)
+			cmd := m.step(tea.PasteMsg{Content: tt.content})
 
 			assert.Nil(t, cmd)
 			require.NotNil(t, m.historySearch)
@@ -1533,17 +1354,14 @@ func TestHistorySearchPasteAlwaysInsertsText(t *testing.T) {
 }
 
 func TestHistorySearchRenderingUsesSingleThemedLine(t *testing.T) {
-	m := newModel(context.Background(), Config{CWD: t.TempDir(), Theme: "tokyo-night"})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{CWD: t.TempDir(), Theme: "tokyo-night"})
 	m.width = 80
 	m.height = 24
 	m.messageHistory = []string{"run themed tests"}
 	m.resize()
 
-	updated, _ := m.Update(keyPressWithMod('r', tea.ModCtrl))
-	m = updated.(model)
-	updated, _ = m.Update(textKeyPress("theme"))
-	m = updated.(model)
+	m.step(keyPressWithMod('r', tea.ModCtrl))
+	m.step(textKeyPress("theme"))
 
 	rendered := m.renderHistorySearch()
 	assert.Contains(t, rendered, "reverse-i-search:")
@@ -1556,8 +1374,7 @@ func TestHistorySearchRenderingUsesSingleThemedLine(t *testing.T) {
 	queryStart, _ := styleSequences(historySearchQueryStyle)
 	assert.Contains(t, rendered, queryStart)
 
-	updated, _ = m.Update(textKeyPress(" missing"))
-	m = updated.(model)
+	m.step(textKeyPress(" missing"))
 	rendered = m.renderHistorySearch()
 	assert.Contains(t, rendered, "no matches")
 	errorStart, _ := styleSequences(historySearchErrorStyle)
@@ -1566,11 +1383,7 @@ func TestHistorySearchRenderingUsesSingleThemedLine(t *testing.T) {
 
 func TestSubmitSlashCommandDisplaysRawInputUntilRunnerResponds(t *testing.T) {
 	runner := &recordingRunner{conversationID: "conversation-done"}
-	m := newModel(context.Background(), Config{ConversationID: "conversation-123", Runner: runner})
-	t.Cleanup(m.cancel)
-	m.width = 100
-	m.height = 30
-	m.resize()
+	m := newSizedTestModel(t, Config{ConversationID: "conversation-123", Runner: runner}, 100, 30)
 	m.textarea.SetValue("/goal run ls -la")
 
 	cmd := m.submit()
@@ -1586,8 +1399,7 @@ func TestSubmitSlashCommandDisplaysRawInputUntilRunnerResponds(t *testing.T) {
 
 func TestSubmitWithInjectedRunnerKeepsRelativeCWDAsRequestOnly(t *testing.T) {
 	runner := &recordingRunner{conversationID: "conversation-done"}
-	m := newModel(context.Background(), Config{Runner: runner, ConversationID: "conversation-123", CWD: "./backend"})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{Runner: runner, ConversationID: "conversation-123", CWD: "./backend"})
 	m.textarea.SetValue("hello")
 
 	cmd := m.submit()
@@ -1602,8 +1414,7 @@ func TestSubmitWithInjectedRunnerKeepsRelativeCWDAsRequestOnly(t *testing.T) {
 
 func TestSubmitResumedChatWithoutExplicitCWDDoesNotSendCurrentDirectory(t *testing.T) {
 	runner := &recordingRunner{conversationID: "conversation-done"}
-	m := newModel(t.Context(), Config{ConversationID: "conversation-123", DefaultCWD: "/runner/default", Runner: runner})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{ConversationID: "conversation-123", DefaultCWD: "/runner/default", Runner: runner})
 	m.textarea.SetValue("hello")
 
 	cmd := m.submit()
@@ -1619,8 +1430,7 @@ func TestSubmitResumedChatWithoutExplicitCWDDoesNotSendCurrentDirectory(t *testi
 }
 
 func TestSubmitIgnoresEmptyComposer(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{})
 	m.textarea.SetValue("   ")
 
 	cmd := m.submit()
@@ -1632,8 +1442,7 @@ func TestSubmitIgnoresEmptyComposer(t *testing.T) {
 }
 
 func TestSlashCommandIndexMovementAndMergeHelpers(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{})
 	m.slashCommands = []slashcommands.Command{{Name: "goal", Description: "Set goal"}, {Name: "review", Description: "Review"}}
 	m.textarea.SetValue("/")
 
@@ -1662,18 +1471,13 @@ func TestSlashCommandIndexMovementAndMergeHelpers(t *testing.T) {
 }
 
 func TestStreamingDeltasAreDebouncedBeforeViewportRefresh(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
-	m.width = 80
-	m.height = 24
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 80, 24)
 	m.activeRunID = 1
 	m.running = true
 	m.refreshViewport(true)
 	initialContent := m.viewport.View()
 
-	updated, cmd := m.Update(chatEventMsg{runID: 1, event: chat.ChatEvent{Kind: "text-delta", Delta: "**hello**"}})
-	m = updated.(model)
+	cmd := m.step(chatEventMsg{runID: 1, event: chat.ChatEvent{Kind: "text-delta", Delta: "**hello**"}})
 
 	require.NotNil(t, cmd)
 	require.True(t, m.pendingRefresh)
@@ -1681,19 +1485,14 @@ func TestStreamingDeltasAreDebouncedBeforeViewportRefresh(t *testing.T) {
 	assert.Equal(t, "**hello**", m.entries[0].blocks[0].text)
 	assert.Equal(t, initialContent, m.viewport.View())
 
-	updated, _ = m.Update(transcriptRefreshMsg{})
-	m = updated.(model)
+	m.step(transcriptRefreshMsg{})
 
 	assert.False(t, m.pendingRefresh)
 	assert.Contains(t, xansi.Strip(m.viewport.View()), "hello")
 }
 
 func TestStreamingPreservesViewportAfterUserScrollsUp(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
-	m.width = 80
-	m.height = 14
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 80, 14)
 	m.entries = []chatEntry{{
 		kind:   entryAssistant,
 		blocks: []assistantBlock{{kind: blockText, text: numberedLines(30)}},
@@ -1703,41 +1502,33 @@ func TestStreamingPreservesViewportAfterUserScrollsUp(t *testing.T) {
 	require.Greater(t, bottomOffset, 0)
 	require.True(t, m.autoFollow)
 
-	updated, _ := m.Update(tea.MouseWheelMsg{Button: tea.MouseWheelUp})
-	m = updated.(model)
+	m.step(tea.MouseWheelMsg{Button: tea.MouseWheelUp})
 	scrolledOffset := m.viewport.YOffset()
 	require.Less(t, scrolledOffset, bottomOffset)
 	assert.False(t, m.autoFollow)
 
 	m.running = true
 	m.activeRunID = 1
-	updated, _ = m.Update(chatEventMsg{runID: 1, event: chat.ChatEvent{Kind: "text-delta", Delta: "\nstill streaming"}})
-	m = updated.(model)
+	m.step(chatEventMsg{runID: 1, event: chat.ChatEvent{Kind: "text-delta", Delta: "\nstill streaming"}})
 
 	assert.Equal(t, scrolledOffset, m.viewport.YOffset())
 	assert.False(t, m.autoFollow)
 }
 
 func TestScrollingBackToBottomResumesStreamingAutoFollow(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
-	m.width = 80
-	m.height = 14
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 80, 14)
 	m.entries = []chatEntry{{
 		kind:   entryAssistant,
 		blocks: []assistantBlock{{kind: blockText, text: numberedLines(30)}},
 	}}
 	m.refreshViewport(true)
 
-	updated, _ := m.Update(keyPress(tea.KeyPgUp))
-	m = updated.(model)
+	m.step(keyPress(tea.KeyPgUp))
 	require.False(t, m.autoFollow)
 	require.False(t, m.viewport.AtBottom())
 
 	for range 10 {
-		updated, _ = m.Update(keyPress(tea.KeyPgDown))
-		m = updated.(model)
+		m.step(keyPress(tea.KeyPgDown))
 		if m.viewport.AtBottom() {
 			break
 		}
@@ -1747,8 +1538,7 @@ func TestScrollingBackToBottomResumesStreamingAutoFollow(t *testing.T) {
 
 	m.running = true
 	m.activeRunID = 1
-	updated, _ = m.Update(chatEventMsg{runID: 1, event: chat.ChatEvent{Kind: "text-delta", Delta: "\nnew bottom line"}})
-	m = updated.(model)
+	m.step(chatEventMsg{runID: 1, event: chat.ChatEvent{Kind: "text-delta", Delta: "\nnew bottom line"}})
 
 	assert.True(t, m.viewport.AtBottom())
 	assert.True(t, m.autoFollow)

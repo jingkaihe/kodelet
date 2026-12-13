@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -21,8 +20,7 @@ import (
 )
 
 func TestViewAndFormattingHelpers(t *testing.T) {
-	m := newModel(context.Background(), Config{Profile: " work ", Model: "test", CWD: ""})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{Profile: " work ", Model: "test", CWD: ""})
 
 	emptyView := m.View()
 	assert.Empty(t, emptyView.Content)
@@ -103,8 +101,7 @@ func TestCompactUsageAndQualifiedComposerLabel(t *testing.T) {
 }
 
 func TestShortcutsDialogIncludesExtensionShortcuts(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{})
 	m.width = 100
 	m.height = 40
 	m.extensionShortcuts = []extensions.Shortcut{{
@@ -121,8 +118,7 @@ func TestShortcutsDialogIncludesExtensionShortcuts(t *testing.T) {
 }
 
 func TestRemoteShortcutsDialogDescribesDetachAndExplicitStop(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{})
 	m.width = 100
 	m.height = 40
 
@@ -135,8 +131,7 @@ func TestRemoteShortcutsDialogDescribesDetachAndExplicitStop(t *testing.T) {
 }
 
 func TestShortcutsDialogShowsEffectiveOverrideOnce(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{})
 	m.width = 100
 	m.height = 40
 	m.extensionShortcuts = []extensions.Shortcut{{
@@ -178,11 +173,7 @@ func TestInitialMessageRendersCenteredWithShortcutHint(t *testing.T) {
 func TestShortcutsDialogRendersWithThemeColors(t *testing.T) {
 	for _, themeName := range []string{DefaultThemeName, LightThemeName, "tokyo-night"} {
 		t.Run(themeName, func(t *testing.T) {
-			m := newModel(context.Background(), Config{Theme: themeName})
-			t.Cleanup(m.cancel)
-			m.width = 96
-			m.height = 24
-			m.resize()
+			m := newSizedTestModel(t, Config{Theme: themeName}, 96, 24)
 			m.openShortcutsDialog()
 
 			rawView := m.View().Content
@@ -208,8 +199,7 @@ func TestShortcutsDialogRendersWithThemeColors(t *testing.T) {
 }
 
 func TestNotificationLeavesTranscriptVisibleOutsideItsBox(t *testing.T) {
-	m := newModel(t.Context(), Config{})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{})
 	m.width = 80
 	m.uiNotifications = []uiNotification{{title: "Warning", message: "Check config"}}
 	width := m.contentWidth()
@@ -226,11 +216,7 @@ func TestNotificationLeavesTranscriptVisibleOutsideItsBox(t *testing.T) {
 func TestNotificationSeverityUsesThemeColors(t *testing.T) {
 	for _, themeName := range []string{DefaultThemeName, LightThemeName, "tokyo-night"} {
 		t.Run(themeName, func(t *testing.T) {
-			m := newModel(context.Background(), Config{Theme: themeName})
-			t.Cleanup(m.cancel)
-			m.width = 96
-			m.height = 24
-			m.resize()
+			m := newSizedTestModel(t, Config{Theme: themeName}, 96, 24)
 
 			info := m.renderUINotification(uiNotification{level: uiNotificationInfo, title: "Info", message: "Done"})
 			warning := m.renderUINotification(uiNotification{level: uiNotificationWarning, title: "Warning", message: "Check config"})
@@ -254,7 +240,7 @@ func TestNotificationSeverityUsesThemeColors(t *testing.T) {
 }
 
 func TestProfileModelPickerRendersAboveComposerWithThemeColors(t *testing.T) {
-	m := newModel(context.Background(), Config{
+	m := newSizedTestModel(t, Config{
 		Profile:        "work",
 		ProfileOptions: []string{"default", "work", "prod"},
 		ProfileSettings: map[string]ProfileSettings{
@@ -263,11 +249,7 @@ func TestProfileModelPickerRendersAboveComposerWithThemeColors(t *testing.T) {
 			"prod":    {Model: "prod-model"},
 		},
 		Theme: "tokyo-night",
-	})
-	t.Cleanup(m.cancel)
-	m.width = 80
-	m.height = 24
-	m.resize()
+	}, 80, 24)
 	m.handleModelCommand("")
 	m.modelPickerIndex = 1
 	m.resize()
@@ -297,18 +279,14 @@ func TestProfileModelPickerRendersAboveComposerWithThemeColors(t *testing.T) {
 }
 
 func TestReasoningPickerRendersBesideModel(t *testing.T) {
-	m := newModel(context.Background(), Config{
+	m := newSizedTestModel(t, Config{
 		Profile:                "work",
 		Model:                  "model-a",
 		ProfileOptions:         []string{"default", "work"},
 		ReasoningEffort:        "medium",
 		ReasoningEffortOptions: []string{"low", "medium", "high"},
 		Theme:                  "tokyo-night",
-	})
-	t.Cleanup(m.cancel)
-	m.width = 100
-	m.height = 24
-	m.resize()
+	}, 100, 24)
 	m.openReasoningPicker()
 	m.reasoningPickerIndex = 2
 	m.resize()
@@ -393,12 +371,11 @@ func TestComposerTopLabelVisibilityAndClickBounds(t *testing.T) {
 			// Exercise actual mouse routing, including separators, model text, and
 			// duplicate names that must not acquire a hidden setting's click region.
 			for x := 0; x < tt.outerWidth; x++ {
-				updated, _ := m.Update(tea.MouseClickMsg{
+				m.step(tea.MouseClickMsg{
 					Button: tea.MouseLeft,
 					X:      tuiLeftMargin + x,
 					Y:      m.viewport.Height(),
 				})
-				*m = updated.(model)
 				assert.Equal(t, tt.modelShown && x >= expectedModelStart && x < expectedModelEnd, m.modelPickerOpen, "model click at column %d", x)
 				assert.Equal(t, tt.effortShown && x >= expectedEffortStart && x < expectedEffortEnd, m.reasoningPickerOpen, "effort click at column %d", x)
 				m.modelPickerOpen = false
@@ -420,21 +397,15 @@ func TestComposerSettingsKeyboardShortcutsWithHiddenLabels(t *testing.T) {
 	m.width = 20 + tuiLeftMargin + tuiRightMargin
 	m.resize()
 	assert.Equal(t, "$0.00 · medium", m.inputTopRightLabel())
-	updated, _ := m.Update(keyPressWithMod('t', tea.ModCtrl))
-	*m = updated.(model)
+	m.step(keyPressWithMod('t', tea.ModCtrl))
 	assert.True(t, m.modelPickerOpen)
-	updated, _ = m.Update(keyPressWithMod('y', tea.ModCtrl))
-	*m = updated.(model)
+	m.step(keyPressWithMod('y', tea.ModCtrl))
 	assert.False(t, m.modelPickerOpen)
 	assert.True(t, m.reasoningPickerOpen)
 }
 
 func TestSlashCommandSuggestionsRenderAboveComposerWithThemeColors(t *testing.T) {
-	m := newModel(context.Background(), Config{Theme: "tokyo-night", Profile: "flair", Model: "test-model"})
-	t.Cleanup(m.cancel)
-	m.width = 160
-	m.height = 24
-	m.resize()
+	m := newSizedTestModel(t, Config{Theme: "tokyo-night", Profile: "flair", Model: "test-model"}, 160, 24)
 	m.slashCommands = []slashcommands.Command{
 		{Name: "goal", Description: "Set the active goal", Hint: "objective"},
 		{Name: "review", Description: "Review changes", Hint: "target", Placeholder: "/review target"},
@@ -466,11 +437,7 @@ func TestSlashCommandSuggestionsRenderAboveComposerWithThemeColors(t *testing.T)
 }
 
 func TestSlashCommandUsageHintRendersInComposerPlaceholder(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
-	m.width = 100
-	m.height = 24
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 100, 24)
 	m.slashCommands = []slashcommands.Command{{
 		Name:        "review",
 		Description: "Review changes",
@@ -486,11 +453,7 @@ func TestSlashCommandUsageHintRendersInComposerPlaceholder(t *testing.T) {
 }
 
 func TestSlashCommandSuggestionsUseCompactRowLimits(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
-	m.width = 120
-	m.height = 40
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 120, 40)
 	for i := 0; i < 10; i++ {
 		m.slashCommands = append(m.slashCommands, slashcommands.Command{Name: fmt.Sprintf("cmd-%d", i), Description: "Command description"})
 	}
@@ -506,11 +469,7 @@ func TestSlashCommandSuggestionsUseCompactRowLimits(t *testing.T) {
 }
 
 func TestUISelectDialogRendersVisibleWindowAndScrollMarkers(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
-	m.width = 80
-	m.height = 14
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 80, 14)
 	options := []string{"one", "two", "three", "four", "five", "six"}
 	m.openUIPrompt(uiPromptState{
 		mode:        uiPromptSelect,
@@ -533,11 +492,7 @@ func TestUISelectDialogRendersVisibleWindowAndScrollMarkers(t *testing.T) {
 }
 
 func TestRunningIndicatorRendersInComposerBottomBorder(t *testing.T) {
-	m := newModel(context.Background(), Config{CWD: "/tmp/kodelet-workspace"})
-	t.Cleanup(m.cancel)
-	m.width = 72
-	m.height = 12
-	m.resize()
+	m := newSizedTestModel(t, Config{CWD: "/tmp/kodelet-workspace"}, 72, 12)
 	m.running = true
 	m.entries = []chatEntry{{kind: entryUser, content: "hello"}}
 	m.refreshViewport(true)
@@ -603,8 +558,7 @@ func TestRunningIndicatorRendersInComposerBottomBorder(t *testing.T) {
 }
 
 func TestReadinessLabelPreservesActivityPriority(t *testing.T) {
-	m := newModel(t.Context(), Config{})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{})
 	m.resourcesLoading = false
 	m.readyDuration = 1200 * time.Millisecond
 	assert.Equal(t, "Ready · 1.2 s", m.inputBottomLeftLabel())
@@ -622,18 +576,14 @@ func TestReadinessLabelPreservesActivityPriority(t *testing.T) {
 func TestStartupAndReloadLabelsUseExistingSpinner(t *testing.T) {
 	for _, label := range []string{"Starting…", "Loading extensions…", "Reloading extensions…"} {
 		t.Run(label, func(t *testing.T) {
-			m := newModel(t.Context(), Config{})
-			t.Cleanup(m.cancel)
-			m.width, m.height = 80, 12
-			m.resize()
+			m := newSizedTestModel(t, Config{}, 80, 12)
 			m.startupPending = label == "Starting…"
 			m.resourceReload = label == "Reloading extensions…"
 			m.resourcesLoading = label == "Loading extensions…" || m.resourceReload
 			firstGlyph := m.spinnerGlyph()
 			assert.Equal(t, firstGlyph+" "+label, m.inputBottomLeftLabel())
 			assert.Contains(t, xansi.Strip(m.View().Content), firstGlyph+" "+label)
-			updated, command := m.Update(spinner.TickMsg{})
-			m = updated.(model)
+			command := m.step(spinner.TickMsg{})
 			assert.NotNil(t, command)
 			assert.NotEqual(t, firstGlyph, m.spinnerGlyph())
 			assert.Equal(t, m.spinnerGlyph()+" "+label, m.inputBottomLeftLabel())
@@ -649,11 +599,7 @@ func TestStartupAndReloadLabelsUseExistingSpinner(t *testing.T) {
 }
 
 func TestTranscriptSpinnerAnimatesWithoutViewportRefresh(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
-	m.width = 80
-	m.height = 40
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 80, 40)
 	m.running = true
 	result := tooltypes.StructuredToolResult{
 		ToolName: "code_execute",
@@ -689,8 +635,7 @@ func TestTranscriptSpinnerAnimatesWithoutViewportRefresh(t *testing.T) {
 		assert.Contains(t, firstView, firstGlyph+" "+label)
 	}
 
-	updated, _ := m.Update(spinner.TickMsg{})
-	m = updated.(model)
+	m.step(spinner.TickMsg{})
 	secondGlyph := m.spinnerGlyph()
 	secondView := xansi.Strip(m.View().Content)
 
@@ -705,11 +650,7 @@ func TestTranscriptSpinnerAnimatesWithoutViewportRefresh(t *testing.T) {
 }
 
 func TestElapsedPlaceholdersUpdateMultipleToolsWithoutViewportRefresh(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
-	m.width = 80
-	m.height = 24
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 80, 24)
 	m.running = true
 	observedAt := time.Now().Add(time.Hour)
 	taskResult := &tooltypes.StructuredToolResult{
@@ -753,8 +694,7 @@ func TestElapsedPlaceholdersUpdateMultipleToolsWithoutViewportRefresh(t *testing
 
 	taskResult.Timestamp = time.Now().Add(-10 * time.Second)
 	bashResult.Timestamp = time.Now().Add(-2 * time.Second)
-	updated, _ := m.Update(spinner.TickMsg{})
-	m = updated.(model)
+	m.step(spinner.TickMsg{})
 	updatedView := xansi.Strip(m.View().Content)
 
 	assert.Equal(t, cachedTranscript, m.viewport.View())
@@ -781,11 +721,7 @@ func TestElapsedPlaceholderSurvivesWrapping(t *testing.T) {
 }
 
 func TestElapsedPlaceholderOverflowRebuildsTranscriptAtWiderValue(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
-	m.width = 80
-	m.height = 24
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 80, 24)
 	m.running = true
 	taskResult := &tooltypes.StructuredToolResult{
 		ToolName:  "code_search",
@@ -813,8 +749,7 @@ func TestElapsedPlaceholderOverflowRebuildsTranscriptAtWiderValue(t *testing.T) 
 	cachedTranscript := m.viewport.View()
 
 	taskResult.Timestamp = time.Now().Add(-2 * time.Minute)
-	updated, _ := m.Update(spinner.TickMsg{})
-	m = updated.(model)
+	m.step(spinner.TickMsg{})
 
 	require.Len(t, m.transcriptElapsedClocks, 1)
 	assert.Equal(t, 8, m.transcriptElapsedClocks[0].width)
@@ -823,11 +758,7 @@ func TestElapsedPlaceholderOverflowRebuildsTranscriptAtWiderValue(t *testing.T) 
 }
 
 func TestElapsedPlaceholdersResetWhenSwitchingConversations(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
-	m.width = 80
-	m.height = 24
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 80, 24)
 	first := m.conversationState
 	first.running = true
 	first.entries = []chatEntry{{
@@ -879,8 +810,7 @@ func TestComposerLabelThemeColors(t *testing.T) {
 }
 
 func TestNewModelUsesConfiguredTheme(t *testing.T) {
-	m := newModel(context.Background(), Config{Theme: " tokyo-night "})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{Theme: " tokyo-night "})
 
 	assert.Equal(t, "tokyo-night", m.theme.Name)
 }

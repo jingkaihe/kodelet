@@ -46,6 +46,28 @@ func numberedLines(count int) string {
 
 var _ tea.Model = model{}
 
+func newTestModel(t *testing.T, config Config) model {
+	t.Helper()
+	m := newModel(t.Context(), config)
+	t.Cleanup(m.cancel)
+	return m
+}
+
+func newSizedTestModel(t *testing.T, config Config, width, height int) model {
+	t.Helper()
+	m := newTestModel(t, config)
+	m.width, m.height = width, height
+	m.resize()
+	return m
+}
+
+// step keeps the next Bubble Tea model and leaves command execution to the test.
+func (m *model) step(msg tea.Msg) tea.Cmd {
+	next, cmd := m.Update(msg)
+	*m = next.(model)
+	return cmd
+}
+
 func TestRunRequiresExplicitDaemonRunnerBeforeLocalInitialization(t *testing.T) {
 	base := filepath.Join(t.TempDir(), "not-a-directory")
 	require.NoError(t, os.WriteFile(base, []byte("unchanged"), 0o600))
@@ -88,7 +110,7 @@ func TestRunRejectsRedirectedTerminalBeforeInitialization(t *testing.T) {
 func TestDeferredInitializationKeepsComposerResponsive(t *testing.T) {
 	started, release := make(chan struct{}), make(chan struct{})
 	runner := &remoteDiscoveryRunner{}
-	m := newModel(t.Context(), Config{Theme: DefaultThemeName, Initialize: func(ctx context.Context) (Config, error) {
+	m := newTestModel(t, Config{Theme: DefaultThemeName, Initialize: func(ctx context.Context) (Config, error) {
 		close(started)
 		select {
 		case <-release:
@@ -97,7 +119,6 @@ func TestDeferredInitializationKeepsComposerResponsive(t *testing.T) {
 			return Config{}, ctx.Err()
 		}
 	}})
-	t.Cleanup(m.cancel)
 	batch := m.Init()().(tea.BatchMsg)
 	require.Len(t, batch, 4, "bootstrap must not start history or discovery before configuration is ready")
 	done := make(chan tea.Msg, 1)
@@ -107,16 +128,12 @@ func TestDeferredInitializationKeepsComposerResponsive(t *testing.T) {
 	case <-time.After(time.Second):
 		require.FailNow(t, "initializer did not start")
 	}
-	updated, _ := m.Update(tea.WindowSizeMsg{Width: 90, Height: 20})
-	m = updated.(model)
-	updated, _ = m.Update(textKeyPress("draft while starting"))
-	m = updated.(model)
+	m.step(tea.WindowSizeMsg{Width: 90, Height: 20})
+	m.step(textKeyPress("draft while starting"))
 	assert.Contains(t, xansi.Strip(m.View().Content), "draft while starting")
 	assert.Contains(t, xansi.Strip(m.View().Content), "Starting…")
-	updated, _ = m.Update(tea.WindowSizeMsg{Width: 100, Height: 25})
-	m = updated.(model)
-	updated, command := m.Update(keyPress(tea.KeyEnter))
-	m = updated.(model)
+	m.step(tea.WindowSizeMsg{Width: 100, Height: 25})
+	command := m.step(keyPress(tea.KeyEnter))
 	assert.Nil(t, command)
 	assert.Nil(t, m.submit())
 	assert.Nil(t, m.startConversationRun(m.conversationState, "must not run"))
@@ -129,8 +146,7 @@ func TestDeferredInitializationKeepsComposerResponsive(t *testing.T) {
 	result := receiveRunMsg(t, done)
 	assert.Nil(t, m.runner, "the worker must not install configuration outside Update")
 	m.startupStartedAt = time.Now().Add(-1200 * time.Millisecond)
-	updated, history := m.Update(result)
-	m = updated.(model)
+	history := m.step(result)
 	require.NotNil(t, history)
 	assert.False(t, m.startupPending)
 	assert.Same(t, runner, m.runner)
@@ -150,12 +166,10 @@ func TestDeferredInitializationKeepsComposerResponsive(t *testing.T) {
 	assert.Equal(t, DefaultThemeName, m.themeSelection)
 	assert.Equal(t, m.spinnerGlyph()+" Loading extensions…", m.inputBottomLeftLabel())
 	assert.Empty(t, runner.target, "resource discovery must remain asynchronous")
-	updated, discovery := m.Update(history())
-	m = updated.(model)
+	discovery := m.step(history())
 	require.NotNil(t, discovery)
 	assert.True(t, m.resourcesLoading)
-	updated, _ = m.Update(discovery())
-	m = updated.(model)
+	m.step(discovery())
 	assert.False(t, m.resourcesLoading)
 	assert.GreaterOrEqual(t, m.readyDuration, 1200*time.Millisecond, "ready timing includes bootstrap, not just command discovery")
 	assert.Contains(t, m.inputBottomLeftLabel(), "Ready · ")
@@ -175,13 +189,9 @@ func TestDeferredInitializationFailurePreservesDraft(t *testing.T) {
 		{name: "missing connection", want: "did not return a server connection"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			m := newModel(t.Context(), Config{Initialize: func(context.Context) (Config, error) { return Config{}, test.err }})
-			t.Cleanup(m.cancel)
-			m.width, m.height = 100, 25
-			m.resize()
+			m := newSizedTestModel(t, Config{Initialize: func(context.Context) (Config, error) { return Config{}, test.err }}, 100, 25)
 			m.textarea.SetValue("keep this draft")
-			updated, next := m.Update(m.initializeCommand()())
-			m = updated.(model)
+			next := m.step(m.initializeCommand()())
 			assert.Nil(t, next)
 			assert.False(t, m.startupPending)
 			require.ErrorContains(t, m.startupErr, test.want)
@@ -190,8 +200,7 @@ func TestDeferredInitializationFailurePreservesDraft(t *testing.T) {
 			assert.Equal(t, "Startup failed", m.inputBottomLeftLabel())
 			assert.Nil(t, m.submit())
 			assert.False(t, m.running)
-			updated, next = m.Update(keyPress(tea.KeyEnter))
-			m = updated.(model)
+			next = m.step(keyPress(tea.KeyEnter))
 			assert.Nil(t, next)
 			assert.Equal(t, "keep this draft", m.textarea.Value())
 			_, quit := m.Update(keyPressWithMod('d', tea.ModCtrl))
@@ -216,13 +225,12 @@ func TestDeferredInitializationClosesLateAndInstalledRunners(t *testing.T) {
 	for _, phase := range []string{"before result", "before install", "after install"} {
 		t.Run(phase, func(t *testing.T) {
 			runner := &closableStartupRunner{}
-			m := newModel(t.Context(), Config{Initialize: func(ctx context.Context) (Config, error) {
+			m := newTestModel(t, Config{Initialize: func(ctx context.Context) (Config, error) {
 				if phase == "before result" {
 					<-ctx.Done()
 				}
 				return Config{Runner: runner}, nil
 			}})
-			t.Cleanup(m.cancel)
 			initialize := m.initializeCommand()
 			if phase == "before result" {
 				_, quit := m.Update(keyPressWithMod('c', tea.ModCtrl))
@@ -233,8 +241,7 @@ func TestDeferredInitializationClosesLateAndInstalledRunners(t *testing.T) {
 			if phase == "before install" {
 				m.cancel()
 			}
-			updated, _ := m.Update(result)
-			m = updated.(model)
+			m.step(result)
 			if phase == "after install" {
 				assert.Same(t, runner, m.runner)
 				m.cancel()
@@ -251,21 +258,18 @@ func TestDeferredInitializationClosesLateAndInstalledRunners(t *testing.T) {
 
 func TestDeferredInitializationInstallsResumedHistorySource(t *testing.T) {
 	runner := &conversationSourceRunner{history: chat.ConversationHistory{ID: "saved", CWD: "/runner/saved", Profile: "work"}}
-	m := newModel(t.Context(), Config{Initialize: func(context.Context) (Config, error) {
+	m := newTestModel(t, Config{Initialize: func(context.Context) (Config, error) {
 		return Config{Runner: runner, ConversationID: "saved", CWD: "/runner/saved", Profile: "work"}, nil
 	}})
-	t.Cleanup(m.cancel)
 	m.textarea.SetValue("draft")
-	updated, history := m.Update(m.initializeCommand()())
-	m = updated.(model)
+	history := m.step(m.initializeCommand()())
 	assert.Same(t, runner, m.conversationSource)
 	assert.Equal(t, "saved", m.activeConversationKey)
 	assert.Same(t, m.conversationState, m.conversations["saved"])
 	assert.True(t, m.initialHistoryPending)
 	assert.Equal(t, "Loading conversation…", m.inputBottomLeftLabel())
 	require.NotNil(t, history)
-	updated, _ = m.Update(history())
-	m = updated.(model)
+	m.step(history())
 	assert.False(t, m.initialHistoryPending)
 	assert.True(t, m.loaded)
 	assert.Equal(t, "draft", m.textarea.Value())
@@ -289,20 +293,17 @@ func (r *remoteDiscoveryRunner) DiscoverWorkspace(_ context.Context, target chat
 
 func TestRemoteSlashDiscoveryUsesRunnerTargetAndDiscardsStaleDirectory(t *testing.T) {
 	runner := &remoteDiscoveryRunner{}
-	m := newModel(t.Context(), Config{Runner: runner, CWD: "../only-on-runner", Profile: "model-profile", EnvironmentProfile: "review"})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{Runner: runner, CWD: "../only-on-runner", Profile: "model-profile", EnvironmentProfile: "review"})
 	command := m.loadRemoteSlashCommands(m.conversationState)
 	require.NotNil(t, command)
 	message := command().(slashCommandsMsg)
 	assert.Equal(t, chat.WorkspaceTarget{CWD: "../only-on-runner", Profile: "model-profile", EnvironmentProfile: "review"}, runner.target)
-	updated, next := m.Update(message)
-	m = updated.(model)
+	next := m.step(message)
 	assert.Contains(t, slashCommandNames(m.slashCommands), "runner-only")
 	assert.Nil(t, next)
 	m.requestedCWD = "/different/runner-directory"
 	m.slashCommands = withTUIBuiltInSlashCommands(nil)
-	updated, _ = m.Update(message)
-	m = updated.(model)
+	m.step(message)
 	assert.NotContains(t, slashCommandNames(m.slashCommands), "runner-only")
 	m.profile = "default"
 	m.loadRemoteSlashCommands(m.conversationState)()
@@ -320,15 +321,13 @@ func TestResourcesReloadedRefreshesConversationCommandsAndShortcuts(t *testing.T
 				Shortcuts: []protocol.ShortcutDescriptor{{Key: "ctrl+r", ExtensionID: "removed", Generation: 1}},
 				Digest:    "old-digest",
 			}}
-			m := newModel(t.Context(), Config{
+			m := newTestModel(t, Config{
 				Runner: runner, ConversationID: "reloaded-conversation", CWD: "/runner/workspace",
 			})
-			t.Cleanup(m.cancel)
 			state := m.conversationState
 			state.initialHistoryPending = false
 			stale := m.loadRemoteSlashCommands(state)().(slashCommandsMsg)
-			updated, _ := m.Update(stale)
-			m = updated.(model)
+			m.step(stale)
 			require.Contains(t, slashCommandNames(state.slashCommands), "removed-command")
 			require.Len(t, state.extensionShortcuts, 1)
 			require.NotNil(t, m.startConversationRun(state, "/reload"))
@@ -351,10 +350,9 @@ func TestResourcesReloadedRefreshesConversationCommandsAndShortcuts(t *testing.T
 				ExtensionCount: new(3),
 			}
 
-			updated, cmd := m.Update(chatEventMsg{runID: runID, event: chat.ChatEvent{
+			cmd := m.step(chatEventMsg{runID: runID, event: chat.ChatEvent{
 				Kind: "resources-reloaded", ConversationID: state.conversationID, CWD: "/runner/workspace",
 			}})
-			m = updated.(model)
 			require.NotNil(t, cmd)
 			batch, ok := cmd().(tea.BatchMsg)
 			require.True(t, ok)
@@ -364,13 +362,11 @@ func TestResourcesReloadedRefreshesConversationCommandsAndShortcuts(t *testing.T
 			assert.Empty(t, state.shortcutDigest)
 			assert.Equal(t, "/runner/workspace", state.requestedCWD)
 
-			updated, _ = m.Update(stale)
-			m = updated.(model)
+			m.step(stale)
 			assert.NotContains(t, slashCommandNames(state.slashCommands), "removed-command")
 			assert.Empty(t, state.extensionShortcuts)
 
-			updated, _ = m.Update(chatDoneMsg{runID: runID})
-			m = updated.(model)
+			m.step(chatDoneMsg{runID: runID})
 			assert.False(t, state.running)
 			if !background {
 				assert.Equal(t, m.spinnerGlyph()+" Reloading extensions…", m.inputBottomLeftLabel())
@@ -379,8 +375,7 @@ func TestResourcesReloadedRefreshesConversationCommandsAndShortcuts(t *testing.T
 			assert.Positive(t, refreshed.readyDuration)
 			refreshed.readyDuration = 627 * time.Millisecond
 			assert.Equal(t, chat.WorkspaceTarget{ConversationID: state.conversationID}, runner.target)
-			updated, _ = m.Update(refreshed)
-			m = updated.(model)
+			m.step(refreshed)
 			assert.Contains(t, slashCommandNames(state.slashCommands), "fresh-command")
 			assert.NotContains(t, slashCommandNames(state.slashCommands), "removed-command")
 			require.Len(t, state.extensionShortcuts, 1)
@@ -404,20 +399,17 @@ func TestResourcesReloadedRefreshesConversationCommandsAndShortcuts(t *testing.T
 
 func TestRemoteDiscoveryReadinessIgnoresStaleResults(t *testing.T) {
 	runner := &remoteDiscoveryRunner{}
-	m := newModel(t.Context(), Config{Runner: runner, CWD: "/runner/workspace", Profile: "work"})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{Runner: runner, CWD: "/runner/workspace", Profile: "work"})
 	stale := m.loadRemoteSlashCommands(m.conversationState)().(slashCommandsMsg)
 	current := m.loadRemoteSlashCommands(m.conversationState)().(slashCommandsMsg)
 	stale.readyDuration = 9 * time.Second
 	stale.extensionCount = new(9)
 	current.readyDuration = 627 * time.Millisecond
-	updated, _ := m.Update(stale)
-	m = updated.(model)
+	m.step(stale)
 	assert.True(t, m.resourcesLoading)
 	assert.Zero(t, m.readyDuration)
 	assert.Nil(t, m.extensionCount)
-	updated, _ = m.Update(current)
-	m = updated.(model)
+	m.step(current)
 	assert.False(t, m.resourcesLoading)
 	assert.Equal(t, "Ready · 627 ms", m.inputBottomLeftLabel())
 	for _, staleTarget := range []string{"directory", "profile", "conversation"} {
@@ -431,13 +423,11 @@ func TestRemoteDiscoveryReadinessIgnoresStaleResults(t *testing.T) {
 			message.conversationID = "old-conversation"
 		}
 		message.err = assert.AnError
-		updated, _ = m.Update(message)
-		m = updated.(model)
+		m.step(message)
 		assert.Equal(t, "Ready · 627 ms", m.inputBottomLeftLabel(), staleTarget)
 	}
 	current.err = assert.AnError
-	updated, _ = m.Update(current)
-	m = updated.(model)
+	m.step(current)
 	assert.Equal(t, "Could not load commands", m.inputBottomLeftLabel())
 	assert.Zero(t, m.readyDuration)
 }
@@ -459,13 +449,11 @@ func TestRemoteDiscoveryReadinessLabels(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			runner := &remoteShortcutRunner{discovery: protocol.WorkspaceDiscoverResult{ExtensionCount: test.count}}
-			m := newModel(t.Context(), Config{Runner: runner})
-			t.Cleanup(m.cancel)
+			m := newTestModel(t, Config{Runner: runner})
 			message := m.loadRemoteSlashCommands(m.conversationState)().(slashCommandsMsg)
 			assert.Equal(t, test.count, message.extensionCount)
 			message.readyDuration = test.duration
-			updated, _ := m.Update(message)
-			m = updated.(model)
+			m.step(message)
 			assert.Equal(t, test.count, m.extensionCount)
 			assert.Equal(t, test.want, m.inputBottomLeftLabel())
 		})
@@ -476,12 +464,10 @@ func TestConversationReadinessEndsAtFirstRun(t *testing.T) {
 	for _, initialDiscovery := range []string{"pending", "complete"} {
 		t.Run(initialDiscovery, func(t *testing.T) {
 			runner := &remoteShortcutRunner{discovery: protocol.WorkspaceDiscoverResult{ExtensionCount: new(9)}}
-			m := newModel(t.Context(), Config{Runner: runner})
-			t.Cleanup(m.cancel)
+			m := newTestModel(t, Config{Runner: runner})
 			discover := m.loadRemoteSlashCommands(m.conversationState)
 			if initialDiscovery == "complete" {
-				updated, _ := m.Update(discover())
-				m = updated.(model)
+				m.step(discover())
 				assert.Contains(t, m.inputBottomLeftLabel(), "9 extensions · ")
 			}
 			m.textarea.SetValue("first turn")
@@ -492,12 +478,10 @@ func TestConversationReadinessEndsAtFirstRun(t *testing.T) {
 			assert.False(t, m.resourcesLoading)
 			assert.True(t, m.readinessStartedAt.IsZero(), "a pending startup must not include the model response")
 			assert.Zero(t, m.readyDuration)
-			updated, _ := m.Update(chatDoneMsg{runID: m.activeRunID, conversationKey: m.activeConversationKey, conversationID: m.conversationID})
-			m = updated.(model)
+			m.step(chatDoneMsg{runID: m.activeRunID, conversationKey: m.activeConversationKey, conversationID: m.conversationID})
 			assert.False(t, m.running)
 			assert.Empty(t, m.inputBottomLeftLabel())
-			updated, _ = m.Update(discover())
-			m = updated.(model)
+			m.step(discover())
 			assert.Empty(t, m.inputBottomLeftLabel(), "late unsaved discovery cannot restore the badge")
 			refresh := m.loadRemoteSlashCommands(m.conversationState)
 			assert.False(t, m.resourcesLoading)
@@ -506,8 +490,7 @@ func TestConversationReadinessEndsAtFirstRun(t *testing.T) {
 			message := refresh().(slashCommandsMsg)
 			assert.Zero(t, message.readyDuration)
 			message.readyDuration = 5 * time.Second
-			updated, _ = m.Update(message)
-			m = updated.(model)
+			m.step(message)
 			assert.Zero(t, m.readyDuration)
 			assert.Empty(t, m.inputBottomLeftLabel(), "later refreshes cannot restore the badge")
 		})
@@ -515,20 +498,17 @@ func TestConversationReadinessEndsAtFirstRun(t *testing.T) {
 }
 
 func TestResumedReadinessStaysHiddenAcrossBackgroundDiscovery(t *testing.T) {
-	m := newModel(t.Context(), Config{Runner: &remoteDiscoveryRunner{}, ConversationID: "saved"})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{Runner: &remoteDiscoveryRunner{}, ConversationID: "saved"})
 	state := m.conversationState
 	assert.True(t, state.readinessStartedAt.IsZero())
-	updated, discover := m.Update(initialHistoryMsg{conversationKey: state.key, loaded: true, entries: []chatEntry{{kind: entryUser, content: "earlier turn"}}})
-	m = updated.(model)
+	discover := m.step(initialHistoryMsg{conversationKey: state.key, loaded: true, entries: []chatEntry{{kind: entryUser, content: "earlier turn"}}})
 	require.NotNil(t, discover)
 	assert.Empty(t, m.inputBottomLeftLabel())
 	other := newConversationState("other", "", false, m.conversationDefaults)
 	other.readyDuration = 42 * time.Millisecond
 	m.conversations[other.key] = other
 	_, _ = m.activateConversation(other.key)
-	updated, _ = m.Update(discover())
-	m = updated.(model)
+	m.step(discover())
 	assert.Equal(t, "Ready · 42 ms", m.inputBottomLeftLabel(), "background discovery must not change the active conversation's readiness")
 	assert.Zero(t, state.readyDuration)
 	state.streamRunID = 1
@@ -541,8 +521,7 @@ func TestResumedReadinessStaysHiddenAcrossBackgroundDiscovery(t *testing.T) {
 	m.finishObservedConversationRun(state, 1, chat.ChatEvent{Kind: "done", ConversationID: state.conversationID})
 	assert.False(t, m.running)
 	assert.Empty(t, m.inputBottomLeftLabel())
-	updated, _ = m.Update(m.loadRemoteSlashCommands(state)())
-	m = updated.(model)
+	m.step(m.loadRemoteSlashCommands(state)())
 	assert.Empty(t, m.inputBottomLeftLabel())
 }
 
@@ -565,8 +544,7 @@ func TestRemoteSlashDiscoveryMatchesConversationTargetNotDisplayProfile(t *testi
 				Commands:  []slashcommands.Command{{Name: "discovered-command"}},
 				Shortcuts: []protocol.ShortcutDescriptor{{Key: "ctrl+r", ExtensionID: "discovered", Generation: 1}}, Digest: "discovered-digest",
 			}}
-			m := newModel(t.Context(), Config{Runner: runner, CWD: "/runner/project", Profile: "work", ConversationID: test.conversationID})
-			t.Cleanup(m.cancel)
+			m := newTestModel(t, Config{Runner: runner, CWD: "/runner/project", Profile: "work", ConversationID: test.conversationID})
 			state := m.conversationState
 			discover := m.loadRemoteSlashCommands(state)
 			state.conversationID = test.nextID
@@ -583,8 +561,7 @@ func TestRemoteSlashDiscoveryMatchesConversationTargetNotDisplayProfile(t *testi
 			if test.conversationID != "" {
 				assert.Empty(t, message.profile, "saved discovery must use the server-pinned profile")
 			}
-			updated, cmd := m.Update(message)
-			m = updated.(model)
+			cmd := m.step(message)
 			assert.Nil(t, cmd)
 			if test.accept {
 				assert.Contains(t, slashCommandNames(state.slashCommands), "discovered-command")
@@ -605,18 +582,16 @@ func TestRemoteSlashDiscoveryMatchesConversationTargetNotDisplayProfile(t *testi
 }
 
 func TestNewModelDoesNotConstructRunner(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{})
 	assert.Nil(t, m.runner)
 }
 
 func TestNewModelRemoteModeKeepsDisplayWorkspaceWithoutLocalDiscovery(t *testing.T) {
 	runner := &recordingRunner{}
-	m := newModel(context.Background(), Config{
+	m := newTestModel(t, Config{
 		DefaultCWD: "~/runner/kodelet",
 		Runner:     runner,
 	})
-	t.Cleanup(m.cancel)
 
 	assert.Equal(t, "~/runner/kodelet", m.cwd)
 	assert.Empty(t, m.requestedCWD)
@@ -632,12 +607,11 @@ func TestNewModelRemoteModeKeepsDisplayWorkspaceWithoutLocalDiscovery(t *testing
 }
 
 func TestNewModelRemoteModeKeepsExplicitRequestedCWD(t *testing.T) {
-	m := newModel(context.Background(), Config{
+	m := newTestModel(t, Config{
 		CWD:        "../other-project",
 		DefaultCWD: "~/runner/kodelet",
 		Runner:     &recordingRunner{},
 	})
-	t.Cleanup(m.cancel)
 
 	assert.Equal(t, "../other-project", m.cwd)
 	assert.Equal(t, "../other-project", m.requestedCWD)
@@ -649,23 +623,19 @@ func TestDisplayCWDPreservesServerCompactedWorkspace(t *testing.T) {
 }
 
 func TestRemoteModelCanSelectTUISlashCommand(t *testing.T) {
-	m := newModel(context.Background(), Config{Runner: &recordingRunner{}})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{Runner: &recordingRunner{}})
 	m.textarea.SetValue("/sess")
 
 	assert.True(t, m.slashCommandSuggestionsOpen())
-	updated, _ := m.Update(keyPress(tea.KeyEnter))
-	m = updated.(model)
+	m.step(keyPress(tea.KeyEnter))
 	assert.Equal(t, "/sessions ", m.textarea.Value())
 
-	updated, _ = m.Update(keyPress(tea.KeyEnter))
-	m = updated.(model)
+	m.step(keyPress(tea.KeyEnter))
 	assert.NotNil(t, m.conversationPicker)
 }
 
 func TestNewModelProvidesIdleExtensionUIBroker(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{})
 
 	_, hasInput := extensions.UIInputBrokerFromContext(m.ctx)
 	_, hasConfirm := extensions.UIConfirmBrokerFromContext(m.ctx)

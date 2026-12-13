@@ -64,7 +64,7 @@ func TestPasteImageIntoDraft(t *testing.T) {
 	png := imageTestPNG(t)
 	serveClipboardResponse(t, 'I', png)
 	m.textarea.SetValue("Inspect ")
-	updated, paste := m.Update(keyPressWithMod('v', tea.ModCtrl))
+	paste := m.step(keyPressWithMod('v', tea.ModCtrl))
 	require.NotNil(t, paste)
 	result := paste().(clipboardPasteMsg)
 	require.NoError(t, result.err)
@@ -76,11 +76,11 @@ func TestPasteImageIntoDraft(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
 
-	updated, _ = updated.Update(result)
+	m.step(result)
 	draft := "Inspect " + result.tempPath
-	assert.Equal(t, draft, updated.(model).textarea.Value())
-	assert.False(t, updated.(model).running)
-	_, send := updated.Update(keyPress(tea.KeyEnter))
+	assert.Equal(t, draft, m.textarea.Value())
+	assert.False(t, m.running)
+	send := m.step(keyPress(tea.KeyEnter))
 	require.NotNil(t, send)
 	send()
 	receiveRunMsg(t, m.runCh)
@@ -134,10 +134,10 @@ func TestPasteTextWithoutLocalRunner(t *testing.T) {
 	m := newThemeTestModel(t, Config{Runner: &recordingRunner{}})
 	m.textarea.SetValue("prefix:")
 	serveClipboardResponse(t, 'T', []byte("one\ntwo"))
-	updated, paste := m.Update(keyPressWithMod('v', tea.ModCtrl))
+	paste := m.step(keyPressWithMod('v', tea.ModCtrl))
 	require.NotNil(t, paste)
-	updated, _ = updated.Update(paste())
-	assert.Equal(t, "prefix:one\ntwo", updated.(model).textarea.Value())
+	m.step(paste())
+	assert.Equal(t, "prefix:one\ntwo", m.textarea.Value())
 }
 
 func TestPastePathAtCursor(t *testing.T) {
@@ -173,41 +173,40 @@ printf 'T recovered'
 	}
 	m.textarea.SetValue("unfinished draft")
 	pasteKey := keyPressWithMod('v', tea.ModCtrl)
-	updated, paste := m.Update(pasteKey)
-	assert.Contains(t, updated.(model).inputBottomLeftLabel(), "Reading clipboard")
-	_, send := updated.Update(keyPress(tea.KeyEnter))
+	paste := m.step(pasteKey)
+	assert.Contains(t, m.inputBottomLeftLabel(), "Reading clipboard")
+	send := m.step(keyPress(tea.KeyEnter))
 	require.Nil(t, send)
 
 	start := time.Now()
 	result := paste().(clipboardPasteMsg)
 	require.ErrorIs(t, result.err, context.DeadlineExceeded)
 	assert.Less(t, time.Since(start), 3*time.Second, "do not wait for the helper to exit on its own")
-	updated, _ = updated.Update(result)
-	after := updated.(model)
-	require.Len(t, after.uiNotifications, 1)
-	assert.Contains(t, after.uiNotifications[0].message, "Clipboard paste timed out")
-	assert.Equal(t, "unfinished draft", after.textarea.Value())
+	m.step(result)
+	require.Len(t, m.uiNotifications, 1)
+	assert.Contains(t, m.uiNotifications[0].message, "Clipboard paste timed out")
+	assert.Equal(t, "unfinished draft", m.textarea.Value())
 
 	t.Setenv("KODELET_TEST_CLIPBOARD_STALL", "no")
-	after.clipboard = readClipboardHelper
-	updated, retry := after.Update(pasteKey)
+	m.clipboard = readClipboardHelper
+	retry := m.step(pasteKey)
 	require.NotNil(t, retry)
-	updated, _ = updated.Update(retry())
-	assert.Equal(t, "unfinished draft recovered", updated.(model).textarea.Value())
-	_, send = updated.Update(keyPress(tea.KeyEnter))
+	m.step(retry())
+	assert.Equal(t, "unfinished draft recovered", m.textarea.Value())
+	send = m.step(keyPress(tea.KeyEnter))
 	require.NotNil(t, send)
 }
 
 func TestMissingClipboardHelperDoesNotBlockTerminalPaste(t *testing.T) {
 	m := newThemeTestModel(t, Config{})
 	t.Setenv("PATH", t.TempDir())
-	updated, paste := m.Update(keyPressWithMod('v', tea.ModCtrl))
+	paste := m.step(keyPressWithMod('v', tea.ModCtrl))
 	require.NotNil(t, paste)
 	result := paste().(clipboardPasteMsg)
 	require.ErrorContains(t, result.err, "kodelet-clipboard")
-	updated, _ = updated.Update(result)
-	updated, _ = updated.Update(tea.PasteMsg{Content: "from the terminal"})
-	assert.Equal(t, "from the terminal", updated.(model).textarea.Value())
+	m.step(result)
+	m.step(tea.PasteMsg{Content: "from the terminal"})
+	assert.Equal(t, "from the terminal", m.textarea.Value())
 }
 
 func TestRejectsMalformedClipboardResponse(t *testing.T) {
@@ -243,9 +242,9 @@ func TestPasteDiscardsStagedImageWhenComposerLosesFocus(t *testing.T) {
 	m.openShortcutsDialog()
 	path := filepath.Join(t.TempDir(), "clipboard.png")
 	require.NoError(t, os.WriteFile(path, imageTestPNG(t), 0o600))
-	updated, _ := m.Update(clipboardPasteMsg{state: m.conversationState, tempPath: path})
-	assert.False(t, updated.(model).pastePending)
-	assert.Equal(t, "keep this draft", updated.(model).textarea.Value())
+	m.step(clipboardPasteMsg{state: m.conversationState, tempPath: path})
+	assert.False(t, m.pastePending)
+	assert.Equal(t, "keep this draft", m.textarea.Value())
 	assert.NoFileExists(t, path)
 }
 

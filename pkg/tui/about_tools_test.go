@@ -121,8 +121,7 @@ func TestAboutToolsTabLoadsOnFirstVisit(t *testing.T) {
 	require.NotNil(t, cmd)
 	assert.Contains(t, xansi.Strip(m.renderAboutDialog()), "Loading tools…")
 	for _, msg := range aboutMessagesFromCmd(t, cmd) {
-		updated, _ := m.Update(msg)
-		*m = updated.(model)
+		m.step(msg)
 	}
 	require.Equal(t, []chat.WorkspaceTarget{{ConversationID: "conversation-1"}}, runner.requests)
 
@@ -245,8 +244,7 @@ func TestAboutToolsRetriesFailedLoads(t *testing.T) {
 	m.openAboutDialog()
 	cmd := m.setAboutTab(aboutTabTools)
 	for _, msg := range aboutMessagesFromCmd(t, cmd) {
-		updated, _ := m.Update(msg)
-		*m = updated.(model)
+		m.step(msg)
 	}
 	view := xansi.Strip(m.renderAboutDialog())
 	assert.Contains(t, view, "Could not load tools: runner is offline")
@@ -260,8 +258,7 @@ func TestAboutToolsRetriesFailedLoads(t *testing.T) {
 	m.applyToolInventory(stale)
 	assert.Nil(t, m.aboutDialog.tools.err, "responses to earlier requests are discarded")
 	for _, msg := range aboutMessagesFromCmd(t, cmd) {
-		updated, _ := m.Update(msg)
-		*m = updated.(model)
+		m.step(msg)
 	}
 	assert.Contains(t, xansi.Strip(m.renderAboutDialog()), "Built-in tools")
 	assert.Len(t, runner.requests, 2)

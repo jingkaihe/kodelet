@@ -47,11 +47,7 @@ func searchResult(id, title string, updatedAt time.Time, snippet string) convtyp
 
 func newSearchPickerModel(t *testing.T, source *searchingConversationSource) model {
 	t.Helper()
-	m := newModel(context.Background(), Config{Runner: source})
-	t.Cleanup(m.cancel)
-	m.width = 110
-	m.height = 24
-	m.resize()
+	m := newSizedTestModel(t, Config{Runner: source}, 110, 24)
 	m.openConversationPicker("")
 	m.applyConversationList(conversationListMsg{requestID: m.conversationPicker.requestID, summaries: source.summaries})
 	return m
@@ -61,9 +57,7 @@ func typeConversationPickerQuery(t *testing.T, m model, text string) (model, tea
 	t.Helper()
 	var cmd tea.Cmd
 	for _, r := range text {
-		var updated tea.Model
-		updated, cmd = m.Update(textKeyPress(string(r)))
-		m = updated.(model)
+		cmd = m.step(textKeyPress(string(r)))
 	}
 	return m, cmd
 }
@@ -77,13 +71,12 @@ func runConversationSearch(t *testing.T, m model) model {
 
 func runConversationSearchWithRetry(t *testing.T, m model) (model, tea.Cmd) {
 	t.Helper()
-	updated, cmd := m.Update(conversationSearchDueMsg{requestID: m.conversationPicker.searchRequestID})
-	m = updated.(model)
+	cmd := m.step(conversationSearchDueMsg{requestID: m.conversationPicker.searchRequestID})
 	require.NotNil(t, cmd)
 	msg, ok := cmd().(conversationSearchMsg)
 	require.True(t, ok)
-	updated, retry := m.Update(msg)
-	return updated.(model), retry
+	retry := m.step(msg)
+	return m, retry
 }
 
 func TestConversationPickerSearchesDaemonHistory(t *testing.T) {
@@ -127,8 +120,7 @@ func TestConversationPickerSearchesDaemonHistory(t *testing.T) {
 	assert.Contains(t, rendered, "Old notes")
 	assert.Contains(t, rendered, "Match: Release checklist")
 
-	updated, _ := m.Update(keyPress(tea.KeyDown))
-	m = updated.(model)
+	m.step(keyPress(tea.KeyDown))
 	assert.Contains(t, xansi.Strip(m.renderConversationPicker()), "Match: draft the release notes")
 
 	m.conversationPicker.search.summaries[1].Search.Matches[0].Snippet = "draft the **release** notes " + strings.Repeat("tail ", 60)
@@ -136,8 +128,7 @@ func TestConversationPickerSearchesDaemonHistory(t *testing.T) {
 	assert.Contains(t, rendered, "│ Match: draft the release notes tail")
 	assert.Contains(t, rendered, "… │\n│ Enter open")
 
-	updated, cmd = m.Update(keyPressWithMod('u', tea.ModCtrl))
-	m = updated.(model)
+	cmd = m.step(keyPressWithMod('u', tea.ModCtrl))
 	assert.Nil(t, cmd)
 	assert.False(t, m.conversationPicker.searching)
 	assert.Equal(t, []string{"recent-release", "recent-prerelease", "recent-other"}, itemConversationIDs(m.filteredConversationPickerItems()))
@@ -237,8 +228,7 @@ func TestConversationPickerSearchIgnoresStaleResults(t *testing.T) {
 	m, _ = typeConversationPickerQuery(t, m, "ease")
 	require.Greater(t, m.conversationPicker.searchRequestID, first)
 
-	updated, cmd := m.Update(conversationSearchDueMsg{requestID: first})
-	m = updated.(model)
+	cmd := m.step(conversationSearchDueMsg{requestID: first})
 	assert.Nil(t, cmd, "superseded ticks do not search")
 
 	// Reopening the picker never reuses a request ID from an earlier opening.
@@ -246,12 +236,10 @@ func TestConversationPickerSearchIgnoresStaleResults(t *testing.T) {
 	m.conversationPicker = nil
 	m.openConversationPicker("release")
 	assert.Greater(t, m.conversationPicker.searchRequestID, current)
-	updated, _ = m.Update(conversationSearchMsg{requestID: current, query: "release", summaries: source.results["rel"]})
-	m = updated.(model)
+	m.step(conversationSearchMsg{requestID: current, query: "release", summaries: source.results["rel"]})
 	assert.Nil(t, m.conversationPicker.search, "results from an earlier opening are dropped")
 	m.applyConversationList(conversationListMsg{requestID: m.conversationPicker.requestID, summaries: source.summaries})
-	updated, _ = m.Update(conversationSearchMsg{requestID: first, query: "rel", summaries: source.results["rel"]})
-	m = updated.(model)
+	m.step(conversationSearchMsg{requestID: first, query: "rel", summaries: source.results["rel"]})
 	assert.Nil(t, m.conversationPicker.search, "superseded results are dropped")
 	assert.True(t, m.conversationPicker.searching)
 
@@ -283,8 +271,7 @@ func TestConversationPickerWithoutDaemonSearchFiltersLocally(t *testing.T) {
 		{ID: "recent", FirstMessage: "Release checklist", UpdatedAt: time.Now()},
 		{ID: "other", FirstMessage: "Other", UpdatedAt: time.Now()},
 	}}
-	m := newModel(context.Background(), Config{Runner: runner})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{Runner: runner})
 	m.openConversationPicker("")
 	m.applyConversationList(conversationListMsg{requestID: m.conversationPicker.requestID, summaries: runner.summaries})
 
@@ -298,8 +285,7 @@ func TestSessionsCommandSearchesInitialQuery(t *testing.T) {
 	source := &searchingConversationSource{results: map[string][]convtypes.ConversationSummary{
 		"deploy": {searchResult("match", "Deploy notes", time.Now(), "**deploy** notes")},
 	}}
-	m := newModel(context.Background(), Config{Runner: source})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{Runner: source})
 
 	require.NotNil(t, m.openConversationPicker(" deploy "))
 	assert.True(t, m.conversationPicker.searching)

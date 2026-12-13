@@ -17,10 +17,9 @@ func newWelcomeTestModel(t *testing.T, config Config) model {
 	t.Helper()
 	t.Setenv("NO_COLOR", "")
 	t.Setenv("TERM", "xterm-256color")
-	m := newModel(t.Context(), config)
-	t.Cleanup(m.cancel)
-	updated, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
-	return updated.(model)
+	m := newTestModel(t, config)
+	m.step(tea.WindowSizeMsg{Width: 80, Height: 24})
+	return m
 }
 
 func TestWelcomeAnimationLifecycle(t *testing.T) {
@@ -34,13 +33,11 @@ func TestWelcomeAnimationLifecycle(t *testing.T) {
 			}
 			t.Setenv("NO_COLOR", "")
 			t.Setenv("TERM", "xterm-256color")
-			m := newModel(t.Context(), Config{Theme: DefaultThemeName, WelcomeEffect: effect})
-			t.Cleanup(m.cancel)
+			m := newTestModel(t, Config{Theme: DefaultThemeName, WelcomeEffect: effect})
 			assert.Nil(t, m.startWelcomeAnimation(), "wait for the first terminal size")
 			assert.Nil(t, m.updateWelcomeAnimation(time.Now()), "ignore ticks before starting")
 
-			updated, cmd := m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
-			m = updated.(model)
+			cmd := m.step(tea.WindowSizeMsg{Width: 80, Height: 24})
 			require.NotNil(t, cmd)
 			assert.IsType(t, welcomeTickMsg{}, cmd())
 			assert.False(t, m.welcome.startedAt.IsZero())
@@ -48,8 +45,7 @@ func TestWelcomeAnimationLifecycle(t *testing.T) {
 			initial := m.View().Content
 			assert.NotContains(t, xansi.Strip(initial), "? for shortcuts")
 
-			updated, cmd = m.Update(welcomeTickMsg(m.welcome.startedAt.Add(20 * interval)))
-			m = updated.(model)
+			cmd = m.step(welcomeTickMsg(m.welcome.startedAt.Add(20 * interval)))
 			assert.Equal(t, 20, m.welcome.frame, "elapsed time skips missed frames")
 			assert.NotNil(t, cmd)
 			assert.NotEqual(t, initial, m.View().Content)
@@ -57,15 +53,13 @@ func TestWelcomeAnimationLifecycle(t *testing.T) {
 			canvasStart := (m.viewport.Height() - welcomeCanvasHeight - 2) / 2
 			assert.Equal(t, m.renderWelcomeLogo(m.viewport.Width()), m.renderInitialMessage()[canvasStart:canvasStart+welcomeCanvasHeight], "the hidden hint must not overwrite beam or rain cells")
 
-			updated, cmd = m.Update(welcomeTickMsg(m.welcome.startedAt.Add(time.Duration(frames)*interval - time.Nanosecond)))
-			m = updated.(model)
+			cmd = m.step(welcomeTickMsg(m.welcome.startedAt.Add(time.Duration(frames)*interval - time.Nanosecond)))
 			assert.False(t, m.welcome.done, "keep animating through the final fade")
 			assert.NotNil(t, cmd)
 			before := strings.Split(xansi.Strip(m.View().Content), "\n")
 			assert.NotContains(t, strings.Join(before, "\n"), "? for shortcuts")
 
-			updated, cmd = m.Update(welcomeTickMsg(m.welcome.startedAt.Add(time.Duration(frames) * interval)))
-			m = updated.(model)
+			cmd = m.step(welcomeTickMsg(m.welcome.startedAt.Add(time.Duration(frames) * interval)))
 			assert.True(t, m.welcome.done)
 			assert.Nil(t, cmd, "stop scheduling work after the final frame")
 			settled := m.View().Content
@@ -76,8 +70,7 @@ func TestWelcomeAnimationLifecycle(t *testing.T) {
 			assert.NotEmpty(t, strings.TrimSpace(after[hintRow-2]), "place the hint below the visible logo, not the animation canvas")
 			assert.Equal(t, before[:hintRow], after[:hintRow], "revealing the hint must not move the logo")
 			assert.Equal(t, before[hintRow+1:], after[hintRow+1:], "revealing the hint must not move the composer")
-			updated, cmd = m.Update(welcomeTickMsg(time.Now()))
-			m = updated.(model)
+			cmd = m.step(welcomeTickMsg(time.Now()))
 			assert.Nil(t, cmd, "stale ticks must not restart the effect")
 			assert.Equal(t, settled, m.View().Content)
 			assert.Nil(t, m.startWelcomeAnimation())
@@ -108,16 +101,14 @@ func TestWelcomeInputIsNotConsumed(t *testing.T) {
 				m := newWelcomeTestModel(t, Config{WelcomeEffect: scene.effect})
 				require.False(t, m.welcome.done)
 				if scene.particles {
-					updated, _ := m.Update(welcomeLogoClick(m))
-					m = updated.(model)
+					m.step(welcomeLogoClick(m))
 					require.True(t, m.welcomeSpin.active())
 					assert.True(t, m.welcome.done, "clicking during the intro must cancel it")
 					assert.Nil(t, m.updateWelcomeAnimation(time.Now()))
 				}
 				assert.NotContains(t, xansi.Strip(m.viewport.View()), "? for shortcuts")
 
-				updated, _ := m.Update(tt.msg)
-				m = updated.(model)
+				m.step(tt.msg)
 				assert.True(t, m.welcome.done)
 				assert.False(t, m.welcomeSpin.active())
 				assert.Equal(t, tt.want, m.textarea.Value())
@@ -151,10 +142,8 @@ func TestWelcomeAnimationStaticFallbacks(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Setenv("NO_COLOR", tt.noColor)
 			t.Setenv("TERM", tt.term)
-			m := newModel(t.Context(), tt.config)
-			t.Cleanup(m.cancel)
-			updated, _ := m.Update(tea.WindowSizeMsg{Width: tt.width, Height: tt.height})
-			m = updated.(model)
+			m := newTestModel(t, tt.config)
+			m.step(tea.WindowSizeMsg{Width: tt.width, Height: tt.height})
 			assert.True(t, m.welcome.done)
 			assert.True(t, m.welcome.startedAt.IsZero())
 			assert.Nil(t, m.startWelcomeAnimation())
@@ -193,12 +182,10 @@ func TestWelcomeDeferredStartupAndLayout(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Setenv("NO_COLOR", tt.noColor)
 			t.Setenv("TERM", "xterm-256color")
-			m := newModel(t.Context(), Config{WelcomeStyle: tt.style, WelcomeEffect: tt.effect, Initialize: func(context.Context) (Config, error) {
+			m := newTestModel(t, Config{WelcomeStyle: tt.style, WelcomeEffect: tt.effect, Initialize: func(context.Context) (Config, error) {
 				return Config{}, nil
 			}})
-			t.Cleanup(m.cancel)
-			updated, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 30})
-			m = updated.(model)
+			m.step(tea.WindowSizeMsg{Width: 80, Height: 30})
 			welcome := m.welcome
 			assert.True(t, welcome.startedAt.IsZero(), "do not animate before knowing whether this is a resume")
 			assert.False(t, m.welcomeLogoVisible(), "do not show a frozen first frame during initialization")
@@ -217,8 +204,7 @@ func TestWelcomeDeferredStartupAndLayout(t *testing.T) {
 			if tt.resumed {
 				config.ConversationID = "saved"
 			}
-			updated, _ = m.Update(initializedMsg{config: config})
-			m = updated.(model)
+			m.step(initializedMsg{config: config})
 			assert.Equal(t, welcome.style, m.welcome.style, "daemon configuration must preserve the client's style")
 			assert.Equal(t, welcome.effect, m.welcome.effect, "daemon configuration must preserve the client's effect")
 			animated := welcome.animated && !tt.resumed
@@ -258,23 +244,20 @@ func TestWelcomeAnimationStopsWhenLeavingWelcome(t *testing.T) {
 			m := newWelcomeTestModel(t, Config{WelcomeEffect: "beams"})
 			switch reason {
 			case "resize":
-				updated, _ := m.Update(tea.WindowSizeMsg{Width: 30, Height: 10})
-				m = updated.(model)
+				m.step(tea.WindowSizeMsg{Width: 30, Height: 10})
 			case "transcript":
 				m.entries = []chatEntry{{kind: entryUser, content: "work"}}
 				m.refreshViewport(true)
 			case "new conversation":
 				m.createNewConversationAt("")
 			}
-			updated, cmd := m.Update(welcomeTickMsg(time.Now()))
-			m = updated.(model)
+			cmd := m.step(welcomeTickMsg(time.Now()))
 			assert.True(t, m.welcome.done)
 			assert.Nil(t, cmd)
 			if reason == "transcript" {
 				assert.Contains(t, m.View().Content, "work")
 			}
-			updated, _ = m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
-			m = updated.(model)
+			m.step(tea.WindowSizeMsg{Width: 100, Height: 30})
 			assert.Nil(t, m.startWelcomeAnimation(), "resizing must not replay the intro")
 		})
 	}
@@ -352,16 +335,13 @@ func TestWelcomeResponsiveLayout(t *testing.T) {
 func TestWelcomeFallbackDoesNotChangeSelectedStyle(t *testing.T) {
 	t.Setenv("NO_COLOR", "")
 	t.Setenv("TERM", "xterm-256color")
-	m := newModel(t.Context(), Config{WelcomeStyle: "block", WelcomeEffect: "beams"})
-	t.Cleanup(m.cancel)
-	updated, _ := m.Update(tea.WindowSizeMsg{Width: 30, Height: 24})
-	m = updated.(model)
+	m := newTestModel(t, Config{WelcomeStyle: "block", WelcomeEffect: "beams"})
+	m.step(tea.WindowSizeMsg{Width: 30, Height: 24})
 	assert.Equal(t, "block", m.welcome.style)
 	assert.Contains(t, xansi.Strip(m.viewport.View()), "kodelet.")
 	assert.True(t, m.welcome.done)
 
-	updated, cmd := m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
-	m = updated.(model)
+	cmd := m.step(tea.WindowSizeMsg{Width: 80, Height: 24})
 	assert.Nil(t, cmd, "growing the terminal must not replay the effect")
 	assert.Equal(t, "block", m.welcome.style)
 	assert.NotContains(t, xansi.Strip(m.viewport.View()), "kodelet.")

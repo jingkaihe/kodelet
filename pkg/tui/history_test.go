@@ -64,8 +64,7 @@ func TestRestoredExtensionHistory(t *testing.T) {
 	assert.Equal(t, "checkpoint", history.entries[1].blocks[0].compaction.ID)
 	assert.Empty(t, history.entries[2].extensionID)
 	assert.Equal(t, []string{"same words"}, userMessagesFromEntries(history.entries))
-	m := newModel(t.Context(), Config{})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{})
 	m.width, m.height = 100, 30
 	m.entries = history.entries
 	transcript, _ := m.renderTranscript()
@@ -145,17 +144,14 @@ func TestRemoteMessageHistoryLoadsAfterInitializationAndRefreshesSearch(t *testi
 	require.NoError(t, os.WriteFile(base, []byte("no client storage"), 0o600))
 	t.Setenv("KODELET_BASE_PATH", base)
 	runner := &remoteMessageHistoryRunner{result: protocol.WorkspaceMessageHistoryResult{CWD: "/runner/project/subdir", ScopeCWD: "/runner/project", Messages: []string{"run old tests"}}}
-	m := newModel(t.Context(), Config{Initialize: func(context.Context) (Config, error) {
+	m := newTestModel(t, Config{Initialize: func(context.Context) (Config, error) {
 		return Config{Runner: runner, CWD: "/runner/project/subdir", Profile: "work", EnvironmentProfile: "sandbox"}, nil
 	}})
-	t.Cleanup(m.cancel)
 	m.welcome.done = true
 	m.width, m.height = 100, 30
-	updated, initial := m.Update(m.initializeCommand()())
-	m = updated.(model)
+	initial := m.step(m.initializeCommand()())
 	require.NotNil(t, initial)
-	updated, load := m.Update(initial())
-	m = updated.(model)
+	load := m.step(initial())
 	require.NotNil(t, load, "daemon mode must load composer history, not just the transcript")
 	assert.Empty(t, runner.loadTarget, "history loading must be asynchronous")
 
@@ -163,13 +159,10 @@ func TestRemoteMessageHistoryLoadsAfterInitializationAndRefreshesSearch(t *testi
 	// in flight. The current message stays newest and results refresh in place.
 	m.recordSubmittedMessage(m.conversationState, "run new tests")
 	m.textarea.SetValue("draft")
-	updated, _ = m.Update(keyPressWithMod('r', tea.ModCtrl))
-	m = updated.(model)
-	updated, _ = m.Update(textKeyPress("old"))
-	m = updated.(model)
+	m.step(keyPressWithMod('r', tea.ModCtrl))
+	m.step(textKeyPress("old"))
 	assert.Empty(t, m.historySearch.matches)
-	updated, _ = m.Update(load())
-	m = updated.(model)
+	m.step(load())
 	assert.Equal(t, chat.WorkspaceTarget{CWD: "/runner/project/subdir", Profile: "work", EnvironmentProfile: "sandbox"}, runner.loadTarget)
 	assert.Equal(t, []string{"run old tests", "run new tests"}, m.messageHistory)
 	assert.Equal(t, []string{"run old tests"}, m.historySearch.matches)
@@ -181,10 +174,8 @@ func TestRemoteMessageHistoryLoadsAfterInitializationAndRefreshesSearch(t *testi
 
 func TestRemoteMessageHistoryUsesSavedAffinityAndDiscardsStaleResults(t *testing.T) {
 	runner := &remoteMessageHistoryRunner{result: protocol.WorkspaceMessageHistoryResult{CWD: "/runner/stored", ScopeCWD: "/runner/stored", Messages: []string{"saved prompt"}}}
-	m := newModel(t.Context(), Config{Runner: runner, ConversationID: "saved-id", CWD: "/client/wrong"})
-	t.Cleanup(m.cancel)
-	updated, load := m.Update(initialHistoryMsg{conversationKey: m.key, loaded: true, cwd: "/runner/stored"})
-	m = updated.(model)
+	m := newTestModel(t, Config{Runner: runner, ConversationID: "saved-id", CWD: "/client/wrong"})
+	load := m.step(initialHistoryMsg{conversationKey: m.key, loaded: true, cwd: "/runner/stored"})
 	require.NotNil(t, load)
 	result := load().(messageHistoryMsg)
 	assert.Equal(t, chat.WorkspaceTarget{ConversationID: "saved-id"}, runner.loadTarget)
@@ -192,8 +183,7 @@ func TestRemoteMessageHistoryUsesSavedAffinityAndDiscardsStaleResults(t *testing
 
 	newConversation := m.createNewConversationAt("/runner/other")
 	m.textarea.SetValue("unrelated draft")
-	updated, _ = m.Update(result)
-	m = updated.(model)
+	m.step(result)
 	assert.Equal(t, []string{"saved prompt"}, saved.messageHistory)
 	assert.Empty(t, m.messageHistory)
 	assert.Equal(t, "unrelated draft", m.textarea.Value(), "background history must not replace the active composer")
@@ -205,8 +195,7 @@ func TestRemoteMessageHistoryUsesSavedAffinityAndDiscardsStaleResults(t *testing
 	assert.Equal(t, "/runner/other", runner.loadTarget.CWD)
 	assert.Empty(t, runner.loadTarget.ConversationID)
 	m.requestedCWD = "/runner/changed"
-	updated, _ = m.Update(result)
-	m = updated.(model)
+	m.step(result)
 	assert.Empty(t, m.messageHistory, "ignore history for a directory that is no longer selected")
 }
 
@@ -219,8 +208,7 @@ func TestRemoteMessageHistoryPersistsRawSubmissionsWithoutLocalScopeResolution(t
 				if resumed {
 					config.ConversationID = "saved-id"
 				}
-				m := newModel(t.Context(), config)
-				t.Cleanup(m.cancel)
+				m := newTestModel(t, config)
 				m.initialHistoryPending = false
 				m.textarea.SetValue(" /goal ship raw history ")
 				submit := m.submit()
@@ -246,8 +234,7 @@ func TestRemoteMessageHistoryPersistsRawSubmissionsWithoutLocalScopeResolution(t
 				} else {
 					assert.Equal(t, chat.WorkspaceTarget{CWD: "/only/on/runner", Profile: "work", EnvironmentProfile: "sandbox"}, runner.appendTarget)
 				}
-				updated, _ := m.Update(saved)
-				m = updated.(model)
+				m.step(saved)
 				if historyErr != nil {
 					require.Len(t, m.uiNotifications, 1)
 					assert.Equal(t, "Message history was not saved", m.uiNotifications[0].title)
@@ -260,12 +247,10 @@ func TestRemoteMessageHistoryPersistsRawSubmissionsWithoutLocalScopeResolution(t
 
 func TestRemoteMessageHistoryLoadFailureKeepsInMemoryHistory(t *testing.T) {
 	runner := &remoteMessageHistoryRunner{historyErr: assert.AnError}
-	m := newModel(t.Context(), Config{Runner: runner, CWD: "/only/on/runner"})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{Runner: runner, CWD: "/only/on/runner"})
 	m.messageHistory = []string{"current prompt"}
 	m.textarea.SetValue("draft")
-	updated, _ := m.Update(m.loadRemoteMessageHistory(m.conversationState)())
-	m = updated.(model)
+	m.step(m.loadRemoteMessageHistory(m.conversationState)())
 	assert.Equal(t, []string{"current prompt"}, m.messageHistory)
 	assert.Equal(t, "draft", m.textarea.Value())
 	require.Len(t, m.uiNotifications, 1)
@@ -331,14 +316,9 @@ func TestConversationSourcesNeverFallBackToLocalStore(t *testing.T) {
 }
 
 func TestInitialHistoryErrorIsVisibleInTranscript(t *testing.T) {
-	m := newModel(context.Background(), Config{ConversationID: "missing-conversation"})
-	t.Cleanup(m.cancel)
-	m.width = 100
-	m.height = 30
-	m.resize()
+	m := newSizedTestModel(t, Config{ConversationID: "missing-conversation"}, 100, 30)
 
-	updated, _ := m.Update(initialHistoryMsg{err: errors.New("conversation not found")})
-	m = updated.(model)
+	m.step(initialHistoryMsg{err: errors.New("conversation not found")})
 	content, _ := m.renderTranscript()
 
 	assert.Equal(t, "history load failed", m.status)
@@ -349,11 +329,7 @@ func TestInitialHistoryErrorIsVisibleInTranscript(t *testing.T) {
 }
 
 func TestInitialHistoryDoesNotClobberLocalEntries(t *testing.T) {
-	m := newModel(context.Background(), Config{ConversationID: "conversation-123456789"})
-	t.Cleanup(m.cancel)
-	m.width = 100
-	m.height = 30
-	m.resize()
+	m := newSizedTestModel(t, Config{ConversationID: "conversation-123456789"}, 100, 30)
 	m.running = true
 	m.status = "working"
 	m.entries = []chatEntry{
@@ -361,7 +337,7 @@ func TestInitialHistoryDoesNotClobberLocalEntries(t *testing.T) {
 		{kind: entryAssistant, blocks: []assistantBlock{{kind: blockText, text: "streaming answer"}}},
 	}
 
-	updated, _ := m.Update(initialHistoryMsg{
+	m.step(initialHistoryMsg{
 		loaded: true,
 		entries: []chatEntry{
 			{kind: entryUser, content: "old prompt"},
@@ -369,7 +345,6 @@ func TestInitialHistoryDoesNotClobberLocalEntries(t *testing.T) {
 		},
 		usage: llmtypes.Usage{CurrentContextWindow: 10, MaxContextWindow: 100},
 	})
-	m = updated.(model)
 	content, _ := m.renderTranscript()
 
 	assert.Equal(t, "working", m.status)
@@ -382,38 +357,28 @@ func TestInitialHistoryDoesNotClobberLocalEntries(t *testing.T) {
 }
 
 func TestInitialHistoryUpdatesDisplayedCWD(t *testing.T) {
-	m := newModel(context.Background(), Config{ConversationID: "conversation-123456789", CWD: "/tmp/shell"})
-	t.Cleanup(m.cancel)
-	m.width = 100
-	m.height = 30
-	m.resize()
+	m := newSizedTestModel(t, Config{ConversationID: "conversation-123456789", CWD: "/tmp/shell"}, 100, 30)
 
-	updated, _ := m.Update(initialHistoryMsg{
+	m.step(initialHistoryMsg{
 		loaded:  true,
 		entries: []chatEntry{{kind: entryUser, content: "old prompt"}},
 		cwd:     "/tmp/project",
 	})
-	m = updated.(model)
 
 	assert.Equal(t, "/tmp/project", m.cwd)
 }
 
 func TestInitialHistoryUpdatesDisplayedProfileAndLocksPicker(t *testing.T) {
-	m := newModel(context.Background(), Config{ConversationID: "conversation-123456789", Profile: "current", ProfileOptions: []string{"default", "current", "stored"}})
-	t.Cleanup(m.cancel)
-	m.width = 100
-	m.height = 30
-	m.resize()
+	m := newSizedTestModel(t, Config{ConversationID: "conversation-123456789", Profile: "current", ProfileOptions: []string{"default", "current", "stored"}}, 100, 30)
 	m.modelPickerOpen = true
 
-	updated, _ := m.Update(initialHistoryMsg{
+	m.step(initialHistoryMsg{
 		loaded:          true,
 		entries:         []chatEntry{{kind: entryUser, content: "old prompt"}},
 		profile:         "stored",
 		model:           "saved-model",
 		reasoningEffort: "max",
 	})
-	m = updated.(model)
 
 	assert.Equal(t, "stored", m.profile)
 	assert.Equal(t, 2, m.profileIndex)
@@ -424,18 +389,15 @@ func TestInitialHistoryUpdatesDisplayedProfileAndLocksPicker(t *testing.T) {
 	assert.False(t, m.reasoningPickerOpen)
 	assert.False(t, m.canChangeReasoningEffort(), "legacy conversations offer no other effort")
 
-	updated, _ = m.Update(initialHistoryMsg{loaded: true, reasoningEffort: "max", reasoningEffortOptions: []string{"low", "max"}})
-	m = updated.(model)
+	m.step(initialHistoryMsg{loaded: true, reasoningEffort: "max", reasoningEffortOptions: []string{"low", "max"}})
 	assert.Equal(t, []string{"low", "max"}, m.reasoningEffortOptions)
 	assert.True(t, m.canChangeReasoningEffort())
 }
 
 func TestInitialHistoryUpdatesDisplayedCWDForEmptyConversation(t *testing.T) {
-	m := newModel(context.Background(), Config{ConversationID: "conversation-123456789", CWD: "/tmp/shell"})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{ConversationID: "conversation-123456789", CWD: "/tmp/shell"})
 
-	updated, _ := m.Update(initialHistoryMsg{loaded: true, cwd: "/tmp/project"})
-	m = updated.(model)
+	m.step(initialHistoryMsg{loaded: true, cwd: "/tmp/project"})
 
 	assert.Equal(t, "/tmp/project", m.cwd)
 }
@@ -443,24 +405,21 @@ func TestInitialHistoryUpdatesDisplayedCWDForEmptyConversation(t *testing.T) {
 func TestInitialHistoryRefreshesCWDWithoutDroppingActiveRunHistory(t *testing.T) {
 	runner := &remoteMessageHistoryRunner{}
 	runner.result.Messages = []string{"old prompt"}
-	m := newModel(t.Context(), Config{ConversationID: "saved", Runner: runner})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{ConversationID: "saved", Runner: runner})
 	m.running = true
 	m.entries = []chatEntry{{kind: entryUser, content: "local prompt"}}
 	m.messageHistory = []string{"local prompt"}
 	m.historySearch = &historySearchState{query: "local"}
 
-	updated, load := m.Update(initialHistoryMsg{
+	load := m.step(initialHistoryMsg{
 		loaded:  true,
 		entries: []chatEntry{{kind: entryUser, content: "old prompt"}},
 		cwd:     "/runner/project",
 	})
-	m = updated.(model)
 
 	assert.Equal(t, "/runner/project", m.cwd)
 	require.NotNil(t, load)
-	updated, _ = m.Update(load())
-	m = updated.(model)
+	m.step(load())
 	assert.Equal(t, chat.WorkspaceTarget{ConversationID: "saved"}, runner.loadTarget)
 	assert.Equal(t, []string{"old prompt", "local prompt"}, m.messageHistory)
 	require.NotNil(t, m.historySearch)
@@ -469,13 +428,9 @@ func TestInitialHistoryRefreshesCWDWithoutDroppingActiveRunHistory(t *testing.T)
 }
 
 func TestInitialHistorySeedsEmptyTranscript(t *testing.T) {
-	m := newModel(context.Background(), Config{ConversationID: "conversation-123456789"})
-	t.Cleanup(m.cancel)
-	m.width = 100
-	m.height = 30
-	m.resize()
+	m := newSizedTestModel(t, Config{ConversationID: "conversation-123456789"}, 100, 30)
 
-	updated, _ := m.Update(initialHistoryMsg{
+	m.step(initialHistoryMsg{
 		loaded: true,
 		entries: []chatEntry{
 			{kind: entryUser, content: "old prompt"},
@@ -483,7 +438,6 @@ func TestInitialHistorySeedsEmptyTranscript(t *testing.T) {
 		},
 		usage: llmtypes.Usage{CurrentContextWindow: 10, MaxContextWindow: 100},
 	})
-	m = updated.(model)
 	content, _ := m.renderTranscript()
 
 	assert.Equal(t, "resumed conversa", m.status)
@@ -493,21 +447,19 @@ func TestInitialHistorySeedsEmptyTranscript(t *testing.T) {
 }
 
 func TestInitialHistoryPrependsUserMessagesToSearchHistory(t *testing.T) {
-	m := newModel(context.Background(), Config{ConversationID: "conversation-123456789"})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{ConversationID: "conversation-123456789"})
 	m.messageHistory = []string{"newer persisted prompt"}
 	m.width = 100
 	m.height = 30
 	m.resize()
 
-	updated, _ := m.Update(initialHistoryMsg{
+	m.step(initialHistoryMsg{
 		loaded: true,
 		entries: []chatEntry{
 			{kind: entryUser, content: "old prompt"},
 			{kind: entryAssistant, blocks: []assistantBlock{{kind: blockText, text: "old answer"}}},
 		},
 	})
-	m = updated.(model)
 
 	assert.Equal(t, []string{"old prompt", "newer persisted prompt"}, m.messageHistory)
 }
@@ -516,10 +468,7 @@ func TestEntriesFromHistoryPreservesAssistantTextBoundaries(t *testing.T) {
 	for _, first := range []string{"Context compacted", "First answer."} {
 		t.Run(first, func(t *testing.T) {
 			const answer = "This machine has:\n\n- **CPU:** 24 logical cores."
-			m := newModel(t.Context(), Config{})
-			t.Cleanup(m.cancel)
-			m.width, m.height = 100, 30
-			m.resize()
+			m := newSizedTestModel(t, Config{}, 100, 30)
 			m.entries = entriesFromHistory([]conversations.StreamableMessage{
 				{Kind: "text", Role: "assistant", Content: first},
 				{Kind: "text", Role: "assistant", Content: ""},

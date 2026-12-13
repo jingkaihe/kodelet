@@ -61,10 +61,7 @@ func TestRemoteNativeUIUsesExistingRendererAndFencesCleanup(t *testing.T) {
 	defer server.Close()
 	runner, err := chat.NewClient(server.URL, "", "")
 	require.NoError(t, err)
-	m := newModel(t.Context(), Config{Runner: runner})
-	t.Cleanup(m.cancel)
-	m.width, m.height = 100, 30
-	m.resize()
+	m := newSizedTestModel(t, Config{Runner: runner}, 100, 30)
 	state := m.conversationState
 	m.setConversationID(state, "conversation")
 	require.Equal(t, "new:1", m.activeConversationKey)
@@ -144,8 +141,7 @@ func TestRemoteNativeUIUsesExistingRendererAndFencesCleanup(t *testing.T) {
 		if entry, ok := message.(extensionUITranscriptMsg); ok {
 			transcript = entry
 		}
-		updated, _ := m.Update(message)
-		m = updated.(model)
+		m.step(message)
 	}
 	assert.Equal(t, "saved drawing", transcript.message)
 	require.Len(t, state.entries, 1, "transcript scopes must resolve saved IDs to fresh tabs")

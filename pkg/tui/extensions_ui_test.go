@@ -516,11 +516,7 @@ func TestTUIExtensionUIHostRejectsNoncanonicalIDs(t *testing.T) {
 }
 
 func TestTUIExtensionWidgetsRenderAboveAndBelowComposer(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
-	m.width = 80
-	m.height = 30
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 80, 30)
 	baseHeight := m.viewport.Height()
 	source := &fakeExtensionUISource{owner: extensions.UIExtensionOwner{ExtensionID: "widgets", Generation: 1}}
 
@@ -553,8 +549,7 @@ func TestTUIExtensionWidgetsRenderAboveAndBelowComposer(t *testing.T) {
 }
 
 func TestTUIExtensionWidgetsRenderOnlyForActiveConversation(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{})
 	m.width = 80
 	m.height = 30
 	first := m.conversationState
@@ -600,14 +595,13 @@ func TestTUIExtensionWidgetsRenderOnlyForActiveConversation(t *testing.T) {
 }
 
 func TestTUIExtensionWidgetsAboveComposerOffsetSettingsHitTargets(t *testing.T) {
-	m := newModel(context.Background(), Config{
+	m := newTestModel(t, Config{
 		Profile:                "work",
 		Model:                  "test",
 		ProfileOptions:         []string{"default", "work"},
 		ReasoningEffort:        "medium",
 		ReasoningEffortOptions: []string{"low", "medium", "high"},
 	})
-	t.Cleanup(m.cancel)
 	m.width = 100
 	m.height = 30
 	key := extensionUIKey{owner: extensions.UIExtensionOwner{ExtensionID: "widgets", Generation: 1}, id: "above"}
@@ -630,14 +624,12 @@ func TestTUIExtensionWidgetsAboveComposerOffsetSettingsHitTargets(t *testing.T) 
 	assert.False(t, m.reasoningComposerRegionContains(tuiLeftMargin+reasoningStart, m.viewport.Height()))
 	assert.True(t, m.reasoningComposerRegionContains(tuiLeftMargin+reasoningStart, composerTop))
 
-	updated, _ := m.Update(tea.MouseClickMsg{Button: tea.MouseLeft, X: tuiLeftMargin + modelStart, Y: composerTop})
-	m = updated.(model)
+	m.step(tea.MouseClickMsg{Button: tea.MouseLeft, X: tuiLeftMargin + modelStart, Y: composerTop})
 	require.True(t, m.modelPickerOpen)
 	composerTop = m.viewport.Height() + m.modelPickerHeight() + m.extensionWidgetsHeight(extensions.UIWidgetPlacementAboveComposer)
 	assert.True(t, m.modelComposerRegionContains(tuiLeftMargin+modelStart, composerTop))
 	assert.True(t, m.reasoningComposerRegionContains(tuiLeftMargin+reasoningStart, composerTop))
-	updated, _ = m.Update(tea.MouseClickMsg{Button: tea.MouseLeft, X: tuiLeftMargin + reasoningStart, Y: composerTop})
-	m = updated.(model)
+	m.step(tea.MouseClickMsg{Button: tea.MouseLeft, X: tuiLeftMargin + reasoningStart, Y: composerTop})
 	assert.False(t, m.modelPickerOpen)
 	assert.True(t, m.reasoningPickerOpen)
 }
@@ -645,8 +637,7 @@ func TestTUIExtensionWidgetsAboveComposerOffsetSettingsHitTargets(t *testing.T) 
 func TestTUIExtensionWidgetsFoldFromFirstLine(t *testing.T) {
 	for _, placement := range []string{extensions.UIWidgetPlacementAboveComposer, extensions.UIWidgetPlacementBelowComposer} {
 		t.Run(placement, func(t *testing.T) {
-			m := newModel(context.Background(), Config{})
-			t.Cleanup(m.cancel)
+			m := newTestModel(t, Config{})
 			m.width = 80
 			m.height = 24
 			key := extensionUIKey{owner: extensions.UIExtensionOwner{ExtensionID: "widgets", Generation: 1}, id: "status"}
@@ -707,11 +698,7 @@ func TestTUIExtensionWidgetsFoldFromFirstLine(t *testing.T) {
 }
 
 func TestTUIExtensionWidgetFoldStateSurvivesUpdatesAndClearsOnRemoval(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
-	m.width = 80
-	m.height = 24
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 80, 24)
 	key := extensionUIKey{owner: extensions.UIExtensionOwner{ExtensionID: "widgets", Generation: 1}, id: "status"}
 	widget := tuiExtensionWidget{
 		key:       key,
@@ -751,8 +738,7 @@ func TestTUIExtensionWidgetFoldStateSurvivesUpdatesAndClearsOnRemoval(t *testing
 }
 
 func TestToggleAllDetailsOnlyChangesVisibleConversationWidgets(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{})
 	first := m.conversationState
 	second := newConversationState("conversation-second", "conversation-second", true, m.conversationDefaults)
 	m.conversations[second.key] = second
@@ -780,8 +766,7 @@ func TestToggleAllDetailsOnlyChangesVisibleConversationWidgets(t *testing.T) {
 }
 
 func TestTUIExtensionWidgetsContainScrollingWithinTenLines(t *testing.T) {
-	m := newModel(context.Background(), Config{Profile: "default", Model: "main", ModelOptions: []string{"main", "second"}})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{Profile: "default", Model: "main", ModelOptions: []string{"main", "second"}})
 	m.width = 80
 	m.height = 40
 	m.modelPickerOpen = true
@@ -811,14 +796,12 @@ func TestTUIExtensionWidgetsContainScrollingWithinTenLines(t *testing.T) {
 	require.Positive(t, m.modelPickerHeight())
 	aboveY := m.viewport.Height() + m.modelPickerHeight()
 	m.viewport.SetYOffset(6)
-	updated, _ := m.Update(tea.MouseWheelMsg{Button: tea.MouseWheelUp, X: tuiLeftMargin, Y: aboveY})
-	m = updated.(model)
+	m.step(tea.MouseWheelMsg{Button: tea.MouseWheelUp, X: tuiLeftMargin, Y: aboveY})
 	assert.Zero(t, m.widgetOffsets[m.extensionWidgetOffsetKey(extensions.UIWidgetPlacementAboveComposer)])
 	assert.Equal(t, 6, m.viewport.YOffset())
 	m.viewport.GotoTop()
 
-	updated, _ = m.Update(tea.MouseWheelMsg{Button: tea.MouseWheelDown, X: tuiLeftMargin, Y: aboveY})
-	m = updated.(model)
+	m.step(tea.MouseWheelMsg{Button: tea.MouseWheelDown, X: tuiLeftMargin, Y: aboveY})
 	assert.Equal(t, extensionWidgetScrollStep, m.widgetOffsets[m.extensionWidgetOffsetKey(extensions.UIWidgetPlacementAboveComposer)])
 	assert.Zero(t, m.viewport.YOffset())
 	rendered = strings.Split(m.renderExtensionWidgets(extensions.UIWidgetPlacementAboveComposer), "\n")
@@ -827,20 +810,17 @@ func TestTUIExtensionWidgetsContainScrollingWithinTenLines(t *testing.T) {
 	assert.Contains(t, rendered[9], "0-1-4")
 
 	belowY := aboveY + maxExtensionWidgetLines + inputHeight + 2
-	updated, _ = m.Update(tea.MouseWheelMsg{Button: tea.MouseWheelDown, X: tuiLeftMargin, Y: belowY})
-	m = updated.(model)
+	m.step(tea.MouseWheelMsg{Button: tea.MouseWheelDown, X: tuiLeftMargin, Y: belowY})
 	assert.Equal(t, extensionWidgetScrollStep, m.widgetOffsets[m.extensionWidgetOffsetKey(extensions.UIWidgetPlacementBelowComposer)])
 	rendered = strings.Split(m.renderExtensionWidgets(extensions.UIWidgetPlacementBelowComposer), "\n")
 	assert.Contains(t, rendered[0], "1-0-3")
 	assert.Contains(t, rendered[9], "1-1-4")
 
-	updated, _ = m.Update(tea.MouseWheelMsg{Button: tea.MouseWheelDown, X: tuiLeftMargin, Y: aboveY})
-	m = updated.(model)
+	m.step(tea.MouseWheelMsg{Button: tea.MouseWheelDown, X: tuiLeftMargin, Y: aboveY})
 	assert.Equal(t, 6, m.widgetOffsets[m.extensionWidgetOffsetKey(extensions.UIWidgetPlacementAboveComposer)])
 	assert.Zero(t, m.viewport.YOffset())
 
-	updated, _ = m.Update(tea.MouseWheelMsg{Button: tea.MouseWheelDown, X: tuiLeftMargin, Y: aboveY})
-	m = updated.(model)
+	m.step(tea.MouseWheelMsg{Button: tea.MouseWheelDown, X: tuiLeftMargin, Y: aboveY})
 	assert.Equal(t, 6, m.widgetOffsets[m.extensionWidgetOffsetKey(extensions.UIWidgetPlacementAboveComposer)])
 	assert.Zero(t, m.viewport.YOffset())
 
@@ -850,11 +830,7 @@ func TestTUIExtensionWidgetsContainScrollingWithinTenLines(t *testing.T) {
 }
 
 func TestTUIExtensionWidgetScrollOffsetsClampAfterUpdatesAndRemoval(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
-	m.width = 80
-	m.height = 24
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 80, 24)
 	key := extensionUIKey{owner: extensions.UIExtensionOwner{ExtensionID: "widgets", Generation: 1}, id: "status"}
 	widget := tuiExtensionWidget{
 		key:       key,
@@ -874,11 +850,7 @@ func TestTUIExtensionWidgetScrollOffsetsClampAfterUpdatesAndRemoval(t *testing.T
 }
 
 func TestTUIExtensionSurfaceLayoutFocusAndInputRouting(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
-	m.width = 100
-	m.height = 40
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 100, 40)
 	source := &fakeExtensionUISource{owner: extensions.UIExtensionOwner{ExtensionID: "doom", Generation: 1}}
 
 	_, err := m.extensionUI.OpenSurface(context.Background(), source, extensions.UISurfaceOpenRequest{
@@ -934,19 +906,14 @@ func TestTUIExtensionSurfaceLayoutFocusAndInputRouting(t *testing.T) {
 }
 
 func TestTUIExtensionSurfaceCapturesBracketedPaste(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
-	m.width = 80
-	m.height = 30
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 80, 30)
 	source := &fakeExtensionUISource{owner: extensions.UIExtensionOwner{ExtensionID: "editor", Generation: 1}}
 
 	_, err := m.extensionUI.OpenSurface(context.Background(), source, extensions.UISurfaceOpenRequest{ID: "surface", Frame: extensionTestFrame(1, "EDITOR")})
 	require.NoError(t, err)
 	applyPendingExtensionUI(t, &m)
 
-	updated, cmd := m.Update(tea.PasteMsg{Content: "first\nsecond"})
-	m = updated.(model)
+	cmd := m.step(tea.PasteMsg{Content: "first\nsecond"})
 	require.NotNil(t, cmd)
 	assert.Nil(t, cmd())
 	assert.Empty(t, m.textarea.Value())
@@ -961,11 +928,7 @@ func TestTUIExtensionSurfaceCapturesBracketedPaste(t *testing.T) {
 }
 
 func TestTUIExtensionSurfacesRenderAndCaptureInputOnlyForActiveConversation(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
-	m.width = 100
-	m.height = 40
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 100, 40)
 	first := m.conversationState
 	second := newConversationState("conversation-second", "conversation-second", true, m.conversationDefaults)
 	m.conversations[second.key] = second
@@ -1030,11 +993,7 @@ func TestTUIExtensionSurfacesRenderAndCaptureInputOnlyForActiveConversation(t *t
 }
 
 func TestTUIExtensionSurfaceEventsIncludeConversationScopeForSameID(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
-	m.width = 100
-	m.height = 40
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 100, 40)
 	first := m.conversationState
 	second := newConversationState("conversation-second", "conversation-second", true, m.conversationDefaults)
 	m.conversations[second.key] = second
@@ -1077,8 +1036,7 @@ func TestTUIExtensionSurfaceEventsIncludeConversationScopeForSameID(t *testing.T
 }
 
 func TestTUIExtensionSurfaceFocusIsSuspendedByModalUI(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{})
 	source := &fakeExtensionUISource{owner: extensions.UIExtensionOwner{ExtensionID: "focus", Generation: 1}}
 	key := extensionUIKey{
 		owner:           source.owner,
@@ -1309,11 +1267,7 @@ func TestTUIExtensionSurfaceKeyRoutingPreservesV1NamesAndModifiers(t *testing.T)
 }
 
 func TestTUIExtensionSurfaceFocusStackAndFailureCleanup(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
-	m.width = 80
-	m.height = 30
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 80, 30)
 	first := &fakeExtensionUISource{owner: extensions.UIExtensionOwner{ExtensionID: "first", Generation: 1}}
 	second := &fakeExtensionUISource{owner: extensions.UIExtensionOwner{ExtensionID: "second", Generation: 1}}
 
@@ -1341,21 +1295,15 @@ func TestTUIExtensionSurfaceFocusStackAndFailureCleanup(t *testing.T) {
 	transportError, ok := cmd().(extensionUITransportErrorMsg)
 	require.True(t, ok)
 	assert.Equal(t, first.owner, transportError.owner)
-	updated, next := m.Update(transportError)
-	m = updated.(model)
+	next := m.step(transportError)
 	require.Nil(t, next, "the waiter scheduled by the originating flush must remain the sole run-channel consumer")
 	flush := <-m.runCh
-	updated, _ = m.Update(flush)
-	m = updated.(model)
+	m.step(flush)
 	assert.Empty(t, m.extensionSurfaces)
 }
 
 func TestTUIExtensionSurfaceBatchUsesOpenOrderAndPreservesUpdatedFrames(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
-	m.width = 80
-	m.height = 30
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 80, 30)
 	source := &fakeExtensionUISource{owner: extensions.UIExtensionOwner{ExtensionID: "game", Generation: 1}}
 
 	_, err := m.extensionUI.OpenSurface(context.Background(), source, extensions.UISurfaceOpenRequest{ID: "z", Frame: extensionTestFrame(1, "z")})
@@ -1379,11 +1327,7 @@ func TestTUIExtensionSurfaceBatchUsesOpenOrderAndPreservesUpdatedFrames(t *testi
 }
 
 func TestTUIExtensionSurfaceReopenReallocatesAndRefocusesSameID(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
-	m.width = 80
-	m.height = 30
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 80, 30)
 	source := &fakeExtensionUISource{owner: extensions.UIExtensionOwner{ExtensionID: "game", Generation: 1}}
 	request := extensions.UISurfaceOpenRequest{
 		ID:      "surface",
@@ -1453,22 +1397,15 @@ func TestTUIExtensionSurfaceClampsOversizedMarginsInsideTerminal(t *testing.T) {
 }
 
 func TestTUIExtensionSurfacePreservesGlobalControlC(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
-	m.width = 80
-	m.height = 30
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 80, 30)
 	source := &fakeExtensionUISource{owner: extensions.UIExtensionOwner{ExtensionID: "game", Generation: 1}}
 	_, err := m.extensionUI.OpenSurface(context.Background(), source, extensions.UISurfaceOpenRequest{ID: "surface", Frame: extensionTestFrame(1, "frame")})
 	require.NoError(t, err)
 	applyPendingExtensionUI(t, &m)
 
-	updated, cmd := m.Update(keyPressWithMod('c', tea.ModCtrl))
-
-	_, ok := updated.(model)
-	require.True(t, ok)
+	cmd := m.step(keyPressWithMod('c', tea.ModCtrl))
 	require.NotNil(t, cmd)
-	_, ok = cmd().(tea.QuitMsg)
+	_, ok := cmd().(tea.QuitMsg)
 	assert.True(t, ok)
 	assert.Empty(t, source.recordedNotifications())
 }

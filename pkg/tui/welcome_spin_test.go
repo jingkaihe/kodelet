@@ -31,8 +31,7 @@ func TestWelcomeSpinLifecycle(t *testing.T) {
 			m := newWelcomeTestModel(t, Config{WelcomeStyle: style})
 			settled := m.View().Content
 			composer := strings.Split(settled, "\n")[m.viewport.Height():]
-			updated, cmd := m.Update(welcomeLogoClick(m))
-			m = updated.(model)
+			cmd := m.step(welcomeLogoClick(m))
 			require.True(t, m.welcomeSpin.active())
 			require.NotNil(t, cmd)
 			assert.IsType(t, welcomeSpinTickMsg{}, cmd())
@@ -41,14 +40,12 @@ func TestWelcomeSpinLifecycle(t *testing.T) {
 			assert.Equal(t, composer, strings.Split(m.View().Content, "\n")[m.viewport.Height():])
 			initial := m.View().Content
 			stale := welcomeSpinTickMsg{startedAt: m.welcomeSpin.startedAt, now: m.welcomeSpin.startedAt.Add(time.Second)}
-			updated, cmd = m.Update(stale)
-			m = updated.(model)
+			cmd = m.step(stale)
 			assert.NotNil(t, cmd)
 			assert.Equal(t, time.Second, m.welcomeSpin.elapsed)
 			assert.NotEqual(t, initial, m.View().Content)
 			finished := welcomeSpinTickMsg{startedAt: m.welcomeSpin.startedAt, now: m.welcomeSpin.startedAt.Add(welcomeSpinDuration)}
-			updated, cmd = m.Update(finished)
-			m = updated.(model)
+			cmd = m.step(finished)
 			require.Nil(t, cmd, "the gathered logo must rest without background animation ticks")
 			require.True(t, m.welcomeSpin.active(), "keep the sculpture visible after gathering")
 			require.Equal(t, welcomeSpinDuration, m.welcomeSpin.elapsed)
@@ -57,20 +54,17 @@ func TestWelcomeSpinLifecycle(t *testing.T) {
 			assert.Equal(t, composer, strings.Split(sculpture, "\n")[m.viewport.Height():])
 			assert.Nil(t, m.updateWelcomeSpin(finished), "duplicate final ticks cannot restart motion")
 
-			updated, cmd = m.Update(welcomeLogoClick(m))
-			m = updated.(model)
+			cmd = m.step(welcomeLogoClick(m))
 			require.NotNil(t, cmd)
 			assert.Equal(t, sculpture, m.View().Content, "an impulse starts from the displayed particle positions")
 			assert.Nil(t, m.updateWelcomeSpin(stale), "old ticks cannot create a second tick chain")
 			assert.Zero(t, m.welcomeSpin.elapsed)
 			burst := welcomeSpinTickMsg{startedAt: m.welcomeSpin.startedAt, now: m.welcomeSpin.startedAt.Add(200 * time.Millisecond)}
-			updated, cmd = m.Update(burst)
-			m = updated.(model)
+			cmd = m.step(burst)
 			require.NotNil(t, cmd)
 			assert.NotEqual(t, sculpture, m.View().Content, "the click pushes particles out of the sculpture")
 			finished = welcomeSpinTickMsg{startedAt: m.welcomeSpin.startedAt, now: m.welcomeSpin.startedAt.Add(m.welcomeSpin.duration())}
-			updated, cmd = m.Update(finished)
-			m = updated.(model)
+			cmd = m.step(finished)
 			assert.Nil(t, cmd)
 			assert.Equal(t, sculpture, m.View().Content, "scattered particles return to the same dotted logo")
 		})
@@ -130,8 +124,8 @@ func TestWelcomeSpinUnavailable(t *testing.T) {
 				tt.setup(&m)
 			}
 			assert.False(t, m.welcomeLogoContains(click.X, click.Y))
-			updated, _ := m.Update(click)
-			assert.False(t, updated.(model).welcomeSpin.active())
+			m.step(click)
+			assert.False(t, m.welcomeSpin.active())
 		})
 	}
 }
@@ -141,8 +135,7 @@ func TestWelcomeSpinStopsWhenLeavingWelcome(t *testing.T) {
 		for _, reason := range []string{"resize", "conversation", "transcript", "overlay", "draft"} {
 			t.Run(state+"/"+reason, func(t *testing.T) {
 				m := newWelcomeTestModel(t, Config{})
-				updated, _ := m.Update(welcomeLogoClick(m))
-				m = updated.(model)
+				m.step(welcomeLogoClick(m))
 				tick := welcomeSpinTickMsg{startedAt: m.welcomeSpin.startedAt, now: m.welcomeSpin.startedAt.Add(time.Second)}
 				if state == "settled" {
 					tick.now = m.welcomeSpin.startedAt.Add(welcomeSpinDuration)
@@ -151,8 +144,7 @@ func TestWelcomeSpinStopsWhenLeavingWelcome(t *testing.T) {
 				require.True(t, m.welcomeSpin.active())
 				switch reason {
 				case "resize":
-					updated, _ = m.Update(tea.WindowSizeMsg{Width: 30, Height: 10})
-					m = updated.(model)
+					m.step(tea.WindowSizeMsg{Width: 30, Height: 10})
 				case "conversation":
 					m.createNewConversationAt("")
 				case "transcript":
@@ -188,11 +180,9 @@ func TestWelcomeParticlesResponsiveCanvas(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			m := newWelcomeTestModel(t, Config{})
-			updated, _ := m.Update(tea.WindowSizeMsg{Width: tt.width, Height: tt.height})
-			m = updated.(model)
+			m.step(tea.WindowSizeMsg{Width: tt.width, Height: tt.height})
 			composer := strings.Split(m.View().Content, "\n")[m.viewport.Height():]
-			updated, _ = m.Update(welcomeLogoClick(m))
-			m = updated.(model)
+			m.step(welcomeLogoClick(m))
 			require.True(t, m.welcomeSpin.active())
 			require.Equal(t, tt.rows, m.welcomeParticleRows())
 			assert.Zero(t, m.viewport.YOffset(), "the fixed canvas must not inherit transcript scrolling")
@@ -218,8 +208,7 @@ func TestWelcomeParticlesResponsiveCanvas(t *testing.T) {
 				y: (float64(tt.rows/2*2) + 1) / scale,
 			}
 			expected := scatterWelcomeParticles(m.welcomeSpin.particles, welcomeSpinDuration, impact, 0, 1)
-			updated, cmd := m.Update(click)
-			m = updated.(model)
+			cmd := m.step(click)
 			require.NotNil(t, cmd)
 			assert.Equal(t, expected, m.welcomeSpin.particles, "click impulse must match the displayed particle positions")
 		})
@@ -228,22 +217,18 @@ func TestWelcomeParticlesResponsiveCanvas(t *testing.T) {
 
 func TestWelcomeParticlesResizePreservesMotion(t *testing.T) {
 	m := newWelcomeTestModel(t, Config{})
-	updated, _ := m.Update(welcomeLogoClick(m))
-	m = updated.(model)
+	m.step(welcomeLogoClick(m))
 	m.updateWelcomeSpin(welcomeSpinTickMsg{startedAt: m.welcomeSpin.startedAt, now: m.welcomeSpin.startedAt.Add(time.Second)})
 	state := m.welcomeSpin
 	for _, height := range []int{18, 40, 50, 16, 24} {
-		updated, _ = m.Update(tea.WindowSizeMsg{Width: 80, Height: height})
-		m = updated.(model)
+		m.step(tea.WindowSizeMsg{Width: 80, Height: height})
 		assert.Equal(t, state, m.welcomeSpin, "resizing only scales the scene, not its spring state")
 		assert.LessOrEqual(t, len(m.renderInitialMessage()), m.viewport.Height())
 	}
-	updated, cmd := m.Update(welcomeLogoClick(m))
-	m = updated.(model)
+	cmd := m.step(welcomeLogoClick(m))
 	assert.NotNil(t, cmd, "the recentered sculpture stays interactive after resizing")
 	assert.Zero(t, m.welcomeSpin.elapsed)
-	updated, _ = m.Update(tea.WindowSizeMsg{Width: 80, Height: 15})
-	m = updated.(model)
+	m.step(tea.WindowSizeMsg{Width: 80, Height: 15})
 	assert.False(t, m.welcomeSpin.active(), "below compact size, restore the plain welcome")
 }
 
@@ -251,14 +236,12 @@ func TestWelcomeSpinClickPreservesTurn(t *testing.T) {
 	for _, elapsed := range []time.Duration{time.Second, 2700 * time.Millisecond, 5800 * time.Millisecond} {
 		t.Run(elapsed.String(), func(t *testing.T) {
 			m := newWelcomeTestModel(t, Config{})
-			updated, _ := m.Update(welcomeLogoClick(m))
-			m = updated.(model)
+			m.step(welcomeLogoClick(m))
 			initial := m.View().Content
 			tick := welcomeSpinTickMsg{startedAt: m.welcomeSpin.startedAt, now: m.welcomeSpin.startedAt.Add(elapsed)}
 			m.updateWelcomeSpin(tick)
 			before := m.View().Content
-			updated, cmd := m.Update(welcomeLogoClick(m))
-			m = updated.(model)
+			cmd := m.step(welcomeLogoClick(m))
 			require.NotNil(t, cmd)
 			assert.Equal(t, before, m.View().Content, "a mid-turn click must not reset the rotating silhouette or its dust")
 			assert.Equal(t, elapsed, m.welcomeSpin.rotationOffset, "even clicks during the final front-facing hold must preserve the turn's progress")

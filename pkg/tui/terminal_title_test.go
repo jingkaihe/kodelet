@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"context"
 	"strings"
 	"testing"
 	"time"
@@ -54,8 +53,7 @@ func TestTerminalTitleActionRequiredPrefixAt(t *testing.T) {
 }
 
 func TestTerminalTitleText(t *testing.T) {
-	m := newModel(context.Background(), Config{CWD: "/tmp/myproject"})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{CWD: "/tmp/myproject"})
 	now := m.terminalTitleEpoch
 
 	assert.Equal(t, "myproject", m.terminalTitleText(now))
@@ -70,8 +68,7 @@ func TestTerminalTitleText(t *testing.T) {
 }
 
 func TestViewDeclaresTerminalTitleState(t *testing.T) {
-	m := newModel(context.Background(), Config{CWD: "/tmp/myproject"})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{CWD: "/tmp/myproject"})
 	m.terminalTitleEpoch = time.Now().Add(time.Hour)
 
 	assert.Equal(t, "myproject", m.View().WindowTitle)

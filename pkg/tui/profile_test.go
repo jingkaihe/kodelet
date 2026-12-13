@@ -19,19 +19,15 @@ func TestRemoteModelPickerRefreshesDiscoveryAndClearsStaleResources(t *testing.T
 				Commands:  []slashcommands.Command{{Name: "old-profile-command"}},
 				Shortcuts: []protocol.ShortcutDescriptor{{Key: "ctrl+r", ExtensionID: "old", Generation: 1}}, Digest: "old-digest",
 			}}
-			m := newModel(t.Context(), Config{
+			m := newSizedTestModel(t, Config{
 				Runner: runner, CWD: "/runner/project",
 				Profile: "default", ProfileOptions: []string{"default", "work"},
 				ProfileSettings: map[string]ProfileSettings{
 					"default": {Model: "default-model"},
 					"work":    {Model: "work-model", ModelOptions: []string{"work-other"}},
 				},
-			})
-			t.Cleanup(m.cancel)
-			m.width, m.height = 80, 24
-			m.resize()
-			updated, _ := m.Update(m.loadRemoteSlashCommands(m.conversationState)())
-			m = updated.(model)
+			}, 80, 24)
+			m.step(m.loadRemoteSlashCommands(m.conversationState)())
 			m.textarea.SetValue("/old-profile-command")
 			m.slashCommandIndex = 0
 			m.slashCommandErr = errors.New("old discovery failure")
@@ -39,8 +35,7 @@ func TestRemoteModelPickerRefreshesDiscoveryAndClearsStaleResources(t *testing.T
 			require.NotEmpty(t, m.extensionShortcuts)
 			staleDiscovery := m.loadRemoteSlashCommands(m.conversationState)
 
-			updated, cmd := m.Update(keyPressWithMod('t', tea.ModCtrl))
-			m = updated.(model)
+			cmd := m.step(keyPressWithMod('t', tea.ModCtrl))
 			require.Nil(t, cmd)
 			require.True(t, m.modelPickerOpen)
 			m.modelPickerQuery = "work/work-other"
@@ -57,8 +52,7 @@ func TestRemoteModelPickerRefreshesDiscoveryAndClearsStaleResources(t *testing.T
 			if confirm == "command" {
 				cmd = m.handleModelCommand("work/work-other")
 			} else {
-				updated, cmd = m.Update(input)
-				m = updated.(model)
+				cmd = m.step(input)
 			}
 			require.NotNil(t, cmd, "every profile confirmation path must schedule discovery")
 			assert.Equal(t, "work", m.profile)
@@ -74,30 +68,26 @@ func TestRemoteModelPickerRefreshesDiscoveryAndClearsStaleResources(t *testing.T
 
 			staleMessage := staleDiscovery().(slashCommandsMsg)
 			assert.Equal(t, "default", staleMessage.profile, "discovery must capture its target before the profile changes")
-			updated, next := m.Update(staleMessage)
-			m = updated.(model)
+			next := m.step(staleMessage)
 			assert.Nil(t, next)
 			assert.Equal(t, withTUIBuiltInSlashCommands(nil), m.slashCommands)
 			assert.Empty(t, m.extensionShortcuts)
 			assert.Empty(t, m.shortcutDigest)
 			staleMessage.err = errors.New("late failure from old profile")
-			updated, _ = m.Update(staleMessage)
-			m = updated.(model)
+			m.step(staleMessage)
 			assert.NoError(t, m.slashCommandErr)
 
 			runner.discovery.Commands = []slashcommands.Command{{Name: "work-command"}}
 			runner.discovery.Shortcuts = []protocol.ShortcutDescriptor{{Key: "ctrl+r", ExtensionID: "work", Generation: 2}}
 			runner.discovery.Digest = "work-digest"
-			updated, next = m.Update(cmd())
-			m = updated.(model)
+			next = m.step(cmd())
 			assert.Nil(t, next, "remote discovery must not start local extension discovery")
 			assert.Equal(t, "work", runner.target.Profile)
 			assert.Contains(t, slashCommandNames(m.slashCommands), "work-command")
 			require.Len(t, m.extensionShortcuts, 1)
 			assert.Equal(t, "work", m.extensionShortcuts[0].ExtensionID)
 			assert.Equal(t, "work-digest", m.shortcutDigest)
-			updated, _ = m.Update(staleMessage)
-			m = updated.(model)
+			m.step(staleMessage)
 			assert.Contains(t, slashCommandNames(m.slashCommands), "work-command")
 			assert.Equal(t, "work-digest", m.shortcutDigest)
 			assert.NoError(t, m.slashCommandErr, "late failures must not overwrite fresh discovery")
@@ -115,8 +105,7 @@ func TestRemoteModelPickerRefreshesDiscoveryAndClearsStaleResources(t *testing.T
 }
 
 func TestModelPickerPreservesResourcesWithoutProfileChange(t *testing.T) {
-	m := newModel(t.Context(), Config{Runner: &remoteDiscoveryRunner{}, Profile: "default"})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{Runner: &remoteDiscoveryRunner{}, Profile: "default"})
 	m.slashCommands = []slashcommands.Command{{Name: "keep-command"}}
 	m.extensionShortcuts = []extensions.Shortcut{{Key: "ctrl+r", ExtensionID: "keep"}}
 	m.shortcutDigest = "keep-digest"
@@ -138,8 +127,7 @@ func TestRemoteProfileOptionsDoNotInventNames(t *testing.T) {
 		{name: "named profiles", profile: "deep", options: []string{"flair", "deep"}, want: []string{"flair", "deep"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			m := newModel(t.Context(), Config{Profile: test.profile, ProfileOptions: test.options})
-			t.Cleanup(m.cancel)
+			m := newTestModel(t, Config{Profile: test.profile, ProfileOptions: test.options})
 			assert.Equal(t, test.profile, m.profile)
 			assert.Equal(t, test.want, append([]string(nil), m.profileOptions...))
 		})
@@ -150,11 +138,10 @@ func TestProfileOptionsKeepExplicitOrSavedSelectionMissingFromCatalog(t *testing
 	options := []string{"visible-search", "work"}
 	for _, conversationID := range []string{"", "saved-conversation"} {
 		t.Run("conversation="+conversationID, func(t *testing.T) {
-			m := newModel(t.Context(), Config{
+			m := newTestModel(t, Config{
 				ConversationID: conversationID,
 				Profile:        "hidden-search", ProfileOptions: options,
 			})
-			t.Cleanup(m.cancel)
 			assert.Equal(t, "hidden-search", m.profile)
 			assert.Equal(t, "hidden-search", m.profileOptions[m.profileIndex])
 			assert.Equal(t, "hidden-search", m.conversationRequest(m.conversationState).Profile)

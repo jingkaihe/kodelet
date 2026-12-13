@@ -16,15 +16,14 @@ import (
 )
 
 func TestDeadlineIsShownOnceForSubmittedTurn(t *testing.T) {
-	m := *newThemeTestModel(t, Config{})
+	m := newThemeTestModel(t, Config{})
 	m.running, m.activeRunID = true, 1
 	m.runs[1] = &conversationRun{conversationKey: m.key}
 	deadline := llmtypes.ErrPersistentDeadline
-	updated, _ := m.Update(chatEventMsg{runID: 1, event: chat.ChatEvent{
+	m.step(chatEventMsg{runID: 1, event: chat.ChatEvent{
 		Kind: "error", Error: deadline.Error(), ErrorCode: "persistent_deadline",
 	}})
-	updated, _ = updated.Update(chatDoneMsg{runID: 1, err: deadline})
-	m = updated.(model)
+	m.step(chatDoneMsg{runID: 1, err: deadline})
 	content, _ := m.renderTranscript()
 	assert.Equal(t, 1, strings.Count(xansi.Strip(content), "Persistent reasoning reached"))
 	assert.Equal(t, "error", m.status)
@@ -32,16 +31,15 @@ func TestDeadlineIsShownOnceForSubmittedTurn(t *testing.T) {
 }
 
 func TestCancellingRunStillReportsUncertainToolResult(t *testing.T) {
-	m := *newThemeTestModel(t, Config{})
+	m := newThemeTestModel(t, Config{})
 	m.running, m.activeRunID = true, 1
 	m.runs[1] = &conversationRun{conversationKey: m.key}
 	m.applyChatEvent(chat.ChatEvent{Kind: "tool-use", ToolName: "bash", ToolCallID: "one"})
 	m.cancelActiveRun()
-	updated, _ := m.Update(chatEventMsg{runID: 1, event: chat.ChatEvent{
+	m.step(chatEventMsg{runID: 1, event: chat.ChatEvent{
 		Kind: "tool-result", ToolCallID: "one",
 		ToolResult: &tooltypes.StructuredToolResult{ToolName: "bash", Outcome: tooltypes.OutcomeUnknown},
 	}})
-	m = updated.(model)
 	content, _ := m.renderTranscript()
 	assert.Contains(t, xansi.Strip(content), "Bash · Outcome unknown")
 	assert.NotContains(t, content, "Check for side effects before retrying.")

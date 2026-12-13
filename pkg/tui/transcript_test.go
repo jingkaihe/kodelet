@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -16,11 +15,7 @@ import (
 )
 
 func TestRenderTranscriptDetailsAndMouseToggle(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
-	m.width = 80
-	m.height = 24
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 80, 24)
 	m.entries = []chatEntry{{
 		kind: entryAssistant,
 		blocks: []assistantBlock{
@@ -47,10 +42,7 @@ func TestRenderTranscriptDetailsAndMouseToggle(t *testing.T) {
 }
 
 func TestRenderCompactionDetails(t *testing.T) {
-	m := newModel(t.Context(), Config{})
-	t.Cleanup(m.cancel)
-	m.width, m.height = 100, 40
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 100, 40)
 	m.entries = []chatEntry{
 		compactionEntry(llmtypes.CompactionMarker{ID: "compact-1", Method: "api"}),
 		compactionEntry(llmtypes.CompactionMarker{ID: "compact-2", Method: "summary", Summary: "Important summary details"}),
@@ -78,10 +70,7 @@ func TestRenderCompactionDetails(t *testing.T) {
 }
 
 func TestRenderResourceReloadMarker(t *testing.T) {
-	m := newModel(t.Context(), Config{})
-	t.Cleanup(m.cancel)
-	m.width, m.height = 80, 24
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 80, 24)
 	m.entries = []chatEntry{resourceReloadEntry("reload-1", "", false)}
 
 	content, regions := m.renderTranscript()
@@ -102,11 +91,7 @@ func TestRenderResourceReloadMarker(t *testing.T) {
 }
 
 func TestRenderTranscriptImageAttachments(t *testing.T) {
-	m := newModel(context.Background(), Config{ServerURL: "https://connected.example/kodelet"})
-	t.Cleanup(m.cancel)
-	m.width = 140
-	m.height = 40
-	m.resize()
+	m := newSizedTestModel(t, Config{ServerURL: "https://connected.example/kodelet"}, 140, 40)
 	viewed := &tooltypes.StructuredToolResult{
 		ToolName: "view_image",
 		Success:  true,
@@ -223,10 +208,7 @@ func TestRenderTranscriptImageAttachmentErrors(t *testing.T) {
 		{"inspection failure", "view_image", "Image could not be inspected", "✗ Viewed image image.png ▾", false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			m := newModel(t.Context(), Config{})
-			t.Cleanup(m.cancel)
-			m.width, m.height = 100, 24
-			m.resize()
+			m := newSizedTestModel(t, Config{}, 100, 24)
 			result := &tooltypes.StructuredToolResult{
 				ToolName: tt.toolName,
 				Success:  tt.error == "",
@@ -268,11 +250,7 @@ func TestRenderTranscriptImageAttachmentErrors(t *testing.T) {
 }
 
 func TestRenderTranscriptAddsSpacingBetweenAssistantBlocks(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
-	m.width = 80
-	m.height = 24
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 80, 24)
 	m.entries = []chatEntry{{
 		kind: entryAssistant,
 		blocks: []assistantBlock{
@@ -291,11 +269,7 @@ func TestRenderTranscriptAddsSpacingBetweenAssistantBlocks(t *testing.T) {
 }
 
 func TestRenderTranscriptUsesHeavyUserMessageBar(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
-	m.width = 28
-	m.height = 24
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 28, 24)
 	m.entries = []chatEntry{{kind: entryUser, content: "please make this user message wrap"}}
 
 	content, _ := m.renderTranscript()
@@ -307,11 +281,7 @@ func TestRenderTranscriptUsesHeavyUserMessageBar(t *testing.T) {
 }
 
 func TestRenderTranscriptInformationEntryIsNotAChatRole(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
-	m.width = 80
-	m.height = 24
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 80, 24)
 	m.entries = []chatEntry{{kind: entryInfo, title: "Drawing board saved", content: "./drawing.png\nCopy this path."}}
 
 	content, regions := m.renderTranscript()
@@ -324,11 +294,7 @@ func TestRenderTranscriptInformationEntryIsNotAChatRole(t *testing.T) {
 }
 
 func TestRenderTranscriptGroupsToolBlocksByType(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
-	m.width = 120
-	m.height = 40
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 120, 40)
 	m.entries = []chatEntry{{
 		kind: entryAssistant,
 		blocks: []assistantBlock{{
@@ -386,10 +352,7 @@ func TestRenderTranscriptGroupsToolBlocksByType(t *testing.T) {
 }
 
 func TestBrowserDetailsRetainJavaScriptOutputAndFailures(t *testing.T) {
-	m := newModel(t.Context(), Config{})
-	t.Cleanup(m.cancel)
-	m.width, m.height = 120, 40
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 120, 40)
 	expression := "(() => {\n  const title = document.title;\n  return title;\n})()"
 	input, err := json.Marshal(map[string]string{"action": "evaluate", "expression": expression})
 	require.NoError(t, err)
@@ -449,10 +412,7 @@ func TestBrowserDetailsRetainJavaScriptOutputAndFailures(t *testing.T) {
 }
 
 func TestBrowserScreenshotKeepsItsActionAndOneImageURL(t *testing.T) {
-	m := newModel(t.Context(), Config{ServerURL: "https://connected.example/kodelet"})
-	t.Cleanup(m.cancel)
-	m.width, m.height = 140, 40
-	m.resize()
+	m := newSizedTestModel(t, Config{ServerURL: "https://connected.example/kodelet"}, 140, 40)
 	result := &tooltypes.StructuredToolResult{
 		ToolName: "browser", Success: true,
 		Metadata:    tooltypes.BrowserMetadata{Action: "screenshot", Path: "/workspace/page.png", Output: "Viewed image page.png"},
@@ -483,11 +443,7 @@ func TestBrowserScreenshotKeepsItsActionAndOneImageURL(t *testing.T) {
 }
 
 func TestRenderTranscriptUsesGenericExtensionPresentation(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
-	m.width = 120
-	m.height = 40
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 120, 40)
 	presentationTool := func(name, summary, body, output string) toolCall {
 		return toolCall{
 			name:   name,
@@ -588,11 +544,7 @@ func TestRenderTranscriptUsesGenericExtensionPresentation(t *testing.T) {
 }
 
 func TestTaskRunPresentationControlsCompactLabel(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
-	m.width = 100
-	m.height = 40
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 100, 40)
 
 	tool := toolCall{
 		name: "observe_worker",
@@ -641,11 +593,7 @@ func TestTaskRunPresentationControlsCompactLabel(t *testing.T) {
 }
 
 func TestRenderTranscriptPreservesIndentedToolOutput(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
-	m.width = 120
-	m.height = 40
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 120, 40)
 	m.entries = []chatEntry{{
 		kind: entryAssistant,
 		blocks: []assistantBlock{{
@@ -668,11 +616,7 @@ func TestRenderTranscriptPreservesIndentedToolOutput(t *testing.T) {
 }
 
 func TestRenderTranscriptRendersBashGroupAsShellTranscript(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
-	m.width = 120
-	m.height = 40
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 120, 40)
 	m.entries = []chatEntry{{
 		kind: entryAssistant,
 		blocks: []assistantBlock{{
@@ -763,8 +707,7 @@ func TestBashToolBodyUsesStartTimeBeforeFirstUpdate(t *testing.T) {
 func TestBashCommandLineUsesThemeAccentAndMutedElapsed(t *testing.T) {
 	for _, themeName := range []string{DefaultThemeName, LightThemeName, "tokyo-night"} {
 		t.Run(themeName, func(t *testing.T) {
-			m := newModel(context.Background(), Config{Theme: themeName})
-			t.Cleanup(m.cancel)
+			m := newTestModel(t, Config{Theme: themeName})
 
 			line := bashCommandLine("mise run lint", "6s", 120)
 			commandStart, _ := styleSequences(bashCommandStyle)
@@ -781,8 +724,7 @@ func TestBashCommandLineUsesThemeAccentAndMutedElapsed(t *testing.T) {
 }
 
 func TestBashCommandAccentContinuesAcrossWrappedLines(t *testing.T) {
-	m := newModel(context.Background(), Config{Theme: LightThemeName})
-	t.Cleanup(m.cancel)
+	applyTheme(themes[LightThemeName])
 
 	command := "TMP=$(mktemp -d); gh release download 0.16.0 --repo astral-sh/ruff"
 	line := bashCommandLine(command, "38s", 24)
@@ -874,11 +816,7 @@ func TestDedicatedBuiltinToolLabels(t *testing.T) {
 }
 
 func TestRenderTranscriptShowsTaskRunProgressAndFinalMarkdown(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
-	m.width = 100
-	m.height = 40
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 100, 40)
 
 	progress := toolCall{
 		name: "code_search",
@@ -965,11 +903,7 @@ func TestTaskRunActivityPreviewHidesMarkdownFences(t *testing.T) {
 }
 
 func TestActiveToolHeaderLeavesOneThirdOfTranscriptWidthEmpty(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
-	m.width = 120
-	m.height = 24
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 120, 24)
 
 	header := m.renderToolGroupHeader(toolRenderGroup{
 		active:       true,
@@ -983,11 +917,7 @@ func TestActiveToolHeaderLeavesOneThirdOfTranscriptWidthEmpty(t *testing.T) {
 }
 
 func TestRenderTranscriptShowsFailedTaskRun(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
-	m.width = 100
-	m.height = 40
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 100, 40)
 
 	failed := toolCall{
 		name:   "code_search",
@@ -1029,11 +959,7 @@ func TestRenderTranscriptShowsFailedTaskRun(t *testing.T) {
 }
 
 func TestRenderTranscriptShowsDistinctFailedTaskRunErrorAndOutput(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
-	m.width = 100
-	m.height = 40
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 100, 40)
 
 	failed := toolCall{
 		name: "subagent", done: true, failed: true,
@@ -1057,11 +983,7 @@ func TestRenderTranscriptShowsDistinctFailedTaskRunErrorAndOutput(t *testing.T) 
 }
 
 func TestApplyPatchGroupsRenderMoveLabelsCountsAndLineGutter(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
-	m.width = 80
-	m.height = 24
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 80, 24)
 
 	patchTool := toolCall{
 		name: "apply_patch",
@@ -1092,11 +1014,7 @@ func TestApplyPatchGroupsRenderMoveLabelsCountsAndLineGutter(t *testing.T) {
 func TestApplyPatchHeaderStylesCountsWithThemeDiffColors(t *testing.T) {
 	for _, themeName := range []string{DefaultThemeName, LightThemeName, "tokyo-night"} {
 		t.Run(themeName, func(t *testing.T) {
-			m := newModel(context.Background(), Config{Theme: themeName})
-			t.Cleanup(m.cancel)
-			m.width = 80
-			m.height = 24
-			m.resize()
+			m := newSizedTestModel(t, Config{Theme: themeName}, 80, 24)
 
 			patchTool := toolCall{
 				name: "apply_patch",
@@ -1128,11 +1046,7 @@ func TestApplyPatchHeaderStylesCountsWithThemeDiffColors(t *testing.T) {
 }
 
 func TestApplyPatchGroupsRenderPartialDiffAndErrorOnFailure(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
-	m.width = 80
-	m.height = 24
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 80, 24)
 
 	patchTool := toolCall{
 		name:   "apply_patch",
@@ -1162,11 +1076,7 @@ func TestApplyPatchGroupsRenderPartialDiffAndErrorOnFailure(t *testing.T) {
 }
 
 func TestRenderTranscriptShowsQueuedSteeringErrorOnEmptyTranscript(t *testing.T) {
-	m := newModel(context.Background(), Config{WelcomeEffect: "none"})
-	t.Cleanup(m.cancel)
-	m.width = 80
-	m.height = 24
-	m.resize()
+	m := newSizedTestModel(t, Config{WelcomeEffect: "none"}, 80, 24)
 	m.steerError = "could not queue"
 
 	content, regions := m.renderTranscript()
@@ -1177,11 +1087,7 @@ func TestRenderTranscriptShowsQueuedSteeringErrorOnEmptyTranscript(t *testing.T)
 }
 
 func TestRenderTranscriptApplyPatchDiffToggle(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
-	m.width = 100
-	m.height = 30
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 100, 30)
 	m.entries = []chatEntry{{
 		kind: entryAssistant,
 		blocks: []assistantBlock{{
@@ -1217,11 +1123,7 @@ func TestRenderTranscriptApplyPatchDiffToggle(t *testing.T) {
 }
 
 func TestRenderTranscriptFileEditUsesDiffHeaderAndAbsoluteLineGutter(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
-	m.width = 100
-	m.height = 30
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 100, 30)
 	m.entries = []chatEntry{{
 		kind: entryAssistant,
 		blocks: []assistantBlock{{
@@ -1292,11 +1194,7 @@ func TestRenderTranscriptFileWriteUsesDiffStyle(t *testing.T) {
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			m := newModel(t.Context(), Config{})
-			t.Cleanup(m.cancel)
-			m.width = 100
-			m.height = 30
-			m.resize()
+			m := newSizedTestModel(t, Config{}, 100, 30)
 			m.entries = []chatEntry{{
 				kind: entryAssistant,
 				blocks: []assistantBlock{{
@@ -1378,10 +1276,7 @@ func TestRenderTranscriptReloadResourcesHasDedicatedRow(t *testing.T) {
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			m := newModel(t.Context(), Config{})
-			t.Cleanup(m.cancel)
-			m.width, m.height = 100, 30
-			m.resize()
+			m := newSizedTestModel(t, Config{}, 100, 30)
 			m.entries = []chatEntry{{
 				kind:   entryAssistant,
 				blocks: []assistantBlock{{kind: blockTools, tools: []toolCall{test.tool}}},
@@ -1409,11 +1304,7 @@ func TestRenderTranscriptReloadResourcesHasDedicatedRow(t *testing.T) {
 }
 
 func TestRenderTranscriptRunningFileWriteHasDedicatedLabel(t *testing.T) {
-	m := newModel(t.Context(), Config{})
-	t.Cleanup(m.cancel)
-	m.width = 100
-	m.height = 30
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 100, 30)
 	m.entries = []chatEntry{{
 		kind: entryAssistant,
 		blocks: []assistantBlock{{
@@ -1428,11 +1319,7 @@ func TestRenderTranscriptRunningFileWriteHasDedicatedLabel(t *testing.T) {
 }
 
 func TestRenderTranscriptFailedFileEditCanBeCollapsed(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
-	m.width = 100
-	m.height = 30
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 100, 30)
 	m.entries = []chatEntry{{
 		kind: entryAssistant,
 		blocks: []assistantBlock{{
@@ -1478,11 +1365,7 @@ func TestRenderTranscriptFailedFileEditCanBeCollapsed(t *testing.T) {
 }
 
 func TestRenderTranscriptRendersAssistantMarkdown(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
-	m.width = 80
-	m.height = 24
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 80, 24)
 	m.entries = []chatEntry{{
 		kind: entryAssistant,
 		blocks: []assistantBlock{{
@@ -1501,11 +1384,7 @@ func TestRenderTranscriptRendersAssistantMarkdown(t *testing.T) {
 }
 
 func TestRenderTranscriptRendersTokyoNightCodeBlock(t *testing.T) {
-	m := newModel(context.Background(), Config{Theme: "tokyo-night"})
-	t.Cleanup(m.cancel)
-	m.width = 80
-	m.height = 24
-	m.resize()
+	m := newSizedTestModel(t, Config{Theme: "tokyo-night"}, 80, 24)
 	m.entries = []chatEntry{{
 		kind: entryAssistant,
 		blocks: []assistantBlock{{
@@ -1523,11 +1402,7 @@ func TestRenderTranscriptRendersTokyoNightCodeBlock(t *testing.T) {
 }
 
 func TestRenderTranscriptRestylesAssistantTextAfterInlineCode(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
-	m.width = 160
-	m.height = 24
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 160, 24)
 	m.entries = []chatEntry{{
 		kind: entryAssistant,
 		blocks: []assistantBlock{{
@@ -1547,11 +1422,7 @@ func TestRenderTranscriptRestylesAssistantTextAfterInlineCode(t *testing.T) {
 }
 
 func TestRenderTranscriptRestylesThoughtTextAfterInlineCode(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
-	m.width = 80
-	m.height = 24
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 80, 24)
 	m.entries = []chatEntry{{
 		kind: entryAssistant,
 		blocks: []assistantBlock{{
@@ -1584,11 +1455,7 @@ func TestRenderPersistentStyleRestylesEachRenderedLine(t *testing.T) {
 }
 
 func TestRenderTranscriptSeparatesThinkingMarkdownBlocks(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
-	m.width = 80
-	m.height = 24
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 80, 24)
 	m.entries = []chatEntry{{
 		kind: entryAssistant,
 		blocks: []assistantBlock{{

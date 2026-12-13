@@ -90,8 +90,7 @@ func TestTranscriptPreviewsMarkdownImages(t *testing.T) {
 		"See [the chart][chart].\n\n[chart]: /i/otherImageCode"
 	entries := []chatEntry{{kind: entryAssistant, blocks: []assistantBlock{{kind: blockText, text: text}}}}
 
-	disabled := newModel(t.Context(), Config{Runner: &imageTestRunner{}})
-	t.Cleanup(disabled.cancel)
+	disabled := newTestModel(t, Config{Runner: &imageTestRunner{}})
 	disabled.entries = entries
 	content, _ := disabled.renderTranscript()
 	want := renderPersistentStyle(assistantStyle, disabled.renderMarkdown(text, disabled.transcriptTextWidth(), markdownAssistant))
@@ -141,10 +140,7 @@ func TestTranscriptImageFailures(t *testing.T) {
 
 func TestTranscriptWithoutImagePreviews(t *testing.T) {
 	runner := &imageTestRunner{}
-	m := newModel(t.Context(), Config{Runner: runner, ServerURL: "https://connected.example"})
-	t.Cleanup(m.cancel)
-	m.width, m.height = 100, 40
-	m.resize()
+	m := newSizedTestModel(t, Config{Runner: runner, ServerURL: "https://connected.example"}, 100, 40)
 	m.entries = imageTestEntries()
 
 	m.refreshViewport(true)
@@ -154,8 +150,7 @@ func TestTranscriptWithoutImagePreviews(t *testing.T) {
 }
 
 func TestMarkdownPreviewsSplitImagesOutOfTopLevelParagraphs(t *testing.T) {
-	m := newModel(t.Context(), Config{Runner: &imageTestRunner{}, ServerURL: "https://connected.example"})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{Runner: &imageTestRunner{}, ServerURL: "https://connected.example"})
 	fence := strings.Repeat("~", 3)
 	image := "![bridge](/i/" + testShortCode + ")"
 	plain := func(rendered string) string {
@@ -204,8 +199,7 @@ func TestMarkdownPreviewsSplitImagesOutOfTopLevelParagraphs(t *testing.T) {
 }
 
 func TestMarkdownResolvesOnlyImageLinkNodes(t *testing.T) {
-	m := newModel(t.Context(), Config{Runner: &imageTestRunner{}, ServerURL: "https://connected.example/base/"})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{Runner: &imageTestRunner{}, ServerURL: "https://connected.example/base/"})
 	fence := strings.Repeat("~", 3)
 	render := func(text string) string { return ansi.Strip(m.renderMarkdown(text, 120, markdownAssistant)) }
 
@@ -269,8 +263,7 @@ func TestTerminalVersionEnablesImages(t *testing.T) {
 				return reflect.ValueOf(cmd).Pointer() == reflect.ValueOf(tea.RequestTerminalVersion).Pointer()
 			}))
 
-			updated, cmd := m.Update(tea.TerminalVersionMsg{Name: test.name})
-			m = updated.(model)
+			cmd := m.step(tea.TerminalVersionMsg{Name: test.name})
 			assert.Equal(t, test.enabled, m.images.protocolEnabled())
 			assert.Equal(t, test.enabled, strings.Contains(ansi.Strip(m.viewport.GetContent()), "Loading image"))
 			if test.enabled {
@@ -604,8 +597,7 @@ func (r *imageTestRunner) fetchCount(shortCode string) int {
 
 func newImageTestModel(t *testing.T, runner *imageTestRunner, protocol termimage.Protocol) (model, *termimage.Output, func() string) {
 	t.Helper()
-	m := newModel(t.Context(), Config{Runner: runner, ServerURL: "https://connected.example"})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{Runner: runner, ServerURL: "https://connected.example"})
 	path := filepath.Join(t.TempDir(), "tty")
 	file, err := os.Create(path)
 	require.NoError(t, err)
@@ -659,11 +651,9 @@ func waitForImages(t *testing.T, m *model, ready func() bool) {
 		}
 		select {
 		case msg := <-m.runCh:
-			updated, _ := m.Update(msg)
-			*m = updated.(model)
+			m.step(msg)
 			if m.pendingRefresh {
-				updated, _ = m.Update(transcriptRefreshMsg{})
-				*m = updated.(model)
+				m.step(transcriptRefreshMsg{})
 			}
 		case <-deadline:
 			t.Fatal("timed out waiting for image previews")

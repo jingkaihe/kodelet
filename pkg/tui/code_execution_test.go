@@ -15,8 +15,7 @@ import (
 )
 
 func TestCodeExecutionParentCard(t *testing.T) {
-	m := newModel(t.Context(), Config{})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{})
 	result := tooltypes.StructuredToolResult{ToolName: "code_execute", Success: true, Metadata: tooltypes.CodeExecutionMetadata{
 		Status: "completed", DurationMs: 12, Outputs: []json.RawMessage{json.RawMessage(`"Selected output"`)},
 		Calls: []tooltypes.CodeExecutionCall{{ToolName: "search", Status: "completed"}, {ToolName: "write", Status: "blocked", ErrorKind: "blocked"}},
@@ -59,10 +58,7 @@ func TestCodeExecutionParentCard(t *testing.T) {
 }
 
 func TestCodeExecutionNestedFoldsFromHistory(t *testing.T) {
-	m := newModel(t.Context(), Config{})
-	t.Cleanup(m.cancel)
-	m.width, m.height = 100, 100
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 100, 100)
 	bash := tooltypes.StructuredToolResult{ToolName: "bash", Success: true, Metadata: tooltypes.BashMetadata{
 		Command: "echo nested", Output: "nested command output",
 	}}
@@ -166,8 +162,7 @@ func TestCodeExecutionRunSummary(t *testing.T) {
 		{name: "running", firstFailed: true, active: true, want: "2 code executions ▾  24ms · 2 tool calls · 1 failed · 1 running"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			m := newModel(t.Context(), Config{})
-			t.Cleanup(m.cancel)
+			m := newTestModel(t, Config{})
 			m.width = 120
 			m.resize()
 			block := assistantBlock{kind: blockTools}
@@ -201,10 +196,7 @@ func TestCodeExecutionRunSummary(t *testing.T) {
 }
 
 func TestCodeExecutionLiveChildFolds(t *testing.T) {
-	m := newModel(t.Context(), Config{})
-	t.Cleanup(m.cancel)
-	m.width, m.height = 100, 100
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 100, 100)
 	m.running = true
 	m.applyChatEvent(chat.ChatEvent{Kind: "tool-use", ToolCallID: "parent", ToolName: "code_execute"})
 	observedAt := time.Now().Add(time.Hour)

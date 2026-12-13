@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"context"
 	"strings"
 	"testing"
 
@@ -14,8 +13,7 @@ import (
 )
 
 func TestRunningComposerOffersSlashCommands(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{})
 	m.running = true
 	m.activeRunID = 1
 	m.slashCommands = []slashcommands.Command{{Name: "review", Description: "Review changes"}}
@@ -23,8 +21,7 @@ func TestRunningComposerOffersSlashCommands(t *testing.T) {
 
 	assert.True(t, m.slashCommandSuggestionsOpen())
 
-	updated, cmd := m.Update(keyPress(tea.KeyTab))
-	m = updated.(model)
+	cmd := m.step(keyPress(tea.KeyTab))
 
 	assert.Nil(t, cmd)
 	assert.Equal(t, "/review ", m.textarea.Value())
@@ -33,17 +30,12 @@ func TestRunningComposerOffersSlashCommands(t *testing.T) {
 func TestRunningComposerQueuesSlashCommandAsFollowUp(t *testing.T) {
 	for _, message := range []string{"/goal finish the review", "/reload"} {
 		t.Run(message, func(t *testing.T) {
-			m := newModel(context.Background(), Config{ConversationID: "conversation-123456789"})
-			t.Cleanup(m.cancel)
-			m.width = 100
-			m.height = 30
-			m.resize()
+			m := newSizedTestModel(t, Config{ConversationID: "conversation-123456789"}, 100, 30)
 			m.running = true
 			m.activeRunID = 1
 			m.textarea.SetValue(message + " ") // Command completion has already been accepted.
 
-			updated, cmd := m.Update(keyPress(tea.KeyEnter))
-			m = updated.(model)
+			cmd := m.step(keyPress(tea.KeyEnter))
 
 			assert.Nil(t, cmd)
 			assert.True(t, m.running)
@@ -60,18 +52,13 @@ func TestRunningComposerQueuesSlashCommandAsFollowUp(t *testing.T) {
 }
 
 func TestQueuedSlashCommandStartsAfterRunAndPreservesDraft(t *testing.T) {
-	m := newModel(context.Background(), Config{Runner: &recordingRunner{}})
-	t.Cleanup(m.cancel)
-	m.width = 100
-	m.height = 30
-	m.resize()
+	m := newSizedTestModel(t, Config{Runner: &recordingRunner{}}, 100, 30)
 	require.NotNil(t, m.startConversationRun(m.conversationState, "first request"))
 	firstRunID := m.activeRunID
 	m.queuedFollowUps = []string{"/goal finish the review"}
 	m.textarea.SetValue("draft typed while waiting")
 
-	updated, cmd := m.Update(chatDoneMsg{runID: firstRunID, conversationKey: m.key, conversationID: m.conversationID})
-	m = updated.(model)
+	cmd := m.step(chatDoneMsg{runID: firstRunID, conversationKey: m.key, conversationID: m.conversationID})
 
 	require.NotNil(t, cmd)
 	assert.True(t, m.running)
@@ -83,8 +70,7 @@ func TestQueuedSlashCommandStartsAfterRunAndPreservesDraft(t *testing.T) {
 }
 
 func TestBackgroundQueuedSlashCommandPreservesBothDrafts(t *testing.T) {
-	m := newModel(context.Background(), Config{Runner: &recordingRunner{}})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{Runner: &recordingRunner{}})
 	background := m.conversationState
 	require.NotNil(t, m.startConversationRun(background, "first request"))
 	backgroundRunID := background.activeRunID
@@ -97,8 +83,7 @@ func TestBackgroundQueuedSlashCommandPreservesBothDrafts(t *testing.T) {
 	requireConversationActivation(t, &m, active.key)
 	m.textarea.SetValue("active draft")
 
-	updated, cmd := m.Update(chatDoneMsg{runID: backgroundRunID, conversationKey: background.key, conversationID: background.conversationID})
-	m = updated.(model)
+	cmd := m.step(chatDoneMsg{runID: backgroundRunID, conversationKey: background.key, conversationID: background.conversationID})
 
 	require.NotNil(t, cmd)
 	assert.Same(t, active, m.conversationState)
@@ -109,17 +94,12 @@ func TestBackgroundQueuedSlashCommandPreservesBothDrafts(t *testing.T) {
 }
 
 func TestComposerKeepsDraftWhenRunnerLacksSteering(t *testing.T) {
-	m := newModel(t.Context(), Config{Runner: &recordingRunner{}})
-	t.Cleanup(m.cancel)
-	m.width = 100
-	m.height = 30
-	m.resize()
+	m := newSizedTestModel(t, Config{Runner: &recordingRunner{}}, 100, 30)
 	m.running = true
 	m.activeRunID = 1
 	m.textarea.SetValue("new chat steering")
 
-	updated, cmd := m.Update(keyPress(tea.KeyEnter))
-	m = updated.(model)
+	cmd := m.step(keyPress(tea.KeyEnter))
 
 	assert.Nil(t, cmd)
 	assert.True(t, m.running)
@@ -131,17 +111,12 @@ func TestComposerKeepsDraftWhenRunnerLacksSteering(t *testing.T) {
 }
 
 func TestRunningComposerRejectsOverlongSteering(t *testing.T) {
-	m := newModel(context.Background(), Config{ConversationID: "conversation-123456789"})
-	t.Cleanup(m.cancel)
-	m.width = 100
-	m.height = 30
-	m.resize()
+	m := newSizedTestModel(t, Config{ConversationID: "conversation-123456789"}, 100, 30)
 	m.running = true
 	m.activeRunID = 1
 	m.textarea.SetValue(strings.Repeat("x", steer.MaxMessageLength+1))
 
-	updated, cmd := m.Update(keyPress(tea.KeyEnter))
-	m = updated.(model)
+	cmd := m.step(keyPress(tea.KeyEnter))
 
 	assert.Nil(t, cmd)
 	assert.Equal(t, "steering failed", m.status)
@@ -152,18 +127,13 @@ func TestRunningComposerRejectsOverlongSteering(t *testing.T) {
 }
 
 func TestConsumedSteeringRendersAsUserMessage(t *testing.T) {
-	m := newModel(context.Background(), Config{ConversationID: "conversation-123456789"})
-	t.Cleanup(m.cancel)
-	m.width = 100
-	m.height = 30
-	m.resize()
+	m := newSizedTestModel(t, Config{ConversationID: "conversation-123456789"}, 100, 30)
 	m.running = true
 	m.activeRunID = 1
 	m.entries = []chatEntry{{kind: entryAssistant, blocks: []assistantBlock{{kind: blockText, text: "still working"}}}}
 	m.queuedSteering = []string{"please focus on tests"}
 
-	updated, _ := m.Update(chatEventMsg{runID: 1, event: chat.ChatEvent{Kind: "user-message", Content: "please focus on tests"}})
-	m = updated.(model)
+	m.step(chatEventMsg{runID: 1, event: chat.ChatEvent{Kind: "user-message", Content: "please focus on tests"}})
 
 	assert.Empty(t, m.queuedSteering)
 	require.Len(t, m.entries, 2)
@@ -175,11 +145,7 @@ func TestConsumedSteeringRendersAsUserMessage(t *testing.T) {
 }
 
 func TestInitialSubmittedUserMessageEventIsStillIgnored(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
-	m.width = 100
-	m.height = 30
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 100, 30)
 	m.entries = []chatEntry{{kind: entryUser, content: "go on"}}
 
 	m.applyChatEvent(chat.ChatEvent{Kind: "user-message", Content: "go on"})
@@ -190,11 +156,7 @@ func TestInitialSubmittedUserMessageEventIsStillIgnored(t *testing.T) {
 }
 
 func TestDuplicateConsumedSteeringClearsQueuedIndicator(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
-	m.width = 100
-	m.height = 30
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 100, 30)
 	m.entries = []chatEntry{{kind: entryUser, content: "repeat"}}
 	m.queuedSteering = []string{"repeat"}
 

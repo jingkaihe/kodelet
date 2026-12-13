@@ -41,11 +41,9 @@ func TestShortcutDispatchesToRunnerAndPreservesDraft(t *testing.T) {
 				CWD: "/only/on/runner", EnvironmentProfile: "review", Digest: "sha256:discovery",
 				Shortcuts: []protocol.ShortcutDescriptor{{Key: "ctrl+r", ExtensionID: "review", Generation: 4}},
 			}}
-			m := newModel(t.Context(), Config{Runner: runner, CWD: "../only-on-runner", Profile: "model-profile", EnvironmentProfile: "review"})
-			t.Cleanup(m.cancel)
+			m := newTestModel(t, Config{Runner: runner, CWD: "../only-on-runner", Profile: "model-profile", EnvironmentProfile: "review"})
 			message := m.loadRemoteSlashCommands(m.conversationState)().(slashCommandsMsg)
-			updated, _ := m.Update(message)
-			m = updated.(model)
+			m.step(message)
 			require.Len(t, m.extensionShortcuts, 1)
 			if active {
 				m.conversationID = "stored-conversation"
@@ -54,8 +52,7 @@ func TestShortcutDispatchesToRunnerAndPreservesDraft(t *testing.T) {
 				runner.discovery.Shortcuts[0].Generation = 8
 			}
 			m.textarea.SetValue("keep draft")
-			updated, command := m.Update(keyPressWithMod('r', tea.ModCtrl))
-			m = updated.(model)
+			command := m.step(keyPressWithMod('r', tea.ModCtrl))
 			assert.Nil(t, m.historySearch, "the extension overrides the built-in shortcut")
 			require.Len(t, m.shortcutCalls, 1)
 			require.NotNil(t, command)
@@ -76,9 +73,8 @@ func TestShortcutDispatchesToRunnerAndPreservesDraft(t *testing.T) {
 				assert.Empty(t, runner.request.RunID)
 				assert.Equal(t, uint64(4), runner.request.Shortcut.Generation)
 			}
-			updated, next := m.Update(result)
+			next := m.step(result)
 			require.NotNil(t, next, "shortcut completion refreshes remote discovery without a local runtime")
-			m = updated.(model)
 			assert.Equal(t, "keep draft", m.textarea.Value())
 			assert.Empty(t, m.shortcutCalls)
 			if active {

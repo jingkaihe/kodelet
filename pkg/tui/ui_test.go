@@ -34,8 +34,7 @@ func receiveUIBrokerResult(t *testing.T, ch <-chan uiBrokerResult) uiBrokerResul
 func TestTUIUIBrokerDismissesVisibleAndQueuedCancelledPrompts(t *testing.T) {
 	for _, visible := range []bool{false, true} {
 		t.Run(fmt.Sprint("visible=", visible), func(t *testing.T) {
-			m := newModel(t.Context(), Config{})
-			t.Cleanup(m.cancel)
+			m := newTestModel(t, Config{})
 			m.running, m.activeRunID = true, 7
 			broker := newTUIUIBroker(m.runCh, m.activeRunID)
 			ctx, cancel := context.WithCancel(t.Context())
@@ -47,23 +46,19 @@ func TestTUIUIBrokerDismissesVisibleAndQueuedCancelledPrompts(t *testing.T) {
 			}()
 			request := receiveRunMsg(t, m.runCh).(uiPromptRequestMsg)
 			if visible {
-				updated, _ := m.Update(request)
-				m = updated.(model)
+				m.step(request)
 				require.NotNil(t, m.activeUIPrompt)
 			}
 			cancel()
 			dismiss := receiveRunMsg(t, m.runCh).(uiPromptDismissMsg)
 			if !visible {
-				updated, _ := m.Update(request)
-				m = updated.(model)
+				m.step(request)
 				assert.Nil(t, m.activeUIPrompt, "a queued expired prompt must not reopen")
 			}
-			updated, _ := m.Update(dismiss)
-			m = updated.(model)
+			m.step(dismiss)
 			assert.Nil(t, m.activeUIPrompt)
 			m.openUIPrompt(uiPromptState{id: "same-id", response: make(chan extensions.UIInputResponse, 1)})
-			updated, _ = m.Update(dismiss)
-			m = updated.(model)
+			m.step(dismiss)
 			assert.NotNil(t, m.activeUIPrompt, "old dismissal must not clear a newer prompt with the same extension ID")
 			require.ErrorIs(t, receiveUIBrokerResult(t, resultCh).err, context.Canceled)
 			assert.True(t, m.running, "dismissing UI must not stop the run")
@@ -72,11 +67,7 @@ func TestTUIUIBrokerDismissesVisibleAndQueuedCancelledPrompts(t *testing.T) {
 }
 
 func TestTUIUIBrokerInputDialogResolvesResponse(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
-	m.width = 100
-	m.height = 30
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 100, 30)
 	m.running = true
 	m.activeRunID = 7
 
@@ -99,8 +90,7 @@ func TestTUIUIBrokerInputDialogResolvesResponse(t *testing.T) {
 
 	msg, ok := receiveRunMsg(t, m.runCh).(uiPromptRequestMsg)
 	require.True(t, ok)
-	updated, _ := m.Update(msg)
-	m = updated.(model)
+	m.step(msg)
 
 	require.NotNil(t, m.activeUIPrompt)
 	assert.Equal(t, uiPromptInput, m.activeUIPrompt.mode)
@@ -113,10 +103,8 @@ func TestTUIUIBrokerInputDialogResolvesResponse(t *testing.T) {
 	assert.Contains(t, view, "[Esc] Skip")
 	assert.Contains(t, view, "[Enter] Send")
 
-	updated, _ = m.Update(textKeyPress("answer"))
-	m = updated.(model)
-	updated, _ = m.Update(keyPress(tea.KeyEnter))
-	m = updated.(model)
+	m.step(textKeyPress("answer"))
+	m.step(keyPress(tea.KeyEnter))
 
 	result := receiveUIBrokerResult(t, resultCh)
 	require.NoError(t, result.err)
@@ -127,11 +115,7 @@ func TestTUIUIBrokerInputDialogResolvesResponse(t *testing.T) {
 }
 
 func TestTUIUIBrokerConfirmSelectAndNotify(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
-	m.width = 100
-	m.height = 30
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 100, 30)
 	m.running = true
 	m.activeRunID = 3
 	broker := newTUIUIBroker(m.runCh, m.activeRunID)
@@ -150,15 +134,13 @@ func TestTUIUIBrokerConfirmSelectAndNotify(t *testing.T) {
 
 	msg, ok := receiveRunMsg(t, m.runCh).(uiPromptRequestMsg)
 	require.True(t, ok)
-	updated, _ := m.Update(msg)
-	m = updated.(model)
+	m.step(msg)
 	view := xansi.Strip(m.View().Content)
 	assert.Contains(t, view, "Allow bash?")
 	assert.Contains(t, view, "[Y] Allow")
 	assert.Contains(t, view, "[N] Deny")
 
-	updated, _ = m.Update(textKeyPress("y"))
-	m = updated.(model)
+	m.step(textKeyPress("y"))
 	confirm := receiveUIBrokerResult(t, confirmCh)
 	require.NoError(t, confirm.err)
 	assert.Equal(t, extensions.UIInputStatusSubmitted, confirm.response.Status)
@@ -178,15 +160,12 @@ func TestTUIUIBrokerConfirmSelectAndNotify(t *testing.T) {
 
 	msg, ok = receiveRunMsg(t, m.runCh).(uiPromptRequestMsg)
 	require.True(t, ok)
-	updated, _ = m.Update(msg)
-	m = updated.(model)
+	m.step(msg)
 	assert.Equal(t, uiPromptSelect, m.activeUIPrompt.mode)
 	assert.Equal(t, 0, m.activeUIPrompt.selectIndex)
-	updated, _ = m.Update(keyPress(tea.KeyDown))
-	m = updated.(model)
+	m.step(keyPress(tea.KeyDown))
 	assert.Equal(t, 1, m.activeUIPrompt.selectIndex)
-	updated, _ = m.Update(keyPress(tea.KeyEnter))
-	m = updated.(model)
+	m.step(keyPress(tea.KeyEnter))
 
 	selection := receiveUIBrokerResult(t, selectCh)
 	require.NoError(t, selection.err)
@@ -200,8 +179,7 @@ func TestTUIUIBrokerConfirmSelectAndNotify(t *testing.T) {
 	}()
 	notifyMsg, ok := receiveRunMsg(t, m.runCh).(uiNotificationMsg)
 	require.True(t, ok)
-	updated, _ = m.Update(notifyMsg)
-	m = updated.(model)
+	m.step(notifyMsg)
 	notify := receiveUIBrokerResult(t, notifyCh)
 	require.NoError(t, notify.err)
 	assert.Equal(t, extensions.UIInputStatusSubmitted, notify.response.Status)
@@ -210,17 +188,12 @@ func TestTUIUIBrokerConfirmSelectAndNotify(t *testing.T) {
 	assert.Contains(t, view, "Ready")
 	assert.Contains(t, view, "Done")
 
-	updated, _ = m.Update(uiNotificationExpiredMsg{id: m.uiNotifications[0].id})
-	m = updated.(model)
+	m.step(uiNotificationExpiredMsg{id: m.uiNotifications[0].id})
 	assert.Empty(t, m.uiNotifications)
 }
 
 func TestExtensionDiagnosticsBecomeTUIWarningsAndErrors(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
-	m.width = 100
-	m.height = 30
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 100, 30)
 
 	sink, ok := extensions.DiagnosticSinkFromContext(m.ctx)
 	require.True(t, ok)
@@ -240,8 +213,7 @@ func TestExtensionDiagnosticsBecomeTUIWarningsAndErrors(t *testing.T) {
 	assert.Equal(t, uiNotificationWarning, msg.notification.level)
 	assert.Equal(t, "MCP warning", msg.notification.title)
 	assert.Equal(t, `failed to initialize MCP server "playwright": spawn npxx ENOENT`, msg.notification.message)
-	updated, _ := m.Update(msg)
-	m = updated.(model)
+	m.step(msg)
 	require.Len(t, m.uiNotifications, 1)
 	view := xansi.Strip(m.View().Content)
 	assert.Contains(t, view, "MCP warning")
@@ -369,11 +341,7 @@ func TestTUIUIBrokerUnavailableClosedAndContextCancellation(t *testing.T) {
 }
 
 func TestUIPromptDefaultsRequiredDismissAndEmptySelect(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
-	m.width = 80
-	m.height = 24
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 80, 24)
 
 	responseCh := make(chan extensions.UIInputResponse, 1)
 	cmd := m.openUIPrompt(uiPromptState{mode: uiPromptInput, required: true, response: responseCh})
@@ -410,11 +378,7 @@ func TestUIPromptDefaultsRequiredDismissAndEmptySelect(t *testing.T) {
 }
 
 func TestUIInputLineDoesNotPrefixShortValuesWithEllipsis(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
-	m.width = 80
-	m.height = 24
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 80, 24)
 
 	prompt := newInputPromptModel(uiPromptState{mode: uiPromptInput, placeholder: "en"}, m.uiDialogInputWidth())
 	placeholder := xansi.Strip(m.renderUIInputLine(prompt, m.uiDialogInputWidth()))
@@ -444,8 +408,7 @@ func (r *brokerCheckingRunner) Run(ctx context.Context, req chat.ChatRequest, si
 
 func TestSubmitAttachesTUIUIBrokerToRunContext(t *testing.T) {
 	runner := &brokerCheckingRunner{}
-	m := newModel(context.Background(), Config{ConversationID: "conversation-123", Runner: runner})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{ConversationID: "conversation-123", Runner: runner})
 	m.textarea.SetValue("hello")
 
 	cmd := m.submit()
@@ -462,8 +425,7 @@ func TestSubmitAttachesTUIUIBrokerToRunContext(t *testing.T) {
 }
 
 func TestIdleUIBrokerRejectsUnscopedPrompt(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{})
 	broker, ok := extensions.UIInputBrokerFromContext(m.ctx)
 	require.True(t, ok)
 	resultCh := make(chan uiBrokerResult, 1)
@@ -476,8 +438,7 @@ func TestIdleUIBrokerRejectsUnscopedPrompt(t *testing.T) {
 	msg, ok := receiveRunMsg(t, m.runCh).(uiPromptRequestMsg)
 	require.True(t, ok)
 	assert.Zero(t, msg.runID)
-	updated, _ := m.Update(msg)
-	m = updated.(model)
+	m.step(msg)
 	assert.Nil(t, m.activeUIPrompt)
 	result := receiveUIBrokerResult(t, resultCh)
 	require.NoError(t, result.err)
@@ -485,8 +446,7 @@ func TestIdleUIBrokerRejectsUnscopedPrompt(t *testing.T) {
 }
 
 func TestShortcutUIBrokerNotificationIsAcknowledgedOrRejected(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{})
 	m.shortcutCalls[7] = m.key
 	broker := newTUIUIBrokerForConversation(m.runCh, 7, m.key)
 	resultCh := make(chan uiBrokerResult, 1)
@@ -503,8 +463,7 @@ func TestShortcutUIBrokerNotificationIsAcknowledgedOrRejected(t *testing.T) {
 		t.Fatal("notification returned before the TUI accepted it")
 	default:
 	}
-	updated, _ := m.Update(msg)
-	m = updated.(model)
+	m.step(msg)
 	accepted := receiveUIBrokerResult(t, resultCh)
 	require.NoError(t, accepted.err)
 	assert.Equal(t, extensions.UIInputStatusSubmitted, accepted.response.Status)
@@ -523,15 +482,11 @@ func TestShortcutUIBrokerNotificationIsAcknowledgedOrRejected(t *testing.T) {
 }
 
 func TestUIChatEventsOpenDialogsAndNotifications(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
-	m.width = 90
-	m.height = 24
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 90, 24)
 	m.running = true
 	m.activeRunID = 1
 
-	updated, _ := m.Update(chatEventMsg{runID: 1, event: chat.ChatEvent{
+	m.step(chatEventMsg{runID: 1, event: chat.ChatEvent{
 		Kind: "ui-input-request",
 		UIInput: &chat.UIInputEvent{
 			ID:      "input-1",
@@ -539,20 +494,17 @@ func TestUIChatEventsOpenDialogsAndNotifications(t *testing.T) {
 			Message: "Answer needed",
 		},
 	}})
-	m = updated.(model)
 	require.NotNil(t, m.activeUIPrompt)
 	assert.Equal(t, uiPromptInput, m.activeUIPrompt.mode)
 	assert.Contains(t, xansi.Strip(m.View().Content), "Question")
 
-	updated, _ = m.Update(keyPress(tea.KeyEsc))
-	m = updated.(model)
+	m.step(keyPress(tea.KeyEsc))
 	assert.Nil(t, m.activeUIPrompt)
 
-	updated, _ = m.Update(chatEventMsg{runID: 1, event: chat.ChatEvent{
+	m.step(chatEventMsg{runID: 1, event: chat.ChatEvent{
 		Kind:     "ui-notification",
 		UINotify: &chat.UINotifyEvent{Title: "Heads up", Message: "Extension finished"},
 	}})
-	m = updated.(model)
 	require.Len(t, m.uiNotifications, 1)
 	assert.Contains(t, xansi.Strip(m.View().Content), "Heads up")
 }

@@ -103,11 +103,10 @@ func TestAudioCommandsAndDraftCommit(t *testing.T) {
 	}
 	m.audio = session
 	cancel() // Worker cleanup may run before Bubble Tea receives completion.
-	updated, _ := m.Update(tuiAudioMsg{session: session, done: true, text: "world"})
-	result := updated.(model)
-	assert.Nil(t, result.audio)
-	assert.Equal(t, "hello world", result.textarea.Value())
-	assert.False(t, result.running, "dictation must not submit a turn")
+	m.step(tuiAudioMsg{session: session, done: true, text: "world"})
+	assert.Nil(t, m.audio)
+	assert.Equal(t, "hello world", m.textarea.Value())
+	assert.False(t, m.running, "dictation must not submit a turn")
 }
 
 func TestAudioShortcutsYieldToExtensionShortcuts(t *testing.T) {
@@ -295,19 +294,16 @@ func TestAudioEscClosesOverlaysBeforeEndingCall(t *testing.T) {
 
 	m.textarea.SetValue("/")
 	require.True(t, m.slashCommandSuggestionsOpen())
-	updated, _ := m.Update(esc)
-	*m = updated.(model)
+	m.step(esc)
 	assert.False(t, m.slashCommandSuggestionsOpen())
 	assert.NoError(t, ctx.Err(), "dismissing suggestions keeps the call")
 
 	m.reasoningPickerOpen = true
-	updated, _ = m.Update(esc)
-	*m = updated.(model)
+	m.step(esc)
 	assert.False(t, m.reasoningPickerOpen)
 	assert.NoError(t, ctx.Err(), "closing the reasoning picker keeps the call")
 
-	updated, _ = m.Update(esc)
-	*m = updated.(model)
+	m.step(esc)
 	assert.ErrorIs(t, ctx.Err(), context.Canceled)
 	assert.Equal(t, "stopping", m.audio.phase)
 }
@@ -323,20 +319,17 @@ func TestAudioCtrlDEndsAudioOnlyWhenItQuits(t *testing.T) {
 			m.audio = &tuiAudioSession{cancel: cancel, mode: mode, phase: "recording"}
 
 			m.shortcutsOpen = true
-			updated, _ := m.Update(ctrlD)
-			*m = updated.(model)
+			m.step(ctrlD)
 			assert.False(t, m.shortcutsOpen)
 			assert.NoError(t, ctx.Err(), "dismissing a dialog keeps audio")
 
 			m.running = true
-			updated, cmd := m.Update(ctrlD)
-			*m = updated.(model)
+			cmd := m.step(ctrlD)
 			assert.Nil(t, cmd)
 			assert.NoError(t, ctx.Err(), "Ctrl+D is ignored during a run, so audio continues")
 
 			m.running = false
-			updated, cmd = m.Update(ctrlD)
-			*m = updated.(model)
+			cmd = m.step(ctrlD)
 			require.NotNil(t, cmd)
 			assert.IsType(t, tea.QuitMsg{}, cmd())
 			assert.ErrorIs(t, ctx.Err(), context.Canceled, "quitting ends audio")
@@ -369,8 +362,7 @@ func TestAudioTalkStreamsBothSpeakersIntoTranscript(t *testing.T) {
 	assert.Equal(t, entryAssistant, m.entries[1].kind)
 	assert.True(t, m.pendingRefresh)
 	assert.False(t, m.pendingRefreshBottom, "streaming speech must respect scrollback")
-	updated, _ := m.Update(transcriptRefreshMsg{})
-	*m = updated.(model)
+	m.step(transcriptRefreshMsg{})
 	view := xansi.Strip(m.viewport.View())
 	assert.Contains(t, view, "Check the tests")
 	assert.Contains(t, view, "I will check.")
@@ -418,8 +410,7 @@ func TestAudioTalkRestoresSavedTranscriptAndReconcilesLiveUpdates(t *testing.T) 
 	m := newThemeTestModel(t, Config{ConversationID: "saved", Runner: runner})
 	load := loadConversationHistoryFromSource(m.ctx, m.key, "saved", runner)
 	history := load().(initialHistoryMsg)
-	updated, _ := m.Update(history)
-	*m = updated.(model)
+	m.step(history)
 	require.Len(t, m.entries, 4)
 	assert.Equal(t, "voice:user", m.entries[0].realtimeID)
 	assert.Equal(t, "voice:assistant", m.entries[2].realtimeID)
@@ -464,8 +455,7 @@ func TestAudioTalkRestoresSavedTranscriptAndReconcilesLiveUpdates(t *testing.T) 
 	m.updateAudioTranscript(chat.RealtimeEvent{
 		ID: "voice:user", Role: "user", Text: "spoken request, continued",
 	})
-	updated, _ = m.Update(conversationHistoryRefreshFromCmd(t, refresh))
-	*m = updated.(model)
+	m.step(conversationHistoryRefreshFromCmd(t, refresh))
 	require.Len(t, m.entries, 5)
 	assert.Equal(t, "spoken request, continued", m.entries[0].content)
 	assert.Equal(t, "saved final reply", m.entries[2].content,
@@ -474,8 +464,7 @@ func TestAudioTalkRestoresSavedTranscriptAndReconcilesLiveUpdates(t *testing.T) 
 	runner.history.Messages[2].Content = "saved final reply, edited"
 	for range 2 {
 		_, refresh = m.Update(conversationStreamReconcileMsg{conversationKey: m.key})
-		updated, _ = m.Update(conversationHistoryRefreshFromCmd(t, refresh))
-		*m = updated.(model)
+		m.step(conversationHistoryRefreshFromCmd(t, refresh))
 		require.Len(t, m.entries, 5)
 		assert.Equal(t, "spoken request, continued", m.entries[0].content)
 		assert.Equal(t, "saved final reply, edited", m.entries[2].content)
@@ -602,8 +591,7 @@ func TestAudioTalkCreatesConversationWithDraftSettingsAndResolvedWorkspace(t *te
 	assert.Empty(t, m.entries, "starting voice must not submit a placeholder message")
 	assert.Zero(t, m.streamRunID, "do not watch a conversation before the server saves it")
 	assert.False(t, m.resourcesLoading, "the allocated ID makes the draft's discovery obsolete")
-	updated, _ := m.Update(draftDiscovery())
-	*m = updated.(model)
+	m.step(draftDiscovery())
 	assert.NotContains(t, slashCommandNames(m.slashCommands), "extension-command")
 
 	// The resolved workspace arrives before the call is ready, even while stopping.
@@ -633,8 +621,7 @@ func TestAudioTalkCreatesConversationWithDraftSettingsAndResolvedWorkspace(t *te
 		{CWD: "~/project", Profile: "coding", EnvironmentProfile: "sandbox"},
 		{ConversationID: m.conversationID},
 	}, runner.targets)
-	updated, _ = m.Update(discovered[0])
-	*m = updated.(model)
+	m.step(discovered[0])
 	assert.Contains(t, slashCommandNames(m.slashCommands), "extension-command")
 	require.Len(t, m.extensionShortcuts, 1)
 	assert.False(t, m.resourcesLoading)

@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"context"
 	"image/color"
 	"os"
 	"path/filepath"
@@ -31,16 +30,12 @@ func TestAutoThemeAppliesBubbleTeaBackgroundColorMessages(t *testing.T) {
 	m := newThemeTestModel(t, Config{Theme: AutoThemeName})
 	m.status = "loading"
 
-	updated, _ := m.Update(tea.BackgroundColorMsg{Color: color.White})
-	updatedModel := updated.(model)
-	m = &updatedModel
+	m.step(tea.BackgroundColorMsg{Color: color.White})
 	assert.Equal(t, AutoThemeName, m.themeSelection)
 	assert.Equal(t, LightThemeName, m.theme.Name)
 	assert.Equal(t, "loading", m.status)
 
-	updated, _ = m.Update(tea.BackgroundColorMsg{Color: color.Black})
-	updatedModel = updated.(model)
-	m = &updatedModel
+	m.step(tea.BackgroundColorMsg{Color: color.Black})
 	assert.Equal(t, AutoThemeName, m.themeSelection)
 	assert.Equal(t, DefaultThemeName, m.theme.Name)
 	assert.Equal(t, "loading", m.status)
@@ -59,9 +54,7 @@ func TestAutoThemeUpdatesCodeBlockPaletteAfterDarkRender(t *testing.T) {
 	require.NotNil(t, darkStyle)
 	assert.Equal(t, chroma.MustParseColour(themes[DefaultThemeName].Markdown.ChromaKeyword), darkStyle.Get(chroma.Keyword).Colour)
 
-	updated, _ := m.Update(tea.BackgroundColorMsg{Color: color.White})
-	updatedModel := updated.(model)
-	m = &updatedModel
+	m.step(tea.BackgroundColorMsg{Color: color.White})
 	lightRendered := m.renderMarkdown("```python\ndef example():\n    return 1\n```", 80, markdownAssistant)
 	require.NotEmpty(t, lightRendered)
 	lightKeywordSequence := ansiSequenceBefore(t, lightRendered, "def")
@@ -80,9 +73,7 @@ func TestAutoThemeUpdatesCodeBlockPaletteAfterDarkRender(t *testing.T) {
 func TestExplicitThemeIgnoresBackgroundColorMessages(t *testing.T) {
 	m := newThemeTestModel(t, Config{Theme: LightThemeName})
 
-	updated, _ := m.Update(tea.BackgroundColorMsg{Color: color.Black})
-	updatedModel := updated.(model)
-	m = &updatedModel
+	m.step(tea.BackgroundColorMsg{Color: color.Black})
 
 	assert.Equal(t, LightThemeName, m.themeSelection)
 	assert.Equal(t, LightThemeName, m.theme.Name)
@@ -190,9 +181,7 @@ func TestSelectingAutoThemeRequestsBackgroundColor(t *testing.T) {
 	assert.Equal(t, AutoThemeName, m.themeSelection)
 	assert.Equal(t, LightThemeName, m.theme.Name)
 
-	updated, _ := m.Update(tea.BackgroundColorMsg{Color: color.Black})
-	updatedModel := updated.(model)
-	m = &updatedModel
+	m.step(tea.BackgroundColorMsg{Color: color.Black})
 	assert.Equal(t, DefaultThemeName, m.theme.Name)
 }
 
@@ -347,11 +336,7 @@ func writeCustomTheme(t *testing.T, filename, contents string) {
 func newThemeTestModel(t *testing.T, config Config) *model {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
-	m := newModel(context.Background(), config)
-	t.Cleanup(m.cancel)
-	m.width = 80
-	m.height = 24
-	m.resize()
+	m := newSizedTestModel(t, config, 80, 24)
 	return &m
 }
 

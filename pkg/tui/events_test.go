@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"context"
 	"testing"
 
 	chat "github.com/jingkaihe/kodelet/pkg/chat"
@@ -13,11 +12,7 @@ import (
 )
 
 func TestApplyChatEventUpdatesConversationAndBlocks(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
-	m.width = 100
-	m.height = 30
-	m.resize()
+	m := newSizedTestModel(t, Config{}, 100, 30)
 
 	usage := llmtypes.Usage{InputCost: 0.25, OutputCost: 0.75}
 	for _, event := range []chat.ChatEvent{
@@ -58,12 +53,11 @@ func TestApplyChatEventUpdatesConversationAndBlocks(t *testing.T) {
 }
 
 func TestApplyChatEventAdoptsRunnerCanonicalCWD(t *testing.T) {
-	m := newModel(context.Background(), Config{
+	m := newTestModel(t, Config{
 		CWD:        "../other-project",
 		DefaultCWD: "/runner/workspace",
 		Runner:     &recordingRunner{},
 	})
-	t.Cleanup(m.cancel)
 
 	m.applyChatEvent(chat.ChatEvent{
 		Kind:           "conversation",
@@ -76,8 +70,7 @@ func TestApplyChatEventAdoptsRunnerCanonicalCWD(t *testing.T) {
 }
 
 func TestApplyExtensionUserMessageMatchesHistory(t *testing.T) {
-	m := newModel(t.Context(), Config{})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{})
 	m.applyChatEvent(chat.ChatEvent{Kind: "user-message", Content: "same words"})
 	m.queuedSteering = []string{"same words"}
 	for range 2 {
@@ -102,8 +95,7 @@ func TestApplyExtensionUserMessageMatchesHistory(t *testing.T) {
 }
 
 func TestApplyCompactionBeforeCurrentUserMatchesReplay(t *testing.T) {
-	m := newModel(t.Context(), Config{})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{})
 	marker := &llmtypes.CompactionMarker{ID: "compact-1", Method: "api"}
 	for _, event := range []chat.ChatEvent{
 		{Kind: "user-message", Content: "first question"},
@@ -134,8 +126,7 @@ func TestApplyCompactionBeforeCurrentUserMatchesReplay(t *testing.T) {
 }
 
 func TestApplyResourceReloadMarkerMatchesHistory(t *testing.T) {
-	m := newModel(t.Context(), Config{})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{})
 	for _, event := range []chat.ChatEvent{
 		{Kind: "text-delta", Delta: "before"},
 		{Kind: "resources-reloaded"}, // Legacy discovery-only event.
@@ -167,8 +158,7 @@ func TestApplyResourceReloadMarkerMatchesHistory(t *testing.T) {
 }
 
 func TestApplyCompactionPreservesActiveAssistantWhenInsertedBeforeUser(t *testing.T) {
-	m := newModel(t.Context(), Config{})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{})
 	m.applyChatEvent(chat.ChatEvent{Kind: "user-message", Content: "question"})
 	m.applyChatEvent(chat.ChatEvent{Kind: "text-delta", Delta: "answer"})
 	m.applyChatEvent(chat.ChatEvent{
@@ -185,8 +175,7 @@ func TestApplyCompactionPreservesActiveAssistantWhenInsertedBeforeUser(t *testin
 }
 
 func TestApplyRepeatedCompactionSeparatesAssistantOutput(t *testing.T) {
-	m := newModel(t.Context(), Config{})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{})
 	for _, event := range []chat.ChatEvent{
 		{Kind: "context-compacted"}, // Ignore missing payloads.
 		{Kind: "text", Content: "before"},
@@ -207,8 +196,7 @@ func TestApplyRepeatedCompactionSeparatesAssistantOutput(t *testing.T) {
 }
 
 func TestApplyChatEventReplacesToolUpdateWithFinalResult(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{})
 
 	m.applyChatEvent(chat.ChatEvent{Kind: "tool-use", ToolCallID: "tool-1", ToolName: "bash", Input: `{}`})
 	m.applyChatEvent(chat.ChatEvent{Kind: "tool-update", ToolCallID: "tool-1", ToolResult: &tooltypes.StructuredToolResult{
@@ -234,22 +222,19 @@ func TestApplyChatEventReplacesToolUpdateWithFinalResult(t *testing.T) {
 }
 
 func TestExtensionTranscriptInsertPreservesActiveAssistantStreamsAndToolResults(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{})
 
 	m.applyChatEvent(chat.ChatEvent{Kind: "text-delta", Delta: "before"})
 	m.applyChatEvent(chat.ChatEvent{Kind: "thinking-start"})
 	m.applyChatEvent(chat.ChatEvent{Kind: "thinking-delta", Delta: "think"})
 
-	updated, _ := m.Update(extensionUITranscriptMsg{title: "Progress", message: "still working"})
-	m = updated.(model)
+	m.step(extensionUITranscriptMsg{title: "Progress", message: "still working"})
 
 	m.applyChatEvent(chat.ChatEvent{Kind: "thinking-delta", Delta: "ing"})
 	m.applyChatEvent(chat.ChatEvent{Kind: "thinking-end"})
 	m.applyChatEvent(chat.ChatEvent{Kind: "tool-use", ToolCallID: "tool-1", ToolName: "bash", Input: `{}`})
 
-	updated, _ = m.Update(extensionUITranscriptMsg{title: "Saved", message: "./result.txt"})
-	m = updated.(model)
+	m.step(extensionUITranscriptMsg{title: "Saved", message: "./result.txt"})
 
 	m.applyChatEvent(chat.ChatEvent{Kind: "tool-result", ToolCallID: "tool-1", ToolResult: &tooltypes.StructuredToolResult{
 		ToolName: "bash",
@@ -276,12 +261,10 @@ func TestExtensionTranscriptInsertPreservesActiveAssistantStreamsAndToolResults(
 }
 
 func TestUserMessageStartsNewAssistantEntryAfterTranscriptInsert(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{})
 
 	m.applyChatEvent(chat.ChatEvent{Kind: "text-delta", Delta: "first response"})
-	updated, _ := m.Update(extensionUITranscriptMsg{title: "Note", message: "between turns"})
-	m = updated.(model)
+	m.step(extensionUITranscriptMsg{title: "Note", message: "between turns"})
 	m.applyChatEvent(chat.ChatEvent{Kind: "user-message", Content: "continue"})
 	m.applyChatEvent(chat.ChatEvent{Kind: "text-delta", Delta: "second response"})
 
@@ -295,8 +278,7 @@ func TestUserMessageStartsNewAssistantEntryAfterTranscriptInsert(t *testing.T) {
 }
 
 func TestApplyChatEventDoesNotDuplicateUserMessageAcrossTranscriptInsert(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{})
 	m.entries = []chatEntry{
 		{kind: entryUser, content: "hello"},
 		{kind: entryInfo, title: "Note", content: "after the prompt"},
@@ -310,8 +292,7 @@ func TestApplyChatEventDoesNotDuplicateUserMessageAcrossTranscriptInsert(t *test
 }
 
 func TestApplyChatEventReplacesSubmittedCommandDisplay(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{})
 	m.entries = []chatEntry{{kind: entryUser, content: "/dictate"}}
 
 	m.applyChatEvent(chat.ChatEvent{Kind: "user-message-display", Content: "What should I make for breakfast?"})
@@ -322,8 +303,7 @@ func TestApplyChatEventReplacesSubmittedCommandDisplay(t *testing.T) {
 }
 
 func TestApplyChatEventTracksParallelSubagentUpdatesIndependently(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{})
 
 	m.applyChatEvent(chat.ChatEvent{Kind: "tool-use", ToolCallID: "subagent-1", ToolName: "subagent", Input: `{"task":"first"}`})
 	m.applyChatEvent(chat.ChatEvent{Kind: "tool-use", ToolCallID: "subagent-2", ToolName: "subagent", Input: `{"task":"second"}`})
@@ -400,8 +380,7 @@ func subagentTaskRunResult(title, detail string, revision int, status string) *t
 }
 
 func TestApplyChatEventPreservesWhitespaceOnlyTextDeltas(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{})
 
 	for _, event := range []chat.ChatEvent{
 		{Kind: "text-delta", Delta: "hello"},
@@ -435,8 +414,7 @@ func TestUserMessageContentTextHandlesStructuredBlocks(t *testing.T) {
 }
 
 func TestApplyChatEventRecordsStructuredOrphanToolResult(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
+	m := newTestModel(t, Config{})
 
 	m.applyChatEvent(chat.ChatEvent{Kind: "tool-result", ToolCallID: "missing", ToolResult: &tooltypes.StructuredToolResult{
 		ToolName: "web_fetch",
