@@ -1,7 +1,7 @@
 import type React from 'react';
 import type { OpenAIWebSearchMetadata, ToolResult } from '../../types';
 import { ReferenceToolNote } from './reference';
-import { ExternalLink } from './shared';
+import { ExternalLink, getStringField, parseToolInput, stringItems } from './shared';
 
 interface OpenAIWebSearchRendererProps {
   toolResult: ToolResult;
@@ -10,55 +10,6 @@ interface OpenAIWebSearchRendererProps {
 
 const uniqueItems = (items?: string[]): string[] =>
   Array.from(new Set((items || []).map((item) => item.trim()).filter(Boolean)));
-
-const parseToolInput = (toolInput?: string): Record<string, unknown> | null => {
-  if (!toolInput) {
-    return null;
-  }
-
-  try {
-    const parsed = JSON.parse(toolInput);
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : null;
-  } catch {
-    return null;
-  }
-};
-
-const stringField = (
-  source: Record<string, unknown> | null,
-  ...keys: string[]
-): string | undefined => {
-  for (const key of keys) {
-    const value = source?.[key];
-    if (typeof value === 'string' && value.trim().length > 0) {
-      return value.trim();
-    }
-  }
-
-  return undefined;
-};
-
-const stringArrayField = (source: Record<string, unknown> | null, ...keys: string[]): string[] => {
-  for (const key of keys) {
-    const value = source?.[key];
-    if (!Array.isArray(value)) {
-      continue;
-    }
-
-    const items = value
-      .filter((item): item is string => typeof item === 'string')
-      .map((item) => item.trim())
-      .filter(Boolean);
-
-    if (items.length > 0) {
-      return items;
-    }
-  }
-
-  return [];
-};
 
 const OpenAIWebSearchRenderer: React.FC<OpenAIWebSearchRendererProps> = ({
   toolResult,
@@ -70,28 +21,21 @@ const OpenAIWebSearchRenderer: React.FC<OpenAIWebSearchRendererProps> = ({
     return null;
   }
 
-  const actionType = stringField(input, 'type', 'action') || meta?.action || 'search';
+  const actionType = getStringField(input, 'type', 'action') || meta?.action || 'search';
   const queries = uniqueItems(
     [
-      ...stringArrayField(input, 'queries'),
+      ...stringItems(input?.queries),
       ...(meta?.queries || []),
-      stringField(input, 'query', 'content'),
+      getStringField(input, 'query', 'content'),
     ].filter((item): item is string => Boolean(item))
   );
-  const url = stringField(input, 'url', 'URL') || meta?.url;
-  const pattern = stringField(input, 'pattern') || meta?.pattern;
-  const primaryTarget =
-    actionType === 'open_page'
-      ? url || queries[0] || pattern
-      : actionType === 'find_in_page'
-        ? pattern && url
-          ? `${pattern} in ${url}`
-          : pattern || url || queries[0]
-        : queries[0] || url || pattern;
+  const url = getStringField(input, 'url', 'URL') || meta?.url;
+  const pattern = getStringField(input, 'pattern') || meta?.pattern;
+  const hasTarget = url || queries[0] || pattern;
   const missingTargetMessage =
-    !primaryTarget && actionType === 'open_page'
+    !hasTarget && actionType === 'open_page'
       ? 'OpenAI did not include the page URL for this open-page action.'
-      : !primaryTarget && actionType === 'find_in_page'
+      : !hasTarget && actionType === 'find_in_page'
         ? 'OpenAI did not include the page URL or pattern for this find-in-page action.'
         : '';
   const additionalQueries = queries.slice(1);

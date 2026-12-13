@@ -314,13 +314,3 @@ export const flattenInventoryTree = (
 
 export const scopeLabel = (scope: InventoryScope) =>
   ({ repo: 'repo', global: 'global', path: 'PATH', session: 'session' })[scope];
-
-export const kindLabel = (node: InventoryNode) =>
-  ({
-    section: 'Section',
-    plugin: 'Plugin',
-    extension: 'Extension',
-    tool: 'Tool',
-    skill: 'Skill',
-    detail: node.label,
-  })[node.kind];

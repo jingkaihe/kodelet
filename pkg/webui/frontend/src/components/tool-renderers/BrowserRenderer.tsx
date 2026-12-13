@@ -1,20 +1,14 @@
 import type React from 'react';
 import type { BrowserMetadata, ToolResult } from '../../types';
 import { ReferenceCodeBlock, ReferenceToolKVGrid } from './reference';
-import { formatJsonObjectOrArray } from './shared';
+import { formatJsonObjectOrArray, parseToolInput } from './shared';
 
 export const getBrowserMetadata = (
   toolResult?: ToolResult,
   toolInput?: string
 ): BrowserMetadata => {
-  let metadata = toolResult?.metadata as Partial<BrowserMetadata> | undefined;
-  if (!metadata) {
-    try {
-      metadata = JSON.parse(toolInput || '{}');
-    } catch {
-      // Streaming arguments can be incomplete.
-    }
-  }
+  const metadata =
+    (toolResult?.metadata as Partial<BrowserMetadata> | undefined) || parseToolInput(toolInput);
   const field = (key: keyof BrowserMetadata): string | undefined => {
     const value = metadata?.[key];
     return typeof value === 'string' ? value : undefined;

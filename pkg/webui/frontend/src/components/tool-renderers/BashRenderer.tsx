@@ -1,29 +1,13 @@
 import type React from 'react';
 import type { BashMetadata, ToolResult } from '../../types';
 import { ReferenceTerminal, ReferenceToolNote } from './reference';
-import { CopyButton } from './shared';
+import { CopyButton, getStringField, parseToolInput } from './shared';
 
 interface BashRendererProps {
   toolResult: ToolResult;
   toolInput?: string;
   isPartial?: boolean;
 }
-
-const getDescriptionFromInput = (toolInput?: string): string | undefined => {
-  if (!toolInput) {
-    return undefined;
-  }
-
-  try {
-    const parsed = JSON.parse(toolInput) as Record<string, unknown>;
-    const description = parsed.description;
-    return typeof description === 'string' && description.trim().length > 0
-      ? description.trim()
-      : undefined;
-  } catch {
-    return undefined;
-  }
-};
 
 const BashRenderer: React.FC<BashRendererProps> = ({
   toolResult,
@@ -33,7 +17,7 @@ const BashRenderer: React.FC<BashRendererProps> = ({
   const meta = toolResult.metadata as BashMetadata;
   if (!meta) return null;
 
-  const description = getDescriptionFromInput(toolInput);
+  const description = getStringField(parseToolInput(toolInput), 'description');
   const hasOutput = !!meta.output?.trim();
   const exitCode = meta.exitCode ?? 0;
   const isFailure = !isPartial && (!toolResult.success || exitCode !== 0);

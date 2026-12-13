@@ -23,6 +23,7 @@ import {
   ReferenceToolKVGrid,
   ReferenceToolNote,
 } from '../tool-renderers/reference';
+import { getStringField, parseToolInput, stringItems } from '../tool-renderers/shared';
 import { formatTaskRunElapsed, getTaskRunSnapshot } from '../tool-renderers/TaskRunRenderer';
 import ToolImageAttachments, { imageAttachmentURL } from '../tool-renderers/ToolImageAttachments';
 import { codeCallStatus, isClockTool, toolLabel, toolOutcome } from '../tool-renderers/toolOutcome';
@@ -92,70 +93,13 @@ export const formatToolInputPreview = (input: string): string => {
   return `${formattedInput.slice(0, TOOL_INPUT_PREVIEW_LIMIT).trimEnd()}\n… (${formattedInput.length - TOOL_INPUT_PREVIEW_LIMIT} more characters)`;
 };
 
-const parseToolInput = (input: string): Record<string, unknown> | null => {
-  try {
-    const parsed = JSON.parse(input);
-    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;
-  } catch {
-    return null;
-  }
-};
-
 const getMetadataRecord = (toolResult?: ToolResult): Record<string, unknown> | null => {
   const metadata = toolResult?.metadata;
   return metadata && typeof metadata === 'object' ? (metadata as Record<string, unknown>) : null;
 };
 
-const getStringField = (
-  source: Record<string, unknown> | null,
-  ...keys: string[]
-): string | undefined => {
-  for (const key of keys) {
-    const value = source?.[key];
-    if (typeof value === 'string' && value.trim().length > 0) {
-      return value.trim();
-    }
-  }
-
-  return undefined;
-};
-
-const getStringArrayField = (
-  source: Record<string, unknown> | null,
-  ...keys: string[]
-): string[] => {
-  for (const key of keys) {
-    const value = source?.[key];
-    if (!Array.isArray(value)) {
-      continue;
-    }
-
-    const items = value
-      .filter((item): item is string => typeof item === 'string')
-      .map((item) => item.trim())
-      .filter(Boolean);
-
-    if (items.length > 0) {
-      return items;
-    }
-  }
-
-  return [];
-};
-
-const getNumberField = (
-  source: Record<string, unknown> | null,
-  ...keys: string[]
-): number | undefined => {
-  for (const key of keys) {
-    const value = source?.[key];
-    if (typeof value === 'number' && Number.isFinite(value)) {
-      return value;
-    }
-  }
-
-  return undefined;
-};
+const finiteNumber = (value: unknown) =>
+  typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 
 const collapseWhitespace = (value: string): string => value.replace(/\s+/g, ' ').trim();
 
@@ -179,28 +123,13 @@ const parseApplyPatchInput = (patchInput: string): ApplyPatchChange[] => {
   patchInput.split('\n').forEach((line) => {
     const trimmedLine = line.trim();
 
-    if (trimmedLine.startsWith('*** Add File: ')) {
-      changes.push({ operation: 'add', path: trimmedLine.slice('*** Add File: '.length).trim() });
-      return;
-    }
-
-    if (trimmedLine.startsWith('*** Update File: ')) {
+    const header = /^\*\*\* (Add|Update|Delete) File: /.exec(trimmedLine);
+    if (header) {
       changes.push({
-        operation: 'update',
-        path: trimmedLine.slice('*** Update File: '.length).trim(),
+        operation: header[1].toLowerCase(),
+        path: trimmedLine.slice(header[0].length).trim(),
       });
-      return;
-    }
-
-    if (trimmedLine.startsWith('*** Delete File: ')) {
-      changes.push({
-        operation: 'delete',
-        path: trimmedLine.slice('*** Delete File: '.length).trim(),
-      });
-      return;
-    }
-
-    if (trimmedLine.startsWith('*** Move to: ') && changes.length > 0) {
+    } else if (trimmedLine.startsWith('*** Move to: ') && changes.length > 0) {
       changes[changes.length - 1].movePath = trimmedLine.slice('*** Move to: '.length).trim();
     }
   });
@@ -212,9 +141,9 @@ const getApplyPatchChanges = (metadata: Record<string, unknown> | null): ApplyPa
   const changes = metadata?.changes;
   if (!Array.isArray(changes) || changes.length === 0) {
     return [
-      ...getStringArrayField(metadata, 'added').map((path) => ({ operation: 'add', path })),
-      ...getStringArrayField(metadata, 'modified').map((path) => ({ operation: 'update', path })),
-      ...getStringArrayField(metadata, 'deleted').map((path) => ({ operation: 'delete', path })),
+      ...stringItems(metadata?.added).map((path) => ({ operation: 'add', path })),
+      ...stringItems(metadata?.modified).map((path) => ({ operation: 'update', path })),
+      ...stringItems(metadata?.deleted).map((path) => ({ operation: 'delete', path })),
     ];
   }
 
@@ -244,10 +173,7 @@ const getOpenAIWebSearchSummary = (
   metadata: Record<string, unknown> | null
 ): string => {
   const actionType = getStringField(input, 'type', 'action') || getStringField(metadata, 'action');
-  const queries = [
-    ...getStringArrayField(input, 'queries'),
-    ...getStringArrayField(metadata, 'queries'),
-  ];
+  const queries = [...stringItems(input?.queries), ...stringItems(metadata?.queries)];
   const query =
     queries[0] ||
     getStringField(input, 'query', 'content') ||
@@ -341,7 +267,7 @@ export const getToolSummary = (toolCall: ChatRenderToolCall): string => {
           ? 'Wait interrupted by user message'
           : 'Wait complete';
       }
-      const seconds = getNumberField(input, 'seconds');
+      const seconds = finiteNumber(input?.seconds);
       return seconds && seconds > 0 && Number.isInteger(seconds)
         ? `Waiting up to ${seconds} ${seconds === 1 ? 'second' : 'seconds'}`
         : 'Waiting';
@@ -354,22 +280,14 @@ export const getToolSummary = (toolCall: ChatRenderToolCall): string => {
       );
 
     case 'file_read':
-      return formatToolSummary(
-        'Read file',
-        getStringField(input, 'file_path') || getStringField(metadata, 'filePath')
-      );
-
     case 'file_write':
+    case 'file_edit': {
+      const label = { file_read: 'Read file', file_write: 'Write file', file_edit: 'Edit file' };
       return formatToolSummary(
-        'Write file',
+        label[normalizedToolName],
         getStringField(input, 'file_path') || getStringField(metadata, 'filePath')
       );
-
-    case 'file_edit':
-      return formatToolSummary(
-        'Edit file',
-        getStringField(input, 'file_path') || getStringField(metadata, 'filePath')
-      );
+    }
 
     case 'apply_patch':
       return formatToolSummary(
@@ -378,20 +296,12 @@ export const getToolSummary = (toolCall: ChatRenderToolCall): string => {
           summarizePatchChanges(parseApplyPatchInput(getStringField(input, 'input') || ''))
       );
 
-    case 'grep_tool': {
-      const pattern = getStringField(input, 'pattern') || getStringField(metadata, 'pattern');
-      const path = getStringField(input, 'path') || getStringField(metadata, 'path');
-      return formatToolSummary(
-        'Search',
-        pattern && path ? `${pattern} in ${path}` : pattern || path
-      );
-    }
-
+    case 'grep_tool':
     case 'glob_tool': {
       const pattern = getStringField(input, 'pattern') || getStringField(metadata, 'pattern');
       const path = getStringField(input, 'path') || getStringField(metadata, 'path');
       return formatToolSummary(
-        'Find files',
+        normalizedToolName === 'grep_tool' ? 'Search' : 'Find files',
         pattern && path ? `${pattern} in ${path}` : pattern || path
       );
     }
@@ -472,7 +382,7 @@ export const getToolActivityStatus = (toolCall: ChatRenderToolCall): string => {
   }
 
   if (normalizedToolName === 'bash') {
-    const duration = getNumberField(metadata, 'executionTime');
+    const duration = finiteNumber(metadata?.executionTime);
     const durationText = duration !== undefined ? formatDuration(duration) : '';
     if (durationText) {
       return durationText;

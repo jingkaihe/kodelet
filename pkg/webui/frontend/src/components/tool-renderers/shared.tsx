@@ -32,6 +32,37 @@ export const CopyButton: React.FC<CopyButtonProps> = ({
   );
 };
 
+// Streaming tool arguments can be incomplete until the final event.
+export const parseToolInput = (input?: string): Record<string, unknown> | null => {
+  if (!input) return null;
+  try {
+    const value: unknown = JSON.parse(input);
+    return value && typeof value === 'object' && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+};
+
+export const getStringField = (
+  source: Record<string, unknown> | null,
+  ...keys: string[]
+): string | undefined => {
+  for (const key of keys) {
+    const value = source?.[key];
+    if (typeof value === 'string' && value.trim()) return value.trim();
+  }
+};
+
+export const stringItems = (value: unknown): string[] =>
+  Array.isArray(value)
+    ? value
+        .filter((item): item is string => typeof item === 'string')
+        .map((item) => item.trim())
+        .filter(Boolean)
+    : [];
+
 type JsonObjectOrArray = Record<string, unknown> | unknown[];
 
 export const safeStringify = (obj: unknown): string => {
