@@ -88,6 +88,21 @@ func refreshConversationHistoryFromSourceAttempt(
 	}
 }
 
+func (state *conversationState) applyHistoryMetadata(history initialHistoryMsg) {
+	if parentID := strings.TrimSpace(history.parentConversationID); parentID != "" {
+		state.parentConversationID = parentID
+	}
+	if title := strings.TrimSpace(history.title); title != "" {
+		state.title = title
+	}
+	if !history.updatedAt.IsZero() {
+		state.updatedAt = history.updatedAt
+	}
+	if cwd := strings.TrimSpace(history.cwd); cwd != "" {
+		state.cwd = cwd
+	}
+}
+
 func entriesFromHistory(messages []conversations.StreamableMessage) []chatEntry {
 	entries := make([]chatEntry, 0)
 	toolIndex := map[string][2]int{}

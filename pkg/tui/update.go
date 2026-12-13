@@ -287,21 +287,19 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			break
 		}
 		active := state == m.conversationState
-		currentState := m.conversationState
-		m.conversationState = state
-		wasInitialHistoryPending := m.initialHistoryPending
-		m.initialHistoryPending = false
-		m.deferSubmitUntilHistory = false
-		queuedHistoryMessage := m.submitAfterHistoryLoad
-		queuedHistoryPreserveComposer := m.submitAfterHistoryLoadPreserveComposer
-		m.submitAfterHistoryLoad = ""
-		m.submitAfterHistoryLoadPreserveComposer = false
+		wasInitialHistoryPending := state.initialHistoryPending
+		state.initialHistoryPending = false
+		state.deferSubmitUntilHistory = false
+		queuedHistoryMessage := state.submitAfterHistoryLoad
+		queuedHistoryPreserveComposer := state.submitAfterHistoryLoadPreserveComposer
+		state.submitAfterHistoryLoad = ""
+		state.submitAfterHistoryLoadPreserveComposer = false
 		if msg.err != nil {
-			m.err = msg.err
-			m.status = "history load failed"
-			m.reasoningPickerOpen = false
-			m.modelPickerOpen = false
-			m.entries = append(m.entries, chatEntry{
+			state.err = msg.err
+			state.status = "history load failed"
+			state.reasoningPickerOpen = false
+			state.modelPickerOpen = false
+			state.entries = append(state.entries, chatEntry{
 				kind: entryAssistant,
 				blocks: []assistantBlock{{
 					kind: blockText,
@@ -309,36 +307,24 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}},
 			})
 		} else if msg.loaded {
-			m.loaded = true
-			if parentID := strings.TrimSpace(msg.parentConversationID); parentID != "" {
-				m.parentConversationID = parentID
+			state.loaded = true
+			state.applyHistoryMetadata(msg)
+			if strings.TrimSpace(state.conversationID) != "" {
+				state.setProfile(msg.profile)
+				state.selectedModel = strings.TrimSpace(msg.model)
+				state.modelOptions = normalizeModelOptions(nil, state.selectedModel)
+				state.modelPickerOpen = false
+				state.adoptConversationReasoningEffort(msg.reasoningEffort, msg.reasoningEffortOptions)
+				state.reasoningPickerOpen = false
 			}
-			if strings.TrimSpace(msg.title) != "" {
-				m.title = strings.TrimSpace(msg.title)
-			}
-			if !msg.updatedAt.IsZero() {
-				m.updatedAt = msg.updatedAt
-			}
-			if strings.TrimSpace(m.conversationID) != "" {
-				m.setProfile(msg.profile)
-				m.selectedModel = strings.TrimSpace(msg.model)
-				m.modelOptions = normalizeModelOptions(nil, m.selectedModel)
-				m.modelPickerOpen = false
-				m.adoptConversationReasoningEffort(msg.reasoningEffort, msg.reasoningEffortOptions)
-				m.reasoningPickerOpen = false
-			}
-			if strings.TrimSpace(msg.cwd) != "" {
-				m.cwd = strings.TrimSpace(msg.cwd)
-			}
-			if len(m.entries) == 0 && len(msg.entries) > 0 {
-				m.clearActiveAssistantEntry()
-				m.entries = msg.entries
-				m.usage = msg.usage
-				m.status = fmt.Sprintf("resumed %s", shortID(m.conversationID))
-				m.prependMessageHistoryTexts(userMessagesFromEntries(msg.entries))
+			if len(state.entries) == 0 && len(msg.entries) > 0 {
+				state.clearActiveAssistantEntry()
+				state.entries = msg.entries
+				state.usage = msg.usage
+				state.status = fmt.Sprintf("resumed %s", shortID(state.conversationID))
+				state.prependMessageHistoryTexts(userMessagesFromEntries(msg.entries))
 			}
 		}
-		m.conversationState = currentState
 		if msg.err == nil {
 			cmds = append(cmds, m.loadRemoteSlashCommands(state), m.loadRemoteMessageHistory(state))
 		}
@@ -439,7 +425,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if historyErr == nil {
 				historyErr = errors.New("conversation history is unavailable")
 			}
-			m.finishUncertainObservedConversationRun(state, msg.runID)
+			state.finishUncertainRun(msg.runID)
 			state.err = errors.Wrap(historyErr, "failed to synchronize conversation history")
 			state.status = "history sync failed"
 			if state == m.conversationState {
@@ -452,46 +438,28 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if strings.TrimSpace(history.conversationID) != "" && strings.TrimSpace(history.conversationID) != strings.TrimSpace(state.conversationID) {
 			break
 		}
-		finishedUncertain, wasCancelling := m.finishUncertainObservedConversationRun(state, msg.runID)
-		active := state == m.conversationState
-		currentState := m.conversationState
-		m.conversationState = state
-		if finishedUncertain {
-			m.err = nil
+		finishedUncertain, wasCancelling := state.finishUncertainRun(msg.runID)
+		if finishedUncertain || state.status == "history sync failed" {
+			state.err = nil
 			if wasCancelling {
-				m.status = "cancelled"
+				state.status = "cancelled"
 			} else {
-				m.status = "ready"
+				state.status = "ready"
 			}
-		} else if m.status == "history sync failed" {
-			m.err = nil
-			m.status = "ready"
 		}
-		m.clearActiveAssistantEntry()
-		m.entries = mergeAudioTranscript(history.entries, m.entries, msg.captionSeq)
-		m.usage = history.usage
-		if parentID := strings.TrimSpace(history.parentConversationID); parentID != "" {
-			m.parentConversationID = parentID
-		}
-		if strings.TrimSpace(history.title) != "" {
-			m.title = strings.TrimSpace(history.title)
-		}
-		if !history.updatedAt.IsZero() {
-			m.updatedAt = history.updatedAt
-		}
-		if strings.TrimSpace(history.cwd) != "" {
-			m.cwd = strings.TrimSpace(history.cwd)
-		}
+		state.clearActiveAssistantEntry()
+		state.entries = mergeAudioTranscript(history.entries, state.entries, msg.captionSeq)
+		state.usage = history.usage
+		state.applyHistoryMetadata(history)
 		if strings.TrimSpace(history.profile) != "" {
-			m.setProfile(history.profile)
+			state.setProfile(history.profile)
 		}
 		if strings.TrimSpace(history.model) != "" {
-			m.selectedModel = strings.TrimSpace(history.model)
-			m.modelOptions = normalizeModelOptions(nil, m.selectedModel)
+			state.selectedModel = strings.TrimSpace(history.model)
+			state.modelOptions = normalizeModelOptions(nil, state.selectedModel)
 		}
-		m.adoptConversationReasoningEffort(history.reasoningEffort, history.reasoningEffortOptions)
-		m.conversationState = currentState
-		if active {
+		state.adoptConversationReasoningEffort(history.reasoningEffort, history.reasoningEffortOptions)
+		if state == m.conversationState {
 			m.refreshViewport(true)
 		}
 
@@ -922,11 +890,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, waitForMsg(m.runCh)
 		}
 		terminal := msg.event.Kind == "done" || msg.event.Kind == "error"
-		startsObservedRun := observed && observedChatEventStartsRun(msg.event)
-		if startsObservedRun && state.streamTurnUncertain && !state.streamConnectedActive {
-			m.prepareForObservedConversationStart(state, msg.runID)
-		}
-		if startsObservedRun {
+		if observed && observedChatEventStartsRun(msg.event) {
+			state.finishUncertainRun(msg.runID)
 			state.streamConnectedActive = true
 			m.beginObservedConversationRun(state, msg.runID)
 		}
@@ -951,20 +916,14 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			cmd := m.addUINotification(uiNotification{conversationKey: state.key, title: msg.event.UINotify.Title, message: msg.event.UINotify.Message})
 			return m, tea.Batch(waitForMsg(m.runCh), cmd)
 		}
-		if strings.TrimSpace(msg.event.ConversationID) != "" {
-			m.setConversationID(state, msg.event.ConversationID)
-		}
-		currentState := m.conversationState
-		m.conversationState = state
-		m.applyChatEvent(msg.event)
+		state.applyChatEvent(msg.event)
 		if run != nil && !observed && msg.event.Kind == "error" {
 			run.streamedError = msg.event.Error
 		}
-		m.updatedAt = time.Now()
+		state.updatedAt = time.Now()
 		if !active && chatEventMarksConversationUnread(msg.event) {
-			m.unread = true
+			state.unread = true
 		}
-		m.conversationState = currentState
 		if msg.event.Kind == "resources-reloaded" {
 			state.resourceReload = true
 			// Invalidate stale completions and shortcuts while runner discovery
@@ -1020,35 +979,20 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if wasRunning {
 			state.streamTurnUncertain = true
-			if !streamCancelled {
-				streamErr := msg.err
-				if streamErr == nil {
-					streamErr = errors.New("the connection to the conversation ended")
-				}
-				state.err = streamErr
-				if shouldReconnect {
-					state.status = "reconnecting"
-				} else {
-					state.status = "stream unavailable"
-				}
+		}
+		if !streamCancelled {
+			state.err = msg.err
+			if state.err == nil {
+				state.err = errors.New("the connection to the conversation ended")
 			}
-			if !active {
-				state.unread = true
-			}
-		} else if !streamCancelled {
-			streamErr := msg.err
-			if streamErr == nil {
-				streamErr = errors.New("the connection to the conversation ended")
-			}
-			state.err = streamErr
 			if shouldReconnect {
 				state.status = "reconnecting"
 			} else {
 				state.status = "stream unavailable"
 			}
-			if !active {
-				state.unread = true
-			}
+		}
+		if !active && (wasRunning || !streamCancelled) {
+			state.unread = true
 		}
 		if active {
 			m.refreshViewport(state.autoFollow)
@@ -1070,46 +1014,15 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if state.activeUIPrompt != nil && state.activeUIPrompt.origin == uiPromptExtension && (state.activeUIPrompt.runID == 0 || state.activeUIPrompt.runID == msg.runID) {
 			promptFocusCmd = m.resolveUIPromptForState(state, extensions.UIInputResponse{Status: extensions.UIInputStatusDismissed})
 		}
-		currentState := m.conversationState
-		m.conversationState = state
-		m.finishActiveBlocks()
-		m.running = false
-		m.runCancelling = false
-		m.cancelRun = nil
-		m.activeRunID = 0
-		if msg.err != nil && !wasCancelled {
-			m.err = msg.err
-			m.status = "error"
-			// The chat client both streams terminal errors and returns them.
-			if run == nil || run.streamedError != msg.err.Error() {
-				idx := m.ensureAssistantEntry()
-				appendTextBlock(&m.entries[idx], fmt.Sprintf("Error: %v", msg.err))
-			}
-		} else if wasCancelled {
-			m.status = "cancelled"
-		} else {
-			m.status = "ready"
+		// The chat client both streams terminal errors and returns them.
+		if msg.err != nil && !wasCancelled && (run == nil || run.streamedError != msg.err.Error()) {
+			idx := state.ensureAssistantEntry()
+			appendTextBlock(&state.entries[idx], fmt.Sprintf("Error: %v", msg.err))
 		}
-		m.clearActiveAssistantEntry()
-		m.updatedAt = time.Now()
+		queuedFollowUp := state.finishRun(msg.err, wasCancelled)
 		if !active {
-			m.unread = true
+			state.unread = true
 		}
-		runSucceeded := msg.err == nil && !wasCancelled
-		if !runSucceeded && m.resourceReload {
-			m.resourceReload = false
-			m.resourcesLoading = false
-			m.readinessStartedAt = time.Time{}
-			m.readyDuration = 0
-		}
-		queuedFollowUp := ""
-		if runSucceeded && len(m.queuedFollowUps) > 0 {
-			queuedFollowUp = m.queuedFollowUps[0]
-			m.queuedFollowUps = m.queuedFollowUps[1:]
-		} else if !runSucceeded {
-			m.queuedFollowUps = nil
-		}
-		m.conversationState = currentState
 		delete(m.runs, msg.runID)
 		if active && queuedFollowUp == "" {
 			m.refreshViewport(state.autoFollow)
@@ -1463,30 +1376,6 @@ func observedChatEventStartsRun(event chat.ChatEvent) bool {
 	}
 }
 
-func (m *model) prepareForObservedConversationStart(state *conversationState, runID int) {
-	m.finishUncertainObservedConversationRun(state, runID)
-}
-
-func (m *model) finishUncertainObservedConversationRun(state *conversationState, runID int) (finished, wasCancelling bool) {
-	if m == nil || state == nil || runID == 0 || state.streamRunID != runID || !state.running || !state.streamTurnUncertain || state.streamConnectedActive {
-		return false, false
-	}
-	currentState := m.conversationState
-	m.conversationState = state
-	wasCancelling = m.runCancelling
-	m.finishActiveBlocks()
-	m.running = false
-	m.runCancelling = false
-	m.cancelRun = nil
-	m.activeRunID = 0
-	m.streamTurnUncertain = false
-	m.queuedFollowUps = nil
-	m.clearActiveAssistantEntry()
-	m.updatedAt = time.Now()
-	m.conversationState = currentState
-	return true, wasCancelling
-}
-
 func (m *model) beginObservedConversationRun(state *conversationState, runID int) {
 	if m == nil || state == nil || runID == 0 || state.streamRunID != runID {
 		return
@@ -1497,22 +1386,11 @@ func (m *model) beginObservedConversationRun(state *conversationState, runID int
 	}
 	state.streamConnectedActive = true
 	state.streamTurnUncertain = false
-	state.resourcesLoading = false
-	state.resourceReload = false
-	state.readinessStartedAt = time.Time{}
-	state.readyDuration = 0
-	if state.running {
-		return
+	state.resetReadiness()
+	if !state.running {
+		state.streamTurn++
+		state.beginRun(runID, nil)
 	}
-	state.running = true
-	state.runCancelling = false
-	state.activeRunID = runID
-	state.workingFrame = 0
-	state.cancelRun = nil
-	state.streamTurn++
-	state.status = "working"
-	state.err = nil
-	state.updatedAt = time.Now()
 }
 
 func (m *model) finishObservedConversationRun(state *conversationState, runID int, event chat.ChatEvent) tea.Cmd {
@@ -1529,71 +1407,43 @@ func (m *model) finishObservedConversationRun(state *conversationState, runID in
 		promptFocusCmd = m.resolveUIPromptForState(state, extensions.UIInputResponse{Status: extensions.UIInputStatusDismissed})
 	}
 
-	currentState := m.conversationState
-	m.conversationState = state
-	if wasRunning {
-		m.finishActiveBlocks()
-		m.running = false
-		m.runCancelling = false
-		m.cancelRun = nil
-		m.activeRunID = 0
-		if event.Kind == "error" && !wasCancelled {
-			message := strings.TrimSpace(event.Error)
-			if message == "" {
-				message = "remote conversation failed"
-			}
-			m.err = errors.New(message)
-			m.status = "error"
-		} else if wasCancelled {
-			m.status = "cancelled"
-		} else {
-			m.status = "ready"
-		}
-		m.clearActiveAssistantEntry()
-		m.updatedAt = time.Now()
-	} else if event.Kind == "error" {
+	var runErr error
+	if event.Kind == "error" {
 		message := strings.TrimSpace(event.Error)
 		if message == "" {
 			message = "remote conversation failed"
 		}
-		m.err = errors.New(message)
-		m.status = "error"
+		runErr = errors.New(message)
 	}
-	turn := m.streamTurn
-	runSucceeded := event.Kind == "done" && !wasCancelled
-	if !runSucceeded && m.resourceReload {
-		m.resourceReload = false
-		m.resourcesLoading = false
-		m.readinessStartedAt = time.Time{}
-		m.readyDuration = 0
+	var queuedFollowUp string
+	if wasRunning {
+		queuedFollowUp = state.finishRun(runErr, wasCancelled)
+	} else {
+		// A terminal event can arrive without a matching start after reconnect.
+		if runErr != nil {
+			state.err = runErr
+			state.status = "error"
+		}
+		if (runErr != nil || wasCancelled) && state.resourceReload {
+			state.resetReadiness()
+		}
 	}
-	queuedFollowUp := ""
-	if wasRunning && runSucceeded && len(m.queuedFollowUps) > 0 {
-		queuedFollowUp = m.queuedFollowUps[0]
-		m.queuedFollowUps = m.queuedFollowUps[1:]
-	} else if wasRunning && !runSucceeded {
-		m.queuedFollowUps = nil
-	}
-	m.conversationState = currentState
 	if active && queuedFollowUp == "" {
 		m.refreshViewport(state.autoFollow)
 	}
 	if queuedFollowUp != "" {
 		return tea.Batch(promptFocusCmd, m.startConversationRunPreservingComposer(state, queuedFollowUp))
 	}
-	if event.Kind == "done" || event.Kind == "error" {
-		refresh := refreshConversationHistoryFromSource(
-			m.ctx,
-			state.key,
-			state.conversationID,
-			runID,
-			turn,
-			state.realtimeCaptionSeq,
-			m.conversationSource,
-		)
-		return tea.Batch(promptFocusCmd, refresh)
-	}
-	return promptFocusCmd
+	refresh := refreshConversationHistoryFromSource(
+		m.ctx,
+		state.key,
+		state.conversationID,
+		runID,
+		state.streamTurn,
+		state.realtimeCaptionSeq,
+		m.conversationSource,
+	)
+	return tea.Batch(promptFocusCmd, refresh)
 }
 
 func (m *model) resize() {
@@ -1693,11 +1543,10 @@ func (m *model) startConversationRunWithComposer(state *conversationState, messa
 		return nil
 	}
 	// Ordinary runs clear readiness; explicit reloads reuse it for progress and timing.
-	state.resourceReload = message == "/"+slashcommands.ReloadCommandName
-	state.resourcesLoading = state.resourceReload
-	state.readinessStartedAt = time.Time{}
-	state.readyDuration = 0
-	if state.resourceReload {
+	state.resetReadiness()
+	if message == "/"+slashcommands.ReloadCommandName {
+		state.resourceReload = true
+		state.resourcesLoading = true
 		state.readinessStartedAt = time.Now()
 		state.discoveryID++ // Ignore discovery started before this reload.
 	}
@@ -1706,38 +1555,28 @@ func (m *model) startConversationRunWithComposer(state *conversationState, messa
 	if strings.TrimSpace(state.title) == "" {
 		state.title = conversations.NormalizeConversationName(message)
 	}
-	state.updatedAt = time.Now()
-
-	currentState := m.conversationState
-	m.conversationState = state
-	m.reasoningPickerOpen = false
-	m.modelPickerOpen = false
+	state.reasoningPickerOpen = false
+	state.modelPickerOpen = false
 	if clearComposer {
 		if active {
 			m.dismissSlashCommandSuggestions()
 			m.textarea.Reset()
 		} else {
-			m.slashCommandIndex = -1
-			m.slashDismissedDraft = ""
+			state.slashCommandIndex = -1
+			state.slashDismissedDraft = ""
 		}
-		m.draft = ""
+		state.draft = ""
 	}
 	persistMessageHistory := m.recordSubmittedMessage(state, message)
-	m.clearActiveAssistantEntry()
-	m.entries = append(m.entries, chatEntry{kind: entryUser, content: strings.TrimSpace(message)})
-	m.running = true
-	m.workingFrame = 0
-	m.nextRunID++
-	m.activeRunID = m.nextRunID
-	m.status = "working"
-	m.err = nil
+	state.clearActiveAssistantEntry()
+	state.entries = append(state.entries, chatEntry{kind: entryUser, content: message})
 
 	runCtx, cancel := context.WithCancel(contextWithTUIConversation(m.ctx, conversationKey))
-	m.cancelRun = cancel
-	runID := m.activeRunID
+	m.nextRunID++
+	runID := m.nextRunID
 	turnID := convtypes.GenerateID()
+	state.beginRun(runID, cancel)
 	m.runs[runID] = &conversationRun{conversationKey: conversationKey, turnID: turnID}
-	m.conversationState = currentState
 	if active {
 		m.refreshViewport(true)
 	}
@@ -2015,13 +1854,13 @@ func (m *model) cancelActiveRun() tea.Cmd {
 	return tea.Batch(focusCmd, stopCmd)
 }
 
-func (m *model) finishActiveBlocks() {
-	for entryIdx := range m.entries {
-		if m.entries[entryIdx].kind != entryAssistant {
+func (state *conversationState) finishActiveBlocks() {
+	for entryIdx := range state.entries {
+		if state.entries[entryIdx].kind != entryAssistant {
 			continue
 		}
-		for blockIdx := range m.entries[entryIdx].blocks {
-			block := &m.entries[entryIdx].blocks[blockIdx]
+		for blockIdx := range state.entries[entryIdx].blocks {
+			block := &state.entries[entryIdx].blocks[blockIdx]
 			switch block.kind {
 			case blockThoughts:
 				for thoughtIdx := range block.thoughts {

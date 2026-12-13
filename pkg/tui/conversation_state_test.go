@@ -1947,6 +1947,31 @@ func TestParallelConversationRunsRouteEventsAndCompletion(t *testing.T) {
 	assert.Equal(t, secondKey, m.activeConversationKey)
 }
 
+func TestObservedBackgroundCompletionStartsOnlyFirstQueuedCommand(t *testing.T) {
+	m := newModel(t.Context(), Config{Runner: newStreamingConversationSourceRunner()})
+	t.Cleanup(m.cancel)
+	active := m.conversationState
+	m.textarea.SetValue("active draft")
+	state := newConversationState("saved", "saved", true, m.conversationDefaults)
+	state.loaded = true
+	state.draft = "saved draft"
+	m.conversations[state.key] = state
+	require.NotNil(t, m.startConversationStream(state))
+	m.beginObservedConversationRun(state, state.streamRunID)
+	state.queuedFollowUps = []string{"/first", "/second"}
+
+	updated, _ := m.Update(chatEventMsg{runID: state.streamRunID, event: chat.ChatEvent{Kind: "done"}})
+	m = updated.(model)
+
+	assert.Same(t, active, m.conversationState)
+	assert.Equal(t, "active draft", m.textarea.Value())
+	assert.Equal(t, "saved draft", state.draft)
+	assert.True(t, state.running)
+	assert.Equal(t, []string{"/second"}, state.queuedFollowUps)
+	require.Len(t, state.entries, 1)
+	assert.Equal(t, "/first", state.entries[0].content)
+}
+
 func TestBackgroundRunErrorDismissesPromptWithoutChangingActiveConversation(t *testing.T) {
 	m := newModel(context.Background(), Config{})
 	t.Cleanup(m.cancel)

@@ -9,47 +9,47 @@ import (
 	chat "github.com/jingkaihe/kodelet/pkg/chat"
 )
 
-func (m *model) applyChatEvent(event chat.ChatEvent) {
+func (state *conversationState) applyChatEvent(event chat.ChatEvent) {
 	if event.ConversationID != "" {
-		m.conversationID = event.ConversationID
+		state.conversationID = event.ConversationID
 	}
 	if cwd := strings.TrimSpace(event.CWD); cwd != "" {
-		m.cwd = cwd
-		m.requestedCWD = cwd
+		state.cwd = cwd
+		state.requestedCWD = cwd
 	}
 	if strings.TrimSpace(event.ConversationName) != "" {
-		m.title = strings.TrimSpace(event.ConversationName)
+		state.title = strings.TrimSpace(event.ConversationName)
 	}
 
 	switch event.Kind {
 	case "conversation":
 		return
 	case "resources-reloaded", "resource-reload-refused":
-		if event.ResourceReloadID == "" || hasResourceReloadMarker(m.entries, event.ResourceReloadID) {
+		if event.ResourceReloadID == "" || hasResourceReloadMarker(state.entries, event.ResourceReloadID) {
 			return
 		}
 		text, _ := event.Content.(string)
-		m.entries = append(m.entries, resourceReloadEntry(event.ResourceReloadID, text, event.Kind == "resource-reload-refused"))
-		m.clearActiveAssistantEntry()
+		state.entries = append(state.entries, resourceReloadEntry(event.ResourceReloadID, text, event.Kind == "resource-reload-refused"))
+		state.clearActiveAssistantEntry()
 	case "context-compacted":
-		if event.Compaction == nil || hasCompactionMarker(m.entries, event.Compaction.ID) {
+		if event.Compaction == nil || hasCompactionMarker(state.entries, event.Compaction.ID) {
 			return
 		}
 		entry := compactionEntry(*event.Compaction)
 		if event.BeforeCurrentUser {
-			for index := len(m.entries) - 1; index >= 0; index-- {
-				if m.entries[index].kind != entryUser || m.entries[index].realtimeID != "" {
+			for index := len(state.entries) - 1; index >= 0; index-- {
+				if state.entries[index].kind != entryUser || state.entries[index].realtimeID != "" {
 					continue
 				}
-				m.entries = slices.Insert(m.entries, index, entry)
-				if m.hasActiveAssistantEntry && m.activeAssistantEntry >= index {
-					m.activeAssistantEntry++
+				state.entries = slices.Insert(state.entries, index, entry)
+				if state.hasActiveAssistantEntry && state.activeAssistantEntry >= index {
+					state.activeAssistantEntry++
 				}
 				return
 			}
 		}
-		m.entries = append(m.entries, entry)
-		m.clearActiveAssistantEntry()
+		state.entries = append(state.entries, entry)
+		state.clearActiveAssistantEntry()
 	case "user-message-display":
 		if event.DelegatedUser {
 			return
@@ -58,55 +58,55 @@ func (m *model) applyChatEvent(event chat.ChatEvent) {
 		if content == "" {
 			return
 		}
-		m.replaceLastUserEntry(content)
+		state.replaceLastUserEntry(content)
 		return
 	case "user-message":
 		if event.DelegatedUser {
 			// The spoken user entry is projected separately, just as in the Web UI.
-			m.clearActiveAssistantEntry()
-			m.ensureAssistantEntry()
+			state.clearActiveAssistantEntry()
+			state.ensureAssistantEntry()
 			return
 		}
 		content := userMessageContentText(event.Content)
 		if content == "" {
 			return
 		}
-		m.clearActiveAssistantEntry()
+		state.clearActiveAssistantEntry()
 		if event.ExtensionID == "" {
-			m.removeQueuedSteering(content)
-			if m.hasLastUserEntry(content) {
+			state.removeQueuedSteering(content)
+			if state.hasLastUserEntry(content) {
 				return
 			}
 		}
-		m.entries = append(m.entries, chatEntry{kind: entryUser, content: content, extensionID: event.ExtensionID})
+		state.entries = append(state.entries, chatEntry{kind: entryUser, content: content, extensionID: event.ExtensionID})
 		return
 	case "text", "text-delta":
-		idx := m.ensureAssistantEntry()
+		idx := state.ensureAssistantEntry()
 		text := event.Delta
 		if text == "" {
 			text, _ = event.Content.(string)
 		}
-		appendTextBlock(&m.entries[idx], text)
+		appendTextBlock(&state.entries[idx], text)
 	case "thinking-start":
-		idx := m.ensureAssistantEntry()
-		blockIdx := appendThoughtBlock(&m.entries[idx])
-		m.entries[idx].blocks[blockIdx].thoughts = append(m.entries[idx].blocks[blockIdx].thoughts, thoughtBlock{})
+		idx := state.ensureAssistantEntry()
+		blockIdx := appendThoughtBlock(&state.entries[idx])
+		state.entries[idx].blocks[blockIdx].thoughts = append(state.entries[idx].blocks[blockIdx].thoughts, thoughtBlock{})
 	case "thinking", "thinking-delta":
-		idx := m.ensureAssistantEntry()
+		idx := state.ensureAssistantEntry()
 		text := event.Delta
 		if text == "" {
 			text, _ = event.Content.(string)
 		}
-		blockIdx := appendThoughtBlock(&m.entries[idx])
-		if len(m.entries[idx].blocks[blockIdx].thoughts) == 0 {
-			m.entries[idx].blocks[blockIdx].thoughts = append(m.entries[idx].blocks[blockIdx].thoughts, thoughtBlock{})
+		blockIdx := appendThoughtBlock(&state.entries[idx])
+		if len(state.entries[idx].blocks[blockIdx].thoughts) == 0 {
+			state.entries[idx].blocks[blockIdx].thoughts = append(state.entries[idx].blocks[blockIdx].thoughts, thoughtBlock{})
 		}
-		last := len(m.entries[idx].blocks[blockIdx].thoughts) - 1
-		m.entries[idx].blocks[blockIdx].thoughts[last].text += text
+		last := len(state.entries[idx].blocks[blockIdx].thoughts) - 1
+		state.entries[idx].blocks[blockIdx].thoughts[last].text += text
 	case "thinking-end":
-		idx := m.ensureAssistantEntry()
-		for blockIdx := len(m.entries[idx].blocks) - 1; blockIdx >= 0; blockIdx-- {
-			block := &m.entries[idx].blocks[blockIdx]
+		idx := state.ensureAssistantEntry()
+		for blockIdx := len(state.entries[idx].blocks) - 1; blockIdx >= 0; blockIdx-- {
+			block := &state.entries[idx].blocks[blockIdx]
 			if block.kind != blockThoughts || len(block.thoughts) == 0 {
 				continue
 			}
@@ -114,9 +114,9 @@ func (m *model) applyChatEvent(event chat.ChatEvent) {
 			break
 		}
 	case "tool-use":
-		idx := m.ensureAssistantEntry()
-		blockIdx := appendToolBlock(&m.entries[idx])
-		m.entries[idx].blocks[blockIdx].tools = append(m.entries[idx].blocks[blockIdx].tools, toolCall{
+		idx := state.ensureAssistantEntry()
+		blockIdx := appendToolBlock(&state.entries[idx])
+		state.entries[idx].blocks[blockIdx].tools = append(state.entries[idx].blocks[blockIdx].tools, toolCall{
 			id:        event.ToolCallID,
 			name:      event.ToolName,
 			input:     event.Input,
@@ -124,10 +124,10 @@ func (m *model) applyChatEvent(event chat.ChatEvent) {
 		})
 	case "tool-update", "tool-result":
 		complete := event.Kind == "tool-result"
-		idx := m.ensureAssistantEntry()
+		idx := state.ensureAssistantEntry()
 		resultText := structuredToolResultText(event.ToolResult)
-		if blockIdx, toolIdx := findToolLocation(m.entries[idx], event.ToolCallID); blockIdx >= 0 && toolIdx >= 0 {
-			tool := &m.entries[idx].blocks[blockIdx].tools[toolIdx]
+		if blockIdx, toolIdx := findToolLocation(state.entries[idx], event.ToolCallID); blockIdx >= 0 && toolIdx >= 0 {
+			tool := &state.entries[idx].blocks[blockIdx].tools[toolIdx]
 			tool.result = resultText
 			tool.done = complete
 			if event.ToolResult != nil {
@@ -139,13 +139,13 @@ func (m *model) applyChatEvent(event chat.ChatEvent) {
 			}
 			return
 		}
-		for blockIdx := len(m.entries[idx].blocks) - 1; blockIdx >= 0; blockIdx-- {
-			if m.entries[idx].blocks[blockIdx].kind != blockTools {
+		for blockIdx := len(state.entries[idx].blocks) - 1; blockIdx >= 0; blockIdx-- {
+			if state.entries[idx].blocks[blockIdx].kind != blockTools {
 				continue
 			}
-			for toolIdx := range m.entries[idx].blocks[blockIdx].tools {
-				if m.entries[idx].blocks[blockIdx].tools[toolIdx].id == event.ToolCallID {
-					tool := &m.entries[idx].blocks[blockIdx].tools[toolIdx]
+			for toolIdx := range state.entries[idx].blocks[blockIdx].tools {
+				if state.entries[idx].blocks[blockIdx].tools[toolIdx].id == event.ToolCallID {
+					tool := &state.entries[idx].blocks[blockIdx].tools[toolIdx]
 					tool.result = resultText
 					tool.done = complete
 					if event.ToolResult != nil {
@@ -167,8 +167,8 @@ func (m *model) applyChatEvent(event chat.ChatEvent) {
 		if event.ToolResult != nil && strings.TrimSpace(toolName) == "" {
 			toolName = event.ToolResult.ToolName
 		}
-		blockIdx := appendToolBlock(&m.entries[idx])
-		m.entries[idx].blocks[blockIdx].tools = append(m.entries[idx].blocks[blockIdx].tools, toolCall{
+		blockIdx := appendToolBlock(&state.entries[idx])
+		state.entries[idx].blocks[blockIdx].tools = append(state.entries[idx].blocks[blockIdx].tools, toolCall{
 			id:         event.ToolCallID,
 			name:       toolName,
 			result:     resultText,
@@ -179,48 +179,48 @@ func (m *model) applyChatEvent(event chat.ChatEvent) {
 		})
 	case "usage":
 		if event.Usage != nil {
-			m.usage = *event.Usage
+			state.usage = *event.Usage
 		}
 	case "error":
-		idx := m.ensureAssistantEntry()
-		appendTextBlock(&m.entries[idx], event.Error)
+		idx := state.ensureAssistantEntry()
+		appendTextBlock(&state.entries[idx], event.Error)
 	}
 }
 
-func (m *model) replaceLastUserEntry(content string) {
+func (state *conversationState) replaceLastUserEntry(content string) {
 	content = strings.TrimSpace(content)
 	if content == "" {
 		return
 	}
-	for index := len(m.entries) - 1; index >= 0; index-- {
-		if m.entries[index].kind == entryInfo || m.entries[index].realtimeID != "" {
+	for index := len(state.entries) - 1; index >= 0; index-- {
+		if state.entries[index].kind == entryInfo || state.entries[index].realtimeID != "" {
 			continue
 		}
-		if m.entries[index].kind == entryUser && m.entries[index].extensionID == "" {
-			m.entries[index].content = content
+		if state.entries[index].kind == entryUser && state.entries[index].extensionID == "" {
+			state.entries[index].content = content
 			return
 		}
 		break
 	}
-	m.entries = append(m.entries, chatEntry{kind: entryUser, content: content})
+	state.entries = append(state.entries, chatEntry{kind: entryUser, content: content})
 }
 
-func (m *model) ensureAssistantEntry() int {
-	if m.hasActiveAssistantEntry &&
-		m.activeAssistantEntry >= 0 &&
-		m.activeAssistantEntry < len(m.entries) &&
-		m.entries[m.activeAssistantEntry].kind == entryAssistant {
-		return m.activeAssistantEntry
+func (state *conversationState) ensureAssistantEntry() int {
+	if state.hasActiveAssistantEntry &&
+		state.activeAssistantEntry >= 0 &&
+		state.activeAssistantEntry < len(state.entries) &&
+		state.entries[state.activeAssistantEntry].kind == entryAssistant {
+		return state.activeAssistantEntry
 	}
 
-	m.entries = append(m.entries, chatEntry{kind: entryAssistant})
-	m.activeAssistantEntry = len(m.entries) - 1
-	m.hasActiveAssistantEntry = true
-	return m.activeAssistantEntry
+	state.entries = append(state.entries, chatEntry{kind: entryAssistant})
+	state.activeAssistantEntry = len(state.entries) - 1
+	state.hasActiveAssistantEntry = true
+	return state.activeAssistantEntry
 }
 
-func (m *model) clearActiveAssistantEntry() {
-	m.hasActiveAssistantEntry = false
+func (state *conversationState) clearActiveAssistantEntry() {
+	state.hasActiveAssistantEntry = false
 }
 
 func userMessageContentText(content any) string {
@@ -286,30 +286,30 @@ func pluralSuffix(count int) string {
 	return "s"
 }
 
-func (m model) hasLastUserEntry(content string) bool {
+func (state *conversationState) hasLastUserEntry(content string) bool {
 	content = strings.TrimSpace(content)
-	if content == "" || len(m.entries) == 0 {
+	if content == "" || len(state.entries) == 0 {
 		return false
 	}
-	for i := len(m.entries) - 1; i >= 0; i-- {
-		if m.entries[i].kind == entryInfo || m.entries[i].realtimeID != "" {
+	for i := len(state.entries) - 1; i >= 0; i-- {
+		if state.entries[i].kind == entryInfo || state.entries[i].realtimeID != "" {
 			continue
 		}
-		return m.entries[i].kind == entryUser && m.entries[i].extensionID == "" && strings.TrimSpace(m.entries[i].content) == content
+		return state.entries[i].kind == entryUser && state.entries[i].extensionID == "" && strings.TrimSpace(state.entries[i].content) == content
 	}
 	return false
 }
 
-func (m *model) removeQueuedSteering(content string) {
+func (state *conversationState) removeQueuedSteering(content string) {
 	content = strings.TrimSpace(content)
 	if content == "" {
 		return
 	}
-	for i, queued := range m.queuedSteering {
+	for i, queued := range state.queuedSteering {
 		if strings.TrimSpace(queued) != content {
 			continue
 		}
-		m.queuedSteering = append(m.queuedSteering[:i], m.queuedSteering[i+1:]...)
+		state.queuedSteering = append(state.queuedSteering[:i], state.queuedSteering[i+1:]...)
 		return
 	}
 }

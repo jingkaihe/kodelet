@@ -76,6 +76,73 @@ func (m *model) stateForRun(runID int) *conversationState {
 	return nil
 }
 
+func (state *conversationState) resetReadiness() {
+	state.resourcesLoading = false
+	state.resourceReload = false
+	state.readinessStartedAt = time.Time{}
+	state.readyDuration = 0
+}
+
+func (state *conversationState) beginRun(runID int, cancel context.CancelFunc) {
+	state.running = true
+	state.runCancelling = false
+	state.activeRunID = runID
+	state.cancelRun = cancel
+	state.workingFrame = 0
+	state.status = "working"
+	state.err = nil
+	state.updatedAt = time.Now()
+}
+
+func (state *conversationState) clearActiveRun() {
+	state.finishActiveBlocks()
+	state.clearActiveAssistantEntry()
+	state.running = false
+	state.runCancelling = false
+	state.cancelRun = nil
+	state.activeRunID = 0
+	state.updatedAt = time.Now()
+}
+
+// finishRun returns the next queued command only after a successful turn.
+func (state *conversationState) finishRun(err error, cancelled bool) string {
+	state.clearActiveRun()
+	switch {
+	case cancelled:
+		state.status = "cancelled"
+	case err != nil:
+		state.err = err
+		state.status = "error"
+	default:
+		state.status = "ready"
+	}
+	if cancelled || err != nil {
+		state.queuedFollowUps = nil
+		if state.resourceReload {
+			state.resetReadiness()
+		}
+	}
+	if len(state.queuedFollowUps) == 0 {
+		return ""
+	}
+	next := state.queuedFollowUps[0]
+	state.queuedFollowUps = state.queuedFollowUps[1:]
+	return next
+}
+
+// An inactive reconnect can end a turn without a terminal event. The next
+// history refresh or run start will supply its status, not a queued command.
+func (state *conversationState) finishUncertainRun(runID int) (finished, wasCancelling bool) {
+	if runID == 0 || state.streamRunID != runID || !state.running || !state.streamTurnUncertain || state.streamConnectedActive {
+		return false, false
+	}
+	wasCancelling = state.runCancelling
+	state.clearActiveRun()
+	state.streamTurnUncertain = false
+	state.queuedFollowUps = nil
+	return true, wasCancelling
+}
+
 func (m *model) saveActiveConversationPresentation() {
 	if m == nil || m.conversationState == nil {
 		return
