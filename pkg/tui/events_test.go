@@ -357,26 +357,11 @@ func subagentTaskRunResult(title, detail string, revision int, status string) *t
 	if status == "completed" {
 		phase = "completed"
 	}
-	return &tooltypes.StructuredToolResult{
-		ToolName: "subagent",
-		Success:  true,
-		Metadata: &tooltypes.ExtensionToolMetadata{
-			ExtensionID: "subagent",
-			ToolName:    "subagent",
-			Data: map[string]any{"taskRun": map[string]any{
-				"version":    1,
-				"revision":   revision,
-				"kind":       "subagent",
-				"status":     status,
-				"phase":      phase,
-				"title":      title,
-				"detail":     detail,
-				"elapsedMs":  1000,
-				"counts":     map[string]any{"succeeded": 1, "failed": 0, "running": 0},
-				"activities": []any{},
-			}},
-		},
-	}
+	return testTaskRunResult("subagent", &tooltypes.TaskRunSnapshot{
+		Version: 1, Revision: revision, Kind: "subagent", Status: status, Phase: phase,
+		Title: title, Detail: detail, ElapsedMS: 1000,
+		Counts: tooltypes.TaskRunCounts{Succeeded: 1}, Activities: []tooltypes.TaskRunActivity{},
+	})
 }
 
 func TestApplyChatEventPreservesWhitespaceOnlyTextDeltas(t *testing.T) {

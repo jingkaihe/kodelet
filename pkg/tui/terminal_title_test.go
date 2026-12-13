@@ -4,83 +4,44 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 )
 
 func TestSanitizeTerminalTitle(t *testing.T) {
-	sanitized := sanitizeTerminalTitle("  Project\t|\nWorking\x1b\x07\u009D\u009C |  Thread  ")
-	assert.Equal(t, "Project | Working | Thread", sanitized)
-}
+	assert.Equal(t, "Project | Working | Thread", sanitizeTerminalTitle("  Project\t|\nWorking\x1b\x07\u009D\u009C |  Thread  "))
+	assert.Equal(t, "Project Title", sanitizeTerminalTitle("Pro\u202Ej\u2066e\u200Fc\u061Ct\u200B \uFEFFT\u2060itle"))
+	assert.Equal(t, "reponame", sanitizeTerminalTitle("re\U000E0067po\u0600na\U0001D173me"))
+	assert.Equal(t, "abcd", sanitizeTerminalTitle("a\u034Fb\u2065c\uFE0Fd\U000E0100"))
 
-func TestSanitizeTerminalTitleStripsInvisibleFormatChars(t *testing.T) {
-	sanitized := sanitizeTerminalTitle("Pro\u202Ej\u2066e\u200Fc\u061Ct\u200B \uFEFFT\u2060itle")
-	assert.Equal(t, "Project Title", sanitized)
-}
-
-func TestSanitizeTerminalTitleStripsFormatCategoryChars(t *testing.T) {
-	// Cf codepoints: tag char, Arabic number sign, musical format control.
-	sanitized := sanitizeTerminalTitle("re\U000E0067po\u0600na\U0001D173me")
-	assert.Equal(t, "reponame", sanitized)
-}
-
-func TestSanitizeTerminalTitleTruncates(t *testing.T) {
-	sanitized := sanitizeTerminalTitle(strings.Repeat("a", maxTerminalTitleChars+10))
-	assert.Equal(t, maxTerminalTitleChars, utf8.RuneCountInString(sanitized))
-}
-
-func TestSanitizeTerminalTitleTruncationPrefersVisibleCharOverPendingSpace(t *testing.T) {
-	sanitized := sanitizeTerminalTitle(strings.Repeat("a", maxTerminalTitleChars-1) + " b")
-	assert.Equal(t, maxTerminalTitleChars, utf8.RuneCountInString(sanitized))
-	assert.True(t, strings.HasSuffix(sanitized, "b"))
-}
-
-func TestTerminalTitleSpinnerFrameAt(t *testing.T) {
-	origin := time.Now()
-	assert.Equal(t, "⠋", terminalTitleSpinnerFrameAt(origin, origin))
-	assert.Equal(t, "⠙", terminalTitleSpinnerFrameAt(origin, origin.Add(100*time.Millisecond)))
-	assert.Equal(t, "⠏", terminalTitleSpinnerFrameAt(origin, origin.Add(950*time.Millisecond)))
-	assert.Equal(t, "⠋", terminalTitleSpinnerFrameAt(origin, origin.Add(time.Second)))
-	assert.Equal(t, "⠋", terminalTitleSpinnerFrameAt(origin, origin.Add(-time.Second)))
-}
-
-func TestTerminalTitleActionRequiredPrefixAt(t *testing.T) {
-	origin := time.Now()
-	assert.Equal(t, terminalTitleActionRequiredPrefix, terminalTitleActionRequiredPrefixAt(origin, origin))
-	assert.Equal(t, terminalTitleActionRequiredPrefixAlt, terminalTitleActionRequiredPrefixAt(origin, origin.Add(time.Second)))
-	assert.Equal(t, terminalTitleActionRequiredPrefix, terminalTitleActionRequiredPrefixAt(origin, origin.Add(2*time.Second)))
-}
-
-func TestTerminalTitleText(t *testing.T) {
-	m := newTestModel(t, Config{CWD: "/tmp/myproject"})
-	now := m.terminalTitleEpoch
-
-	assert.Equal(t, "myproject", m.terminalTitleText(now))
-
-	m.running = true
-	assert.Equal(t, "⠋ myproject", m.terminalTitleText(now))
-	assert.Equal(t, "⠙ myproject", m.terminalTitleText(now.Add(100*time.Millisecond)))
-
-	m.activeUIPrompt = &uiPromptState{}
-	assert.Equal(t, "[ ! ] Action Required | myproject", m.terminalTitleText(now))
-	assert.Equal(t, "[ ? ] Action Required | myproject", m.terminalTitleText(now.Add(time.Second)))
+	prefix := strings.Repeat("界", maxTerminalTitleChars-1)
+	assert.Equal(t, prefix+"b", sanitizeTerminalTitle(prefix+"bc"))
+	assert.Equal(t, prefix+"b", sanitizeTerminalTitle(prefix+" b"), "preserve the last visible character over a pending space")
 }
 
 func TestViewDeclaresTerminalTitleState(t *testing.T) {
 	m := newTestModel(t, Config{CWD: "/tmp/myproject"})
 	m.terminalTitleEpoch = time.Now().Add(time.Hour)
-
+	titleAt := func(elapsed time.Duration) string {
+		return m.terminalTitleText(m.terminalTitleEpoch.Add(elapsed))
+	}
 	assert.Equal(t, "myproject", m.View().WindowTitle)
 
 	m.running = true
 	assert.Equal(t, "⠋ myproject", m.View().WindowTitle)
+	assert.Equal(t, "⠙ myproject", titleAt(100*time.Millisecond))
+	assert.Equal(t, "⠏ myproject", titleAt(950*time.Millisecond))
+	assert.Equal(t, "⠋ myproject", titleAt(time.Second))
 
 	m.activeUIPrompt = &uiPromptState{}
 	assert.Equal(t, "[ ! ] Action Required | myproject", m.View().WindowTitle)
+	assert.Equal(t, "[ ? ] Action Required | myproject", titleAt(time.Second))
+	assert.Equal(t, "[ ! ] Action Required | myproject", titleAt(2*time.Second))
 
-	m.activeUIPrompt = nil
-	m.running = false
 	m.cwd = ""
+	assert.Equal(t, "[ ! ] Action Required", m.View().WindowTitle)
+	m.activeUIPrompt = nil
+	assert.Equal(t, "⠋", m.View().WindowTitle)
+	m.running = false
 	assert.Empty(t, m.View().WindowTitle)
 }

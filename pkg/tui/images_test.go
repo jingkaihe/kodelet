@@ -319,7 +319,7 @@ func TestImagesLoadNearTheViewport(t *testing.T) {
 		}})
 	}
 	m, _, _ := newImageTestModel(t, runner, termimage.Kitty)
-	m.entries = []chatEntry{{kind: entryAssistant, blocks: []assistantBlock{{kind: blockTools, tools: tools}}}}
+	m.entries = toolTranscript(tools...)
 
 	m.refreshViewport(true)
 	waitForImages(t, &m, func() bool { return m.images.sources["image7"].data != nil })
@@ -424,6 +424,9 @@ func TestImageFetchQueue(t *testing.T) {
 				assert.Equal(t, action == "scroll", m.images.sources["next"].data != nil)
 				if action != "cancel" {
 					assert.Len(t, m.runCh, want, "each completed fetch notifies the UI")
+					for code, source := range m.images.sources {
+						assert.False(t, source.loading, "%s must not stay queued after a scroll", code)
+					}
 				}
 			})
 		})
@@ -573,22 +576,22 @@ func newImageTestModel(t *testing.T, runner *imageTestRunner, protocol termimage
 // imageTestEntries has a generated image, shown under its header, and a
 // collapsed view_image result.
 func imageTestEntries() []chatEntry {
-	return []chatEntry{{kind: entryAssistant, blocks: []assistantBlock{{kind: blockTools, tools: []toolCall{
-		{name: "draw_chart", done: true, structured: &tooltypes.StructuredToolResult{
+	return toolTranscript(
+		toolCall{name: "draw_chart", done: true, structured: &tooltypes.StructuredToolResult{
 			ToolName: "draw_chart",
 			Success:  true,
 			Attachments: []tooltypes.ToolAttachment{{
 				Type: "image", ArtifactID: "artifact-1", ShortCode: "chart", ViewURL: "/i/chart", Width: 300, Height: 200,
 			}},
 		}},
-		{name: "view_image", input: "{\"path\":\"/tmp/screenshot.png\"}", done: true, structured: &tooltypes.StructuredToolResult{
+		toolCall{name: "view_image", input: `{"path":"/tmp/screenshot.png"}`, done: true, structured: &tooltypes.StructuredToolResult{
 			ToolName: "view_image",
 			Success:  true,
 			Attachments: []tooltypes.ToolAttachment{{
 				Type: "image", ArtifactID: "artifact-2", ShortCode: "screenshot", ViewURL: "/i/screenshot",
 			}},
 		}},
-	}}}}}
+	)
 }
 
 // waitForImages handles image updates as the program would until ready, which

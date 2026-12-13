@@ -14,6 +14,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func toolTranscript(tools ...toolCall) []chatEntry {
+	return []chatEntry{{
+		kind:   entryAssistant,
+		blocks: []assistantBlock{{kind: blockTools, tools: tools}},
+	}}
+}
+
 func TestRenderTranscriptDetailsAndMouseToggle(t *testing.T) {
 	m := newSizedTestModel(t, Config{}, 80, 24)
 	m.entries = []chatEntry{{
@@ -110,53 +117,47 @@ func TestRenderTranscriptImageAttachments(t *testing.T) {
 			MimeType:   "image/png",
 		}},
 	}
-	m.entries = []chatEntry{{
-		kind: entryAssistant,
-		blocks: []assistantBlock{{
-			kind: blockTools,
-			tools: []toolCall{
-				{name: "grep_tool", done: true},
-				{
-					name:   "draw_chart",
-					done:   true,
-					result: "Generated a chart using 20 measurements.",
-					structured: &tooltypes.StructuredToolResult{
-						ToolName: "draw_chart",
-						Success:  true,
-						Attachments: []tooltypes.ToolAttachment{
-							{
-								Type:       "image",
-								ArtifactID: "internal-artifact-1",
-								ShortCode:  "public",
-								ViewURL:    "https://images.example/i/public",
-								Filename:   "chart.png",
-								Width:      1536,
-								Height:     1024,
-							},
-							{
-								Type:       "image",
-								ArtifactID: "internal-artifact-2",
-								ShortCode:  "second",
-								ViewURL:    "/i/second",
-							},
-						},
+	m.entries = toolTranscript(
+		toolCall{name: "grep_tool", done: true},
+		toolCall{
+			name:   "draw_chart",
+			done:   true,
+			result: "Generated a chart using 20 measurements.",
+			structured: &tooltypes.StructuredToolResult{
+				ToolName: "draw_chart",
+				Success:  true,
+				Attachments: []tooltypes.ToolAttachment{
+					{
+						Type:       "image",
+						ArtifactID: "internal-artifact-1",
+						ShortCode:  "public",
+						ViewURL:    "https://images.example/i/public",
+						Filename:   "chart.png",
+						Width:      1536,
+						Height:     1024,
+					},
+					{
+						Type:       "image",
+						ArtifactID: "internal-artifact-2",
+						ShortCode:  "second",
+						ViewURL:    "/i/second",
 					},
 				},
-				{
-					name:       "view_image",
-					input:      `{"path":"/tmp/screenshot.png"}`,
-					done:       true,
-					result:     structuredToolResultText(viewed),
-					structured: viewed,
-				},
-				{
-					name:   "glob_tool",
-					done:   true,
-					result: "file list",
-				},
 			},
-		}},
-	}}
+		},
+		toolCall{
+			name:       "view_image",
+			input:      `{"path":"/tmp/screenshot.png"}`,
+			done:       true,
+			result:     structuredToolResultText(viewed),
+			structured: viewed,
+		},
+		toolCall{
+			name:   "glob_tool",
+			done:   true,
+			result: "file list",
+		},
+	)
 
 	m.refreshViewport(true)
 	content, regions := m.renderTranscript()
@@ -295,48 +296,42 @@ func TestRenderTranscriptInformationEntryIsNotAChatRole(t *testing.T) {
 
 func TestRenderTranscriptGroupsToolBlocksByType(t *testing.T) {
 	m := newSizedTestModel(t, Config{}, 120, 40)
-	m.entries = []chatEntry{{
-		kind: entryAssistant,
-		blocks: []assistantBlock{{
-			kind: blockTools,
-			tools: []toolCall{
-				{name: "bash", done: true},
-				{name: "bash", done: true},
-				{
-					name: "apply_patch",
-					done: true,
-					structured: &tooltypes.StructuredToolResult{
-						ToolName: "apply_patch",
-						Success:  true,
-						Metadata: &tooltypes.ApplyPatchMetadata{Changes: []tooltypes.ApplyPatchChange{
-							{Path: "edit.go", Operation: tooltypes.ApplyPatchOperationUpdate, UnifiedDiff: "@@ -1 +1 @@\n-old\n+new\n"},
-							{Path: "new.go", Operation: tooltypes.ApplyPatchOperationAdd, NewContent: "package main\n"},
-							{Path: "old.go", Operation: tooltypes.ApplyPatchOperationDelete, OldContent: "package old\n"},
-						}},
-					},
-				},
-				{
-					name:  "web_fetch",
-					input: `{"url":"https://example.com"}`,
-					done:  true,
-				},
-				{name: "grep_tool", done: true},
-				{
-					name: "file_write",
-					done: true,
-					structured: &tooltypes.StructuredToolResult{
-						ToolName: "file_write",
-						Success:  true,
-						Metadata: &tooltypes.FileWriteMetadata{
-							FilePath:    "written.go",
-							UnifiedDiff: "@@ -0,0 +1 @@\n+package main\n",
-						},
-					},
-				},
-				{name: "glob_tool", done: true},
+	m.entries = toolTranscript(
+		toolCall{name: "bash", done: true},
+		toolCall{name: "bash", done: true},
+		toolCall{
+			name: "apply_patch",
+			done: true,
+			structured: &tooltypes.StructuredToolResult{
+				ToolName: "apply_patch",
+				Success:  true,
+				Metadata: &tooltypes.ApplyPatchMetadata{Changes: []tooltypes.ApplyPatchChange{
+					{Path: "edit.go", Operation: tooltypes.ApplyPatchOperationUpdate, UnifiedDiff: "@@ -1 +1 @@\n-old\n+new\n"},
+					{Path: "new.go", Operation: tooltypes.ApplyPatchOperationAdd, NewContent: "package main\n"},
+					{Path: "old.go", Operation: tooltypes.ApplyPatchOperationDelete, OldContent: "package old\n"},
+				}},
 			},
-		}},
-	}}
+		},
+		toolCall{
+			name:  "web_fetch",
+			input: `{"url":"https://example.com"}`,
+			done:  true,
+		},
+		toolCall{name: "grep_tool", done: true},
+		toolCall{
+			name: "file_write",
+			done: true,
+			structured: &tooltypes.StructuredToolResult{
+				ToolName: "file_write",
+				Success:  true,
+				Metadata: &tooltypes.FileWriteMetadata{
+					FilePath:    "written.go",
+					UnifiedDiff: "@@ -0,0 +1 @@\n+package main\n",
+				},
+			},
+		},
+		toolCall{name: "glob_tool", done: true},
+	)
 
 	content, regions := m.renderTranscript()
 
@@ -418,12 +413,12 @@ func TestBrowserScreenshotKeepsItsActionAndOneImageURL(t *testing.T) {
 		Metadata:    tooltypes.BrowserMetadata{Action: "screenshot", Path: "/workspace/page.png", Output: "Viewed image page.png"},
 		Attachments: []tooltypes.ToolAttachment{{Type: "image", ArtifactID: "internal-artifact", ShortCode: "screenshot", ViewURL: "/i/screenshot"}},
 	}
-	m.entries = []chatEntry{{kind: entryAssistant, blocks: []assistantBlock{{kind: blockTools, tools: []toolCall{
-		{name: "grep_tool", done: true},
-		{name: "browser", input: `{"action":"screenshot","path":"page.png"}`, done: true, structured: result, result: structuredToolResultText(result)},
-		{name: "browser", input: `{"action":"open"}`, done: true, structured: &tooltypes.StructuredToolResult{ToolName: "browser", Success: true, Metadata: tooltypes.BrowserMetadata{Action: "open"}}},
-		{name: "glob_tool", done: true},
-	}}}}}
+	m.entries = toolTranscript(
+		toolCall{name: "grep_tool", done: true},
+		toolCall{name: "browser", input: `{"action":"screenshot","path":"page.png"}`, done: true, structured: result, result: structuredToolResultText(result)},
+		toolCall{name: "browser", input: `{"action":"open"}`, done: true, structured: &tooltypes.StructuredToolResult{ToolName: "browser", Success: true, Metadata: tooltypes.BrowserMetadata{Action: "open"}}},
+		toolCall{name: "glob_tool", done: true},
+	)
 	m.refreshViewport(true)
 	content, regions := m.renderTranscript()
 	plain := xansi.Strip(content)
@@ -467,44 +462,38 @@ func TestRenderTranscriptUsesGenericExtensionPresentation(t *testing.T) {
 			},
 		}
 	}
-	m.entries = []chatEntry{{
-		kind: entryAssistant,
-		blocks: []assistantBlock{{
-			kind: blockTools,
-			tools: []toolCall{
-				presentationTool(
-					"launch_worker",
-					"Spawn parser-reviewer",
-					"Review the parser and tests",
-					"Started run_456 for agt_123",
-				),
-				presentationTool(
-					"inventory_workers",
-					"List agents",
-					"- **parser-reviewer** — completed",
-					"Agent inventory including agt_123",
-				),
-				presentationTool(
-					"send_instruction",
-					"Follow up parser-reviewer",
-					"Review **the parser**\nand tests",
-					"Started run_456 for agt_123",
-				),
-				presentationTool(
-					"redirect_worker",
-					"Steer parser-reviewer",
-					"Focus on error handling",
-					"Queued update for agt_123",
-				),
-				presentationTool(
-					"stop_worker",
-					"Cancel parser-reviewer",
-					"The agent is permanently canceled.",
-					"Canceled agt_123",
-				),
-			},
-		}},
-	}}
+	m.entries = toolTranscript(
+		presentationTool(
+			"launch_worker",
+			"Spawn parser-reviewer",
+			"Review the parser and tests",
+			"Started run_456 for agt_123",
+		),
+		presentationTool(
+			"inventory_workers",
+			"List agents",
+			"- **parser-reviewer** — completed",
+			"Agent inventory including agt_123",
+		),
+		presentationTool(
+			"send_instruction",
+			"Follow up parser-reviewer",
+			"Review **the parser**\nand tests",
+			"Started run_456 for agt_123",
+		),
+		presentationTool(
+			"redirect_worker",
+			"Steer parser-reviewer",
+			"Focus on error handling",
+			"Queued update for agt_123",
+		),
+		presentationTool(
+			"stop_worker",
+			"Cancel parser-reviewer",
+			"The agent is permanently canceled.",
+			"Canceled agt_123",
+		),
+	)
 
 	content, regions := m.renderTranscript()
 	plain := xansi.Strip(content)
@@ -543,31 +532,33 @@ func TestRenderTranscriptUsesGenericExtensionPresentation(t *testing.T) {
 	assert.NotContains(t, plain, "agt_123")
 }
 
-func TestTaskRunPresentationControlsCompactLabel(t *testing.T) {
-	m := newSizedTestModel(t, Config{}, 100, 40)
-
-	tool := toolCall{
-		name: "observe_worker",
-		structured: &tooltypes.StructuredToolResult{
-			ToolName: "observe_worker",
-			Success:  true,
-			Metadata: &tooltypes.ExtensionToolMetadata{
-				ToolName: "observe_worker",
-				Data: map[string]any{
-					"presentation": map[string]any{"summary": "Wait for parser-reviewer"},
-					"taskRun": map[string]any{
-						"version": 1, "revision": 1, "kind": "worker", "status": "running", "phase": "working",
-						"title": "Waiting for a background worker", "detail": "reviewing parser tests", "elapsedMs": 1000,
-						"counts": map[string]any{"succeeded": 1, "failed": 0, "running": 1},
-						"activities": []any{map[string]any{
-							"id": "activity-1", "sequence": 1, "kind": "bash", "label": "Run parser tests", "status": "running",
-						}},
-					},
-				},
-			},
+func testTaskRunResult(name string, snapshot *tooltypes.TaskRunSnapshot) *tooltypes.StructuredToolResult {
+	return &tooltypes.StructuredToolResult{
+		ToolName: name,
+		Success:  snapshot.Status != "failed",
+		Metadata: &tooltypes.ExtensionToolMetadata{
+			ExtensionID: name,
+			ToolName:    name,
+			Data:        map[string]any{"taskRun": snapshot},
 		},
 	}
-	m.entries = []chatEntry{{kind: entryAssistant, blocks: []assistantBlock{{kind: blockTools, tools: []toolCall{tool}}}}}
+}
+
+func TestTaskRunPresentationControlsCompactLabel(t *testing.T) {
+	m := newSizedTestModel(t, Config{}, 100, 40)
+	snapshot := &tooltypes.TaskRunSnapshot{
+		Version: 1, Revision: 1, Kind: "worker", Status: "running", Phase: "working",
+		Title: "Waiting for a background worker", Detail: "reviewing parser tests", ElapsedMS: 1000,
+		Counts: tooltypes.TaskRunCounts{Succeeded: 1, Running: 1},
+		Activities: []tooltypes.TaskRunActivity{{
+			ID: "activity-1", Sequence: 1, Kind: "bash", Label: "Run parser tests", Status: "running",
+		}},
+	}
+	result := testTaskRunResult("observe_worker", snapshot)
+	metadata := result.Metadata.(*tooltypes.ExtensionToolMetadata)
+	metadata.Data["presentation"] = map[string]any{"summary": "Wait for parser-reviewer"}
+	tool := toolCall{name: result.ToolName, structured: result}
+	m.entries = toolTranscript(tool)
 
 	content, _ := m.renderTranscript()
 	plain := xansi.Strip(content)
@@ -576,15 +567,10 @@ func TestTaskRunPresentationControlsCompactLabel(t *testing.T) {
 	assert.Contains(t, plain, "Run parser tests")
 
 	tool.done = true
-	tool.expanded = false
-	metadata := tool.structured.Metadata.(*tooltypes.ExtensionToolMetadata)
 	metadata.Output = "Parser review complete."
-	taskRun := metadata.Data["taskRun"].(map[string]any)
-	taskRun["status"] = "completed"
-	taskRun["phase"] = "completed"
-	taskRun["counts"].(map[string]any)["running"] = 0
-	m.entries[0].blocks[0].tools[0] = tool
-
+	snapshot.Status, snapshot.Phase = "completed", "completed"
+	snapshot.Counts.Running = 0
+	m.entries = toolTranscript(tool)
 	content, _ = m.renderTranscript()
 	plain = xansi.Strip(content)
 	assert.Contains(t, plain, "Wait for parser-reviewer ▸")
@@ -594,18 +580,12 @@ func TestTaskRunPresentationControlsCompactLabel(t *testing.T) {
 
 func TestRenderTranscriptPreservesIndentedToolOutput(t *testing.T) {
 	m := newSizedTestModel(t, Config{}, 120, 40)
-	m.entries = []chatEntry{{
-		kind: entryAssistant,
-		blocks: []assistantBlock{{
-			kind: blockTools,
-			tools: []toolCall{{
-				name:     "bash",
-				result:   "pkg/tui/model.go:\n    func indented()\n\treturn nil",
-				done:     true,
-				expanded: true,
-			}},
-		}},
-	}}
+	m.entries = toolTranscript(toolCall{
+		name:     "bash",
+		result:   "pkg/tui/model.go:\n    func indented()\n\treturn nil",
+		done:     true,
+		expanded: true,
+	})
 
 	content, _ := m.renderTranscript()
 	plain := xansi.Strip(content)
@@ -818,38 +798,18 @@ func TestDedicatedBuiltinToolLabels(t *testing.T) {
 func TestRenderTranscriptShowsTaskRunProgressAndFinalMarkdown(t *testing.T) {
 	m := newSizedTestModel(t, Config{}, 100, 40)
 
-	progress := toolCall{
-		name: "code_search",
-		structured: &tooltypes.StructuredToolResult{
-			ToolName: "code_search",
-			Success:  true,
-			Metadata: &tooltypes.ExtensionToolMetadata{
-				ToolName: "code_search",
-				Data: map[string]any{"taskRun": map[string]any{
-					"version":   1,
-					"revision":  7,
-					"kind":      "code_search",
-					"status":    "running",
-					"phase":     "working",
-					"title":     "Searching code",
-					"detail":    "2 actions running",
-					"elapsedMs": 68000,
-					"counts": map[string]any{
-						"succeeded": 10,
-						"failed":    0,
-						"running":   2,
-					},
-					"activities": []any{
-						map[string]any{"id": "1", "sequence": 1, "kind": "grep_tool", "label": "Search \"HandleToolUpdate\" in pkg/", "status": "succeeded"},
-						map[string]any{"id": "2", "sequence": 2, "kind": "file_read", "label": "Read pkg/llm/base/tool_execution.go", "status": "running"},
-					},
-					"omittedSucceeded": 9,
-				}},
-			},
+	snapshot := &tooltypes.TaskRunSnapshot{
+		Version: 1, Revision: 7, Kind: "code_search", Status: "running", Phase: "working",
+		Title: "Searching code", Detail: "2 actions running", ElapsedMS: 68000,
+		Counts: tooltypes.TaskRunCounts{Succeeded: 10, Running: 2},
+		Activities: []tooltypes.TaskRunActivity{
+			{ID: "1", Sequence: 1, Kind: "grep_tool", Label: "Search \"HandleToolUpdate\" in pkg/", Status: "succeeded"},
+			{ID: "2", Sequence: 2, Kind: "file_read", Label: "Read pkg/llm/base/tool_execution.go", Status: "running"},
 		},
+		OmittedSucceeded: 9,
 	}
-	m.entries = []chatEntry{{kind: entryAssistant, blocks: []assistantBlock{{kind: blockTools, tools: []toolCall{progress}}}}}
-
+	progress := toolCall{name: "code_search", structured: testTaskRunResult("code_search", snapshot)}
+	m.entries = toolTranscript(progress)
 	content, _ := m.renderTranscript()
 	plain := xansi.Strip(content)
 	assert.Contains(t, plain, "⣾ Searching code - 2 actions running… ▾")
@@ -865,13 +825,10 @@ func TestRenderTranscriptShowsTaskRunProgressAndFinalMarkdown(t *testing.T) {
 	progress.expanded = true
 	metadata := progress.structured.Metadata.(*tooltypes.ExtensionToolMetadata)
 	metadata.Output = "## Findings\n\nThe update path starts in `tool_execution.go`."
-	metadata.Data["taskRun"].(map[string]any)["status"] = "completed"
-	metadata.Data["taskRun"].(map[string]any)["phase"] = "completed"
-	metadata.Data["taskRun"].(map[string]any)["title"] = "Searched code"
-	metadata.Data["taskRun"].(map[string]any)["detail"] = ""
-	metadata.Data["taskRun"].(map[string]any)["counts"].(map[string]any)["running"] = 0
-	m.entries[0].blocks[0].tools[0] = progress
-
+	snapshot.Status, snapshot.Phase = "completed", "completed"
+	snapshot.Title, snapshot.Detail = "Searched code", ""
+	snapshot.Counts.Running = 0
+	m.entries = toolTranscript(progress)
 	content, _ = m.renderTranscript()
 	plain = xansi.Strip(content)
 	assert.Contains(t, plain, "Searched code · 10 actions · 1m 08s")
@@ -917,69 +874,44 @@ func TestActiveToolHeaderLeavesOneThirdOfTranscriptWidthEmpty(t *testing.T) {
 }
 
 func TestRenderTranscriptShowsFailedTaskRun(t *testing.T) {
-	m := newSizedTestModel(t, Config{}, 100, 40)
-
-	failed := toolCall{
-		name:   "code_search",
-		done:   true,
-		failed: true,
-		result: "code_search timed out while waiting for kodelet to finish",
-		structured: &tooltypes.StructuredToolResult{
-			ToolName: "code_search",
-			Success:  false,
-			Error:    "code_search timed out while waiting for kodelet to finish",
-			Metadata: &tooltypes.ExtensionToolMetadata{
-				ToolName: "code_search",
-				Output:   "code_search timed out while waiting for kodelet to finish",
-				Data: map[string]any{"taskRun": map[string]any{
-					"version":   1,
-					"revision":  2,
-					"kind":      "code_search",
-					"status":    "failed",
-					"phase":     "failed",
-					"title":     "Code search failed",
-					"detail":    "failed",
-					"elapsedMs": 1200,
-					"counts": map[string]any{
-						"succeeded": 0,
-						"failed":    0,
-						"running":   0,
-					},
-					"activities": []any{},
-				}},
-			},
+	const timeout = "code_search timed out while waiting for kodelet to finish"
+	for _, test := range []struct {
+		name, tool, title, err, output string
+		counts                         tooltypes.TaskRunCounts
+		label                          string
+	}{
+		{
+			name: "repeated error", tool: "code_search", title: "Code search failed", err: timeout, output: timeout,
+			label: "✗ Code search failed · 1s",
 		},
-	}
-	m.entries = []chatEntry{{kind: entryAssistant, blocks: []assistantBlock{{kind: blockTools, tools: []toolCall{failed}}}}}
-
-	content, _ := m.renderTranscript()
-	plain := xansi.Strip(content)
-	assert.Contains(t, plain, "✗ Code search failed · 1s")
-	assert.Contains(t, plain, "code_search timed out while waiting for kodelet to finish")
-}
-
-func TestRenderTranscriptShowsDistinctFailedTaskRunErrorAndOutput(t *testing.T) {
-	m := newSizedTestModel(t, Config{}, 100, 40)
-
-	failed := toolCall{
-		name: "subagent", done: true, failed: true,
-		structured: &tooltypes.StructuredToolResult{
-			ToolName: "subagent", Success: false, Error: "subagent exited unexpectedly",
-			Metadata: &tooltypes.ExtensionToolMetadata{
-				ToolName: "subagent", Output: "Partial findings were preserved.",
-				Data: map[string]any{"taskRun": map[string]any{
-					"version": 1, "revision": 2, "kind": "subagent", "status": "failed", "phase": "failed", "title": "Delegated task failed", "detail": "failed", "elapsedMs": 1200,
-					"counts": map[string]any{"succeeded": 1, "failed": 1, "running": 0}, "activities": []any{},
-				}},
-			},
+		{
+			name: "partial output", tool: "subagent", title: "Delegated task failed", err: "subagent exited unexpectedly",
+			output: "Partial findings were preserved.", counts: tooltypes.TaskRunCounts{Succeeded: 1, Failed: 1},
+			label: "✗ Delegated task failed · 2 actions · 1 failed · 1s",
 		},
+		{
+			name: "error only", tool: "subagent", title: "Delegated task failed", err: "worker failed",
+			label: "✗ Delegated task failed · 1s",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			m := newSizedTestModel(t, Config{}, 100, 40)
+			result := testTaskRunResult(test.tool, &tooltypes.TaskRunSnapshot{
+				Version: 1, Revision: 2, Kind: test.tool, Status: "failed", Phase: "failed",
+				Title: test.title, ElapsedMS: 1200, Counts: test.counts, Activities: []tooltypes.TaskRunActivity{},
+			})
+			result.Error = test.err
+			result.Metadata.(*tooltypes.ExtensionToolMetadata).Output = test.output
+			m.entries = toolTranscript(toolCall{name: test.tool, done: true, failed: true, structured: result})
+			content, _ := m.renderTranscript()
+			plain := xansi.Strip(content)
+			assert.Contains(t, plain, test.label)
+			assert.Equal(t, 1, strings.Count(plain, test.err))
+			if test.output != "" {
+				assert.Contains(t, plain, test.output)
+			}
+		})
 	}
-	m.entries = []chatEntry{{kind: entryAssistant, blocks: []assistantBlock{{kind: blockTools, tools: []toolCall{failed}}}}}
-
-	content, _ := m.renderTranscript()
-	plain := xansi.Strip(content)
-	assert.Contains(t, plain, "subagent exited unexpectedly")
-	assert.Contains(t, plain, "Partial findings were preserved.")
 }
 
 func TestApplyPatchGroupsRenderMoveLabelsCountsAndLineGutter(t *testing.T) {
@@ -1088,25 +1020,19 @@ func TestRenderTranscriptShowsQueuedSteeringErrorOnEmptyTranscript(t *testing.T)
 
 func TestRenderTranscriptApplyPatchDiffToggle(t *testing.T) {
 	m := newSizedTestModel(t, Config{}, 100, 30)
-	m.entries = []chatEntry{{
-		kind: entryAssistant,
-		blocks: []assistantBlock{{
-			kind: blockTools,
-			tools: []toolCall{{
-				name: "apply_patch",
-				done: true,
-				structured: &tooltypes.StructuredToolResult{
-					ToolName: "apply_patch",
-					Success:  true,
-					Metadata: &tooltypes.ApplyPatchMetadata{Changes: []tooltypes.ApplyPatchChange{{
-						Path:        "edit.go",
-						Operation:   tooltypes.ApplyPatchOperationUpdate,
-						UnifiedDiff: "@@ -1 +1 @@\n-old\n+new\n",
-					}}},
-				},
-			}},
-		}},
-	}}
+	m.entries = toolTranscript(toolCall{
+		name: "apply_patch",
+		done: true,
+		structured: &tooltypes.StructuredToolResult{
+			ToolName: "apply_patch",
+			Success:  true,
+			Metadata: &tooltypes.ApplyPatchMetadata{Changes: []tooltypes.ApplyPatchChange{{
+				Path:        "edit.go",
+				Operation:   tooltypes.ApplyPatchOperationUpdate,
+				UnifiedDiff: "@@ -1 +1 @@\n-old\n+new\n",
+			}}},
+		},
+	})
 
 	m.refreshViewport(true)
 	content, regions := m.renderTranscript()
@@ -1124,30 +1050,24 @@ func TestRenderTranscriptApplyPatchDiffToggle(t *testing.T) {
 
 func TestRenderTranscriptFileEditUsesDiffHeaderAndAbsoluteLineGutter(t *testing.T) {
 	m := newSizedTestModel(t, Config{}, 100, 30)
-	m.entries = []chatEntry{{
-		kind: entryAssistant,
-		blocks: []assistantBlock{{
-			kind: blockTools,
-			tools: []toolCall{{
-				name: "file_edit",
-				done: true,
-				structured: &tooltypes.StructuredToolResult{
-					ToolName: "file_edit",
-					Success:  true,
-					Metadata: &tooltypes.FileEditMetadata{
-						FilePath:    "edit.go",
-						UnifiedDiff: "@@ -42,3 +42,3 @@\n before\n-old\n+new\n after\n",
-						Edits: []tooltypes.Edit{{
-							StartLine:  42,
-							EndLine:    44,
-							OldContent: "before\nold\nafter",
-							NewContent: "before\nnew\nafter",
-						}},
-					},
-				},
-			}},
-		}},
-	}}
+	m.entries = toolTranscript(toolCall{
+		name: "file_edit",
+		done: true,
+		structured: &tooltypes.StructuredToolResult{
+			ToolName: "file_edit",
+			Success:  true,
+			Metadata: &tooltypes.FileEditMetadata{
+				FilePath:    "edit.go",
+				UnifiedDiff: "@@ -42,3 +42,3 @@\n before\n-old\n+new\n after\n",
+				Edits: []tooltypes.Edit{{
+					StartLine:  42,
+					EndLine:    44,
+					OldContent: "before\nold\nafter",
+					NewContent: "before\nnew\nafter",
+				}},
+			},
+		},
+	})
 
 	m.refreshViewport(true)
 	content, regions := m.renderTranscript()
@@ -1195,24 +1115,18 @@ func TestRenderTranscriptFileWriteUsesDiffStyle(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			m := newSizedTestModel(t, Config{}, 100, 30)
-			m.entries = []chatEntry{{
-				kind: entryAssistant,
-				blocks: []assistantBlock{{
-					kind: blockTools,
-					tools: []toolCall{{
-						name:   "file_write",
-						input:  `{"file_path":"file.go","text":"new content"}`,
-						done:   true,
-						failed: tt.error != "",
-						structured: &tooltypes.StructuredToolResult{
-							ToolName: "file_write",
-							Success:  tt.error == "",
-							Error:    tt.error,
-							Metadata: &tooltypes.FileWriteMetadata{FilePath: "file.go", UnifiedDiff: tt.diff},
-						},
-					}},
-				}},
-			}}
+			m.entries = toolTranscript(toolCall{
+				name:   "file_write",
+				input:  `{"file_path":"file.go","text":"new content"}`,
+				done:   true,
+				failed: tt.error != "",
+				structured: &tooltypes.StructuredToolResult{
+					ToolName: "file_write",
+					Success:  tt.error == "",
+					Error:    tt.error,
+					Metadata: &tooltypes.FileWriteMetadata{FilePath: "file.go", UnifiedDiff: tt.diff},
+				},
+			})
 
 			m.refreshViewport(true)
 			content, regions := m.renderTranscript()
@@ -1277,10 +1191,7 @@ func TestRenderTranscriptReloadResourcesHasDedicatedRow(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			m := newSizedTestModel(t, Config{}, 100, 30)
-			m.entries = []chatEntry{{
-				kind:   entryAssistant,
-				blocks: []assistantBlock{{kind: blockTools, tools: []toolCall{test.tool}}},
-			}}
+			m.entries = toolTranscript(test.tool)
 
 			m.refreshViewport(true)
 			content, regions := m.renderTranscript()
@@ -1305,13 +1216,7 @@ func TestRenderTranscriptReloadResourcesHasDedicatedRow(t *testing.T) {
 
 func TestRenderTranscriptRunningFileWriteHasDedicatedLabel(t *testing.T) {
 	m := newSizedTestModel(t, Config{}, 100, 30)
-	m.entries = []chatEntry{{
-		kind: entryAssistant,
-		blocks: []assistantBlock{{
-			kind:  blockTools,
-			tools: []toolCall{{name: "file_write", input: `{"file_path":"file.go","text":"new content"}`}},
-		}},
-	}}
+	m.entries = toolTranscript(toolCall{name: "file_write", input: `{"file_path":"file.go","text":"new content"}`})
 
 	content, _ := m.renderTranscript()
 	assert.Contains(t, xansi.Strip(content), "Writing file")
@@ -1320,32 +1225,26 @@ func TestRenderTranscriptRunningFileWriteHasDedicatedLabel(t *testing.T) {
 
 func TestRenderTranscriptFailedFileEditCanBeCollapsed(t *testing.T) {
 	m := newSizedTestModel(t, Config{}, 100, 30)
-	m.entries = []chatEntry{{
-		kind: entryAssistant,
-		blocks: []assistantBlock{{
-			kind: blockTools,
-			tools: []toolCall{{
-				name:   "file_edit",
-				done:   true,
-				failed: true,
-				structured: &tooltypes.StructuredToolResult{
-					ToolName: "file_edit",
-					Success:  false,
-					Error:    "failed to write file",
-					Metadata: &tooltypes.FileEditMetadata{
-						FilePath:    "edit.go",
-						UnifiedDiff: "@@ -7 +7 @@\n-old\n+new\n",
-						Edits: []tooltypes.Edit{{
-							StartLine:  7,
-							EndLine:    7,
-							OldContent: "old",
-							NewContent: "new",
-						}},
-					},
-				},
-			}},
-		}},
-	}}
+	m.entries = toolTranscript(toolCall{
+		name:   "file_edit",
+		done:   true,
+		failed: true,
+		structured: &tooltypes.StructuredToolResult{
+			ToolName: "file_edit",
+			Success:  false,
+			Error:    "failed to write file",
+			Metadata: &tooltypes.FileEditMetadata{
+				FilePath:    "edit.go",
+				UnifiedDiff: "@@ -7 +7 @@\n-old\n+new\n",
+				Edits: []tooltypes.Edit{{
+					StartLine:  7,
+					EndLine:    7,
+					OldContent: "old",
+					NewContent: "new",
+				}},
+			},
+		},
+	})
 
 	m.refreshViewport(true)
 	content, regions := m.renderTranscript()
@@ -1401,43 +1300,26 @@ func TestRenderTranscriptRendersTokyoNightCodeBlock(t *testing.T) {
 	assert.NotContains(t, plain, "```")
 }
 
-func TestRenderTranscriptRestylesAssistantTextAfterInlineCode(t *testing.T) {
-	m := newSizedTestModel(t, Config{}, 160, 24)
-	m.entries = []chatEntry{{
-		kind: entryAssistant,
-		blocks: []assistantBlock{{
-			kind: blockText,
-			text: "before `styles.go` after",
-		}},
-	}}
-
-	m.refreshViewport(true)
-	content := m.viewport.View()
-	plain := xansi.Strip(content)
-	start, _ := styleSequences(assistantStyle)
-
-	assert.Contains(t, plain, "before styles.go after")
-	assert.NotContains(t, plain, "before  styles.go  after")
-	assert.Contains(t, content, ansiShortResetSequence+start+" after")
-}
-
-func TestRenderTranscriptRestylesThoughtTextAfterInlineCode(t *testing.T) {
+func TestInlineCodeRestoresSurroundingStyle(t *testing.T) {
+	const text = "before `styles.go` after"
 	m := newSizedTestModel(t, Config{}, 80, 24)
-	m.entries = []chatEntry{{
-		kind: entryAssistant,
-		blocks: []assistantBlock{{
-			kind:     blockThoughts,
-			expanded: true,
-			thoughts: []thoughtBlock{{text: "before `styles.go` after", done: true}},
-		}},
-	}}
-
-	content, _ := m.renderTranscript()
-	plain := xansi.Strip(content)
-	start, _ := styleSequences(thoughtBodyStyle)
-
-	assert.Contains(t, plain, "before styles.go after")
-	assert.Contains(t, content, ansiShortResetSequence+start+" after")
+	for _, test := range []struct {
+		name  string
+		block assistantBlock
+		style lipgloss.Style
+	}{
+		{"assistant", assistantBlock{kind: blockText, text: text}, assistantStyle},
+		{"thought", assistantBlock{kind: blockThoughts, expanded: true, thoughts: []thoughtBlock{{text: text, done: true}}}, thoughtBodyStyle},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			m.entries = []chatEntry{{kind: entryAssistant, blocks: []assistantBlock{test.block}}}
+			m.refreshViewport(true)
+			content := m.viewport.View()
+			start, _ := styleSequences(test.style)
+			assert.Contains(t, xansi.Strip(content), "before styles.go after")
+			assert.Contains(t, content, ansiShortResetSequence+start+" after")
+		})
+	}
 }
 
 func TestRenderPersistentStyleRestylesAfterForegroundReset(t *testing.T) {

@@ -100,51 +100,23 @@ func TestCompactUsageAndQualifiedComposerLabel(t *testing.T) {
 	assert.Contains(t, renderExitSummary("saved", m.usage), "Context window: 13.6K/272.0K (5%)")
 }
 
-func TestShortcutsDialogIncludesExtensionShortcuts(t *testing.T) {
-	m := newTestModel(t, Config{})
-	m.width = 100
-	m.height = 40
-	m.extensionShortcuts = []extensions.Shortcut{{
-		Key:         "ctrl+alt+r",
-		Description: "Refresh project context",
-		ExtensionID: "workspace",
-	}}
-
+func TestShortcutsDialogShowsEffectiveBindings(t *testing.T) {
+	m := newSizedTestModel(t, Config{}, 100, 40)
+	m.extensionShortcuts = []extensions.Shortcut{
+		{Key: "ctrl+alt+r", Description: "Refresh project context", ExtensionID: "workspace"},
+		{Key: "ctrl+r", Description: "Reload project", ExtensionID: "workspace"},
+	}
 	dialog := m.renderShortcutsDialog()
-
 	assert.Contains(t, dialog, "Ctrl+Alt+R")
 	assert.Contains(t, dialog, "Refresh project context")
 	assert.NotContains(t, dialog, "workspace")
-}
-
-func TestRemoteShortcutsDialogDescribesDetachAndExplicitStop(t *testing.T) {
-	m := newTestModel(t, Config{})
-	m.width = 100
-	m.height = 40
-
-	dialog := m.renderShortcutsDialog()
-
+	assert.Equal(t, 1, strings.Count(dialog, "Ctrl+R"))
+	assert.Contains(t, dialog, "Reload project")
+	assert.NotContains(t, dialog, "Search previous sent messages")
 	assert.Contains(t, dialog, "/stop")
 	assert.Contains(t, dialog, "Stop active turn")
 	assert.Contains(t, dialog, "Detach and quit")
 	assert.NotContains(t, dialog, "Cancel run or quit")
-}
-
-func TestShortcutsDialogShowsEffectiveOverrideOnce(t *testing.T) {
-	m := newTestModel(t, Config{})
-	m.width = 100
-	m.height = 40
-	m.extensionShortcuts = []extensions.Shortcut{{
-		Key:         "ctrl+r",
-		Description: "Refresh project context",
-		ExtensionID: "workspace",
-	}}
-
-	dialog := m.renderShortcutsDialog()
-
-	assert.Equal(t, 1, strings.Count(dialog, "Ctrl+R"))
-	assert.NotContains(t, dialog, "Search previous sent messages")
-	assert.Contains(t, dialog, "Refresh project context")
 }
 
 func TestInitialMessageRendersCenteredWithShortcutHint(t *testing.T) {
@@ -496,65 +468,45 @@ func TestRunningIndicatorRendersInComposerBottomBorder(t *testing.T) {
 	m.running = true
 	m.entries = []chatEntry{{kind: entryUser, content: "hello"}}
 	m.refreshViewport(true)
-
+	bottomBorder := func() string {
+		lines := strings.Split(m.View().Content, "\n")
+		return lines[len(lines)-1]
+	}
 	transcript := xansi.Strip(m.viewport.View())
-	rawView := m.View().Content
-	view := xansi.Strip(rawView)
-	lines := strings.Split(view, "\n")
-	bottomBorder := lines[len(lines)-1]
-	rawLines := strings.Split(rawView, "\n")
-	rawBottomBorder := rawLines[len(rawLines)-1]
-
 	assert.NotContains(t, transcript, "Following the thread…")
 	assert.NotContains(t, transcript, "working…")
-	assert.Contains(t, bottomBorder, "~ Following the thread…")
-	assert.Contains(t, bottomBorder, "Following the thread…")
-	assert.NotContains(t, bottomBorder, "working…")
-	assert.Contains(t, bottomBorder, displayCWD(m.cwd))
-	assert.Equal(t, 1, lipgloss.Width(m.flowingWaterFrame()))
-	assert.Equal(t, 1, utf8.RuneCountInString(m.flowingWaterFrame()))
+	raw := bottomBorder()
 	flowStart, _ := styleSequences(composerFlowStyle)
 	labelStart, _ := styleSequences(composerLabelStyle)
-	assert.Contains(t, rawBottomBorder, flowStart+"~")
-	assert.Contains(t, rawBottomBorder, labelStart+" Following the thread…")
-	assert.Contains(t, rawBottomBorder, labelStart+" "+displayCWD(m.cwd))
+	assert.Contains(t, raw, flowStart+"~")
+	assert.Contains(t, raw, labelStart+" Following the thread…")
+	assert.Contains(t, raw, labelStart+" "+displayCWD(m.cwd))
 
-	m.workingFrame = 8
-	view = xansi.Strip(m.View().Content)
-	lines = strings.Split(view, "\n")
-	bottomBorder = lines[len(lines)-1]
-
-	assert.Contains(t, bottomBorder, "≈ Following the thread…")
-	assert.Equal(t, 1, lipgloss.Width(m.flowingWaterFrame()))
-	assert.Equal(t, 1, utf8.RuneCountInString(m.flowingWaterFrame()))
-
-	m.workingFrame = 16
-	view = xansi.Strip(m.View().Content)
-	lines = strings.Split(view, "\n")
-	bottomBorder = lines[len(lines)-1]
-
-	assert.Contains(t, bottomBorder, "≋ Following the thread…")
-	assert.Equal(t, 1, lipgloss.Width(m.flowingWaterFrame()))
-	assert.Equal(t, 1, utf8.RuneCountInString(m.flowingWaterFrame()))
-
-	m.workingFrame = 36
-	view = xansi.Strip(m.View().Content)
-	lines = strings.Split(view, "\n")
-	bottomBorder = lines[len(lines)-1]
-
-	assert.Contains(t, bottomBorder, "Gathering the next clue…")
-	assert.Contains(t, bottomBorder, displayCWD(m.cwd))
+	for _, test := range []struct {
+		frame int
+		label string
+	}{
+		{0, "~ Following the thread…"},
+		{8, "≈ Following the thread…"},
+		{16, "≋ Following the thread…"},
+		{36, "Gathering the next clue…"},
+	} {
+		m.workingFrame = test.frame
+		border := xansi.Strip(bottomBorder())
+		assert.Contains(t, border, test.label)
+		assert.Contains(t, border, displayCWD(m.cwd))
+		assert.NotContains(t, border, "working…")
+		assert.Equal(t, 1, lipgloss.Width(m.flowingWaterFrame()))
+		assert.Equal(t, 1, utf8.RuneCountInString(m.flowingWaterFrame()))
+	}
 
 	m.running = false
 	m.refreshViewport(true)
-	view = xansi.Strip(m.View().Content)
-	lines = strings.Split(view, "\n")
-	bottomBorder = lines[len(lines)-1]
-
-	assert.NotContains(t, bottomBorder, "Following the thread…")
-	assert.NotContains(t, bottomBorder, "Gathering the next clue…")
-	assert.NotContains(t, bottomBorder, "working…")
-	assert.Contains(t, bottomBorder, displayCWD(m.cwd))
+	idle := xansi.Strip(bottomBorder())
+	assert.NotContains(t, idle, "Following the thread…")
+	assert.NotContains(t, idle, "Gathering the next clue…")
+	assert.NotContains(t, idle, "working…")
+	assert.Contains(t, idle, displayCWD(m.cwd))
 }
 
 func TestReadinessLabelPreservesActivityPriority(t *testing.T) {
@@ -649,41 +601,33 @@ func TestTranscriptSpinnerAnimatesWithoutViewportRefresh(t *testing.T) {
 	assert.NotContains(t, secondView, transcriptSpinnerPlaceholder)
 }
 
+func runningSearchResult(elapsed time.Duration) *tooltypes.StructuredToolResult {
+	result := testTaskRunResult("code_search", &tooltypes.TaskRunSnapshot{
+		Version: 1, Revision: 1, Kind: "code_search", Status: "running", Phase: "working",
+		Title: "Searching code", ElapsedMS: elapsed.Milliseconds(),
+		Counts: tooltypes.TaskRunCounts{Running: 1}, Activities: []tooltypes.TaskRunActivity{},
+	})
+	result.Timestamp = time.Now().Add(time.Hour)
+	return result
+}
+
 func TestElapsedPlaceholdersUpdateMultipleToolsWithoutViewportRefresh(t *testing.T) {
 	m := newSizedTestModel(t, Config{}, 80, 24)
 	m.running = true
-	observedAt := time.Now().Add(time.Hour)
-	taskResult := &tooltypes.StructuredToolResult{
-		ToolName:  "code_search",
-		Success:   true,
-		Timestamp: observedAt,
-		Metadata: &tooltypes.ExtensionToolMetadata{
-			ToolName: "code_search",
-			Data: map[string]any{"taskRun": map[string]any{
-				"version": 1, "revision": 1, "kind": "code_search", "status": "running", "phase": "working", "title": "Searching code", "elapsedMs": 60000,
-				"counts": map[string]any{"succeeded": 0, "failed": 0, "running": 1}, "activities": []any{},
-			}},
-		},
-	}
+	taskResult := runningSearchResult(time.Minute)
 	bashResult := &tooltypes.StructuredToolResult{
 		ToolName:  "bash",
 		Success:   true,
-		Timestamp: observedAt,
+		Timestamp: taskResult.Timestamp,
 		Metadata: &tooltypes.BashMetadata{
 			Command:       "mise run test",
 			ExecutionTime: 7 * time.Second,
 		},
 	}
-	m.entries = []chatEntry{{
-		kind: entryAssistant,
-		blocks: []assistantBlock{{
-			kind: blockTools,
-			tools: []toolCall{
-				{name: "code_search", structured: taskResult},
-				{name: "bash", structured: bashResult},
-			},
-		}},
-	}}
+	m.entries = toolTranscript(
+		toolCall{name: "code_search", structured: taskResult},
+		toolCall{name: "bash", structured: bashResult},
+	)
 	m.refreshViewport(true)
 
 	require.Len(t, m.transcriptElapsedClocks, 2)
@@ -723,25 +667,8 @@ func TestElapsedPlaceholderSurvivesWrapping(t *testing.T) {
 func TestElapsedPlaceholderOverflowRebuildsTranscriptAtWiderValue(t *testing.T) {
 	m := newSizedTestModel(t, Config{}, 80, 24)
 	m.running = true
-	taskResult := &tooltypes.StructuredToolResult{
-		ToolName:  "code_search",
-		Success:   true,
-		Timestamp: time.Now().Add(time.Hour),
-		Metadata: &tooltypes.ExtensionToolMetadata{
-			ToolName: "code_search",
-			Data: map[string]any{"taskRun": map[string]any{
-				"version": 1, "revision": 1, "kind": "code_search", "status": "running", "phase": "working", "title": "Searching code", "elapsedMs": int64((99*time.Hour + 59*time.Minute) / time.Millisecond),
-				"counts": map[string]any{"succeeded": 0, "failed": 0, "running": 1}, "activities": []any{},
-			}},
-		},
-	}
-	m.entries = []chatEntry{{
-		kind: entryAssistant,
-		blocks: []assistantBlock{{
-			kind:  blockTools,
-			tools: []toolCall{{name: "code_search", structured: taskResult}},
-		}},
-	}}
+	taskResult := runningSearchResult(99*time.Hour + 59*time.Minute)
+	m.entries = toolTranscript(toolCall{name: "code_search", structured: taskResult})
 	m.refreshViewport(true)
 
 	require.Len(t, m.transcriptElapsedClocks, 1)
@@ -761,17 +688,11 @@ func TestElapsedPlaceholdersResetWhenSwitchingConversations(t *testing.T) {
 	m := newSizedTestModel(t, Config{}, 80, 24)
 	first := m.conversationState
 	first.running = true
-	first.entries = []chatEntry{{
-		kind: entryAssistant,
-		blocks: []assistantBlock{{
-			kind: blockTools,
-			tools: []toolCall{{
-				name:      "bash",
-				input:     `{"command":"sleep 10"}`,
-				startedAt: time.Now().Add(-2 * time.Second),
-			}},
-		}},
-	}}
+	first.entries = toolTranscript(toolCall{
+		name:      "bash",
+		input:     `{"command":"sleep 10"}`,
+		startedAt: time.Now().Add(-2 * time.Second),
+	})
 	m.refreshViewport(true)
 	require.Len(t, m.transcriptElapsedClocks, 1)
 
