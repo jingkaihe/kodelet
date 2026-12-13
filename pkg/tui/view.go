@@ -291,13 +291,6 @@ func (m model) renderShortcutsDialog() string {
 	}
 	shortcutWidth = min(shortcutWidth, max(1, contentWidth/2))
 	descriptionWidth := max(1, contentWidth-shortcutWidth-2)
-	escapeDescription := "Cancel or dismiss"
-	ctrlCDescription := "Cancel run or quit"
-	if m.remote {
-		escapeDescription = "Dismiss"
-		ctrlCDescription = "Detach and quit"
-	}
-
 	pasteDescription := "Paste an image or text"
 	if runtime.GOOS == "darwin" {
 		pasteDescription = "Paste files, an image, or text"
@@ -314,8 +307,8 @@ func (m model) renderShortcutsDialog() string {
 		{shortcut: "Ctrl+O", description: "Toggle thought/tool details"},
 		{shortcut: "PgUp/PgDown", description: "Scroll transcript"},
 		{shortcut: "/stop", description: "Stop active turn"},
-		{shortcut: "Esc", description: escapeDescription},
-		{shortcut: "Ctrl+C", description: ctrlCDescription},
+		{shortcut: "Esc", description: "Dismiss"},
+		{shortcut: "Ctrl+C", description: "Detach and quit"},
 	}
 	overridden := make(map[string]struct{}, len(m.extensionShortcuts))
 	baseRows = append(baseRows,

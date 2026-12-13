@@ -41,8 +41,6 @@ func Run(ctx context.Context, config Config) error {
 	if !term.IsTerminal(int(os.Stdin.Fd())) || !term.IsTerminal(int(os.Stdout.Fd())) {
 		return errors.New("chat requires an interactive terminal on stdin and stdout; use 'kodelet run' for non-interactive input")
 	}
-	// A TUI owns presentation and input, never a local execution environment.
-	config.Remote = true
 	theme, err := resolveTheme(config.Theme)
 	if err != nil {
 		return err
@@ -121,9 +119,6 @@ func enableImages(images *tuiImages, setting string) *termimage.Output {
 }
 
 func newModel(ctx context.Context, config Config) model {
-	if config.Initialize != nil {
-		config.Remote = true
-	}
 	mctx, cancel := context.WithCancel(ctx)
 	runCh := make(chan tea.Msg, 256)
 	mctx = extensions.ContextWithDiagnosticSink(mctx, newTUIDiagnosticSink(runCh))
@@ -172,7 +167,6 @@ func newModel(ctx context.Context, config Config) model {
 		clipboard:           readClipboardHelper,
 		spinner:             sp,
 		runs:                map[int]*conversationRun{},
-		runByState:          map[string]int{},
 		shortcutCalls:       map[int]*extensionShortcutCall{},
 		runCh:               runCh,
 		images:              newTUIImages(mctx, runCh),
@@ -191,7 +185,6 @@ func (m *model) configure(config Config) {
 	m.conversationSource, _ = config.Runner.(chat.ConversationSource)
 	m.conversationStream, _ = config.Runner.(chat.ConversationStreamer)
 	m.serverURL = strings.TrimSpace(config.ServerURL)
-	m.remote = config.Remote
 	m.defaultCWD = strings.TrimSpace(config.DefaultCWD)
 	m.environmentProfile = strings.TrimSpace(config.EnvironmentProfile)
 	m.profileSettings = cloneProfileSettings(config.ProfileSettings)
@@ -242,7 +235,7 @@ func (m *model) configure(config Config) {
 	conversation.draft = m.textarea.Value()
 	if conversation.conversationID == "" {
 		conversation.readinessStartedAt = m.startupStartedAt
-		conversation.resourcesLoading = config.Remote
+		conversation.resourcesLoading = true
 	}
 	m.conversationState = conversation
 	m.conversations = map[string]*conversationState{conversationKey: conversation}

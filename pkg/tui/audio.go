@@ -292,7 +292,7 @@ func (m *model) updateAudio(msg tuiAudioMsg) tea.Cmd {
 		// after that point, so the normal transcript also receives delegated work.
 		state := m.stateForKey(session.key)
 		stream := m.startConversationStream(state)
-		if !session.createsConversation || !m.remote || state == nil {
+		if !session.createsConversation || state == nil {
 			return stream
 		}
 		// Replace the draft discovery that the allocated ID made obsolete.

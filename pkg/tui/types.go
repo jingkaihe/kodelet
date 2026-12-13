@@ -39,7 +39,8 @@ type Config struct {
 	// Initialize optionally prepares the daemon connection after the TUI renders.
 	// Until it succeeds, typing and quitting remain available but submission is disabled.
 	Initialize func(context.Context) (Config, error)
-	Remote     bool // Deprecated: exported Run always uses daemon-backed discovery and history.
+	// Deprecated: the TUI always uses daemon-backed discovery and history.
+	Remote bool
 }
 
 // ProfileSettings contains control-plane-owned model and reasoning settings for one profile.
@@ -255,7 +256,6 @@ type conversationRun struct {
 	conversationKey string
 	streamedError   string
 	turnID          string
-	cancel          context.CancelFunc
 	observed        bool
 	cancelled       bool
 }
@@ -287,7 +287,6 @@ type model struct {
 	conversationSource chat.ConversationSource
 	conversationStream chat.ConversationStreamer
 	serverURL          string
-	remote             bool
 	defaultCWD         string
 	environmentProfile string
 	profileSettings    map[string]ProfileSettings
@@ -333,10 +332,8 @@ type model struct {
 	thoughtMarkdownRenderer        goldmark.Markdown
 	thoughtMarkdownRendererWidth   int
 
-	quitAfterRun  bool
 	nextRunID     int
 	runs          map[int]*conversationRun
-	runByState    map[string]int
 	shortcutCalls map[int]*extensionShortcutCall
 	runCh         chan tea.Msg
 

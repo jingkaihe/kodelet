@@ -203,12 +203,12 @@ func (m *model) openConversationPicker(query string) tea.Cmd {
 	requestID := m.nextConversationListRequestID
 	m.conversationPicker = &conversationPickerState{
 		query:     strings.TrimSpace(query),
-		loading:   !m.remote || m.conversationSource != nil,
+		loading:   m.conversationSource != nil,
 		requestID: requestID,
 	}
 	m.resetConversationPickerSelection()
 	focusTransition := tea.Sequence(m.extensionSurfaceFocusTransitionCommands(oldFocusKey, oldFocused, oldFocus)...)
-	if m.remote && m.conversationSource == nil {
+	if m.conversationSource == nil {
 		return focusTransition
 	}
 	return tea.Batch(loadConversationListFromSource(m.ctx, requestID, m.conversationSource), focusTransition, m.scheduleConversationSearch())
@@ -632,7 +632,7 @@ func (m *model) updateConversationPickerKey(msg tea.KeyPressMsg) tea.Cmd {
 		return nil
 	}
 	switch msg.String() {
-	case "esc", "ctrl+c", "ctrl+d", "ctrl+l":
+	case "esc", "ctrl+d", "ctrl+l":
 		return m.closeConversationPicker()
 	case "up", "shift+tab":
 		m.clampConversationPickerSelection()

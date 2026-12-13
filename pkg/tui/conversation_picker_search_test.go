@@ -47,7 +47,7 @@ func searchResult(id, title string, updatedAt time.Time, snippet string) convtyp
 
 func newSearchPickerModel(t *testing.T, source *searchingConversationSource) model {
 	t.Helper()
-	m := newModel(context.Background(), Config{Remote: true, Runner: source})
+	m := newModel(context.Background(), Config{Runner: source})
 	t.Cleanup(m.cancel)
 	m.width = 110
 	m.height = 24
@@ -283,7 +283,7 @@ func TestConversationPickerWithoutDaemonSearchFiltersLocally(t *testing.T) {
 		{ID: "recent", FirstMessage: "Release checklist", UpdatedAt: time.Now()},
 		{ID: "other", FirstMessage: "Other", UpdatedAt: time.Now()},
 	}}
-	m := newModel(context.Background(), Config{Remote: true, Runner: runner})
+	m := newModel(context.Background(), Config{Runner: runner})
 	t.Cleanup(m.cancel)
 	m.openConversationPicker("")
 	m.applyConversationList(conversationListMsg{requestID: m.conversationPicker.requestID, summaries: runner.summaries})
@@ -298,7 +298,7 @@ func TestSessionsCommandSearchesInitialQuery(t *testing.T) {
 	source := &searchingConversationSource{results: map[string][]convtypes.ConversationSummary{
 		"deploy": {searchResult("match", "Deploy notes", time.Now(), "**deploy** notes")},
 	}}
-	m := newModel(context.Background(), Config{Remote: true, Runner: source})
+	m := newModel(context.Background(), Config{Runner: source})
 	t.Cleanup(m.cancel)
 
 	require.NotNil(t, m.openConversationPicker(" deploy "))

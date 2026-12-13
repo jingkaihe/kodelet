@@ -62,7 +62,6 @@ func TestApplyChatEventAdoptsRunnerCanonicalCWD(t *testing.T) {
 		CWD:        "../other-project",
 		DefaultCWD: "/runner/workspace",
 		Runner:     &recordingRunner{},
-		Remote:     true,
 	})
 	t.Cleanup(m.cancel)
 

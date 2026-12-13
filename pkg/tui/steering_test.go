@@ -108,8 +108,8 @@ func TestBackgroundQueuedSlashCommandPreservesBothDrafts(t *testing.T) {
 	assert.True(t, background.running)
 }
 
-func TestLocalComposerSteeringRequiresServer(t *testing.T) {
-	m := newModel(context.Background(), Config{})
+func TestComposerKeepsDraftWhenRunnerLacksSteering(t *testing.T) {
+	m := newModel(t.Context(), Config{Runner: &recordingRunner{}})
 	t.Cleanup(m.cancel)
 	m.width = 100
 	m.height = 30
@@ -121,12 +121,11 @@ func TestLocalComposerSteeringRequiresServer(t *testing.T) {
 	updated, cmd := m.Update(keyPress(tea.KeyEnter))
 	m = updated.(model)
 
-	// Only the Kodelet server owns the steering queue; the TUI never opens it.
 	assert.Nil(t, cmd)
 	assert.True(t, m.running)
 	require.NotEmpty(t, m.conversationID)
 	assert.Equal(t, "steering failed", m.status)
-	assert.Equal(t, "Steering requires the Kodelet server.", m.steerError)
+	assert.Equal(t, "Remote steering is unavailable.", m.steerError)
 	assert.Equal(t, "new chat steering", m.textarea.Value(), "the draft must survive")
 	assert.Empty(t, m.queuedSteering)
 }

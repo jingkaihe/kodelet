@@ -415,7 +415,7 @@ func TestAudioTalkRestoresSavedTranscriptAndReconcilesLiveUpdates(t *testing.T) 
 			{Anchor: new(1), Kind: "text", Role: "assistant", Content: "coding reply two"},
 		},
 	}}
-	m := newThemeTestModel(t, Config{ConversationID: "saved", Remote: true, Runner: runner})
+	m := newThemeTestModel(t, Config{ConversationID: "saved", Runner: runner})
 	load := loadConversationHistoryFromSource(m.ctx, m.key, "saved", runner)
 	history := load().(initialHistoryMsg)
 	updated, _ := m.Update(history)
@@ -580,7 +580,7 @@ func TestAudioTalkCreatesConversationWithDraftSettingsAndResolvedWorkspace(t *te
 		streamingConversationSourceRunner: newStreamingConversationSourceRunner(),
 	}
 	m := newThemeTestModel(t, Config{
-		Remote: true, Runner: runner, CWD: "~/project",
+		Runner: runner, CWD: "~/project",
 		Profile: "coding", Model: "picked-model", ReasoningEffort: "high",
 		EnvironmentProfile: "sandbox",
 	})

@@ -60,7 +60,7 @@ func localClipboardRunner(t *testing.T) *aboutRunner {
 func TestPasteImageIntoDraft(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
 	runner := localClipboardRunner(t)
-	m := newThemeTestModel(t, Config{Runner: runner, Remote: true})
+	m := newThemeTestModel(t, Config{Runner: runner})
 	png := imageTestPNG(t)
 	serveClipboardResponse(t, 'I', png)
 	m.textarea.SetValue("Inspect ")
@@ -111,7 +111,7 @@ func TestClipboardImagePreservesEncoding(t *testing.T) {
 
 func TestPasteFinderFilesPreservesOriginals(t *testing.T) {
 	runner := localClipboardRunner(t)
-	m := newThemeTestModel(t, Config{Runner: runner, Remote: true})
+	m := newThemeTestModel(t, Config{Runner: runner})
 	original := filepath.Join(t.TempDir(), "my document.pdf")
 	require.NoError(t, os.WriteFile(original, []byte("original"), 0o600))
 	files, err := json.Marshal([]string{original, "/some/other file"})
@@ -131,7 +131,7 @@ func TestPasteFinderFilesPreservesOriginals(t *testing.T) {
 }
 
 func TestPasteTextWithoutLocalRunner(t *testing.T) {
-	m := newThemeTestModel(t, Config{Runner: &recordingRunner{}, Remote: true})
+	m := newThemeTestModel(t, Config{Runner: &recordingRunner{}})
 	m.textarea.SetValue("prefix:")
 	serveClipboardResponse(t, 'T', []byte("one\ntwo"))
 	updated, paste := m.Update(keyPressWithMod('v', tea.ModCtrl))
@@ -160,7 +160,7 @@ func TestPastePathAtCursor(t *testing.T) {
 }
 
 func TestStalledClipboardHelperReleasesComposer(t *testing.T) {
-	m := newThemeTestModel(t, Config{Runner: &recordingRunner{}, Remote: true})
+	m := newThemeTestModel(t, Config{Runner: &recordingRunner{}})
 	installTestClipboardHelper(t, `
 if [ "$KODELET_TEST_CLIPBOARD_STALL" = yes ]; then exec /bin/sleep 5; fi
 printf 'T recovered'
@@ -267,7 +267,7 @@ func TestRejectedClipboardImageLeavesDraftAlone(t *testing.T) {
 		{"oversized", make([]byte, vision.MaxImageInputBytes+1), "file limit"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			m := newThemeTestModel(t, Config{Runner: runner, Remote: true})
+			m := newThemeTestModel(t, Config{Runner: runner})
 			m.textarea.SetValue("keep this draft")
 			m.clipboard = func(context.Context) (clipboardContents, error) {
 				return clipboardContents{kind: 'I', data: tt.data}, nil

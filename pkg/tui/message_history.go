@@ -136,7 +136,7 @@ func (m *model) updateHistorySearchKey(msg tea.KeyPressMsg) {
 			m.refreshViewport(false)
 		}
 		return
-	case "esc", "ctrl+c":
+	case "esc":
 		m.cancelHistorySearch()
 		m.resize()
 		m.refreshViewport(false)

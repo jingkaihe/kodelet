@@ -107,7 +107,6 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.refreshViewport(false)
 			return m, nil
 		}
-		msg.config.Remote = true
 		m.configure(msg.config)
 		m.resize()
 		welcomeCmd := m.startWelcomeAnimation()
@@ -361,7 +360,6 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		state.streamConnectedActive = msg.active
 		if state.running && state.streamTurnUncertain {
 			state.activeRunID = msg.runID
-			m.runByState[state.key] = msg.runID
 			state.err = nil
 			if msg.active {
 				state.streamTurnUncertain = false
@@ -662,7 +660,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case tea.KeyPressMsg:
 		key := msg.String()
-		if key == "ctrl+c" && m.remote {
+		if key == "ctrl+c" {
 			m.cancel()
 			return m, tea.Quit
 		}
@@ -682,7 +680,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			switch key {
 			case "ctrl+l":
 				return m, m.openConversationPicker("")
-			case "esc", "enter", "?", "q", "Q", "ctrl+c", "ctrl+d":
+			case "esc", "enter", "?", "q", "Q", "ctrl+d":
 				return m, m.dismissInfoDialogs()
 			default:
 				return m, nil
@@ -705,7 +703,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.refreshViewport(false)
 			return m, cmd
 		}
-		if key != "ctrl+c" && key != "ctrl+d" {
+		if key != "ctrl+d" {
 			if cmd, handled := m.routeExtensionSurfaceKey(msg); handled {
 				return m, cmd
 			}
@@ -725,44 +723,22 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, m.pasteClipboard()
 		}
 		switch key {
-		case "ctrl+c", "ctrl+d":
+		case "ctrl+d":
 			if m.running {
-				if key == "ctrl+d" {
-					return m, nil
-				}
-				if m.runCancelling {
-					m.cancelAllRuns()
-					m.quitAfterRun = true
-					m.status = "exiting"
-					m.refreshViewport(true)
-					return m, nil
-				}
-				return m, m.cancelActiveRun()
+				return m, nil
 			}
 			m.cancel()
 			return m, tea.Quit
 		case "esc":
-			if m.historySearch != nil {
-				m.cancelHistorySearch()
-				m.resize()
-				m.refreshViewport(false)
-				return m, nil
-			}
 			if m.slashCommandSuggestionsOpen() {
 				m.dismissSlashCommandSuggestions()
-				m.resize()
-				m.refreshViewport(false)
-				return m, nil
-			}
-			if m.reasoningPickerOpen {
+			} else if m.reasoningPickerOpen {
 				m.closeReasoningPicker()
-				m.resize()
-				m.refreshViewport(false)
+			} else {
 				return m, nil
 			}
-			if m.running && !m.runCancelling && !m.remote {
-				return m, m.cancelActiveRun()
-			}
+			m.resize()
+			m.refreshViewport(false)
 			return m, nil
 		case "ctrl+t":
 			if m.canChangeModel() {
@@ -783,10 +759,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.refreshViewport(false)
 			return m, nil
 		case "ctrl+g":
-			if cmd := m.openComposerInEditor(); cmd != nil {
-				return m, cmd
-			}
-			return m, nil
+			return m, m.openComposerInEditor()
 		case "ctrl+r":
 			m.openHistorySearch()
 			m.resize()
@@ -1005,10 +978,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, tea.Batch(waitForMsg(m.runCh), refresh)
 		}
 		if observed && terminal {
-			nextCmd, quit := m.finishObservedConversationRun(state, msg.runID, msg.event)
-			if quit {
-				return m, tea.Quit
-			}
+			nextCmd := m.finishObservedConversationRun(state, msg.runID, msg.event)
 			return m, tea.Batch(waitForMsg(m.runCh), nextCmd)
 		}
 		if !active {
@@ -1039,9 +1009,6 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		state.cancelStream = nil
 		state.streamConnectedActive = false
 		delete(m.runs, msg.runID)
-		if m.runByState[state.key] == msg.runID {
-			delete(m.runByState, state.key)
-		}
 		streamCancelled := errors.Is(msg.err, context.Canceled)
 		shouldReconnect := conversationStreamShouldReconnect(msg.err)
 		var reconnectCmd tea.Cmd
@@ -1136,25 +1103,16 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.readyDuration = 0
 		}
 		queuedFollowUp := ""
-		if runSucceeded && !m.quitAfterRun && len(m.queuedFollowUps) > 0 {
+		if runSucceeded && len(m.queuedFollowUps) > 0 {
 			queuedFollowUp = m.queuedFollowUps[0]
 			m.queuedFollowUps = m.queuedFollowUps[1:]
 		} else if !runSucceeded {
 			m.queuedFollowUps = nil
 		}
 		m.conversationState = currentState
-		if run != nil {
-			delete(m.runByState, run.conversationKey)
-		}
 		delete(m.runs, msg.runID)
-		delete(m.runByState, state.key)
 		if active && queuedFollowUp == "" {
 			m.refreshViewport(state.autoFollow)
-		}
-		if m.quitAfterRun {
-			m.quitAfterRun = false
-			m.cancel()
-			return m, tea.Quit
 		}
 		if queuedFollowUp != "" {
 			followUpCmd := m.startConversationRunPreservingComposer(state, queuedFollowUp)
@@ -1228,7 +1186,7 @@ func (m *model) updateComposer(msg tea.Msg) tea.Cmd {
 
 func (m *model) updateUIPromptKey(msg tea.KeyPressMsg) tea.Cmd {
 	switch msg.String() {
-	case "esc", "ctrl+c", "ctrl+d":
+	case "esc", "ctrl+d":
 		return m.dismissUIPrompt()
 	case "enter":
 		return m.submitUIPrompt()
@@ -1525,9 +1483,6 @@ func (m *model) finishUncertainObservedConversationRun(state *conversationState,
 	m.queuedFollowUps = nil
 	m.clearActiveAssistantEntry()
 	m.updatedAt = time.Now()
-	if m.runByState[state.key] == runID {
-		delete(m.runByState, state.key)
-	}
 	m.conversationState = currentState
 	return true, wasCancelling
 }
@@ -1558,12 +1513,11 @@ func (m *model) beginObservedConversationRun(state *conversationState, runID int
 	state.status = "working"
 	state.err = nil
 	state.updatedAt = time.Now()
-	m.runByState[state.key] = runID
 }
 
-func (m *model) finishObservedConversationRun(state *conversationState, runID int, event chat.ChatEvent) (tea.Cmd, bool) {
+func (m *model) finishObservedConversationRun(state *conversationState, runID int, event chat.ChatEvent) tea.Cmd {
 	if m == nil || state == nil || runID == 0 || state.streamRunID != runID {
-		return nil, false
+		return nil
 	}
 	active := state == m.conversationState
 	wasRunning := state.running && state.activeRunID == runID
@@ -1614,26 +1568,18 @@ func (m *model) finishObservedConversationRun(state *conversationState, runID in
 		m.readyDuration = 0
 	}
 	queuedFollowUp := ""
-	if wasRunning && runSucceeded && !m.quitAfterRun && len(m.queuedFollowUps) > 0 {
+	if wasRunning && runSucceeded && len(m.queuedFollowUps) > 0 {
 		queuedFollowUp = m.queuedFollowUps[0]
 		m.queuedFollowUps = m.queuedFollowUps[1:]
 	} else if wasRunning && !runSucceeded {
 		m.queuedFollowUps = nil
 	}
 	m.conversationState = currentState
-	if m.runByState[state.key] == runID {
-		delete(m.runByState, state.key)
-	}
 	if active && queuedFollowUp == "" {
 		m.refreshViewport(state.autoFollow)
 	}
-	if m.quitAfterRun && wasRunning {
-		m.quitAfterRun = false
-		m.cancel()
-		return promptFocusCmd, true
-	}
 	if queuedFollowUp != "" {
-		return tea.Batch(promptFocusCmd, m.startConversationRunPreservingComposer(state, queuedFollowUp)), false
+		return tea.Batch(promptFocusCmd, m.startConversationRunPreservingComposer(state, queuedFollowUp))
 	}
 	if event.Kind == "done" || event.Kind == "error" {
 		refresh := refreshConversationHistoryFromSource(
@@ -1645,9 +1591,9 @@ func (m *model) finishObservedConversationRun(state *conversationState, runID in
 			state.realtimeCaptionSeq,
 			m.conversationSource,
 		)
-		return tea.Batch(promptFocusCmd, refresh), false
+		return tea.Batch(promptFocusCmd, refresh)
 	}
-	return promptFocusCmd, false
+	return promptFocusCmd
 }
 
 func (m *model) resize() {
@@ -1789,18 +1735,8 @@ func (m *model) startConversationRunWithComposer(state *conversationState, messa
 	runCtx, cancel := context.WithCancel(contextWithTUIConversation(m.ctx, conversationKey))
 	m.cancelRun = cancel
 	runID := m.activeRunID
-	turnID := ""
-	if m.remote {
-		turnID = convtypes.GenerateID()
-	}
-	if m.runs == nil {
-		m.runs = map[int]*conversationRun{}
-	}
-	if m.runByState == nil {
-		m.runByState = map[string]int{}
-	}
-	m.runs[runID] = &conversationRun{conversationKey: conversationKey, turnID: turnID, cancel: cancel}
-	m.runByState[conversationKey] = runID
+	turnID := convtypes.GenerateID()
+	m.runs[runID] = &conversationRun{conversationKey: conversationKey, turnID: turnID}
 	m.conversationState = currentState
 	if active {
 		m.refreshViewport(true)
@@ -1982,37 +1918,28 @@ func (m *model) submitSteering() tea.Cmd {
 	if strings.TrimSpace(m.conversationID) == "" {
 		m.conversationID = convtypes.GenerateID()
 	}
-	if m.remote {
-		controller, ok := m.runner.(interface {
-			SteerConversation(context.Context, string, string, []string) (bool, error)
-		})
-		if !ok {
-			m.err = errors.New("remote chat runner does not support steering")
-			m.steerError = "Remote steering is unavailable."
-			m.status = "steering failed"
-			m.refreshViewport(true)
-			return nil
-		}
-		conversationID := m.conversationID
-		conversationKey := m.activeConversationKey
-		m.textarea.Reset()
-		m.steerError = ""
-		m.status = "queuing steering"
+	controller, ok := m.runner.(interface {
+		SteerConversation(context.Context, string, string, []string) (bool, error)
+	})
+	if !ok {
+		m.err = errors.New("remote chat runner does not support steering")
+		m.steerError = "Remote steering is unavailable."
+		m.status = "steering failed"
 		m.refreshViewport(true)
-		return func() tea.Msg {
-			ctx, cancel := context.WithTimeout(context.WithoutCancel(m.ctx), 5*time.Second)
-			defer cancel()
-			queued, err := controller.SteerConversation(ctx, conversationID, message, nil)
-			return remoteSteerMsg{conversationKey: conversationKey, message: message, queued: queued, err: err}
-		}
+		return nil
 	}
-
-	// Only the Kodelet server owns the steering queue.
-	m.err = errors.New("steering requires the Kodelet server")
-	m.steerError = "Steering requires the Kodelet server."
-	m.status = "steering failed"
+	conversationID := m.conversationID
+	conversationKey := m.activeConversationKey
+	m.textarea.Reset()
+	m.steerError = ""
+	m.status = "queuing steering"
 	m.refreshViewport(true)
-	return nil
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(m.ctx), 5*time.Second)
+		defer cancel()
+		queued, err := controller.SteerConversation(ctx, conversationID, message, nil)
+		return remoteSteerMsg{conversationKey: conversationKey, message: message, queued: queued, err: err}
+	}
 }
 
 func (m *model) queueFollowUpCommand(message string) {
@@ -2027,19 +1954,12 @@ func (m *model) queueFollowUpCommand(message string) {
 	m.refreshViewport(true)
 }
 
-func (m *model) stopRun() {
-	if m.cancelRun != nil {
-		m.cancelRun()
-		m.cancelRun = nil
-	}
-}
-
 func (m *model) cancelActiveRun() tea.Cmd {
 	if m.runCancelling {
 		return nil
 	}
 	var stopCmd tea.Cmd
-	if m.remote && strings.TrimSpace(m.conversationID) != "" {
+	if strings.TrimSpace(m.conversationID) != "" {
 		conversationID := m.conversationID
 		conversationKey := m.activeConversationKey
 		turnID := ""
@@ -2077,11 +1997,11 @@ func (m *model) cancelActiveRun() tea.Cmd {
 				}
 				return remoteStopMsg{conversationKey: conversationKey, err: err}
 			}
-		} else {
-			m.stopRun()
 		}
-	} else {
-		m.stopRun()
+	}
+	if stopCmd == nil && m.cancelRun != nil {
+		m.cancelRun()
+		m.cancelRun = nil
 	}
 	var focusCmd tea.Cmd
 	if m.activeUIPrompt != nil {

@@ -87,7 +87,7 @@ func TestAboutSlashCommandShowsClientAndServerDetails(t *testing.T) {
 		BuildTime: "2026-09-20T08:00:00Z",
 		APIReady:  true,
 	}}
-	m := newThemeTestModel(t, Config{Runner: runner, Remote: true, ServerURL: "http://127.0.0.1:8123"})
+	m := newThemeTestModel(t, Config{Runner: runner, ServerURL: "http://127.0.0.1:8123"})
 
 	m.textarea.SetValue("/ab")
 	require.True(t, m.slashCommandSuggestionsOpen())
@@ -135,7 +135,7 @@ func TestAboutSlashCommandShowsClientAndServerDetails(t *testing.T) {
 
 func TestAboutDialogRetriesFailedServerStatusAndIgnoresStaleResponses(t *testing.T) {
 	runner := &serverStatusRunner{err: errors.New("connection refused")}
-	m := newThemeTestModel(t, Config{Runner: runner, Remote: true})
+	m := newThemeTestModel(t, Config{Runner: runner})
 	m.running = true
 	m.textarea.SetValue("/about")
 
@@ -177,7 +177,7 @@ func TestAboutDialogRetriesFailedServerStatusAndIgnoresStaleResponses(t *testing
 }
 
 func TestAboutDialogWithoutServerStatusSupport(t *testing.T) {
-	m := newThemeTestModel(t, Config{Runner: &recordingRunner{}, Remote: true})
+	m := newThemeTestModel(t, Config{Runner: &recordingRunner{}})
 
 	cmd := m.openAboutDialog()
 
@@ -199,7 +199,7 @@ func TestAboutDialogWithoutServerStatusSupport(t *testing.T) {
 }
 
 func TestAboutSlashCommandRejectsArguments(t *testing.T) {
-	m := newThemeTestModel(t, Config{Runner: &serverStatusRunner{}, Remote: true})
+	m := newThemeTestModel(t, Config{Runner: &serverStatusRunner{}})
 	m.textarea.SetValue("/about now")
 
 	cmd := m.submit()
@@ -212,7 +212,7 @@ func TestAboutSlashCommandRejectsArguments(t *testing.T) {
 }
 
 func TestAboutAndShortcutsDialogsReplaceEachOther(t *testing.T) {
-	m := newThemeTestModel(t, Config{Runner: &serverStatusRunner{}, Remote: true})
+	m := newThemeTestModel(t, Config{Runner: &serverStatusRunner{}})
 
 	m.openShortcutsDialog()
 	m.openAboutDialog()
@@ -230,7 +230,7 @@ func TestAboutDialogScrollsOnShortTerminals(t *testing.T) {
 		GitCommit: "abcdef0123456789",
 		BuildTime: "2026-09-20T08:00:00Z",
 	}}
-	m := newThemeTestModel(t, Config{Runner: runner, Remote: true, ServerURL: "http://127.0.0.1:8123"})
+	m := newThemeTestModel(t, Config{Runner: runner, ServerURL: "http://127.0.0.1:8123"})
 	m.height = 12
 	m.resize()
 	m.applyServerStatus(serverStatusMsgFromCmd(t, m.openAboutDialog()))
@@ -279,7 +279,7 @@ func TestAboutDialogScrollsOnShortTerminals(t *testing.T) {
 
 func TestAboutDialogKeepsRetryVisibleForLongErrors(t *testing.T) {
 	runner := &serverStatusRunner{err: errors.New(strings.Repeat("upstream unavailable ", 150) + "last error detail")}
-	m := newThemeTestModel(t, Config{Runner: runner, Remote: true, ServerURL: "http://127.0.0.1:8123"})
+	m := newThemeTestModel(t, Config{Runner: runner, ServerURL: "http://127.0.0.1:8123"})
 	m.applyServerStatus(serverStatusMsgFromCmd(t, m.openAboutDialog()))
 	footer := "↑/↓ scroll · r retry · Esc close"
 	assert.Contains(t, xansi.Strip(m.View().Content), footer)
@@ -379,7 +379,7 @@ func TestAboutRunnerDetailsUseActiveConversationAndIgnoreStaleResponses(t *testi
 		serverStatusRunner: serverStatusRunner{status: chat.ServerStatus{Version: "server-build"}},
 		runnerErr:          errors.New("runner registry unavailable"),
 	}
-	m := newThemeTestModel(t, Config{Runner: runner, Remote: true, Profile: "work"})
+	m := newThemeTestModel(t, Config{Runner: runner, Profile: "work"})
 	failed := aboutMessagesFromCmd(t, m.openAboutDialog())
 	assert.Equal(t, chat.WorkspaceTarget{Profile: "work"}, runner.targets[0])
 	for _, msg := range failed {

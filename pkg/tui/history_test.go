@@ -181,7 +181,7 @@ func TestRemoteMessageHistoryLoadsAfterInitializationAndRefreshesSearch(t *testi
 
 func TestRemoteMessageHistoryUsesSavedAffinityAndDiscardsStaleResults(t *testing.T) {
 	runner := &remoteMessageHistoryRunner{result: protocol.WorkspaceMessageHistoryResult{CWD: "/runner/stored", ScopeCWD: "/runner/stored", Messages: []string{"saved prompt"}}}
-	m := newModel(t.Context(), Config{Runner: runner, Remote: true, ConversationID: "saved-id", CWD: "/client/wrong"})
+	m := newModel(t.Context(), Config{Runner: runner, ConversationID: "saved-id", CWD: "/client/wrong"})
 	t.Cleanup(m.cancel)
 	updated, load := m.Update(initialHistoryMsg{conversationKey: m.key, loaded: true, cwd: "/runner/stored"})
 	m = updated.(model)
@@ -215,7 +215,7 @@ func TestRemoteMessageHistoryPersistsRawSubmissionsWithoutLocalScopeResolution(t
 		for _, historyErr := range []error{nil, assert.AnError} {
 			t.Run(fmt.Sprintf("resumed=%t/error=%t", resumed, historyErr != nil), func(t *testing.T) {
 				runner := &remoteMessageHistoryRunner{historyErr: historyErr}
-				config := Config{Runner: runner, Remote: true, CWD: "/only/on/runner", Profile: "work", EnvironmentProfile: "sandbox"}
+				config := Config{Runner: runner, CWD: "/only/on/runner", Profile: "work", EnvironmentProfile: "sandbox"}
 				if resumed {
 					config.ConversationID = "saved-id"
 				}
@@ -260,7 +260,7 @@ func TestRemoteMessageHistoryPersistsRawSubmissionsWithoutLocalScopeResolution(t
 
 func TestRemoteMessageHistoryLoadFailureKeepsInMemoryHistory(t *testing.T) {
 	runner := &remoteMessageHistoryRunner{historyErr: assert.AnError}
-	m := newModel(t.Context(), Config{Runner: runner, Remote: true, CWD: "/only/on/runner"})
+	m := newModel(t.Context(), Config{Runner: runner, CWD: "/only/on/runner"})
 	t.Cleanup(m.cancel)
 	m.messageHistory = []string{"current prompt"}
 	m.textarea.SetValue("draft")

@@ -90,7 +90,7 @@ func TestTranscriptPreviewsMarkdownImages(t *testing.T) {
 		"See [the chart][chart].\n\n[chart]: /i/otherImageCode"
 	entries := []chatEntry{{kind: entryAssistant, blocks: []assistantBlock{{kind: blockText, text: text}}}}
 
-	disabled := newModel(t.Context(), Config{Runner: &imageTestRunner{}, Remote: true})
+	disabled := newModel(t.Context(), Config{Runner: &imageTestRunner{}})
 	t.Cleanup(disabled.cancel)
 	disabled.entries = entries
 	content, _ := disabled.renderTranscript()
@@ -141,7 +141,7 @@ func TestTranscriptImageFailures(t *testing.T) {
 
 func TestTranscriptWithoutImagePreviews(t *testing.T) {
 	runner := &imageTestRunner{}
-	m := newModel(t.Context(), Config{Runner: runner, Remote: true, ServerURL: "https://connected.example"})
+	m := newModel(t.Context(), Config{Runner: runner, ServerURL: "https://connected.example"})
 	t.Cleanup(m.cancel)
 	m.width, m.height = 100, 40
 	m.resize()
@@ -154,7 +154,7 @@ func TestTranscriptWithoutImagePreviews(t *testing.T) {
 }
 
 func TestMarkdownPreviewsSplitImagesOutOfTopLevelParagraphs(t *testing.T) {
-	m := newModel(t.Context(), Config{Runner: &imageTestRunner{}, Remote: true, ServerURL: "https://connected.example"})
+	m := newModel(t.Context(), Config{Runner: &imageTestRunner{}, ServerURL: "https://connected.example"})
 	t.Cleanup(m.cancel)
 	fence := strings.Repeat("~", 3)
 	image := "![bridge](/i/" + testShortCode + ")"
@@ -204,7 +204,7 @@ func TestMarkdownPreviewsSplitImagesOutOfTopLevelParagraphs(t *testing.T) {
 }
 
 func TestMarkdownResolvesOnlyImageLinkNodes(t *testing.T) {
-	m := newModel(t.Context(), Config{Runner: &imageTestRunner{}, Remote: true, ServerURL: "https://connected.example/base/"})
+	m := newModel(t.Context(), Config{Runner: &imageTestRunner{}, ServerURL: "https://connected.example/base/"})
 	t.Cleanup(m.cancel)
 	fence := strings.Repeat("~", 3)
 	render := func(text string) string { return ansi.Strip(m.renderMarkdown(text, 120, markdownAssistant)) }
@@ -604,7 +604,7 @@ func (r *imageTestRunner) fetchCount(shortCode string) int {
 
 func newImageTestModel(t *testing.T, runner *imageTestRunner, protocol termimage.Protocol) (model, *termimage.Output, func() string) {
 	t.Helper()
-	m := newModel(t.Context(), Config{Runner: runner, Remote: true, ServerURL: "https://connected.example"})
+	m := newModel(t.Context(), Config{Runner: runner, ServerURL: "https://connected.example"})
 	t.Cleanup(m.cancel)
 	path := filepath.Join(t.TempDir(), "tty")
 	file, err := os.Create(path)

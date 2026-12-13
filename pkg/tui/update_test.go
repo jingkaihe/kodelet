@@ -153,7 +153,7 @@ func TestCancelActiveRunFinishesActiveBlocks(t *testing.T) {
 
 func TestRemoteCancelStopsControlPlaneBeforeClosingStream(t *testing.T) {
 	runner := &remoteControlRecordingRunner{}
-	m := newModel(context.Background(), Config{Runner: runner, Remote: true})
+	m := newModel(context.Background(), Config{Runner: runner})
 	t.Cleanup(m.cancel)
 	m.running = true
 	m.conversationID = "conversation-1"
@@ -171,7 +171,7 @@ func TestRemoteCancelStopsControlPlaneBeforeClosingStream(t *testing.T) {
 
 func TestStopSlashCommandStopsActiveRemoteTurn(t *testing.T) {
 	runner := &remoteControlRecordingRunner{}
-	m := newModel(context.Background(), Config{Runner: runner, Remote: true})
+	m := newModel(context.Background(), Config{Runner: runner})
 	t.Cleanup(m.cancel)
 	m.running = true
 	m.conversationID = "conversation-1"
@@ -232,7 +232,7 @@ func TestLocalSlashCommandKeepsComposerAnchoredToBottom(t *testing.T) {
 
 func TestRemoteCtrlCDetachesWithoutStoppingActiveTurn(t *testing.T) {
 	runner := &remoteControlRecordingRunner{}
-	m := newModel(context.Background(), Config{Runner: runner, Remote: true})
+	m := newModel(context.Background(), Config{Runner: runner})
 	m.running = true
 	m.conversationID = "conversation-1"
 	m.activeRunID = 1
@@ -253,7 +253,7 @@ func TestRemoteCtrlCDetachesWithoutStoppingActiveTurn(t *testing.T) {
 
 func TestRemoteEscapeDoesNotStopActiveTurn(t *testing.T) {
 	runner := &remoteControlRecordingRunner{}
-	m := newModel(context.Background(), Config{Runner: runner, Remote: true})
+	m := newModel(context.Background(), Config{Runner: runner})
 	t.Cleanup(m.cancel)
 	m.running = true
 	m.conversationID = "conversation-1"
@@ -271,14 +271,13 @@ func TestRemoteEscapeDoesNotStopActiveTurn(t *testing.T) {
 }
 
 func TestRemoteCancelledCompletionDiscardsQueuedSlashFollowUps(t *testing.T) {
-	m := newModel(context.Background(), Config{Runner: &recordingRunner{}, Remote: true})
+	m := newModel(context.Background(), Config{Runner: &recordingRunner{}})
 	t.Cleanup(m.cancel)
 	state := m.conversationState
 	state.running = true
 	state.activeRunID = 1
 	state.queuedFollowUps = []string{"/goal should not run"}
 	m.runs[1] = &conversationRun{conversationKey: state.key}
-	m.runByState[state.key] = 1
 
 	updated, _ := m.Update(chatEventMsg{
 		runID:           1,
@@ -296,7 +295,7 @@ func TestRemoteCancelledCompletionDiscardsQueuedSlashFollowUps(t *testing.T) {
 }
 
 func TestObservedRemoteStopFailureKeepsConversationStreamActive(t *testing.T) {
-	m := newModel(context.Background(), Config{Remote: true})
+	m := newModel(context.Background(), Config{})
 	t.Cleanup(m.cancel)
 	m.running = true
 	m.runCancelling = true
@@ -314,7 +313,7 @@ func TestObservedRemoteStopFailureKeepsConversationStreamActive(t *testing.T) {
 }
 
 func TestDisconnectedObservedRemoteStopFailureCanBeRetried(t *testing.T) {
-	m := newModel(context.Background(), Config{Remote: true})
+	m := newModel(context.Background(), Config{})
 	t.Cleanup(m.cancel)
 	m.running = true
 	m.runCancelling = true
@@ -332,7 +331,7 @@ func TestDisconnectedObservedRemoteStopFailureCanBeRetried(t *testing.T) {
 
 func TestRemoteSubmitPinsTurnIDForScopedCancellation(t *testing.T) {
 	runner := &remoteControlRecordingRunner{}
-	m := newModel(context.Background(), Config{ConversationID: "conversation-1", Runner: runner, Remote: true})
+	m := newModel(context.Background(), Config{ConversationID: "conversation-1", Runner: runner})
 	t.Cleanup(m.cancel)
 	m.textarea.SetValue("work")
 
@@ -349,7 +348,7 @@ func TestRemoteSubmitPinsTurnIDForScopedCancellation(t *testing.T) {
 
 func TestRemoteSteeringUsesControlPlaneRunner(t *testing.T) {
 	runner := &remoteControlRecordingRunner{steerQueued: true}
-	m := newModel(context.Background(), Config{Runner: runner, Remote: true})
+	m := newModel(context.Background(), Config{Runner: runner})
 	t.Cleanup(m.cancel)
 	m.running = true
 	m.conversationID = "conversation-1"
@@ -376,7 +375,6 @@ func TestRemoteSteeringUsesControlPlaneRunner(t *testing.T) {
 
 func TestRemoteModelUsesControlPlaneProfileSettings(t *testing.T) {
 	m := newModel(context.Background(), Config{
-		Remote:         true,
 		Profile:        "work",
 		ProfileOptions: []string{"default", "work"},
 		ProfileSettings: map[string]ProfileSettings{
@@ -417,39 +415,25 @@ func TestCancelledRunFinishesOnDone(t *testing.T) {
 	assert.NoError(t, m.err)
 }
 
-func TestCtrlCAfterCancelQuitsAfterRunCleanup(t *testing.T) {
-	m := newModel(context.Background(), Config{})
+func TestQuitKeysWhileCancelling(t *testing.T) {
+	m := newModel(t.Context(), Config{})
 	t.Cleanup(m.cancel)
-	m.width = 100
-	m.height = 30
-	m.resize()
-	m.activeRunID = 1
 	m.running = true
 	m.runCancelling = true
 
-	updated, cmd := m.Update(keyPressWithMod('c', tea.ModCtrl))
+	updated, cmd := m.Update(keyPressWithMod('d', tea.ModCtrl))
 	m = updated.(model)
-
 	assert.Nil(t, cmd)
-	assert.True(t, m.running)
-	assert.True(t, m.runCancelling)
-	assert.True(t, m.quitAfterRun)
-	assert.Equal(t, "exiting", m.status)
+	assert.NoError(t, m.ctx.Err())
 
-	updated, cmd = m.Update(chatDoneMsg{runID: 1, err: context.Canceled})
-	m = updated.(model)
-
-	assert.False(t, m.running)
-	assert.False(t, m.runCancelling)
-	assert.False(t, m.quitAfterRun)
-	assert.Equal(t, "cancelled", m.status)
+	_, cmd = m.Update(keyPressWithMod('c', tea.ModCtrl))
 	require.NotNil(t, cmd)
-	_, ok := cmd().(tea.QuitMsg)
-	assert.True(t, ok)
+	assert.IsType(t, tea.QuitMsg{}, cmd())
+	assert.ErrorIs(t, m.ctx.Err(), context.Canceled)
 }
 
 func TestWaitForMsgAndInitCommands(t *testing.T) {
-	m := newModel(t.Context(), Config{Remote: true})
+	m := newModel(t.Context(), Config{})
 	t.Cleanup(m.cancel)
 
 	cmd := waitForMsg(m.runCh)
@@ -468,7 +452,7 @@ func TestWaitForMsgAndInitCommands(t *testing.T) {
 
 func TestInitDefersSlashCommandsUntilResumedHistoryLoads(t *testing.T) {
 	runner := &remoteDiscoveryRunner{}
-	m := newModel(t.Context(), Config{ConversationID: "conversation-123", Runner: runner, Remote: true})
+	m := newModel(t.Context(), Config{ConversationID: "conversation-123", Runner: runner})
 	t.Cleanup(m.cancel)
 
 	initMsg := m.Init()()
@@ -504,7 +488,7 @@ func TestInitRequestsBackgroundColorOnlyForAutoTheme(t *testing.T) {
 
 func TestHistoryFailureBlocksExtensionDiscovery(t *testing.T) {
 	runner := &remoteDiscoveryRunner{}
-	m := newModel(t.Context(), Config{ConversationID: "conversation-123", Runner: runner, Remote: true})
+	m := newModel(t.Context(), Config{ConversationID: "conversation-123", Runner: runner})
 	t.Cleanup(m.cancel)
 
 	updated, cmd := m.Update(initialHistoryMsg{err: conversations.ErrCWDConflict})
@@ -1090,7 +1074,7 @@ func TestEffectiveExtensionShortcutsFiltersReservedBindings(t *testing.T) {
 }
 
 func TestExtensionShortcutOverridesBuiltInComposerBinding(t *testing.T) {
-	m := newModel(context.Background(), Config{Runner: &remoteShortcutRunner{}, Remote: true})
+	m := newModel(context.Background(), Config{Runner: &remoteShortcutRunner{}})
 	t.Cleanup(m.cancel)
 	m.extensionShortcuts = []extensions.Shortcut{{Key: "ctrl+r", Description: "Refresh", ExtensionID: "workspace"}}
 
@@ -1118,7 +1102,7 @@ func TestExtensionShortcutDispatchesSupportedTeaKeyMessages(t *testing.T) {
 		{name: "function key", key: "f5", msg: keyPress(tea.KeyF5)},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			m := newModel(context.Background(), Config{Runner: &remoteShortcutRunner{}, Remote: true})
+			m := newModel(context.Background(), Config{Runner: &remoteShortcutRunner{}})
 			t.Cleanup(m.cancel)
 			m.extensionShortcuts = []extensions.Shortcut{{Key: test.key, Description: "Action", ExtensionID: "workspace"}}
 
@@ -1152,7 +1136,7 @@ func TestExtensionShortcutCommandUsesInjectedRunnerWithoutLocalRuntime(t *testin
 		"extensions.max_output_size": 102400,
 	})
 
-	m := newModel(t.Context(), Config{CWD: workspace, Profile: "default", Runner: runner, Remote: true})
+	m := newModel(t.Context(), Config{CWD: workspace, Profile: "default", Runner: runner})
 	t.Cleanup(m.cancel)
 	m.extensionShortcuts = []extensions.Shortcut{{Key: "ctrl+r", Description: "Refresh", ExtensionID: "shortcut-test"}}
 	m.shortcutDigest = "sha256:runner"
@@ -1423,7 +1407,7 @@ func withTUIViper(t *testing.T, values map[string]any) {
 
 func TestClickModelPickerSelectsProfileAndModelForNewConversation(t *testing.T) {
 	m := newModel(context.Background(), Config{
-		Remote: true, Profile: "default", ProfileOptions: []string{"default", "work", "prod"},
+		Profile: "default", ProfileOptions: []string{"default", "work", "prod"},
 		ProfileSettings: map[string]ProfileSettings{
 			"default": {Model: "default-model"},
 			"work":    {Model: "work-model"},
@@ -1576,7 +1560,9 @@ func TestSubmitStartsRunAndStreamsRunnerMessages(t *testing.T) {
 	assert.Equal(t, "conversation-done", done.conversationID)
 	assert.NoError(t, done.err)
 
+	require.NotEmpty(t, runner.req.TurnID)
 	assert.Equal(t, chat.ChatRequest{
+		TurnID:         runner.req.TurnID,
 		Message:        "hello",
 		ConversationID: "conversation-123",
 		Profile:        "work",
@@ -1821,7 +1807,7 @@ func TestSubmitSlashCommandDisplaysRawInputUntilRunnerResponds(t *testing.T) {
 
 func TestSubmitWithInjectedRunnerKeepsRelativeCWDAsRequestOnly(t *testing.T) {
 	runner := &recordingRunner{conversationID: "conversation-done"}
-	m := newModel(context.Background(), Config{Runner: runner, Remote: true, ConversationID: "conversation-123", CWD: "./backend"})
+	m := newModel(context.Background(), Config{Runner: runner, ConversationID: "conversation-123", CWD: "./backend"})
 	t.Cleanup(m.cancel)
 	m.textarea.SetValue("hello")
 

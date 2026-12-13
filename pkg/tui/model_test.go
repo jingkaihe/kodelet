@@ -150,7 +150,6 @@ func TestDeferredInitializationKeepsComposerResponsive(t *testing.T) {
 	assert.Equal(t, "/runner/default", m.defaultCWD)
 	assert.Equal(t, "sandbox", m.environmentProfile)
 	assert.Equal(t, DefaultThemeName, m.themeSelection)
-	assert.True(t, m.remote, "prepared settings must not enable a client-local runtime")
 	assert.Equal(t, m.spinnerGlyph()+" Loading extensions…", m.inputBottomLeftLabel())
 	assert.Empty(t, runner.target, "resource discovery must remain asynchronous")
 	updated, discovery := m.Update(history())
@@ -292,7 +291,7 @@ func (r *remoteDiscoveryRunner) DiscoverWorkspace(_ context.Context, target chat
 
 func TestRemoteSlashDiscoveryUsesRunnerTargetAndDiscardsStaleDirectory(t *testing.T) {
 	runner := &remoteDiscoveryRunner{}
-	m := newModel(t.Context(), Config{Runner: runner, Remote: true, CWD: "../only-on-runner", Profile: "model-profile", EnvironmentProfile: "review"})
+	m := newModel(t.Context(), Config{Runner: runner, CWD: "../only-on-runner", Profile: "model-profile", EnvironmentProfile: "review"})
 	t.Cleanup(m.cancel)
 	command := m.loadRemoteSlashCommands(m.conversationState)
 	require.NotNil(t, command)
@@ -324,7 +323,7 @@ func TestResourcesReloadedRefreshesConversationCommandsAndShortcuts(t *testing.T
 				Digest:    "old-digest",
 			}}
 			m := newModel(t.Context(), Config{
-				Remote: true, Runner: runner, ConversationID: "reloaded-conversation", CWD: "/runner/workspace",
+				Runner: runner, ConversationID: "reloaded-conversation", CWD: "/runner/workspace",
 			})
 			t.Cleanup(m.cancel)
 			state := m.conversationState
@@ -407,7 +406,7 @@ func TestResourcesReloadedRefreshesConversationCommandsAndShortcuts(t *testing.T
 
 func TestRemoteDiscoveryReadinessIgnoresStaleResults(t *testing.T) {
 	runner := &remoteDiscoveryRunner{}
-	m := newModel(t.Context(), Config{Remote: true, Runner: runner, CWD: "/runner/workspace", Profile: "work"})
+	m := newModel(t.Context(), Config{Runner: runner, CWD: "/runner/workspace", Profile: "work"})
 	t.Cleanup(m.cancel)
 	stale := m.loadRemoteSlashCommands(m.conversationState)().(slashCommandsMsg)
 	current := m.loadRemoteSlashCommands(m.conversationState)().(slashCommandsMsg)
@@ -462,7 +461,7 @@ func TestRemoteDiscoveryReadinessLabels(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			runner := &remoteShortcutRunner{discovery: protocol.WorkspaceDiscoverResult{ExtensionCount: test.count}}
-			m := newModel(t.Context(), Config{Remote: true, Runner: runner})
+			m := newModel(t.Context(), Config{Runner: runner})
 			t.Cleanup(m.cancel)
 			message := m.loadRemoteSlashCommands(m.conversationState)().(slashCommandsMsg)
 			assert.Equal(t, test.count, message.extensionCount)
@@ -479,7 +478,7 @@ func TestConversationReadinessEndsAtFirstRun(t *testing.T) {
 	for _, initialDiscovery := range []string{"pending", "complete"} {
 		t.Run(initialDiscovery, func(t *testing.T) {
 			runner := &remoteShortcutRunner{discovery: protocol.WorkspaceDiscoverResult{ExtensionCount: new(9)}}
-			m := newModel(t.Context(), Config{Remote: true, Runner: runner})
+			m := newModel(t.Context(), Config{Runner: runner})
 			t.Cleanup(m.cancel)
 			discover := m.loadRemoteSlashCommands(m.conversationState)
 			if initialDiscovery == "complete" {
@@ -518,7 +517,7 @@ func TestConversationReadinessEndsAtFirstRun(t *testing.T) {
 }
 
 func TestResumedReadinessStaysHiddenAcrossBackgroundDiscovery(t *testing.T) {
-	m := newModel(t.Context(), Config{Remote: true, Runner: &remoteDiscoveryRunner{}, ConversationID: "saved"})
+	m := newModel(t.Context(), Config{Runner: &remoteDiscoveryRunner{}, ConversationID: "saved"})
 	t.Cleanup(m.cancel)
 	state := m.conversationState
 	assert.True(t, state.readinessStartedAt.IsZero())
@@ -541,7 +540,7 @@ func TestResumedReadinessStaysHiddenAcrossBackgroundDiscovery(t *testing.T) {
 	assert.True(t, state.readinessStartedAt.IsZero())
 	_, _ = m.activateConversation(state.key)
 	assert.Contains(t, m.inputBottomLeftLabel(), "Following the thread…")
-	_, _ = m.finishObservedConversationRun(state, 1, chat.ChatEvent{Kind: "done", ConversationID: state.conversationID})
+	m.finishObservedConversationRun(state, 1, chat.ChatEvent{Kind: "done", ConversationID: state.conversationID})
 	assert.False(t, m.running)
 	assert.Empty(t, m.inputBottomLeftLabel())
 	updated, _ = m.Update(m.loadRemoteSlashCommands(state)())
@@ -568,7 +567,7 @@ func TestRemoteSlashDiscoveryMatchesConversationTargetNotDisplayProfile(t *testi
 				Commands:  []slashcommands.Command{{Name: "discovered-command"}},
 				Shortcuts: []protocol.ShortcutDescriptor{{Key: "ctrl+r", ExtensionID: "discovered", Generation: 1}}, Digest: "discovered-digest",
 			}}
-			m := newModel(t.Context(), Config{Remote: true, Runner: runner, CWD: "/runner/project", Profile: "work", ConversationID: test.conversationID})
+			m := newModel(t.Context(), Config{Runner: runner, CWD: "/runner/project", Profile: "work", ConversationID: test.conversationID})
 			t.Cleanup(m.cancel)
 			state := m.conversationState
 			discover := m.loadRemoteSlashCommands(state)
@@ -618,11 +617,9 @@ func TestNewModelRemoteModeKeepsDisplayWorkspaceWithoutLocalDiscovery(t *testing
 	m := newModel(context.Background(), Config{
 		DefaultCWD: "~/runner/kodelet",
 		Runner:     runner,
-		Remote:     true,
 	})
 	t.Cleanup(m.cancel)
 
-	assert.True(t, m.remote)
 	assert.Equal(t, "~/runner/kodelet", m.cwd)
 	assert.Empty(t, m.requestedCWD)
 	assert.Equal(t, "~/runner/kodelet", displayCWD(m.cwd))
@@ -641,7 +638,6 @@ func TestNewModelRemoteModeKeepsExplicitRequestedCWD(t *testing.T) {
 		CWD:        "../other-project",
 		DefaultCWD: "~/runner/kodelet",
 		Runner:     &recordingRunner{},
-		Remote:     true,
 	})
 	t.Cleanup(m.cancel)
 
@@ -655,7 +651,7 @@ func TestDisplayCWDPreservesServerCompactedWorkspace(t *testing.T) {
 }
 
 func TestRemoteModelCanSelectTUISlashCommand(t *testing.T) {
-	m := newModel(context.Background(), Config{Runner: &recordingRunner{}, Remote: true})
+	m := newModel(context.Background(), Config{Runner: &recordingRunner{}})
 	t.Cleanup(m.cancel)
 	m.textarea.SetValue("/sess")
 

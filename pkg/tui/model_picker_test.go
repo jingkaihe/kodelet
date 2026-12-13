@@ -29,7 +29,7 @@ func TestModelOptionsKeepSelectionFirstThenSortVersionsDescending(t *testing.T) 
 
 func TestModelSlashCommandIsLocalBeforeDiscoveryReadiness(t *testing.T) {
 	runner := &recordingRunner{}
-	m := newThemeTestModel(t, Config{Remote: true, Runner: runner, Model: "first", ModelOptions: []string{"first", "second"}})
+	m := newThemeTestModel(t, Config{Runner: runner, Model: "first", ModelOptions: []string{"first", "second"}})
 	assert.Contains(t, slashCommandNames(m.slashCommands), "model")
 	m.initialHistoryPending = true
 	m.deferSubmitUntilHistory = true
@@ -51,7 +51,7 @@ func TestModelSlashCommandIsLocalBeforeDiscoveryReadiness(t *testing.T) {
 }
 
 func TestModelSlashCommandDirectSelectionAndErrors(t *testing.T) {
-	m := newThemeTestModel(t, Config{Remote: true, Model: "first", ModelOptions: []string{"first", "second"}})
+	m := newThemeTestModel(t, Config{Model: "first", ModelOptions: []string{"first", "second"}})
 	m.textarea.SetValue("/model second")
 	assert.Nil(t, m.submit())
 	assert.Equal(t, "second", m.selectedModel)
@@ -74,7 +74,7 @@ func TestModelSlashCommandDirectSelectionAndErrors(t *testing.T) {
 
 func TestModelPickerUsesVisibleProfilesAndExactPairs(t *testing.T) {
 	m := newThemeTestModel(t, Config{
-		Remote: true, Profile: "private", Model: "cli-model",
+		Profile: "private", Model: "cli-model",
 		ProfileOptions: []string{"deep", "flair"},
 		ProfileSettings: map[string]ProfileSettings{
 			"private": {Model: "model-2"},
@@ -100,7 +100,7 @@ func TestModelPickerUsesVisibleProfilesAndExactPairs(t *testing.T) {
 
 func TestModelCommandPreservesSlashIDsAndRejectsAmbiguousQualifiedLabels(t *testing.T) {
 	m := newThemeTestModel(t, Config{
-		Remote: true, Profile: "current", Model: "current-model",
+		Profile: "current", Model: "current-model",
 		ProfileOptions: []string{"current", "team", "team/vendor"},
 		ProfileSettings: map[string]ProfileSettings{
 			"current":     {Model: "current-model", ModelOptions: []string{"vendor/model"}},
@@ -152,7 +152,7 @@ func TestModelPickerProfileAndExplicitEffortReachRequest(t *testing.T) {
 		t.Run(effort.name, func(t *testing.T) {
 			runner := &recordingRunner{}
 			m := newThemeTestModel(t, Config{
-				Remote: true, Runner: runner, Profile: "flair", Model: "shared-model",
+				Runner: runner, Profile: "flair", Model: "shared-model",
 				ProfileOptions:  []string{"flair", "deep"},
 				ReasoningEffort: effort.initial, ReasoningEffortExplicit: true,
 				ProfileSettings: map[string]ProfileSettings{
@@ -186,7 +186,7 @@ func TestModelPickerProfileAndExplicitEffortReachRequest(t *testing.T) {
 
 func TestModelPickerPersistentReasoningWithinProfile(t *testing.T) {
 	m := newThemeTestModel(t, Config{
-		Remote: true, Profile: "work", Model: "gpt-6.3-astra",
+		Profile: "work", Model: "gpt-6.3-astra",
 		ProfileSettings: map[string]ProfileSettings{
 			"work": {
 				Model: "gpt-6.3-astra", ModelOptions: []string{"gpt-6.2-astra"},
@@ -208,7 +208,7 @@ func TestModelPickerPersistentReasoningWithinProfile(t *testing.T) {
 }
 
 func TestModelPickerSearchKeyboardAndEscape(t *testing.T) {
-	m := newThemeTestModel(t, Config{Remote: true, Model: "alpha", ModelOptions: []string{"alpha", "beta", "gamma"}})
+	m := newThemeTestModel(t, Config{Model: "alpha", ModelOptions: []string{"alpha", "beta", "gamma"}})
 	m.handleModelCommand("")
 	m.textarea.SetValue("keep this draft")
 	for _, step := range []struct {
@@ -268,7 +268,7 @@ func TestModelPickerScrollsAndFitsSmallTerminals(t *testing.T) {
 	for index := range options {
 		options[index] = fmt.Sprintf("provider/model-%02d", index)
 	}
-	m := newThemeTestModel(t, Config{Remote: true, Model: options[0], ModelOptions: options})
+	m := newThemeTestModel(t, Config{Model: options[0], ModelOptions: options})
 	m.handleModelCommand("")
 	assert.Contains(t, xansi.Strip(m.renderModelPicker()), "provider/model-49")
 	updated, _ := m.Update(keyPress(tea.KeyPgDown))
@@ -309,7 +309,6 @@ func TestModelPickerProfileResetAndDraftIsolation(t *testing.T) {
 		"WORK":    {Model: "work-model", ModelOptions: []string{"work-model", "work-other"}},
 	}
 	m := newThemeTestModel(t, Config{
-		Remote:          true,
 		Model:           "cli-model",
 		Profile:         "default",
 		ProfileOptions:  []string{"default", "work"},
@@ -340,7 +339,7 @@ func TestModelPickerProfileResetAndDraftIsolation(t *testing.T) {
 
 func TestModelSelectionSurvivesAllocatedIDRetriesAndFollowUps(t *testing.T) {
 	runner := &recordingRunner{}
-	m := newThemeTestModel(t, Config{Remote: true, Runner: runner, Model: "cli-model", ModelOptions: []string{"cli-model", "picked-model"}})
+	m := newThemeTestModel(t, Config{Runner: runner, Model: "cli-model", ModelOptions: []string{"cli-model", "picked-model"}})
 	m.handleModelCommand("picked-model")
 	var conversationID string
 	for index, runErr := range []error{assert.AnError, nil, nil} {
@@ -375,7 +374,7 @@ func TestModelPickerResumedHistoryLocksSelectionAndOmitsOverride(t *testing.T) {
 	runner := &conversationSourceRunner{history: chat.ConversationHistory{
 		ID: "saved-id", Profile: "saved-profile", Model: " saved-model ",
 	}}
-	m := newThemeTestModel(t, Config{Remote: true, Runner: runner, ConversationID: "saved-id", Profile: "cli-profile", Model: "cli-model"})
+	m := newThemeTestModel(t, Config{Runner: runner, ConversationID: "saved-id", Profile: "cli-profile", Model: "cli-model"})
 	m.textarea.SetValue("/model")
 	assert.NotNil(t, m.submit(), "resume is locked even before history loads")
 	assert.False(t, m.modelPickerOpen)

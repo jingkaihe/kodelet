@@ -20,7 +20,7 @@ func TestRemoteModelPickerRefreshesDiscoveryAndClearsStaleResources(t *testing.T
 				Shortcuts: []protocol.ShortcutDescriptor{{Key: "ctrl+r", ExtensionID: "old", Generation: 1}}, Digest: "old-digest",
 			}}
 			m := newModel(t.Context(), Config{
-				Remote: true, Runner: runner, CWD: "/runner/project",
+				Runner: runner, CWD: "/runner/project",
 				Profile: "default", ProfileOptions: []string{"default", "work"},
 				ProfileSettings: map[string]ProfileSettings{
 					"default": {Model: "default-model"},
@@ -138,7 +138,7 @@ func TestRemoteProfileOptionsDoNotInventNames(t *testing.T) {
 		{name: "named profiles", profile: "deep", options: []string{"flair", "deep"}, want: []string{"flair", "deep"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			m := newModel(t.Context(), Config{Remote: true, Profile: test.profile, ProfileOptions: test.options})
+			m := newModel(t.Context(), Config{Profile: test.profile, ProfileOptions: test.options})
 			t.Cleanup(m.cancel)
 			assert.Equal(t, test.profile, m.profile)
 			assert.Equal(t, test.want, append([]string(nil), m.profileOptions...))
@@ -151,8 +151,8 @@ func TestProfileOptionsKeepExplicitOrSavedSelectionMissingFromCatalog(t *testing
 	for _, conversationID := range []string{"", "saved-conversation"} {
 		t.Run("conversation="+conversationID, func(t *testing.T) {
 			m := newModel(t.Context(), Config{
-				Remote: true, ConversationID: conversationID,
-				Profile: "hidden-search", ProfileOptions: options,
+				ConversationID: conversationID,
+				Profile:        "hidden-search", ProfileOptions: options,
 			})
 			t.Cleanup(m.cancel)
 			assert.Equal(t, "hidden-search", m.profile)

@@ -61,7 +61,7 @@ func TestRemoteNativeUIUsesExistingRendererAndFencesCleanup(t *testing.T) {
 	defer server.Close()
 	runner, err := chat.NewClient(server.URL, "", "")
 	require.NoError(t, err)
-	m := newModel(t.Context(), Config{Runner: runner, Remote: true})
+	m := newModel(t.Context(), Config{Runner: runner})
 	t.Cleanup(m.cancel)
 	m.width, m.height = 100, 30
 	m.resize()

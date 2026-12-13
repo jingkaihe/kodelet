@@ -17,7 +17,6 @@ func newWelcomeTestModel(t *testing.T, config Config) model {
 	t.Helper()
 	t.Setenv("NO_COLOR", "")
 	t.Setenv("TERM", "xterm-256color")
-	config.Remote = true
 	m := newModel(t.Context(), config)
 	t.Cleanup(m.cancel)
 	updated, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
@@ -35,7 +34,7 @@ func TestWelcomeAnimationLifecycle(t *testing.T) {
 			}
 			t.Setenv("NO_COLOR", "")
 			t.Setenv("TERM", "xterm-256color")
-			m := newModel(t.Context(), Config{Remote: true, Theme: DefaultThemeName, WelcomeEffect: effect})
+			m := newModel(t.Context(), Config{Theme: DefaultThemeName, WelcomeEffect: effect})
 			t.Cleanup(m.cancel)
 			assert.Nil(t, m.startWelcomeAnimation(), "wait for the first terminal size")
 			assert.Nil(t, m.updateWelcomeAnimation(time.Now()), "ignore ticks before starting")
@@ -214,7 +213,7 @@ func TestWelcomeDeferredStartupAndLayout(t *testing.T) {
 				assert.Equal(t, hintRow, welcomeShortcutRow(t, m))
 			}
 
-			config := Config{Runner: &recordingRunner{}, Remote: true}
+			config := Config{Runner: &recordingRunner{}}
 			if tt.resumed {
 				config.ConversationID = "saved"
 			}
@@ -353,7 +352,7 @@ func TestWelcomeResponsiveLayout(t *testing.T) {
 func TestWelcomeFallbackDoesNotChangeSelectedStyle(t *testing.T) {
 	t.Setenv("NO_COLOR", "")
 	t.Setenv("TERM", "xterm-256color")
-	m := newModel(t.Context(), Config{Remote: true, WelcomeStyle: "block", WelcomeEffect: "beams"})
+	m := newModel(t.Context(), Config{WelcomeStyle: "block", WelcomeEffect: "beams"})
 	t.Cleanup(m.cancel)
 	updated, _ := m.Update(tea.WindowSizeMsg{Width: 30, Height: 24})
 	m = updated.(model)

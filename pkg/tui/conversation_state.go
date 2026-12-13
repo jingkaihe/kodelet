@@ -209,7 +209,7 @@ func (m *model) setConversationID(state *conversationState, conversationID strin
 }
 
 func (m *model) startConversationStream(state *conversationState) tea.Cmd {
-	if m == nil || state == nil || !m.remote || m.conversationStream == nil || (state.running && !state.streamTurnUncertain) || state.streamRunID != 0 {
+	if m == nil || state == nil || m.conversationStream == nil || (state.running && !state.streamTurnUncertain) || state.streamRunID != 0 {
 		return nil
 	}
 	conversationID := strings.TrimSpace(state.conversationID)
@@ -228,7 +228,6 @@ func (m *model) startConversationStream(state *conversationState) tea.Cmd {
 	state.streamConnectedActive = false
 	m.runs[runID] = &conversationRun{
 		conversationKey: conversationKey,
-		cancel:          cancel,
 		observed:        true,
 	}
 
@@ -273,9 +272,6 @@ func (m *model) stopConversationStream(state *conversationState) {
 	state.cancelStream = nil
 	if run := m.runs[runID]; run != nil && run.observed {
 		delete(m.runs, runID)
-	}
-	if m.runByState[state.key] == runID {
-		delete(m.runByState, state.key)
 	}
 }
 
@@ -328,12 +324,4 @@ func conversationStreamShouldReconnect(err error) bool {
 		return classified.Retryable()
 	}
 	return true
-}
-
-func (m *model) cancelAllRuns() {
-	for _, run := range m.runs {
-		if run != nil && run.cancel != nil {
-			run.cancel()
-		}
-	}
 }

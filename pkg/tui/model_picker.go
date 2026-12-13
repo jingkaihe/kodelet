@@ -171,7 +171,7 @@ func (m model) filteredModelOptions() []modelOption {
 
 func (m *model) updateModelPickerKey(msg tea.KeyPressMsg) tea.Cmd {
 	switch msg.String() {
-	case "esc", "ctrl+c", "ctrl+d":
+	case "esc", "ctrl+d":
 		m.modelPickerOpen = false
 	case "enter", "ctrl+t":
 		return m.selectModelPickerOption(m.modelPickerIndex)

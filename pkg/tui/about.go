@@ -191,7 +191,7 @@ func (m *model) updateAboutDialogKey(key string) tea.Cmd {
 		}
 	}
 	switch key {
-	case "esc", "enter", "q", "Q", "ctrl+c", "ctrl+d":
+	case "esc", "enter", "q", "Q", "ctrl+d":
 		return m.dismissInfoDialogs()
 	case "r", "R":
 		if m.aboutDialog != nil && (m.aboutDialog.err != nil || m.aboutDialog.runnerErr != nil) {

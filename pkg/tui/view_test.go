@@ -89,7 +89,7 @@ func TestCompactUsageAndQualifiedComposerLabel(t *testing.T) {
 		})
 	}
 	m := newThemeTestModel(t, Config{
-		Remote: true, Profile: "deep", Model: "gpt-6-astra",
+		Profile: "deep", Model: "gpt-6-astra",
 		ReasoningEffort: "xhigh", ReasoningEffortOptions: []string{"high", "xhigh"},
 	})
 	m.usage = llmtypes.Usage{CurrentContextWindow: 13_600, MaxContextWindow: 272_000, InputCost: 0.10}
@@ -122,7 +122,7 @@ func TestShortcutsDialogIncludesExtensionShortcuts(t *testing.T) {
 }
 
 func TestRemoteShortcutsDialogDescribesDetachAndExplicitStop(t *testing.T) {
-	m := newModel(context.Background(), Config{Remote: true})
+	m := newModel(context.Background(), Config{})
 	t.Cleanup(m.cancel)
 	m.width = 100
 	m.height = 40
@@ -256,7 +256,6 @@ func TestNotificationSeverityUsesThemeColors(t *testing.T) {
 
 func TestProfileModelPickerRendersAboveComposerWithThemeColors(t *testing.T) {
 	m := newModel(context.Background(), Config{
-		Remote:         true,
 		Profile:        "work",
 		ProfileOptions: []string{"default", "work", "prod"},
 		ProfileSettings: map[string]ProfileSettings{
@@ -348,7 +347,6 @@ func TestComposerTopLabelVisibilityAndClickBounds(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			m := newThemeTestModel(t, Config{
-				Remote:                 true,
 				Profile:                tt.profile,
 				ProfileOptions:         []string{tt.profile, "other"},
 				Model:                  tt.selectedModel,
@@ -414,7 +412,6 @@ func TestComposerTopLabelVisibilityAndClickBounds(t *testing.T) {
 
 func TestComposerSettingsKeyboardShortcutsWithHiddenLabels(t *testing.T) {
 	m := newThemeTestModel(t, Config{
-		Remote:                 true,
 		Profile:                "medium",
 		ProfileOptions:         []string{"medium", "work"},
 		Model:                  "medium",
@@ -609,6 +606,7 @@ func TestRunningIndicatorRendersInComposerBottomBorder(t *testing.T) {
 func TestReadinessLabelPreservesActivityPriority(t *testing.T) {
 	m := newModel(t.Context(), Config{})
 	t.Cleanup(m.cancel)
+	m.resourcesLoading = false
 	m.readyDuration = 1200 * time.Millisecond
 	assert.Equal(t, "Ready · 1.2 s", m.inputBottomLeftLabel())
 	m.status = "editing"

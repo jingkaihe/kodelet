@@ -520,7 +520,7 @@ func (m *model) updateAboutToolsKey(key string) (tea.Cmd, bool) {
 			}
 		case "space":
 			state.setQuery(state.query + " ")
-		case "ctrl+c", "ctrl+d", "tab", "shift+tab":
+		case "ctrl+d", "tab", "shift+tab":
 			state.filtering = false
 			return nil, false
 		default:
