@@ -131,7 +131,7 @@ func (m *model) reloadServerStatus() tea.Cmd {
 		m.aboutDialog.runnerLoading = true
 		target := chat.WorkspaceTarget{ConversationID: m.conversationID}
 		if target.ConversationID == "" {
-			target.Profile = profileForRequest(m.profile)
+			target.Profile = m.profile
 		}
 		ctx := m.ctx
 		cmds = append(cmds, func() tea.Msg {

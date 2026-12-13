@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -23,46 +24,29 @@ func tuiConversationKeyFromContext(ctx context.Context) string {
 	return extensions.ExtensionUIScopeFromContext(ctx)
 }
 
-func newConversationState(key, conversationID string, resumed bool, defaults conversationDefaults) *conversationState {
-	profile := displayProfile(defaults.profile)
-	profileOptions := normalizeProfileOptions(append([]string(nil), defaults.profileOptions...), profile)
-	profileIndex := profileOptionIndex(profileOptions, profile)
-	if profileIndex < 0 {
-		profileIndex = 0
-	}
-
-	reasoningEffort := normalizeReasoningEffort(defaults.reasoningEffort)
-	reasoningOptions := normalizeReasoningEffortOptions(append([]string(nil), defaults.reasoningEffortOptions...), reasoningEffort)
-	reasoningIndex := reasoningEffortOptionIndex(reasoningOptions, reasoningEffort)
-	if reasoningIndex < 0 {
-		reasoningIndex = 0
-	}
-
+func newConversationState(key, conversationID string, resumed bool, defaults conversationSettings) *conversationState {
+	// Each draft owns its picker options, independent of the startup defaults.
+	defaults.profileOptions = slices.Clone(defaults.profileOptions)
+	defaults.modelOptions = slices.Clone(defaults.modelOptions)
+	defaults.reasoningEffortOptions = slices.Clone(defaults.reasoningEffortOptions)
+	reasoningIndex := slices.Index(defaults.reasoningEffortOptions, defaults.reasoningEffort)
 	status := "ready"
 	if resumed {
 		status = "loading"
 	}
 	return &conversationState{
-		key:                     strings.TrimSpace(key),
-		conversationID:          strings.TrimSpace(conversationID),
-		conversationWasResumed:  resumed,
-		loaded:                  !resumed,
-		profile:                 profile,
-		profileOptions:          profileOptions,
-		profileIndex:            profileIndex,
-		selectedModel:           strings.TrimSpace(defaults.selectedModel),
-		modelOptions:            normalizeModelOptions(defaults.modelOptions, defaults.selectedModel),
-		reasoningEffort:         reasoningEffort,
-		reasoningEffortOptions:  reasoningOptions,
-		reasoningEffortIndex:    reasoningIndex,
-		reasoningPickerIndex:    reasoningIndex,
-		reasoningEffortExplicit: defaults.reasoningEffortExplicit,
-		cwd:                     defaults.cwd,
-		requestedCWD:            defaults.requestedCWD,
-		slashCommands:           withTUIBuiltInSlashCommands(nil),
-		slashCommandIndex:       -1,
-		autoFollow:              true,
-		status:                  status,
+		key:                    strings.TrimSpace(key),
+		conversationID:         strings.TrimSpace(conversationID),
+		conversationWasResumed: resumed,
+		loaded:                 !resumed,
+		conversationSettings:   defaults,
+		profileIndex:           profileOptionIndex(defaults.profileOptions, defaults.profile),
+		reasoningEffortIndex:   reasoningIndex,
+		reasoningPickerIndex:   reasoningIndex,
+		slashCommands:          withTUIBuiltInSlashCommands(nil),
+		slashCommandIndex:      -1,
+		autoFollow:             true,
+		status:                 status,
 	}
 }
 
@@ -195,7 +179,7 @@ func (m *model) ensureConversationID(state *conversationState) string {
 func (m model) conversationRequest(state *conversationState) chat.ChatRequest {
 	request := chat.ChatRequest{
 		ConversationID: state.conversationID,
-		Profile:        profileForRequest(state.profile),
+		Profile:        state.profile,
 		CWD:            state.requestedCWD,
 	}
 	if !state.conversationWasResumed {

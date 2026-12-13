@@ -23,7 +23,7 @@ func (m model) messageHistoryTarget(state *conversationState) chat.WorkspaceTarg
 	}
 	// A fresh conversation receives its ID before its first submission is saved
 	// by the daemon. Use the selected workspace, not that not-yet-saved ID.
-	return chat.WorkspaceTarget{CWD: state.workspaceCWD(), Profile: profileForRequest(state.profile), EnvironmentProfile: m.environmentProfile}
+	return chat.WorkspaceTarget{CWD: state.workspaceCWD(), Profile: state.profile, EnvironmentProfile: m.environmentProfile}
 }
 
 func (m model) loadRemoteMessageHistory(state *conversationState) tea.Cmd {

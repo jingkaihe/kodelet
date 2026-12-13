@@ -996,11 +996,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			state.resourceReload = true
 			// Invalidate stale completions and shortcuts while runner discovery
 			// replaces them. Queued commands are resolved by the runner, not this list.
-			state.slashCommands = withTUIBuiltInSlashCommands(nil)
-			state.extensionShortcuts = nil
-			state.shortcutDigest = ""
-			state.slashCommandErr = nil
-			state.slashCommandIndex = -1
+			state.resetWorkspaceCommands()
 			refresh := m.loadRemoteSlashCommands(state)
 			if active {
 				m.resize()

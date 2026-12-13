@@ -939,24 +939,14 @@ func TestApplyEditorResultHandlesFailureAndReadError(t *testing.T) {
 }
 
 func TestProfileSelectionRefreshesReasoningEffortOptions(t *testing.T) {
-	withTUIViper(t, map[string]any{
-		"profile": "flair",
-		"profiles": map[string]any{
-			"flair": map[string]any{
-				"provider":                  "openai",
-				"model":                     "flair-model",
-				"reasoning_effort":          "medium",
-				"allowed_reasoning_efforts": []string{"low", "medium"},
-			},
-			"work": map[string]any{
-				"provider":                  "openai",
-				"model":                     "work-model",
-				"reasoning_effort":          "max",
-				"allowed_reasoning_efforts": []string{"high", "max"},
-			},
+	m := newModel(t.Context(), Config{
+		Profile:        "flair",
+		ProfileOptions: []string{"flair", "work"},
+		ProfileSettings: map[string]ProfileSettings{
+			"flair":  {ReasoningEffort: "medium", ReasoningEffortOptions: []string{"low", "medium"}},
+			" WORK ": {ReasoningEffort: "max", ReasoningEffortOptions: []string{"high", "max"}},
 		},
 	})
-	m := newModel(context.Background(), Config{Profile: "flair", ProfileOptions: []string{"flair", "work"}})
 	t.Cleanup(m.cancel)
 
 	m.selectModelOption(modelOption{profile: "work", model: "work-model"})
@@ -966,25 +956,15 @@ func TestProfileSelectionRefreshesReasoningEffortOptions(t *testing.T) {
 	assert.Equal(t, []string{"high", "max"}, m.reasoningEffortOptions)
 }
 
-func TestEmptyAllowedReasoningEffortsUsesProviderOptions(t *testing.T) {
-	withTUIViper(t, map[string]any{
-		"profile": "flair",
-		"profiles": map[string]any{
-			"flair": map[string]any{
-				"provider":                  "openai",
-				"model":                     "flair-model",
-				"reasoning_effort":          "medium",
-				"allowed_reasoning_efforts": []string{"medium"},
-			},
-			"unrestricted": map[string]any{
-				"provider":                  "anthropic",
-				"model":                     "claude-test",
-				"reasoning_effort":          "high",
-				"allowed_reasoning_efforts": []string{},
-			},
+func TestProfileSelectionRestoresAvailableReasoningEfforts(t *testing.T) {
+	m := newModel(t.Context(), Config{
+		Profile:        "flair",
+		ProfileOptions: []string{"flair", "unrestricted"},
+		ProfileSettings: map[string]ProfileSettings{
+			"flair":        {ReasoningEffort: "medium"},
+			"unrestricted": {ReasoningEffort: "high", ReasoningEffortOptions: []string{"none", "low", "medium", "high", "xhigh", "max"}},
 		},
 	})
-	m := newModel(context.Background(), Config{Profile: "flair", ProfileOptions: []string{"flair", "unrestricted"}})
 	t.Cleanup(m.cancel)
 
 	assert.Equal(t, []string{"medium"}, m.reasoningEffortOptions)
@@ -999,24 +979,14 @@ func TestEmptyAllowedReasoningEffortsUsesProviderOptions(t *testing.T) {
 }
 
 func TestProfileSelectionDropsUnsupportedExplicitReasoningEffort(t *testing.T) {
-	withTUIViper(t, map[string]any{
-		"profile": "flair",
-		"profiles": map[string]any{
-			"flair": map[string]any{
-				"provider":                  "openai",
-				"model":                     "gpt-test",
-				"reasoning_effort":          "medium",
-				"allowed_reasoning_efforts": []string{},
-			},
-			"anthropic": map[string]any{
-				"provider":                  "anthropic",
-				"model":                     "claude-test",
-				"reasoning_effort":          "high",
-				"allowed_reasoning_efforts": []string{},
-			},
+	m := newModel(t.Context(), Config{
+		Profile:        "flair",
+		ProfileOptions: []string{"flair", "anthropic"},
+		ProfileSettings: map[string]ProfileSettings{
+			"flair":     {ReasoningEffort: "medium", ReasoningEffortOptions: []string{"minimal", "medium"}},
+			"anthropic": {ReasoningEffort: "high", ReasoningEffortOptions: []string{"none", "low", "medium", "high", "xhigh", "max"}},
 		},
 	})
-	m := newModel(context.Background(), Config{Profile: "flair", ProfileOptions: []string{"flair", "anthropic"}})
 	t.Cleanup(m.cancel)
 
 	m.setReasoningEffort("minimal", true)

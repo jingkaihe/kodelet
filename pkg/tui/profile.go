@@ -1,46 +1,55 @@
 package tui
 
 import (
-	"sort"
+	"maps"
+	"slices"
 	"strings"
-
-	"github.com/jingkaihe/kodelet/pkg/llm"
 )
 
-func loadProfileOptions() []string {
-	profileSources := llm.ProfileSources()
-	options := make([]string, 0, len(profileSources))
-	seen := map[string]bool{}
-
-	appendOption := func(profile string) {
-		profile = displayProfile(profile)
-		key := strings.ToLower(profile)
-		if profile == "" || seen[key] {
-			return
+// Profile names are matched case-insensitively but keep their spelling for display and requests.
+func cloneProfileSettings(settings map[string]ProfileSettings) map[string]ProfileSettings {
+	cloned := make(map[string]ProfileSettings, len(settings))
+	for name, value := range settings {
+		value.ModelOptions = slices.Clone(value.ModelOptions)
+		value.ReasoningEffortOptions = slices.Clone(value.ReasoningEffortOptions)
+		value.ModelReasoningEfforts = maps.Clone(value.ModelReasoningEfforts)
+		for model, efforts := range value.ModelReasoningEfforts {
+			value.ModelReasoningEfforts[model] = slices.Clone(efforts)
 		}
-		seen[key] = true
-		options = append(options, profile)
+		cloned[strings.ToLower(strings.TrimSpace(name))] = value
 	}
-
-	names := make([]string, 0, len(profileSources))
-	for name := range profileSources {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	for _, name := range names {
-		if !llm.IsProfileHidden(name) {
-			appendOption(name)
-		}
-	}
-	return options
+	return cloned
 }
 
-func (m *model) setProfile(profile string) {
-	profile = displayProfile(profile)
-	m.profileOptions = normalizeProfileOptions(m.profileOptions, profile)
-	m.profile = profile
-	m.profileIndex = profileOptionIndex(m.profileOptions, profile)
-	if m.profileIndex < 0 {
-		m.profileIndex = 0
+func normalizeProfileOptions(options []string, selected string) []string {
+	seen := make(map[string]bool, len(options)+1)
+	normalized := make([]string, 0, len(options)+1)
+	add := func(profile string) {
+		profile = strings.TrimSpace(profile)
+		key := strings.ToLower(profile)
+		if profile != "" && !seen[key] {
+			seen[key] = true
+			normalized = append(normalized, profile)
+		}
 	}
+	for _, option := range options {
+		add(option)
+	}
+	add(selected)
+	return normalized
+}
+
+func profileOptionIndex(options []string, profile string) int {
+	for index, option := range options {
+		if strings.EqualFold(option, profile) {
+			return index
+		}
+	}
+	return 0
+}
+
+func (state *conversationState) setProfile(profile string) {
+	state.profile = strings.TrimSpace(profile)
+	state.profileOptions = normalizeProfileOptions(state.profileOptions, state.profile)
+	state.profileIndex = profileOptionIndex(state.profileOptions, state.profile)
 }

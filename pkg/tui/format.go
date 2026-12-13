@@ -7,63 +7,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/jingkaihe/kodelet/pkg/conversations"
 	llmtypes "github.com/jingkaihe/kodelet/pkg/types/llm"
 )
-
-func displayProfile(profile string) string {
-	return strings.TrimSpace(profile)
-}
-
-func profileForRequest(profile string) string {
-	return strings.TrimSpace(profile)
-}
-
-func normalizeProfileOptions(options []string, selected string) []string {
-	selected = displayProfile(selected)
-	seen := map[string]bool{}
-	normalized := make([]string, 0, len(options)+1)
-
-	appendOption := func(profile string) {
-		profile = displayProfile(profile)
-		key := strings.ToLower(profile)
-		if profile == "" || seen[key] {
-			return
-		}
-		seen[key] = true
-		normalized = append(normalized, profile)
-	}
-
-	for _, option := range options {
-		appendOption(option)
-	}
-	appendOption(selected)
-	return normalized
-}
-
-func profileOptionIndex(options []string, profile string) int {
-	profile = displayProfile(profile)
-	for i, option := range options {
-		if strings.EqualFold(displayProfile(option), profile) {
-			return i
-		}
-	}
-	return -1
-}
-
-func profileFromMetadata(metadata map[string]any) string {
-	if metadata == nil {
-		return ""
-	}
-	if snapshot, hasSnapshot, err := conversations.ConfigSnapshotFromMetadata(metadata); err == nil && hasSnapshot {
-		return displayProfile(snapshot.Profile)
-	}
-	rawProfile, ok := metadata["profile"].(string)
-	if ok {
-		return displayProfile(rawProfile)
-	}
-	return ""
-}
 
 func formatUsage(usage llmtypes.Usage) string {
 	cost := usage.TotalCost()

@@ -177,23 +177,15 @@ type conversationState struct {
 	updatedAt              time.Time
 	unread                 bool
 
-	profile                 string
-	profileOptions          []string
-	profileIndex            int
-	selectedModel           string
-	modelOptions            []string
-	reasoningEffort         string
-	reasoningEffortOptions  []string
-	reasoningEffortIndex    int
-	reasoningEffortExplicit bool
+	conversationSettings
+	profileIndex         int
+	reasoningEffortIndex int
 
 	reasoningPickerOpen  bool
 	reasoningPickerIndex int
 	modelPickerOpen      bool
 	modelPickerIndex     int
 	modelPickerQuery     string
-	cwd                  string
-	requestedCWD         string
 	slashCommands        []slashcommands.Command
 	slashCommandIndex    int
 	slashCommandErr      error
@@ -246,7 +238,8 @@ type conversationState struct {
 	suspendedUIPrompt *uiPromptState
 }
 
-type conversationDefaults struct {
+// conversationSettings holds the normalized startup defaults or a conversation's own selections.
+type conversationSettings struct {
 	profile                 string
 	profileOptions          []string
 	selectedModel           string
@@ -312,7 +305,7 @@ type model struct {
 	nextConversationKey             int
 	nextConversationListRequestID   int
 	nextConversationSearchRequestID int
-	conversationDefaults            conversationDefaults
+	conversationDefaults            conversationSettings
 	conversationPicker              *conversationPickerState
 
 	theme          tuiTheme

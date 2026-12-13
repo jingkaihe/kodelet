@@ -70,14 +70,14 @@ func normalizeModelOptions(options []string, selected string) []string {
 }
 
 func (m model) availableModelOptions() []modelOption {
-	profiles := normalizeProfileOptions(m.profileOptions, m.profile)
+	profiles := m.profileOptions
 	if m.profile == "" {
-		profiles = append(profiles, "")
+		profiles = append(slices.Clone(profiles), "")
 	}
 	var options []modelOption
 	seen := make(map[modelOption]bool)
 	for _, profile := range profiles {
-		settings, _ := profileSettingsFor(m.profileSettings, profile)
+		settings := m.profileSettings[strings.ToLower(profile)]
 		ids := append(slices.Clone(settings.ModelOptions), settings.Model)
 		if strings.EqualFold(profile, m.profile) {
 			profile = m.profile
@@ -218,22 +218,21 @@ func (m *model) selectModelOption(option modelOption) tea.Cmd {
 	if !m.canChangeModel() {
 		return nil
 	}
-	previousProfile := m.profile
-	if option.profile != previousProfile {
-		m.setProfile(option.profile)
-		settings, _ := profileSettingsFor(m.profileSettings, m.profile)
-		m.modelOptions = normalizeModelOptions(settings.ModelOptions, settings.Model)
+	profile := strings.TrimSpace(option.profile)
+	settings, ok := m.profileSettings[strings.ToLower(profile)]
+	profileChanged := profile != m.profile
+	if profileChanged {
+		m.setProfile(profile)
+		m.modelOptions = append(slices.Clone(settings.ModelOptions), settings.Model)
 	}
 	m.selectedModel = option.model
-	m.refreshReasoningSettingsForProfile()
+	if ok {
+		m.updateReasoningSettings(settings.ReasoningForModel(m.selectedModel))
+	}
 	m.modelOptions = normalizeModelOptions(m.modelOptions, m.selectedModel)
 	m.modelPickerOpen = false
-	if m.remote && m.profile != previousProfile {
-		m.slashCommands = withTUIBuiltInSlashCommands(nil)
-		m.extensionShortcuts = nil
-		m.shortcutDigest = ""
-		m.slashCommandErr = nil
-		m.slashCommandIndex = -1
+	if profileChanged {
+		m.resetWorkspaceCommands()
 		m.slashDismissedDraft = ""
 		return m.loadRemoteSlashCommands(m.conversationState)
 	}

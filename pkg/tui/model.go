@@ -201,55 +201,34 @@ func (m *model) configure(config Config) {
 		cwd = m.defaultCWD
 	}
 	conversationID := strings.TrimSpace(config.ConversationID)
-	profile := displayProfile(config.Profile)
-	profileOptionsInput := config.ProfileOptions
-	if len(profileOptionsInput) == 0 {
-		if config.Remote {
-			profileOptionsInput = []string{profile}
-		} else {
-			profileOptionsInput = loadProfileOptions()
-		}
-	}
-	profileOptions := normalizeProfileOptions(profileOptionsInput, profile)
+	profile := strings.TrimSpace(config.Profile)
 	selectedModel := strings.TrimSpace(config.Model)
 	modelOptions := config.ModelOptions
-	if settings, ok := profileSettingsFor(m.profileSettings, profile); ok {
+	reasoningEffort := strings.TrimSpace(config.ReasoningEffort)
+	reasoningEffortOptions := config.ReasoningEffortOptions
+	if settings, ok := m.profileSettings[strings.ToLower(profile)]; ok {
 		if selectedModel == "" {
 			selectedModel = strings.TrimSpace(settings.Model)
 		}
 		if len(modelOptions) == 0 {
 			modelOptions = settings.ModelOptions
 		}
-	}
-	reasoningEffort := strings.TrimSpace(config.ReasoningEffort)
-	reasoningEffortOptions := append([]string(nil), config.ReasoningEffortOptions...)
-	if config.Remote {
-		if settings, ok := profileSettingsFor(config.ProfileSettings, profile); ok {
-			defaultEffort, options := settings.ReasoningForModel(selectedModel)
-			if reasoningEffort == "" {
-				reasoningEffort = defaultEffort
-			}
-			if len(reasoningEffortOptions) == 0 {
-				reasoningEffortOptions = options
-			}
+		defaultEffort, options := settings.ReasoningForModel(selectedModel)
+		if reasoningEffort == "" {
+			reasoningEffort = defaultEffort
 		}
-	} else {
-		if resolvedEffort, resolvedOptions, err := resolveReasoningSettings(profile, selectedModel, reasoningEffort); err == nil {
-			reasoningEffort = resolvedEffort
-			if len(reasoningEffortOptions) == 0 {
-				reasoningEffortOptions = resolvedOptions
-			}
+		if len(reasoningEffortOptions) == 0 {
+			reasoningEffortOptions = options
 		}
 	}
 	reasoningEffort = normalizeReasoningEffort(reasoningEffort)
-	reasoningEffortOptions = normalizeReasoningEffortOptions(reasoningEffortOptions, reasoningEffort)
-	defaults := conversationDefaults{
+	defaults := conversationSettings{
 		profile:                 profile,
-		profileOptions:          append([]string(nil), profileOptions...),
+		profileOptions:          normalizeProfileOptions(config.ProfileOptions, profile),
 		selectedModel:           selectedModel,
 		modelOptions:            normalizeModelOptions(modelOptions, selectedModel),
 		reasoningEffort:         reasoningEffort,
-		reasoningEffortOptions:  append([]string(nil), reasoningEffortOptions...),
+		reasoningEffortOptions:  normalizeReasoningEffortOptions(reasoningEffortOptions, reasoningEffort),
 		reasoningEffortExplicit: config.ReasoningEffortExplicit,
 		cwd:                     cwd,
 		requestedCWD:            requestedCWD,
@@ -315,6 +294,14 @@ func (m model) initializeCommand() tea.Cmd {
 
 func (m model) initialHistoryCommand() tea.Cmd {
 	return loadConversationHistoryFromSource(m.ctx, m.activeConversationKey, m.conversationID, m.conversationSource)
+}
+
+func (state *conversationState) resetWorkspaceCommands() {
+	state.slashCommands = withTUIBuiltInSlashCommands(nil)
+	state.extensionShortcuts = nil
+	state.shortcutDigest = ""
+	state.slashCommandErr = nil
+	state.slashCommandIndex = -1
 }
 
 func (m model) loadRemoteSlashCommands(state *conversationState) tea.Cmd {
