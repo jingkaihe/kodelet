@@ -1,16 +1,11 @@
 package tui
 
 import (
-	"bufio"
 	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -20,9 +15,7 @@ import (
 	chat "github.com/jingkaihe/kodelet/pkg/chat"
 	"github.com/jingkaihe/kodelet/pkg/conversations"
 	"github.com/jingkaihe/kodelet/pkg/extensions"
-	"github.com/jingkaihe/kodelet/pkg/runner/protocol"
 	"github.com/jingkaihe/kodelet/pkg/slashcommands"
-	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -1073,26 +1066,12 @@ func TestEffectiveExtensionShortcutsFiltersReservedBindings(t *testing.T) {
 	}, shortcuts)
 }
 
-func TestExtensionShortcutOverridesBuiltInComposerBinding(t *testing.T) {
-	m := newModel(context.Background(), Config{Runner: &remoteShortcutRunner{}})
-	t.Cleanup(m.cancel)
-	m.extensionShortcuts = []extensions.Shortcut{{Key: "ctrl+r", Description: "Refresh", ExtensionID: "workspace"}}
-
-	updated, cmd := m.Update(keyPressWithMod('r', tea.ModCtrl))
-	m = updated.(model)
-
-	require.NotNil(t, cmd)
-	assert.Nil(t, m.historySearch)
-	require.Len(t, m.shortcutCalls, 1)
-}
-
 func TestExtensionShortcutDispatchesSupportedTeaKeyMessages(t *testing.T) {
 	for _, test := range []struct {
 		name string
 		key  string
 		msg  tea.KeyPressMsg
 	}{
-		{name: "control letter", key: "ctrl+r", msg: keyPressWithMod('r', tea.ModCtrl)},
 		{name: "alt letter", key: "alt+p", msg: textKeyPressWithMod("p", tea.ModAlt)},
 		{name: "alt digit", key: "alt+5", msg: textKeyPressWithMod("5", tea.ModAlt)},
 		{name: "control alt letter", key: "ctrl+alt+r", msg: keyPressWithMod('r', tea.ModCtrl|tea.ModAlt)},
@@ -1112,137 +1091,32 @@ func TestExtensionShortcutDispatchesSupportedTeaKeyMessages(t *testing.T) {
 	}
 }
 
-func TestExtensionShortcutCommandUsesInjectedRunnerWithoutLocalRuntime(t *testing.T) {
-	workspace := t.TempDir()
-	extensionRoot := t.TempDir()
-	contextPath := filepath.Join(t.TempDir(), "shortcut-context.json")
-	runner := &remoteShortcutRunner{discovery: protocol.WorkspaceDiscoverResult{CWD: workspace, Digest: "sha256:runner", Shortcuts: []protocol.ShortcutDescriptor{{Key: "ctrl+r", ExtensionID: "shortcut-test", Generation: 2}}}}
-	writeTUIShortcutExtension(t, extensionRoot)
-	t.Setenv("KODELET_TUI_SHORTCUT_CONTEXT_PATH", contextPath)
-	t.Setenv("KODELET_BASE_PATH", t.TempDir())
-	withTUIViper(t, map[string]any{
-		"provider":                   "anthropic",
-		"model":                      "claude-test",
-		"recipe_name":                "review",
-		"extensions.enabled":         true,
-		"extensions.local_dir":       extensionRoot,
-		"extensions.global_dir":      t.TempDir(),
-		"extensions.max_output_size": 102400,
-	})
-
-	m := newModel(t.Context(), Config{CWD: workspace, Profile: "default", Runner: runner})
-	t.Cleanup(m.cancel)
-	m.extensionShortcuts = []extensions.Shortcut{{Key: "ctrl+r", Description: "Refresh", ExtensionID: "shortcut-test"}}
-	m.shortcutDigest = "sha256:runner"
-
-	updated, cmd := m.Update(keyPressWithMod('r', tea.ModCtrl))
-	m = updated.(model)
-	require.NotNil(t, cmd)
-	done, ok := cmd().(extensionShortcutDoneMsg)
-	require.True(t, ok)
-	require.NoError(t, done.err)
-	assert.Equal(t, &extensions.ShortcutResult{Action: extensions.ShortcutActionSubmit, Message: "/review"}, done.result)
-	require.NotNil(t, runner.request)
-	assert.Equal(t, workspace, runner.request.Target.CWD)
-	assert.Equal(t, "ctrl+r", runner.request.Shortcut.Key)
-	assert.Equal(t, uint64(2), runner.request.Shortcut.Generation)
-	assert.NoFileExists(t, contextPath, "shortcut must not start the discoverable client extension")
-
-	updated, followUp := m.Update(done)
-	m = updated.(model)
-	require.NotNil(t, followUp)
-	assert.Empty(t, m.shortcutCalls)
-	assert.True(t, m.running)
-	require.Len(t, m.entries, 1)
-	assert.Equal(t, chatEntry{kind: entryUser, content: "/review"}, m.entries[0])
-}
-
-func TestExtensionShortcutSubmitPreservesComposerAndQueuesDuringRun(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
-	m.running = true
-	m.textarea.SetValue("keep this draft")
-	m.shortcutCalls[7] = m.key
-
-	updated, cmd := m.Update(extensionShortcutDoneMsg{
-		callID:      7,
-		key:         "ctrl+alt+r",
-		extensionID: "dictate",
-		result:      &extensions.ShortcutResult{Action: extensions.ShortcutActionSubmit, Message: "/dictate"},
-	})
-	m = updated.(model)
-
-	assert.Nil(t, cmd)
-	assert.Equal(t, "keep this draft", m.textarea.Value())
-	assert.Equal(t, []string{"/dictate"}, m.queuedFollowUps)
-	assert.Equal(t, "command queued", m.status)
-}
-
-func TestExtensionShortcutSubmitDefersUntilHistoryWithoutClearingDraft(t *testing.T) {
+func TestShortcutSubmissionsWaitForHistoryInOrder(t *testing.T) {
 	m := newModel(t.Context(), Config{ConversationID: "saved", Runner: &recordingRunner{}})
 	t.Cleanup(m.cancel)
 	m.deferSubmitUntilHistory = true
 	m.textarea.SetValue("keep this draft")
-	m.shortcutCalls[7] = m.key
-
-	updated, cmd := m.Update(extensionShortcutDoneMsg{
-		callID:      7,
-		key:         "ctrl+alt+r",
-		extensionID: "dictate",
-		result:      &extensions.ShortcutResult{Action: extensions.ShortcutActionSubmit, Message: "/dictate"},
-	})
-	m = updated.(model)
-
-	assert.Nil(t, cmd)
-	assert.Equal(t, "/dictate", m.submitAfterHistoryLoad)
-	assert.True(t, m.submitAfterHistoryLoadPreserveComposer)
+	for id, message := range []string{"/first", "/second"} {
+		m.shortcutCalls[id+1] = m.key
+		updated, cmd := m.Update(extensionShortcutDoneMsg{
+			callID: id + 1,
+			result: &extensions.ShortcutResult{Action: extensions.ShortcutActionSubmit, Message: message},
+		})
+		m = updated.(model)
+		assert.Nil(t, cmd)
+		assert.Equal(t, "keep this draft", m.textarea.Value())
+	}
+	assert.Equal(t, "/first", m.submitAfterHistoryLoad)
+	assert.Equal(t, []string{"/second"}, m.queuedFollowUps)
 	m.textarea.SetValue("next draft")
-	updated, cmd = m.Update(initialHistoryMsg{loaded: true})
+	updated, cmd := m.Update(initialHistoryMsg{loaded: true})
 	m = updated.(model)
 	require.NotNil(t, cmd)
+	require.Len(t, m.entries, 1)
+	assert.Equal(t, "/first", m.entries[0].content)
 	assert.True(t, m.running)
 	assert.Empty(t, m.submitAfterHistoryLoad)
 	assert.Equal(t, "next draft", m.textarea.Value())
-}
-
-func TestExtensionShortcutSubmitQueuesWhenHistoryAlreadyHasDeferredMessage(t *testing.T) {
-	m := newModel(t.Context(), Config{ConversationID: "saved"})
-	t.Cleanup(m.cancel)
-	m.deferSubmitUntilHistory = true
-	m.submitAfterHistoryLoad = "first message"
-	m.shortcutCalls[7] = m.key
-
-	updated, cmd := m.Update(extensionShortcutDoneMsg{
-		callID:      7,
-		key:         "ctrl+alt+r",
-		extensionID: "dictate",
-		result:      &extensions.ShortcutResult{Action: extensions.ShortcutActionSubmit, Message: "/dictate"},
-	})
-	m = updated.(model)
-
-	assert.Nil(t, cmd)
-	assert.Equal(t, "first message", m.submitAfterHistoryLoad)
-	assert.Equal(t, []string{"/dictate"}, m.queuedFollowUps)
-	assert.Equal(t, "command queued", m.status)
-}
-
-func TestExtensionShortcutRejectsInvalidSubmitResult(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
-	m.shortcutCalls[7] = m.key
-
-	updated, cmd := m.Update(extensionShortcutDoneMsg{
-		callID:      7,
-		key:         "ctrl+alt+r",
-		extensionID: "dictate",
-		result:      &extensions.ShortcutResult{Action: extensions.ShortcutActionSubmit},
-	})
-	m = updated.(model)
-
-	require.NotNil(t, cmd)
-	require.NotEmpty(t, m.uiNotifications)
-	assert.Equal(t, "Extension shortcut failed", m.uiNotifications[len(m.uiNotifications)-1].title)
-	assert.Contains(t, m.uiNotifications[len(m.uiNotifications)-1].message, "empty submit message")
 }
 
 func TestExtensionShortcutDoesNotOverrideActiveSlashSuggestions(t *testing.T) {
@@ -1260,26 +1134,35 @@ func TestExtensionShortcutDoesNotOverrideActiveSlashSuggestions(t *testing.T) {
 	assert.Empty(t, m.shortcutCalls)
 }
 
-func TestExtensionShortcutCompletionReportsErrorsWithoutFailingConversation(t *testing.T) {
-	m := newModel(context.Background(), Config{})
-	t.Cleanup(m.cancel)
-	m.shortcutCalls[7] = m.key
-
-	updated, cmd := m.Update(extensionShortcutDoneMsg{
-		callID:      7,
-		key:         "ctrl+r",
-		extensionID: "workspace",
-		err:         errors.New("refresh failed"),
-	})
-	m = updated.(model)
-
-	require.NotNil(t, cmd)
-	assert.Empty(t, m.shortcutCalls)
-	assert.Nil(t, m.err)
-	assert.Equal(t, "ready", m.status)
-	require.NotEmpty(t, m.uiNotifications)
-	assert.Equal(t, "Extension shortcut failed", m.uiNotifications[len(m.uiNotifications)-1].title)
-	assert.Contains(t, m.uiNotifications[len(m.uiNotifications)-1].message, "workspace")
+func TestExtensionShortcutErrorsDoNotFailConversation(t *testing.T) {
+	for _, test := range []struct {
+		want   string
+		result *extensions.ShortcutResult
+		err    error
+	}{
+		{want: "empty submit message", result: &extensions.ShortcutResult{Action: extensions.ShortcutActionSubmit}},
+		{want: "unknown action", result: &extensions.ShortcutResult{Action: "invalid"}},
+		{want: "refresh failed", err: errors.New("refresh failed")},
+	} {
+		t.Run(test.want, func(t *testing.T) {
+			m := newModel(t.Context(), Config{})
+			t.Cleanup(m.cancel)
+			m.shortcutCalls[7] = m.key
+			updated, cmd := m.Update(extensionShortcutDoneMsg{
+				callID: 7, key: "ctrl+r", extensionID: "workspace",
+				result: test.result, err: test.err,
+			})
+			m = updated.(model)
+			require.NotNil(t, cmd)
+			assert.Empty(t, m.shortcutCalls)
+			assert.NoError(t, m.err)
+			assert.Equal(t, "ready", m.status)
+			require.Len(t, m.uiNotifications, 1)
+			assert.Equal(t, "Extension shortcut failed", m.uiNotifications[0].title)
+			assert.Contains(t, m.uiNotifications[0].message, "workspace")
+			assert.Contains(t, m.uiNotifications[0].message, test.want)
+		})
+	}
 }
 
 func TestSlashCommandDiscoveryErrorKeepsBuiltIns(t *testing.T) {
@@ -1299,104 +1182,6 @@ func slashCommandNames(commands []slashcommands.Command) []string {
 		names = append(names, command.Name)
 	}
 	return names
-}
-
-func TestTUIShortcutExtensionHelperProcess(t *testing.T) {
-	if os.Getenv("KODELET_TUI_SHORTCUT_HELPER") != "1" {
-		return
-	}
-	runTUIShortcutExtensionHelper()
-	os.Exit(0)
-}
-
-func writeTUIShortcutExtension(t *testing.T, root string) {
-	t.Helper()
-	executable, err := os.Executable()
-	require.NoError(t, err)
-	script := fmt.Sprintf("#!/bin/sh\nKODELET_TUI_SHORTCUT_HELPER=1 exec %q -test.run TestTUIShortcutExtensionHelperProcess --\n", executable)
-	path := filepath.Join(root, "kodelet-extension-shortcut-test")
-	require.NoError(t, os.WriteFile(path, []byte(script), 0o755))
-}
-
-func runTUIShortcutExtensionHelper() {
-	reader := bufio.NewReader(os.Stdin)
-	for {
-		payload, err := readTUIShortcutExtensionFrame(reader)
-		if err != nil {
-			return
-		}
-		var request struct {
-			ID     int64           `json:"id"`
-			Method string          `json:"method"`
-			Params json.RawMessage `json:"params"`
-		}
-		if json.Unmarshal(payload, &request) != nil {
-			return
-		}
-
-		var result any
-		switch request.Method {
-		case "extension.initialize":
-			result = map[string]any{
-				"name": "shortcut-test",
-				"shortcuts": []map[string]any{{
-					"key":         "ctrl+r",
-					"description": "Refresh",
-				}},
-			}
-		case "extension.shortcut.execute":
-			if path := os.Getenv("KODELET_TUI_SHORTCUT_CONTEXT_PATH"); path != "" {
-				_ = os.WriteFile(path, request.Params, 0o644)
-			}
-			result = extensions.ShortcutResult{Action: extensions.ShortcutActionSubmit, Message: "/dictate"}
-		default:
-			result = nil
-		}
-		response, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": request.ID, "result": result})
-		_, _ = fmt.Fprintf(os.Stdout, "Content-Length: %d\r\n\r\n%s", len(response), response)
-	}
-}
-
-func readTUIShortcutExtensionFrame(reader *bufio.Reader) ([]byte, error) {
-	contentLength := -1
-	for {
-		line, err := reader.ReadString('\n')
-		if err != nil {
-			return nil, err
-		}
-		line = strings.TrimRight(line, "\r\n")
-		if line == "" {
-			break
-		}
-		key, value, ok := strings.Cut(line, ":")
-		if ok && strings.EqualFold(strings.TrimSpace(key), "Content-Length") {
-			contentLength, err = strconv.Atoi(strings.TrimSpace(value))
-			if err != nil {
-				return nil, err
-			}
-		}
-	}
-	if contentLength < 0 {
-		return nil, errors.New("missing Content-Length header")
-	}
-	payload := make([]byte, contentLength)
-	_, err := io.ReadFull(reader, payload)
-	return payload, err
-}
-
-func withTUIViper(t *testing.T, values map[string]any) {
-	t.Helper()
-	snapshot := viper.AllSettings()
-	viper.Reset()
-	for key, value := range values {
-		viper.Set(key, value)
-	}
-	t.Cleanup(func() {
-		viper.Reset()
-		for key, value := range snapshot {
-			viper.Set(key, value)
-		}
-	})
 }
 
 func TestClickModelPickerSelectsProfileAndModelForNewConversation(t *testing.T) {

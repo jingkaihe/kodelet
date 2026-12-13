@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 
+	tea "charm.land/bubbletea/v2"
+
 	"github.com/jingkaihe/kodelet/pkg/chat"
 	"github.com/jingkaihe/kodelet/pkg/extensions"
 	"github.com/jingkaihe/kodelet/pkg/runner/protocol"
@@ -32,10 +34,13 @@ func (r *remoteShortcutRunner) ExecuteWorkspaceShortcut(ctx context.Context, req
 	return runnerpayload.ShortcutExecuteResult{Matched: true, Result: &extensions.ShortcutResult{Action: "submit", Message: "/review"}}, nil
 }
 
-func TestRemoteShortcutNewAndActiveUseRunnerThenExistingSubmit(t *testing.T) {
+func TestShortcutDispatchesToRunnerAndPreservesDraft(t *testing.T) {
 	for _, active := range []bool{false, true} {
 		t.Run(map[bool]string{false: "new", true: "active"}[active], func(t *testing.T) {
-			runner := &remoteShortcutRunner{discovery: protocol.WorkspaceDiscoverResult{CWD: "/only/on/runner", EnvironmentProfile: "review", Digest: "sha256:discovery", Shortcuts: []protocol.ShortcutDescriptor{{Key: "ctrl+r", ExtensionID: "review", Generation: 4}}}}
+			runner := &remoteShortcutRunner{discovery: protocol.WorkspaceDiscoverResult{
+				CWD: "/only/on/runner", EnvironmentProfile: "review", Digest: "sha256:discovery",
+				Shortcuts: []protocol.ShortcutDescriptor{{Key: "ctrl+r", ExtensionID: "review", Generation: 4}},
+			}}
 			m := newModel(t.Context(), Config{Runner: runner, CWD: "../only-on-runner", Profile: "model-profile", EnvironmentProfile: "review"})
 			t.Cleanup(m.cancel)
 			message := m.loadRemoteSlashCommands(m.conversationState)().(slashCommandsMsg)
@@ -49,11 +54,15 @@ func TestRemoteShortcutNewAndActiveUseRunnerThenExistingSubmit(t *testing.T) {
 				runner.discovery.Shortcuts[0].Generation = 8
 			}
 			m.textarea.SetValue("keep draft")
-			command := m.startExtensionShortcut(m.extensionShortcuts[0])
+			updated, command := m.Update(keyPressWithMod('r', tea.ModCtrl))
+			m = updated.(model)
+			assert.Nil(t, m.historySearch, "the extension overrides the built-in shortcut")
+			require.Len(t, m.shortcutCalls, 1)
 			require.NotNil(t, command)
 			result := command().(extensionShortcutDoneMsg)
 			require.NoError(t, result.err)
 			require.NotNil(t, runner.request)
+			assert.Equal(t, "ctrl+r", runner.request.Shortcut.Key)
 			assert.Empty(t, runner.req.Message, "shortcut RPC must not itself submit a model turn")
 			if active {
 				assert.Equal(t, chat.WorkspaceTarget{ConversationID: "stored-conversation"}, runner.target)
@@ -65,6 +74,7 @@ func TestRemoteShortcutNewAndActiveUseRunnerThenExistingSubmit(t *testing.T) {
 				assert.Equal(t, "model-profile", runner.request.Target.Profile)
 				assert.Equal(t, "/only/on/runner", runner.request.Target.CWD, "invoke canonical runner directory, not client-relative path")
 				assert.Empty(t, runner.request.RunID)
+				assert.Equal(t, uint64(4), runner.request.Shortcut.Generation)
 			}
 			updated, next := m.Update(result)
 			require.NotNil(t, next, "shortcut completion refreshes remote discovery without a local runtime")
@@ -73,10 +83,11 @@ func TestRemoteShortcutNewAndActiveUseRunnerThenExistingSubmit(t *testing.T) {
 			assert.Empty(t, m.shortcutCalls)
 			if active {
 				assert.Equal(t, []string{"/review"}, m.queuedFollowUps)
+				assert.Equal(t, "command queued", m.status)
 			} else {
 				assert.True(t, m.running)
-				require.NotEmpty(t, m.entries)
-				assert.Equal(t, "/review", m.entries[0].content)
+				require.Len(t, m.entries, 1)
+				assert.Equal(t, chatEntry{kind: entryUser, content: "/review"}, m.entries[0])
 			}
 		})
 	}
