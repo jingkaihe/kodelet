@@ -106,7 +106,7 @@ const AboutKodeletDialog: React.FC<AboutKodeletDialogProps> = ({
       <div
         aria-label="About Kodelet"
         aria-modal="true"
-        className="about-kodelet-dialog surface-panel"
+        className="about-kodelet-dialog"
         ref={dialogRef}
         role="dialog"
         tabIndex={-1}

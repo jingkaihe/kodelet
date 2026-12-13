@@ -854,10 +854,6 @@
     display: none;
   }
 
-  .new-chat-dialog-actions {
-    flex-wrap: wrap;
-  }
-
   .workspace-tools-shell,
   .workspace-tools-shell.is-open {
     position: absolute;

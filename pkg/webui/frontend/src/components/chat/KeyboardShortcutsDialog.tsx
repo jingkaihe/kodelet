@@ -54,7 +54,7 @@ const KeyboardShortcutsDialog: React.FC<KeyboardShortcutsDialogProps> = ({ onClo
       <div
         aria-labelledby="keyboard-shortcuts-title"
         aria-modal="true"
-        className="keyboard-shortcuts-dialog surface-panel"
+        className="keyboard-shortcuts-dialog"
         ref={dialogRef}
         role="dialog"
         tabIndex={-1}

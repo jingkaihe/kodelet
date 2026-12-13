@@ -115,7 +115,7 @@ const UIInputDialog: React.FC<UIInputDialogProps> = ({
         tabIndex={-1}
       >
         <header className="new-chat-context-header ui-input-dialog-header">
-          <h2 className="new-chat-context-title ui-input-dialog-title" id={titleId}>
+          <h2 className="new-chat-context-title" id={titleId}>
             {trimmedTitle}
           </h2>
           <button
@@ -181,7 +181,7 @@ const UIInputDialog: React.FC<UIInputDialogProps> = ({
           </div>
         ) : null}
 
-        <div className="new-chat-dialog-actions new-chat-context-actions">
+        <div className="new-chat-context-actions">
           <div className="new-chat-context-action-buttons">
             <button
               className="new-chat-secondary-button"

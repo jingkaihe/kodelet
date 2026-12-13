@@ -33,8 +33,6 @@
 @theme inline {
   --color-kodelet-dark: var(--kodelet-dark);
   --color-kodelet-light: var(--kodelet-light);
-  --color-kodelet-mid-gray: var(--kodelet-mid-gray);
-  --color-kodelet-light-gray: var(--kodelet-light-gray);
   --color-kodelet-orange: var(--kodelet-orange);
   --color-kodelet-blue: var(--kodelet-blue);
 }

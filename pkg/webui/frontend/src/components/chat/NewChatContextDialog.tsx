@@ -31,7 +31,7 @@ const NewChatSelect = ({
   const id = React.useId();
 
   return (
-    <div className={cn('new-chat-field new-chat-choice-card', wide && 'new-chat-field-wide')}>
+    <div className={cn('new-chat-field', wide && 'new-chat-field-wide')}>
       <label className="new-chat-field-label" htmlFor={id}>
         {label}
       </label>
@@ -242,10 +242,7 @@ const NewChatContextDialog = React.forwardRef<HTMLDivElement, NewChatContextDial
     const directorySuggestions = suggestionsOpen ? (
       <div
         aria-label="Working directory suggestions"
-        className={cn(
-          'composer-cwd-suggestions composer-cwd-suggestions-inline',
-          suggestionsPlacement.above && 'is-above'
-        )}
+        className={cn('composer-cwd-suggestions', suggestionsPlacement.above && 'is-above')}
         data-testid="cwd-suggestions"
         id="new-chat-cwd-suggestions"
         ref={suggestionsRef}
@@ -274,7 +271,7 @@ const NewChatContextDialog = React.forwardRef<HTMLDivElement, NewChatContextDial
         <div
           aria-labelledby="new-chat-dialog-title"
           aria-modal="true"
-          className="new-chat-dialog new-chat-context-dialog surface-panel"
+          className="new-chat-context-dialog"
           data-testid="new-chat-dialog"
           ref={setDialogRef}
           role="dialog"
@@ -374,14 +371,14 @@ const NewChatContextDialog = React.forwardRef<HTMLDivElement, NewChatContextDial
 
               {selectedRunner ? (
                 <>
-                  <label className="new-chat-field new-chat-field-wide new-chat-choice-card">
+                  <label className="new-chat-field new-chat-field-wide">
                     <span className="new-chat-field-label">Runner profile</span>
                     <input
                       aria-label="Runner profile"
                       autoCapitalize="off"
                       autoComplete="off"
                       autoCorrect="off"
-                      className="new-chat-field-control new-chat-field-control-mono"
+                      className="new-chat-field-control"
                       data-testid="new-chat-environment-profile-input"
                       onChange={(event) => onEnvironmentProfileDraftChange(event.target.value)}
                       placeholder="default"
@@ -419,7 +416,7 @@ const NewChatContextDialog = React.forwardRef<HTMLDivElement, NewChatContextDial
                           autoCapitalize="off"
                           autoComplete="off"
                           autoCorrect="off"
-                          className="new-chat-field-control new-chat-field-control-mono new-chat-directory-control"
+                          className="new-chat-field-control new-chat-directory-control"
                           data-testid="cwd-input"
                           id="new-chat-cwd"
                           onBlur={onCwdInputBlur}
@@ -454,7 +451,7 @@ const NewChatContextDialog = React.forwardRef<HTMLDivElement, NewChatContextDial
             </div>
           </div>
 
-          <div className="new-chat-dialog-actions new-chat-context-actions">
+          <div className="new-chat-context-actions">
             <div className="new-chat-context-action-buttons">
               <button className="new-chat-secondary-button" onClick={onCancel} type="button">
                 Cancel

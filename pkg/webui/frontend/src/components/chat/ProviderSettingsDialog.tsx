@@ -334,7 +334,7 @@ const ProviderSettingsDialog: React.FC<ProviderSettingsDialogProps> = ({ onClose
       <div
         aria-labelledby="provider-settings-title"
         aria-modal="true"
-        className="provider-settings-dialog surface-panel"
+        className="provider-settings-dialog"
         data-testid="provider-settings-dialog"
         ref={dialogRef}
         role="dialog"

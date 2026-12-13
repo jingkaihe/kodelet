@@ -103,7 +103,7 @@ const DictationDialog = ({
         aria-describedby={phase === 'recording' ? undefined : 'dictation-description'}
         aria-labelledby="dictation-title"
         aria-modal="true"
-        className="dictation-dialog surface-panel"
+        className="dictation-dialog"
         onKeyDown={(event) => {
           if (event.nativeEvent.isComposing || (event.key !== 'Enter' && event.key !== 'Escape'))
             return;
