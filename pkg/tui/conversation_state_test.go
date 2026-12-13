@@ -2160,7 +2160,7 @@ func TestBackgroundShortcutPromptRoutesByConversationKey(t *testing.T) {
 	t.Cleanup(m.cancel)
 	active := m.conversationState
 	background := newConversationState("conversation-background", "conversation-background", true, m.conversationDefaults)
-	m.shortcutCalls[7] = &extensionShortcutCall{conversationKey: background.key}
+	m.shortcutCalls[7] = background.key
 	m.conversations[background.key] = background
 	responses := make(chan extensions.UIInputResponse, 1)
 

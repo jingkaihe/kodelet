@@ -373,11 +373,11 @@ func (m *model) uiBrokerState(runID int, conversationKey string) *conversationSt
 	if m == nil {
 		return nil
 	}
-	if call := m.shortcutCalls[runID]; call != nil {
-		if strings.TrimSpace(conversationKey) != "" && strings.TrimSpace(conversationKey) != call.conversationKey {
+	if key, ok := m.shortcutCalls[runID]; ok {
+		if requested := strings.TrimSpace(conversationKey); requested != "" && requested != key {
 			return nil
 		}
-		return m.stateForKey(call.conversationKey)
+		return m.stateForKey(key)
 	}
 	state := m.stateForRun(runID)
 	if run := m.runs[runID]; run != nil && run.observed && (state == nil || !state.running || state.activeRunID != runID) {
@@ -387,30 +387,14 @@ func (m *model) uiBrokerState(runID int, conversationKey string) *conversationSt
 }
 
 func (m model) uiBrokerRunCancelling(runID int, state *conversationState) bool {
-	if state == nil || m.shortcutCalls[runID] != nil {
-		return false
-	}
-	return state.runCancelling
+	_, shortcut := m.shortcutCalls[runID]
+	return state != nil && !shortcut && state.runCancelling
 }
 
-func respondUIPrompt(prompt uiPromptState, response extensions.UIInputResponse) bool {
-	if prompt.response == nil {
-		return false
-	}
+// A request may have been dismissed or answered before the broker responds.
+func tryRespond(ch chan<- extensions.UIInputResponse, response extensions.UIInputResponse) {
 	select {
-	case prompt.response <- response:
-		return true
-	default:
-		return false
-	}
-}
-
-func respondUINotification(msg uiNotificationMsg, response extensions.UIInputResponse) {
-	if msg.response == nil {
-		return
-	}
-	select {
-	case msg.response <- response:
+	case ch <- response:
 	default:
 	}
 }
@@ -448,7 +432,7 @@ func (m *model) openUIPrompt(prompt uiPromptState) tea.Cmd {
 
 func (m *model) openUIPromptForState(state *conversationState, prompt uiPromptState) tea.Cmd {
 	if state == nil {
-		respondUIPrompt(prompt, extensions.UIInputResponse{Status: extensions.UIInputStatusUnavailable, Reason: "conversation is no longer available"})
+		tryRespond(prompt.response, extensions.UIInputResponse{Status: extensions.UIInputStatusUnavailable, Reason: "conversation is no longer available"})
 		return nil
 	}
 	active := state == m.conversationState
@@ -461,8 +445,7 @@ func (m *model) openUIPromptForState(state *conversationState, prompt uiPromptSt
 		if prompt.origin == uiPromptExtension && state.activeUIPrompt.origin != uiPromptExtension && state.suspendedUIPrompt == nil {
 			state.suspendedUIPrompt = state.activeUIPrompt
 		} else {
-			previous := *state.activeUIPrompt
-			respondUIPrompt(previous, extensions.UIInputResponse{Status: extensions.UIInputStatusDismissed})
+			tryRespond(state.activeUIPrompt.response, extensions.UIInputResponse{Status: extensions.UIInputStatusDismissed})
 		}
 	}
 	state.reasoningPickerOpen = false
@@ -528,10 +511,7 @@ func (m *model) resolveUIPromptForState(state *conversationState, response exten
 	if response.Status == "" {
 		response.Status = extensions.UIInputStatusDismissed
 	}
-	select {
-	case prompt.response <- response:
-	default:
-	}
+	tryRespond(prompt.response, response)
 	restoredInputPrompt := false
 	if prompt.origin == uiPromptExtension && state.suspendedUIPrompt != nil {
 		state.activeUIPrompt = state.suspendedUIPrompt

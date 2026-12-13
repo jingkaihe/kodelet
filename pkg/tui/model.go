@@ -167,7 +167,7 @@ func newModel(ctx context.Context, config Config) model {
 		clipboard:           readClipboardHelper,
 		spinner:             sp,
 		runs:                map[int]*conversationRun{},
-		shortcutCalls:       map[int]*extensionShortcutCall{},
+		shortcutCalls:       map[int]string{},
 		runCh:               runCh,
 		images:              newTUIImages(mctx, runCh),
 		terminalTitleEpoch:  time.Now(),

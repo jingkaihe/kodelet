@@ -186,16 +186,16 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case uiPromptRequestMsg:
 		if msg.prompt.ctx != nil && msg.prompt.ctx.Err() != nil {
-			respondUIPrompt(msg.prompt, extensions.UIInputResponse{Status: extensions.UIInputStatusDismissed})
+			tryRespond(msg.prompt.response, extensions.UIInputResponse{Status: extensions.UIInputStatusDismissed})
 			return m, waitForMsg(m.runCh)
 		}
 		state := m.uiBrokerState(msg.runID, msg.conversationKey)
 		if state == nil {
-			respondUIPrompt(msg.prompt, extensions.UIInputResponse{Status: extensions.UIInputStatusUnavailable, Reason: "tui input request is no longer active"})
+			tryRespond(msg.prompt.response, extensions.UIInputResponse{Status: extensions.UIInputStatusUnavailable, Reason: "tui input request is no longer active"})
 			return m, waitForMsg(m.runCh)
 		}
 		if m.uiBrokerRunCancelling(msg.runID, state) {
-			respondUIPrompt(msg.prompt, extensions.UIInputResponse{Status: extensions.UIInputStatusDismissed})
+			tryRespond(msg.prompt.response, extensions.UIInputResponse{Status: extensions.UIInputStatusDismissed})
 			return m, waitForMsg(m.runCh)
 		}
 		msg.prompt.runID = msg.runID
@@ -213,11 +213,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case uiNotificationMsg:
 		state := m.uiBrokerState(msg.runID, msg.conversationKey)
 		if state == nil {
-			respondUINotification(msg, extensions.UIInputResponse{Status: extensions.UIInputStatusUnavailable, Reason: "tui notification is no longer active"})
+			tryRespond(msg.response, extensions.UIInputResponse{Status: extensions.UIInputStatusUnavailable, Reason: "tui notification is no longer active"})
 			return m, waitForMsg(m.runCh)
 		}
 		if m.uiBrokerRunCancelling(msg.runID, state) {
-			respondUINotification(msg, extensions.UIInputResponse{Status: extensions.UIInputStatusDismissed})
+			tryRespond(msg.response, extensions.UIInputResponse{Status: extensions.UIInputStatusDismissed})
 			return m, waitForMsg(m.runCh)
 		}
 		if state != m.conversationState {
@@ -226,7 +226,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		notification := msg.notification
 		notification.conversationKey = state.key
 		cmd := m.addUINotification(notification)
-		respondUINotification(msg, extensions.UIInputResponse{Status: extensions.UIInputStatusSubmitted})
+		tryRespond(msg.response, extensions.UIInputResponse{Status: extensions.UIInputStatusSubmitted})
 		return m, tea.Batch(waitForMsg(m.runCh), cmd)
 
 	case uiDiagnosticMsg:
@@ -499,12 +499,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 
 	case extensionShortcutDoneMsg:
-		call := m.shortcutCalls[msg.callID]
-		delete(m.shortcutCalls, msg.callID)
-		if call == nil {
+		key, ok := m.shortcutCalls[msg.callID]
+		if !ok {
 			break
 		}
-		state := m.stateForKey(call.conversationKey)
+		delete(m.shortcutCalls, msg.callID)
+		state := m.stateForKey(key)
 		if state == nil {
 			break
 		}

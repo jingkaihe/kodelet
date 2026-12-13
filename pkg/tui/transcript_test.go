@@ -740,7 +740,9 @@ func TestBashToolBodyAdvancesElapsedTimeWhileRunning(t *testing.T) {
 		},
 	}
 
-	plain := xansi.Strip(bashToolBody(tool, observedAt.Add(2*time.Second), 120))
+	m := model{captureTranscriptElapsed: true}
+	body := m.renderBashToolBody(tool, observedAt, 120)
+	plain := xansi.Strip(m.renderTranscriptPlaceholders(body, observedAt.Add(2*time.Second)))
 
 	assert.Contains(t, plain, "$ mise run build  ·  9s")
 	assert.Contains(t, plain, "compiling…")
@@ -751,7 +753,9 @@ func TestBashToolBodyUsesStartTimeBeforeFirstUpdate(t *testing.T) {
 	startedAt := time.Date(2026, time.July, 25, 12, 0, 0, 0, time.UTC)
 	tool := toolCall{name: "bash", input: `{"command":"mise run lint"}`, startedAt: startedAt}
 
-	plain := xansi.Strip(bashToolBody(tool, startedAt.Add(2*time.Second), 120))
+	m := model{captureTranscriptElapsed: true}
+	body := m.renderBashToolBody(tool, startedAt, 120)
+	plain := xansi.Strip(m.renderTranscriptPlaceholders(body, startedAt.Add(2*time.Second)))
 
 	assert.Contains(t, plain, "$ mise run lint  ·  2s")
 }

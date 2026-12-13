@@ -648,12 +648,6 @@ func (m *model) renderBashToolsBody(tools []toolCall, now time.Time, width int) 
 	return strings.Join(parts, "\n\n")
 }
 
-func bashToolBody(tool toolCall, now time.Time, width int) string {
-	var meta tooltypes.BashMetadata
-	hasMeta := tool.structured != nil && tooltypes.ExtractMetadata(tool.structured.Metadata, &meta)
-	return bashToolBodyWithElapsed(tool, meta, hasMeta, bashElapsed(tool, meta, now), width)
-}
-
 func (m *model) renderBashToolBody(tool toolCall, now time.Time, width int) string {
 	var meta tooltypes.BashMetadata
 	hasMeta := tool.structured != nil && tooltypes.ExtractMetadata(tool.structured.Metadata, &meta)
@@ -663,10 +657,7 @@ func (m *model) renderBashToolBody(tool toolCall, now time.Time, width int) stri
 			return bashElapsed(tool, meta, now)
 		})
 	}
-	return bashToolBodyWithElapsed(tool, meta, hasMeta, elapsed, width)
-}
 
-func bashToolBodyWithElapsed(tool toolCall, meta tooltypes.BashMetadata, hasMeta bool, elapsed string, width int) string {
 	lines := make([]string, 0, 3)
 	command := strings.TrimSpace(meta.Command)
 	if command == "" {

@@ -360,10 +360,12 @@ func TestTUIUIBrokerUnavailableClosedAndContextCancellation(t *testing.T) {
 	assert.ErrorIs(t, result.err, context.Canceled)
 	assert.Empty(t, result.response.Status)
 
-	manualPrompt := uiPromptState{response: make(chan extensions.UIInputResponse, 1)}
-	assert.False(t, respondUIPrompt(uiPromptState{}, extensions.UIInputResponse{Status: extensions.UIInputStatusSubmitted}))
-	assert.True(t, respondUIPrompt(manualPrompt, extensions.UIInputResponse{Status: extensions.UIInputStatusSubmitted}))
-	assert.False(t, respondUIPrompt(manualPrompt, extensions.UIInputResponse{Status: extensions.UIInputStatusSubmitted}))
+	responses := make(chan extensions.UIInputResponse, 1)
+	tryRespond(nil, extensions.UIInputResponse{})
+	tryRespond(responses, extensions.UIInputResponse{Status: extensions.UIInputStatusSubmitted})
+	tryRespond(responses, extensions.UIInputResponse{Status: extensions.UIInputStatusDismissed})
+	require.Len(t, responses, 1)
+	assert.Equal(t, extensions.UIInputStatusSubmitted, (<-responses).Status)
 }
 
 func TestUIPromptDefaultsRequiredDismissAndEmptySelect(t *testing.T) {
@@ -485,7 +487,7 @@ func TestIdleUIBrokerRejectsUnscopedPrompt(t *testing.T) {
 func TestShortcutUIBrokerNotificationIsAcknowledgedOrRejected(t *testing.T) {
 	m := newModel(context.Background(), Config{})
 	t.Cleanup(m.cancel)
-	m.shortcutCalls[7] = &extensionShortcutCall{conversationKey: m.key}
+	m.shortcutCalls[7] = m.key
 	broker := newTUIUIBrokerForConversation(m.runCh, 7, m.key)
 	resultCh := make(chan uiBrokerResult, 1)
 

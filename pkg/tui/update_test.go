@@ -145,7 +145,7 @@ func TestCancelActiveRunFinishesActiveBlocks(t *testing.T) {
 	assert.Equal(t, 1, m.activeRunID)
 	assert.Equal(t, "cancelling", m.status)
 	assert.False(t, hasActiveThought(m.entries[1].blocks[0]))
-	assert.False(t, hasActiveTool(m.entries[1].blocks[1]))
+	assert.True(t, m.entries[1].blocks[1].tools[0].done)
 	assert.Contains(t, content, "Had 1 Thought")
 	assert.Contains(t, content, "Ran 1 command")
 	assert.NotContains(t, content, "Thinking")
@@ -1084,9 +1084,6 @@ func TestExtensionShortcutOverridesBuiltInComposerBinding(t *testing.T) {
 	require.NotNil(t, cmd)
 	assert.Nil(t, m.historySearch)
 	require.Len(t, m.shortcutCalls, 1)
-	for _, call := range m.shortcutCalls {
-		call.cancel()
-	}
 }
 
 func TestExtensionShortcutDispatchesSupportedTeaKeyMessages(t *testing.T) {
@@ -1111,9 +1108,6 @@ func TestExtensionShortcutDispatchesSupportedTeaKeyMessages(t *testing.T) {
 
 			require.NotNil(t, cmd)
 			require.Len(t, m.shortcutCalls, 1)
-			for _, call := range m.shortcutCalls {
-				call.cancel()
-			}
 		})
 	}
 }
@@ -1168,7 +1162,7 @@ func TestExtensionShortcutSubmitPreservesComposerAndQueuesDuringRun(t *testing.T
 	t.Cleanup(m.cancel)
 	m.running = true
 	m.textarea.SetValue("keep this draft")
-	m.shortcutCalls[7] = &extensionShortcutCall{conversationKey: m.key}
+	m.shortcutCalls[7] = m.key
 
 	updated, cmd := m.Update(extensionShortcutDoneMsg{
 		callID:      7,
@@ -1189,7 +1183,7 @@ func TestExtensionShortcutSubmitDefersUntilHistoryWithoutClearingDraft(t *testin
 	t.Cleanup(m.cancel)
 	m.deferSubmitUntilHistory = true
 	m.textarea.SetValue("keep this draft")
-	m.shortcutCalls[7] = &extensionShortcutCall{conversationKey: m.key}
+	m.shortcutCalls[7] = m.key
 
 	updated, cmd := m.Update(extensionShortcutDoneMsg{
 		callID:      7,
@@ -1216,7 +1210,7 @@ func TestExtensionShortcutSubmitQueuesWhenHistoryAlreadyHasDeferredMessage(t *te
 	t.Cleanup(m.cancel)
 	m.deferSubmitUntilHistory = true
 	m.submitAfterHistoryLoad = "first message"
-	m.shortcutCalls[7] = &extensionShortcutCall{conversationKey: m.key}
+	m.shortcutCalls[7] = m.key
 
 	updated, cmd := m.Update(extensionShortcutDoneMsg{
 		callID:      7,
@@ -1235,7 +1229,7 @@ func TestExtensionShortcutSubmitQueuesWhenHistoryAlreadyHasDeferredMessage(t *te
 func TestExtensionShortcutRejectsInvalidSubmitResult(t *testing.T) {
 	m := newModel(context.Background(), Config{})
 	t.Cleanup(m.cancel)
-	m.shortcutCalls[7] = &extensionShortcutCall{conversationKey: m.key}
+	m.shortcutCalls[7] = m.key
 
 	updated, cmd := m.Update(extensionShortcutDoneMsg{
 		callID:      7,
@@ -1269,7 +1263,7 @@ func TestExtensionShortcutDoesNotOverrideActiveSlashSuggestions(t *testing.T) {
 func TestExtensionShortcutCompletionReportsErrorsWithoutFailingConversation(t *testing.T) {
 	m := newModel(context.Background(), Config{})
 	t.Cleanup(m.cancel)
-	m.shortcutCalls[7] = &extensionShortcutCall{conversationKey: m.key}
+	m.shortcutCalls[7] = m.key
 
 	updated, cmd := m.Update(extensionShortcutDoneMsg{
 		callID:      7,

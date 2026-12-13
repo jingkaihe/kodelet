@@ -260,11 +260,6 @@ type conversationRun struct {
 	cancelled       bool
 }
 
-type extensionShortcutCall struct {
-	conversationKey string
-	cancel          context.CancelFunc
-}
-
 type transcriptElapsedClock struct {
 	markers []rune
 	width   int
@@ -334,7 +329,7 @@ type model struct {
 
 	nextRunID     int
 	runs          map[int]*conversationRun
-	shortcutCalls map[int]*extensionShortcutCall
+	shortcutCalls map[int]string // call ID to conversation key
 	runCh         chan tea.Msg
 
 	terminalTitleEpoch time.Time

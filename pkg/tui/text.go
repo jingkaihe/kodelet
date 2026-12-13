@@ -7,30 +7,6 @@ import (
 	"charm.land/lipgloss/v2"
 )
 
-func rightLabeledBorder(left, right string, width int, label string) string {
-	if width <= 2 {
-		return left + right
-	}
-	fill := []rune(strings.Repeat("─", width-2))
-	label = strings.TrimSpace(label)
-	if label != "" && len(fill) > 2 {
-		label = " " + fitVisible(label, len(fill)-2) + " "
-		labelRunes := []rune(label)
-		start := len(fill) - len(labelRunes) - 1
-		if start < 0 {
-			start = 0
-		}
-		for i, r := range labelRunes {
-			pos := start + i
-			if pos >= len(fill) {
-				break
-			}
-			fill[pos] = r
-		}
-	}
-	return left + string(fill) + right
-}
-
 func padVisible(text string, width int) string {
 	textWidth := lipgloss.Width(text)
 	if textWidth >= width {

@@ -98,21 +98,13 @@ func (m *model) startExtensionShortcut(shortcut extensions.Shortcut) tea.Cmd {
 	conversationKey := state.key
 	target := m.workspaceTargetForState(state)
 
-	baseCtx := m.ctx
-	if baseCtx == nil {
-		baseCtx = context.Background()
-	}
-	callCtx, cancel := context.WithCancel(contextWithTUIConversation(baseCtx, conversationKey))
+	callCtx := contextWithTUIConversation(m.ctx, conversationKey)
 	broker := newTUIUIBrokerForConversation(m.runCh, callID, conversationKey)
 	callCtx = extensions.ContextWithUIInputBroker(callCtx, broker)
-	if m.shortcutCalls == nil {
-		m.shortcutCalls = map[int]*extensionShortcutCall{}
-	}
-	m.shortcutCalls[callID] = &extensionShortcutCall{conversationKey: conversationKey, cancel: cancel}
+	m.shortcutCalls[callID] = conversationKey
 	runner, digest := m.runner, state.shortcutDigest
 	return func() tea.Msg {
 		defer broker.close()
-		defer cancel()
 		result, err := executeRemoteShortcut(callCtx, runner, target, shortcut, digest)
 		return extensionShortcutDoneMsg{
 			callID:      callID,

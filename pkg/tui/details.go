@@ -124,15 +124,6 @@ func hasActiveThought(block assistantBlock) bool {
 	return len(block.thoughts) > 0 && !block.thoughts[len(block.thoughts)-1].done
 }
 
-func hasActiveTool(block assistantBlock) bool {
-	for _, tool := range block.tools {
-		if !tool.done {
-			return true
-		}
-	}
-	return false
-}
-
 func joinThoughts(thoughts []thoughtBlock) string {
 	parts := make([]string, 0, len(thoughts))
 	for _, thought := range thoughts {
