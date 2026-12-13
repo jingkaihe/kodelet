@@ -4,41 +4,48 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChatStreamEvent, ConversationListResponse } from '../types';
 import {
   ChatPage,
+  captureSubmittedStreams,
+  conversationList,
+  createDeferred,
   flushAsyncUpdates,
+  makeConversation,
   mockDeleteConversation,
   mockForkConversation,
-  mockGetChatSettings,
   mockGetConversation,
   mockGetConversations,
   mockNavigate,
-  mockStreamChat,
   mockStreamConversation,
   renderChatWithRunner,
+  sendChatMessage,
   setRouteParams,
   setupChatPageTests,
 } from './ChatPage.testSupport';
+
+const saved = makeConversation('conv-123', { summary: 'Saved task' });
+
+const directoryChats = (cwd: string, count: number, start = 1) =>
+  Array.from({ length: count }, (_, index) => {
+    const number = start + index;
+    const date = `2024-01-${String(number).padStart(2, '0')}T00:00:00Z`;
+    return makeConversation(`conv-${number}`, {
+      createdAt: date,
+      updatedAt: date,
+      summary: `Conversation ${number}`,
+      cwd,
+    });
+  });
 
 describe('ChatPage sidebar polling and conversation management', () => {
   setupChatPageTests();
 
   describe('sidebar polling', () => {
-    const conversation = {
-      id: 'conv-123',
-      createdAt: '2024-01-01T00:00:00Z',
+    const conversation = makeConversation('conv-123', {
       updatedAt: '2024-01-02T00:00:00Z',
-      messageCount: 1,
       summary: 'Running task',
       cwd: '/runner/kodelet',
       isRunning: true,
-    };
-    const response: ConversationListResponse = {
-      conversations: [conversation],
-      total: 1,
-      hasMore: false,
-      limit: 100,
-      offset: 0,
-      cwds: ['/runner/kodelet'],
-    };
+    });
+    const response = conversationList([conversation], { cwds: ['/runner/kodelet'] });
 
     beforeEach(() => {
       mockGetConversations.mockReset().mockResolvedValue(response);
@@ -92,15 +99,8 @@ describe('ChatPage sidebar polling and conversation management', () => {
       vi.useFakeTimers();
       const intervalSpy = vi.spyOn(window, 'setInterval');
       const onRender = vi.fn();
-      const pendingPoll = {
-        resolve: null as ((value: ConversationListResponse) => void) | null,
-      };
-      mockGetConversations.mockResolvedValueOnce(response).mockImplementationOnce(
-        () =>
-          new Promise<ConversationListResponse>((resolve) => {
-            pendingPoll.resolve = resolve;
-          })
-      );
+      const pendingPoll = createDeferred<ConversationListResponse>();
+      mockGetConversations.mockResolvedValueOnce(response).mockReturnValueOnce(pendingPoll.promise);
 
       try {
         render(
@@ -122,7 +122,7 @@ describe('ChatPage sidebar polling and conversation management', () => {
         onRender.mockClear();
 
         await act(async () => {
-          pendingPoll.resolve?.({
+          pendingPoll.resolve({
             ...response,
             conversations: [{ ...conversation }],
             cwds: [...(response.cwds || [])],
@@ -144,15 +144,13 @@ describe('ChatPage sidebar polling and conversation management', () => {
     it('queues visibility refreshes without overlapping polls and aborts superseded or unmounted requests', async () => {
       vi.useFakeTimers();
       const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
-      const pendingPoll = {
-        resolve: null as ((value: ConversationListResponse) => void) | null,
-      };
-      mockGetConversations.mockResolvedValueOnce(response).mockImplementation(
-        () =>
-          new Promise<ConversationListResponse>((resolve) => {
-            pendingPoll.resolve = resolve;
-          })
-      );
+      const pendingPoll = createDeferred<ConversationListResponse>();
+      const queuedPoll = createDeferred<ConversationListResponse>();
+      mockGetConversations
+        .mockResolvedValueOnce(response)
+        .mockReturnValueOnce(pendingPoll.promise)
+        .mockReturnValueOnce(queuedPoll.promise)
+        .mockReturnValueOnce(new Promise(() => {}));
 
       try {
         const { unmount } = render(<ChatPage />);
@@ -174,10 +172,9 @@ describe('ChatPage sidebar polling and conversation management', () => {
         await act(async () => vi.advanceTimersByTimeAsync(10000));
         expect(mockGetConversations).toHaveBeenCalledTimes(2);
 
-        await act(async () => pendingPoll.resolve?.(response));
+        await act(async () => pendingPoll.resolve(response));
         expect(mockGetConversations).toHaveBeenCalledTimes(3);
         const pollSignal = mockGetConversations.mock.calls[2][1] as AbortSignal;
-        const settlePoll = pendingPoll.resolve;
         fireEvent.click(screen.getByRole('button', { name: 'More actions for Running task' }));
         fireEvent.click(screen.getByRole('menuitem', { name: 'Copy' }));
         await flushAsyncUpdates();
@@ -186,7 +183,7 @@ describe('ChatPage sidebar polling and conversation management', () => {
         const signal = mockGetConversations.mock.calls[3][1] as AbortSignal;
         unmount();
         expect(signal.aborted).toBe(true);
-        await act(async () => settlePoll?.(response));
+        await act(async () => queuedPoll.resolve(response));
         fireEvent(document, new Event('visibilitychange'));
         await act(async () => vi.advanceTimersByTimeAsync(15000));
         expect(mockGetConversations).toHaveBeenCalledTimes(4);
@@ -239,16 +236,11 @@ describe('ChatPage sidebar polling and conversation management', () => {
         total: 2,
         conversations: [idleConversation, { ...conversation, id: 'conv-background' }],
       };
-      const pendingPoll = {
-        resolve: null as ((value: ConversationListResponse) => void) | null,
-      };
+      const pendingPoll = createDeferred<ConversationListResponse>();
       const subscriptions: Record<string, { onEvent: (event: ChatStreamEvent) => void }> = {};
-      mockGetConversations.mockResolvedValueOnce(initialResponse).mockImplementationOnce(
-        () =>
-          new Promise<ConversationListResponse>((resolve) => {
-            pendingPoll.resolve = resolve;
-          })
-      );
+      mockGetConversations
+        .mockResolvedValueOnce(initialResponse)
+        .mockReturnValueOnce(pendingPoll.promise);
       mockGetConversation.mockResolvedValue({ ...idleConversation, messages: [], toolResults: {} });
       mockStreamConversation.mockImplementation(async (id, options) => {
         subscriptions[id] = options;
@@ -279,7 +271,7 @@ describe('ChatPage sidebar polling and conversation management', () => {
         expect(screen.getByTestId('conversation-running-indicator-conv-123')).toBeInTheDocument();
 
         await act(async () => {
-          pendingPoll.resolve?.({
+          pendingPoll.resolve({
             ...initialResponse,
             total: 3,
             conversations: [
@@ -303,116 +295,56 @@ describe('ChatPage sidebar polling and conversation management', () => {
   });
 
   it('adds a newly started conversation to the sidebar before refresh', async () => {
-    mockGetConversations.mockResolvedValue({
-      conversations: [
-        {
-          id: 'conv-456',
-          createdAt: '2024-01-01T00:00:00Z',
-          updatedAt: '2024-01-01T00:00:00Z',
-          messageCount: 1,
-          summary: 'Existing conversation',
-        },
-      ],
-      hasMore: false,
-      total: 1,
-      limit: 40,
-      offset: 0,
-    });
-
-    mockGetConversation.mockImplementation(async (id: string) => ({
-      id,
-      createdAt: '2024-01-01T00:00:00Z',
-      updatedAt: '2024-01-01T00:00:00Z',
-      messageCount: 1,
-      messages: [
-        {
-          role: 'user',
-          content: id === 'conv-456' ? 'Existing conversation' : 'Brand new task',
-        },
-      ],
-      toolResults: {},
-    }));
-
-    let streamOptions: { onEvent: (event: ChatStreamEvent) => void } | null = null;
-    mockStreamChat.mockImplementation(
-      async (_request, options) =>
-        new Promise<void>(() => {
-          streamOptions = options as {
-            onEvent: (event: ChatStreamEvent) => void;
-          };
-        })
+    const existing = makeConversation('conv-456', { summary: 'Existing conversation' });
+    mockGetConversations.mockResolvedValue(conversationList([existing]));
+    mockGetConversation.mockImplementation(async (id: string) =>
+      makeConversation(id, {
+        messages: [
+          {
+            role: 'user',
+            content: id === existing.id ? 'Existing conversation' : 'Brand new task',
+          },
+        ],
+        toolResults: {},
+      })
     );
-
+    const streams = captureSubmittedStreams();
     const { rerender } = await renderChatWithRunner();
 
-    await waitFor(() => expect(mockGetConversations).toHaveBeenCalled());
+    await screen.findByTestId('conversation-row-conv-456');
+    sendChatMessage('Brand new task');
+    await waitFor(() => expect(streams).toHaveLength(1));
+    await act(async () =>
+      streams[0].onEvent({ kind: 'conversation', conversation_id: 'conv-123' })
+    );
 
-    fireEvent.change(screen.getByPlaceholderText('Ask kodelet...'), {
-      target: { value: 'Brand new task' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-
-    await waitFor(() => expect(mockStreamChat).toHaveBeenCalled());
-
-    await act(async () => {
-      streamOptions?.onEvent({
-        kind: 'conversation',
-        conversation_id: 'conv-123',
-      });
-    });
-
-    expect(screen.getAllByRole('button', { name: /Brand new task/i })[0]).toBeInTheDocument();
+    expect(screen.getByTestId('conversation-row-conv-123')).toHaveTextContent('Brand new task');
 
     setRouteParams({ id: 'conv-456' });
     rerender(<ChatPage />);
 
     await waitFor(() => expect(mockGetConversation).toHaveBeenCalledWith('conv-456'));
-    expect(screen.getAllByRole('button', { name: /Brand new task/i })[0]).toBeInTheDocument();
+    expect(screen.getByTestId('conversation-row-conv-123')).toHaveTextContent('Brand new task');
   });
 
   it('keeps a new runner conversation in its directory group while streaming', async () => {
-    mockGetConversations.mockResolvedValue({
-      conversations: [
-        {
-          id: 'conv-existing',
-          createdAt: '2024-01-01T00:00:00Z',
-          updatedAt: '2024-01-01T00:00:00Z',
-          messageCount: 1,
-          summary: 'Existing conversation',
-          cwd: '/runner/kodelet',
-          runnerId: 'runner-1',
-        },
-      ],
-      hasMore: false,
-      total: 1,
-      limit: 100,
-      offset: 0,
+    const existing = makeConversation('conv-existing', {
+      summary: 'Existing conversation',
+      cwd: '/runner/kodelet',
+      runnerId: 'runner-1',
     });
-
-    let streamOptions: { onEvent: (event: ChatStreamEvent) => void } | null = null;
-    mockStreamChat.mockImplementation(
-      async (_request, options) =>
-        new Promise<void>(() => {
-          streamOptions = options as { onEvent: (event: ChatStreamEvent) => void };
-        })
-    );
-
+    mockGetConversations.mockResolvedValue(conversationList([existing]));
+    const streams = captureSubmittedStreams();
     const { container } = await renderChatWithRunner();
 
     await screen.findByTestId('conversation-row-conv-existing');
-    await waitFor(() => expect(mockGetChatSettings).toHaveBeenCalled());
-    fireEvent.change(screen.getByPlaceholderText('Ask kodelet...'), {
-      target: { value: 'Brand new task' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-
-    await waitFor(() => expect(mockStreamChat).toHaveBeenCalled());
-    const conversationId = mockStreamChat.mock.calls[0]?.[0]?.conversationId as string;
-
+    sendChatMessage('Brand new task');
+    await waitFor(() => expect(streams).toHaveLength(1));
+    const [stream] = streams;
     await act(async () => {
-      streamOptions?.onEvent({
+      stream.onEvent({
         kind: 'conversation',
-        conversation_id: conversationId,
+        conversation_id: stream.conversationId,
         cwd: '/runner/kodelet',
       });
     });
@@ -422,29 +354,10 @@ describe('ChatPage sidebar polling and conversation management', () => {
   });
 
   it('forks a conversation from the sidebar menu', async () => {
-    mockGetConversations.mockResolvedValue({
-      conversations: [
-        {
-          id: 'conv-123',
-          createdAt: '2024-01-01T00:00:00Z',
-          updatedAt: '2024-01-01T00:00:00Z',
-          messageCount: 1,
-          summary: 'Enabled resumable webUI conversation',
-        },
-      ],
-      hasMore: false,
-      total: 1,
-      limit: 40,
-      offset: 0,
-    });
-
+    mockGetConversations.mockResolvedValue(conversationList([saved]));
     render(<ChatPage />);
 
-    fireEvent.click(
-      await screen.findByRole('button', {
-        name: /More actions for Enabled resumable webUI conversation/i,
-      })
-    );
+    fireEvent.click(await screen.findByRole('button', { name: 'More actions for Saved task' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Copy' }));
 
     await waitFor(() => expect(mockForkConversation).toHaveBeenCalledWith('conv-123'));
@@ -452,41 +365,13 @@ describe('ChatPage sidebar polling and conversation management', () => {
   });
 
   it('deletes the active conversation from the sidebar menu', async () => {
-    setRouteParams({ id: 'conv-123' });
-    mockGetConversations.mockResolvedValue({
-      conversations: [
-        {
-          id: 'conv-123',
-          createdAt: '2024-01-01T00:00:00Z',
-          updatedAt: '2024-01-01T00:00:00Z',
-          messageCount: 1,
-          summary: 'Enabled resumable webUI conversation',
-        },
-      ],
-      hasMore: false,
-      total: 1,
-      limit: 40,
-      offset: 0,
-    });
-    mockGetConversation.mockResolvedValue({
-      id: 'conv-123',
-      createdAt: '2024-01-01T00:00:00Z',
-      updatedAt: '2024-01-01T00:00:00Z',
-      messageCount: 1,
-      summary: 'Enabled resumable webUI conversation',
-      messages: [],
-      toolResults: {},
-    });
-
+    setRouteParams({ id: saved.id });
+    mockGetConversations.mockResolvedValue(conversationList([saved]));
+    mockGetConversation.mockResolvedValue({ ...saved, messages: [], toolResults: {} });
     render(<ChatPage />);
 
-    await waitFor(() => expect(mockGetConversation).toHaveBeenCalledWith('conv-123'));
-
-    fireEvent.click(
-      screen.getByRole('button', {
-        name: /More actions for Enabled resumable webUI conversation/i,
-      })
-    );
+    await waitFor(() => expect(mockGetConversation).toHaveBeenCalledWith(saved.id));
+    fireEvent.click(screen.getByRole('button', { name: 'More actions for Saved task' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Delete' }));
 
     await waitFor(() => expect(mockDeleteConversation).toHaveBeenCalledWith('conv-123'));
@@ -494,21 +379,13 @@ describe('ChatPage sidebar polling and conversation management', () => {
   });
 
   it('groups recent chats by cwd and lets directories collapse independently', async () => {
-    mockGetConversations.mockResolvedValueOnce({
-      conversations: Array.from({ length: 12 }, (_, index) => ({
-        id: `conv-${index + 1}`,
-        createdAt: `2024-01-${String(index + 1).padStart(2, '0')}T00:00:00Z`,
-        updatedAt: `2024-01-${String(index + 1).padStart(2, '0')}T00:00:00Z`,
-        messageCount: 1,
-        summary: `Conversation ${index + 1}`,
-        cwd: index < 6 ? '/workspace/a' : index < 10 ? '/workspace/b' : '/workspace/c',
-      })),
-      hasMore: false,
-      total: 12,
-      limit: 100,
-      offset: 0,
-    });
-
+    mockGetConversations.mockResolvedValueOnce(
+      conversationList([
+        ...directoryChats('/workspace/a', 6),
+        ...directoryChats('/workspace/b', 4, 7),
+        ...directoryChats('/workspace/c', 2, 11),
+      ])
+    );
     render(<ChatPage />);
 
     await waitFor(() => expect(mockGetConversations).toHaveBeenCalled());
@@ -532,30 +409,14 @@ describe('ChatPage sidebar polling and conversation management', () => {
   });
 
   it('shows a compact home cwd label in recent chats and hides sidebar metadata', async () => {
-    mockGetConversation.mockResolvedValue({
-      id: 'conv-123',
+    const chat = makeConversation('conv-123', {
+      summary: 'Conversation 1',
       cwd: '~/workspace/kodelet',
-      messages: [],
-      toolResults: {},
     });
-    mockGetConversations.mockResolvedValue({
-      conversations: [
-        {
-          id: 'conv-123',
-          createdAt: '2024-01-01T00:00:00Z',
-          updatedAt: '2024-01-01T00:00:00Z',
-          messageCount: 1,
-          summary: 'Conversation 1',
-          cwd: '~/workspace/kodelet',
-        },
-      ],
-      hasMore: false,
-      total: 1,
-      limit: 100,
-      offset: 0,
-    });
+    mockGetConversation.mockResolvedValue({ ...chat, messages: [], toolResults: {} });
+    mockGetConversations.mockResolvedValue(conversationList([chat]));
 
-    setRouteParams({ id: 'conv-123' });
+    setRouteParams({ id: chat.id });
     render(<ChatPage />);
 
     expect(
@@ -565,124 +426,46 @@ describe('ChatPage sidebar polling and conversation management', () => {
     expect(screen.queryByText(/^Mode:/)).not.toBeInTheDocument();
   });
 
-  it('reveals more conversations within an expanded directory', async () => {
-    mockGetConversations.mockResolvedValue({
-      conversations: Array.from({ length: 12 }, (_, index) => ({
-        id: `conv-${index + 1}`,
-        createdAt: `2024-01-${String(index + 1).padStart(2, '0')}T00:00:00Z`,
-        updatedAt: `2024-01-${String(index + 1).padStart(2, '0')}T00:00:00Z`,
-        messageCount: 1,
-        summary: `Conversation ${index + 1}`,
-        cwd: '/workspace/kodelet',
-      })),
-      hasMore: false,
-      total: 12,
-      limit: 100,
-      offset: 0,
-    });
-
+  it('expands a directory in pages and can show less before the last page', async () => {
+    mockGetConversations.mockResolvedValue(
+      conversationList(directoryChats('/workspace/kodelet', 25))
+    );
     render(<ChatPage />);
 
-    await waitFor(() => expect(mockGetConversations).toHaveBeenCalled());
-    expect(screen.getByText('Conversation 10')).toBeInTheDocument();
+    expect(await screen.findByText('Conversation 10')).toBeInTheDocument();
     expect(screen.queryByText('Conversation 11')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Show 2 more' })).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Show 2 more' }));
-
-    await waitFor(() => expect(screen.getByText('Conversation 11')).toBeInTheDocument());
-    expect(screen.getByText('Conversation 12')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Show less' })).toBeInTheDocument();
-  });
-
-  it('lets an expanded directory show less before all conversations are revealed', async () => {
-    mockGetConversations.mockResolvedValue({
-      conversations: Array.from({ length: 25 }, (_, index) => ({
-        id: `conv-${index + 1}`,
-        createdAt: `2024-01-${String((index % 28) + 1).padStart(2, '0')}T00:00:00Z`,
-        updatedAt: `2024-01-${String((index % 28) + 1).padStart(2, '0')}T00:00:00Z`,
-        messageCount: 1,
-        summary: `Conversation ${index + 1}`,
-        cwd: '/workspace/kodelet',
-      })),
-      hasMore: false,
-      total: 25,
-      limit: 100,
-      offset: 0,
-    });
-
-    render(<ChatPage />);
-
-    await waitFor(() => expect(mockGetConversations).toHaveBeenCalled());
-    expect(screen.getByRole('button', { name: 'Show 10 more' })).toBeInTheDocument();
-
     fireEvent.click(screen.getByRole('button', { name: 'Show 10 more' }));
-
-    await waitFor(() => expect(screen.getByText('Conversation 20')).toBeInTheDocument());
+    expect(await screen.findByText('Conversation 20')).toBeInTheDocument();
     expect(screen.queryByText('Conversation 21')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Show less' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Show 5 more' })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Show less' }));
-
-    await waitFor(() => expect(screen.queryByText('Conversation 11')).not.toBeInTheDocument());
-    expect(screen.getByRole('button', { name: 'Show 10 more' })).toBeInTheDocument();
+    expect(screen.queryByText('Conversation 11')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Show 10 more' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Show 5 more' }));
+    expect(await screen.findByText('Conversation 25')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Show \d+ more/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Show less' })).toBeInTheDocument();
   });
 
   it('disables delete for the active conversation while it is streaming', async () => {
-    setRouteParams({ id: 'conv-123' });
-
-    mockGetConversations.mockResolvedValue({
-      conversations: [
-        {
-          id: 'conv-123',
-          createdAt: '2024-01-01T00:00:00Z',
-          updatedAt: '2024-01-01T00:00:00Z',
-          messageCount: 1,
-          summary: 'Enabled resumable webUI conversation',
-        },
-      ],
-      hasMore: false,
-      total: 1,
-      limit: 40,
-      offset: 0,
-    });
+    setRouteParams({ id: saved.id });
+    mockGetConversations.mockResolvedValue(conversationList([saved]));
     mockGetConversation.mockResolvedValue({
+      ...saved,
       runnerId: 'runner-1',
-      id: 'conv-123',
-      createdAt: '2024-01-01T00:00:00Z',
-      updatedAt: '2024-01-01T00:00:00Z',
-      messageCount: 1,
-      summary: 'Enabled resumable webUI conversation',
       messages: [],
       toolResults: {},
     });
-    mockStreamChat.mockImplementation(
-      async (_request, options) =>
-        new Promise(() => {
-          options.onEvent({
-            kind: 'conversation',
-            conversation_id: 'conv-123',
-          } as ChatStreamEvent);
-        })
-    );
+    const streams = captureSubmittedStreams();
 
     render(<ChatPage />);
+    await waitFor(() => expect(mockGetConversation).toHaveBeenCalledWith(saved.id));
+    sendChatMessage('continue');
+    await waitFor(() => expect(streams).toHaveLength(1));
+    await act(async () => streams[0].onEvent({ kind: 'conversation', conversation_id: saved.id }));
 
-    await waitFor(() => expect(mockGetConversation).toHaveBeenCalledWith('conv-123'));
-
-    fireEvent.change(await screen.findByPlaceholderText('Ask kodelet...'), {
-      target: { value: 'continue' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-
-    await waitFor(() => expect(mockStreamChat).toHaveBeenCalled());
-
-    fireEvent.click(
-      screen.getByRole('button', {
-        name: /More actions for Enabled resumable webUI conversation/i,
-      })
-    );
+    fireEvent.click(screen.getByRole('button', { name: 'More actions for Saved task' }));
     expect(screen.getByRole('menuitem', { name: 'Delete' })).toBeDisabled();
     expect(mockDeleteConversation).not.toHaveBeenCalled();
   });

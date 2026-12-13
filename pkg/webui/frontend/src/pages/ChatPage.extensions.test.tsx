@@ -1,9 +1,13 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { assert, describe, expect, it, vi } from 'vitest';
 import type { ChatStreamEvent, UIWidgetEvent } from '../types';
 import {
   ChatPage,
+  captureConversationStreams,
+  captureSubmittedStreams,
+  conversationList,
+  makeConversation,
   mockGetConversation,
   mockGetConversations,
   mockNavigate,
@@ -12,10 +16,62 @@ import {
   mockStreamChat,
   mockStreamConversation,
   renderChatWithRunner,
+  sendChatMessage,
   setRouteParams,
   setupChatPageTests,
   waitForTerminalAccess,
 } from './ChatPage.testSupport';
+
+const agentWidget = {
+  key: 'subagent-widget',
+  extension_id: 'subagent',
+  id: 'background-agents',
+};
+
+const task = makeConversation('conv-123', {
+  summary: 'Running task',
+  updatedAt: '2024-01-03T00:00:00Z',
+});
+const running = { ...task, isRunning: true };
+const inputRequest: ChatStreamEvent = {
+  kind: 'ui-input-request',
+  conversation_id: task.id,
+  ui_input: {
+    id: 'input-1',
+    title: 'Need background input',
+    message: 'Answer for background run',
+  },
+};
+
+const openTask = async (source: 'resumed' | 'submitted') => {
+  if (source === 'resumed') {
+    const observers = captureConversationStreams();
+    setRouteParams({ id: task.id });
+    const { rerender } = render(<ChatPage />);
+    await waitFor(() => expect(observers).toHaveLength(1));
+    expect(observers[0].conversationId).toBe(task.id);
+    return { rerender, stream: observers[0] };
+  }
+
+  const streams = captureSubmittedStreams();
+  const { rerender } = await renderChatWithRunner();
+  sendChatMessage('start running task');
+  await waitFor(() => expect(streams).toHaveLength(1));
+  const [stream] = streams;
+  await act(async () => stream.onEvent({ kind: 'conversation', conversation_id: task.id }));
+  return { rerender, stream };
+};
+
+const submitAnswer = async (value: string) => {
+  fireEvent.change(screen.getByTestId('ui-input-response'), { target: { value } });
+  fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
+  await waitFor(() =>
+    expect(mockRespondToUIInput).toHaveBeenCalledWith('conv-123', 'input-1', {
+      status: 'submitted',
+      value,
+    })
+  );
+};
 
 describe('ChatPage extension widgets and UI requests', () => {
   setupChatPageTests();
@@ -25,23 +81,12 @@ describe('ChatPage extension widgets and UI requests', () => {
     'belowComposer',
   ])('restores %s extension widgets folded by default and preserves fold state', async (placement) => {
     setRouteParams({ id: 'conv-123' });
-    mockGetConversation.mockResolvedValue({
-      id: 'conv-123',
-      createdAt: '2026-08-29T00:00:00Z',
-      updatedAt: '2026-08-29T00:00:00Z',
-      messageCount: 1,
-      messages: [],
-      toolResults: {},
-    });
-    let streamListener: ((event: ChatStreamEvent) => void) | null = null;
-    mockStreamConversation.mockImplementation(async (_id, options) => {
-      streamListener = (options as { onEvent: (event: ChatStreamEvent) => void }).onEvent;
-      return new Promise(() => undefined);
-    });
+    mockGetConversation.mockResolvedValue(
+      makeConversation('conv-123', { messages: [], toolResults: {} })
+    );
+    const streams = captureConversationStreams();
     const widget: UIWidgetEvent = {
-      key: 'subagent-widget',
-      extension_id: 'subagent',
-      id: 'background-agents',
+      ...agentWidget,
       placement,
       frame: {
         sequence: 4,
@@ -64,9 +109,10 @@ describe('ChatPage extension widgets and UI requests', () => {
 
     render(<ChatPage />);
 
-    await waitFor(() => expect(streamListener).not.toBeNull());
+    await waitFor(() => expect(streams).toHaveLength(1));
+    const [stream] = streams;
     await act(async () => {
-      streamListener?.({
+      stream.onEvent({
         kind: 'ui-widgets',
         conversation_id: 'conv-123',
         ui_widgets: [widget],
@@ -91,63 +137,35 @@ describe('ChatPage extension widgets and UI requests', () => {
       'extension-widget-content'
     );
 
-    for (const expanded of [true, false]) {
-      if (!expanded) {
-        widgetToggle.focus();
-        await userEvent.keyboard('{Enter}');
-      }
-      const detail = expanded ? 'Expanded widget update' : 'Collapsed widget update';
-      await act(async () => {
-        streamListener?.({
-          kind: 'ui-widget',
-          conversation_id: 'conv-123',
-          ui_widget: {
-            ...widget,
-            frame: {
-              sequence: expanded ? 5 : 6,
-              lines: [widget.frame.lines[0], detail],
-            },
-          },
-        });
-      });
+    const update = (ui_widget: UIWidgetEvent) => {
+      stream.onEvent({ kind: 'ui-widget', conversation_id: 'conv-123', ui_widget });
+    };
+    const header = widget.frame.lines[0];
+    await act(async () => {
+      update({ ...widget, frame: { sequence: 5, lines: [header, 'Expanded widget update'] } });
+    });
+    expect(widgetToggle).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText('Expanded widget update')).toBeVisible();
 
-      expect(widgetToggle).toHaveAttribute('aria-expanded', String(expanded));
-      if (expanded) {
-        expect(screen.getByText(detail)).toBeVisible();
-      } else {
-        expect(screen.queryByText(detail)).not.toBeInTheDocument();
-      }
-    }
+    widgetToggle.focus();
+    await userEvent.keyboard('{Enter}');
+    await act(async () => {
+      update({ ...widget, frame: { sequence: 6, lines: [header, 'Collapsed widget update'] } });
+    });
+    expect(widgetToggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByText('Collapsed widget update')).not.toBeInTheDocument();
     await userEvent.keyboard('{Enter}');
     expect(widgetToggle).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByText('Collapsed widget update')).toBeVisible();
 
+    const restarted = {
+      ...widget,
+      generation: '0:2',
+      frame: { sequence: 1, lines: ['Restarted agent generation'] },
+    };
     await act(async () => {
-      streamListener?.({
-        kind: 'ui-widget',
-        conversation_id: 'conv-123',
-        ui_widget: {
-          key: 'subagent-widget',
-          extension_id: 'subagent',
-          generation: '0:2',
-          id: 'background-agents',
-          placement,
-          frame: { sequence: 1, lines: ['Restarted agent generation'] },
-        },
-      });
-      streamListener?.({
-        kind: 'ui-widget',
-        conversation_id: 'conv-123',
-        ui_widget: {
-          key: 'subagent-widget',
-          extension_id: 'subagent',
-          generation: '0:1',
-          id: 'background-agents',
-          placement,
-          frame: { sequence: 5, lines: [] },
-          removed: true,
-        },
-      });
+      update(restarted);
+      update({ ...widget, generation: '0:1', frame: { sequence: 5, lines: [] }, removed: true });
     });
 
     expect(screen.getByText('Restarted agent generation')).toBeInTheDocument();
@@ -161,31 +179,8 @@ describe('ChatPage extension widgets and UI requests', () => {
     ).toBeNull();
 
     await act(async () => {
-      streamListener?.({
-        kind: 'ui-widget',
-        conversation_id: 'conv-123',
-        ui_widget: {
-          key: 'subagent-widget',
-          extension_id: 'subagent',
-          generation: '0:2',
-          id: 'background-agents',
-          placement,
-          frame: { sequence: 3, lines: [] },
-          removed: true,
-        },
-      });
-      streamListener?.({
-        kind: 'ui-widget',
-        conversation_id: 'conv-123',
-        ui_widget: {
-          key: 'subagent-widget',
-          extension_id: 'subagent',
-          generation: '0:2',
-          id: 'background-agents',
-          placement,
-          frame: { sequence: 2, lines: ['Delayed stale update'] },
-        },
-      });
+      update({ ...restarted, frame: { sequence: 3, lines: [] }, removed: true });
+      update({ ...restarted, frame: { sequence: 2, lines: ['Delayed stale update'] } });
     });
 
     expect(screen.queryByText('Restarted agent generation')).not.toBeInTheDocument();
@@ -194,43 +189,33 @@ describe('ChatPage extension widgets and UI requests', () => {
 
   it('keeps a background-agent widget visible after the parent turn completes', async () => {
     setRouteParams({ id: 'conv-123' });
-    const streamListeners: Array<(event: ChatStreamEvent) => void> = [];
-    mockGetConversation.mockResolvedValue({
-      runnerId: 'runner-1',
-      id: 'conv-123',
-      createdAt: '2026-08-29T00:00:00Z',
-      updatedAt: '2026-08-29T00:00:00Z',
-      messageCount: 1,
-      messages: [],
-      toolResults: {},
-    });
-    mockStreamConversation.mockImplementation(async (_id, options) => {
-      streamListeners.push((options as { onEvent: (event: ChatStreamEvent) => void }).onEvent);
-      return new Promise(() => undefined);
-    });
+    const streams = captureConversationStreams();
+    mockGetConversation.mockResolvedValue(
+      makeConversation('conv-123', {
+        runnerId: 'runner-1',
+        messages: [],
+        toolResults: {},
+      })
+    );
+    const widget: UIWidgetEvent = {
+      ...agentWidget,
+      placement: 'aboveComposer',
+      frame: { sequence: 1, lines: ['Background agents  1 active'] },
+    };
     mockStreamChat.mockImplementation(async (_request, options) => {
       const onEvent = (options as { onEvent: (event: ChatStreamEvent) => void }).onEvent;
       onEvent({
         kind: 'ui-widget',
         conversation_id: 'conv-123',
         ui_widget_revision: '100:1',
-        ui_widget: {
-          key: 'subagent-widget',
-          extension_id: 'subagent',
-          id: 'background-agents',
-          placement: 'aboveComposer',
-          frame: { sequence: 1, lines: ['Background agents  1 active'] },
-        },
+        ui_widget: widget,
       });
       onEvent({ kind: 'done', conversation_id: 'conv-123' });
     });
 
     render(<ChatPage />);
     await waitFor(() => expect(mockGetConversation).toHaveBeenCalledWith('conv-123'));
-    fireEvent.change(await screen.findByPlaceholderText('Ask kodelet...'), {
-      target: { value: 'delegate this task' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    sendChatMessage('delegate this task');
 
     await waitFor(() => expect(mockStreamChat).toHaveBeenCalled());
     await waitFor(() =>
@@ -239,42 +224,34 @@ describe('ChatPage extension widgets and UI requests', () => {
       )
     );
     expect(screen.queryByRole('button', { name: 'Stop' })).not.toBeInTheDocument();
-    await waitFor(() => expect(mockStreamConversation.mock.calls.length).toBeGreaterThanOrEqual(2));
-
-    await act(async () => {
-      streamListeners[streamListeners.length - 1]?.({
-        kind: 'ui-widgets',
-        conversation_id: 'conv-123',
-        ui_widget_revision: '100:0',
-        ui_widgets: [],
+    await waitFor(() => expect(streams.length).toBeGreaterThanOrEqual(2));
+    const observer = streams[streams.length - 1];
+    const clearWidgets = (revision: string) =>
+      act(async () => {
+        observer.onEvent({
+          kind: 'ui-widgets',
+          conversation_id: 'conv-123',
+          ui_widget_revision: revision,
+          ui_widgets: [],
+        });
       });
-    });
+    await clearWidgets('100:0');
 
     expect(screen.getByTestId('extension-widgets-aboveComposer')).toHaveTextContent(
       'Background agents 1 active'
     );
 
-    await act(async () => {
-      streamListeners[streamListeners.length - 1]?.({
-        kind: 'ui-widgets',
-        conversation_id: 'conv-123',
-        ui_widget_revision: '100:2',
-        ui_widgets: [],
-      });
-    });
+    await clearWidgets('100:2');
 
     expect(screen.queryByTestId('extension-widgets-aboveComposer')).not.toBeInTheDocument();
 
     await act(async () => {
-      streamListeners[streamListeners.length - 1]?.({
+      observer.onEvent({
         kind: 'ui-widget',
         conversation_id: 'conv-123',
         ui_widget_revision: '100:1',
         ui_widget: {
-          key: 'subagent-widget',
-          extension_id: 'subagent',
-          id: 'background-agents',
-          placement: 'aboveComposer',
+          ...widget,
           frame: { sequence: 1, lines: ['Delayed stale widget'] },
         },
       });
@@ -284,111 +261,34 @@ describe('ChatPage extension widgets and UI requests', () => {
   });
 
   it('closes conversation search when a blocking UI request arrives', async () => {
-    mockGetConversations.mockResolvedValue({
-      conversations: [
-        {
-          id: 'conv-123',
-          createdAt: '2024-01-01T00:00:00Z',
-          updatedAt: '2024-01-03T00:00:00Z',
-          messageCount: 1,
-          summary: 'Running task',
-          isRunning: true,
-        },
-      ],
-      hasMore: false,
-      total: 1,
-      limit: 40,
-      offset: 0,
-    });
-    let streamOptions: { onEvent: (event: ChatStreamEvent) => void } | null = null;
-    mockStreamConversation.mockImplementation(
-      async (_conversationId, options) =>
-        new Promise<void>(() => {
-          streamOptions = options as {
-            onEvent: (event: ChatStreamEvent) => void;
-          };
-        })
-    );
-
+    mockGetConversations.mockResolvedValue(conversationList([running]));
+    const streams = captureConversationStreams();
     render(<ChatPage />);
 
-    await waitFor(() => expect(streamOptions).not.toBeNull());
+    await waitFor(() => expect(streams).toHaveLength(1));
+    const [stream] = streams;
     fireEvent.click(screen.getByTestId('sidebar-search-toggle'));
     expect(screen.getByRole('dialog', { name: 'Search conversations' })).toBeInTheDocument();
 
-    await act(async () => {
-      streamOptions?.onEvent({
-        kind: 'ui-input-request',
-        conversation_id: 'conv-123',
-        ui_input: {
-          id: 'input-1',
-          title: 'Need input',
-          message: 'Answer for the running task',
-        },
-      });
-    });
+    await act(async () => stream.onEvent(inputRequest));
 
     expect(screen.queryByTestId('conversation-search-dialog')).not.toBeInTheDocument();
     expect(screen.getByTestId('ui-input-dialog')).toBeInTheDocument();
     await waitFor(() => expect(screen.getByTestId('ui-input-response')).toHaveFocus());
 
-    await act(async () => {
-      streamOptions?.onEvent({
-        kind: 'ui-request-end',
-        conversation_id: 'other-conversation',
-        ui_request_id: 'input-1',
+    const endRequest = (conversationId: string, requestId: string) =>
+      act(async () => {
+        stream.onEvent({
+          kind: 'ui-request-end',
+          conversation_id: conversationId,
+          ui_request_id: requestId,
+        });
       });
-    });
+    await endRequest('other-conversation', 'input-1');
     expect(screen.getByTestId('ui-input-dialog')).toBeInTheDocument();
-    await act(async () => {
-      streamOptions?.onEvent({
-        kind: 'ui-request-end',
-        conversation_id: 'conv-123',
-        ui_request_id: 'old-input',
-      });
-    });
+    await endRequest('conv-123', 'old-input');
     expect(screen.getByTestId('ui-input-dialog')).toBeInTheDocument();
-    await act(async () => {
-      streamOptions?.onEvent({
-        kind: 'ui-request-end',
-        conversation_id: 'conv-123',
-        ui_request_id: 'input-1',
-      });
-    });
-    expect(screen.queryByTestId('ui-input-dialog')).not.toBeInTheDocument();
-    expect(mockRespondToUIInput).not.toHaveBeenCalled();
-    expect(mockStopConversation).not.toHaveBeenCalled();
-  });
-
-  it('observes a running conversation without offering UI takeover', async () => {
-    setRouteParams({ id: 'conv-123' });
-    mockGetConversations.mockResolvedValue({
-      conversations: [
-        {
-          id: 'conv-123',
-          createdAt: '2024-01-01T00:00:00Z',
-          updatedAt: '2024-01-03T00:00:00Z',
-          messageCount: 1,
-          summary: 'Running task',
-          isRunning: true,
-        },
-      ],
-      hasMore: false,
-      total: 1,
-      limit: 40,
-      offset: 0,
-    });
-    mockGetConversation.mockResolvedValue({
-      id: 'conv-123',
-      messages: [],
-      toolResults: {},
-      isRunning: true,
-    });
-    mockStreamConversation.mockImplementation(async () => new Promise<void>(() => {}));
-    render(<ChatPage />);
-    await waitFor(() => expect(mockStreamConversation).toHaveBeenCalled());
-    expect(screen.getByTestId('conversation-running-indicator-conv-123')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Take control' })).not.toBeInTheDocument();
+    await endRequest('conv-123', 'input-1');
     expect(screen.queryByTestId('ui-input-dialog')).not.toBeInTheDocument();
     expect(mockRespondToUIInput).not.toHaveBeenCalled();
     expect(mockStopConversation).not.toHaveBeenCalled();
@@ -408,52 +308,18 @@ describe('ChatPage extension widgets and UI requests', () => {
         dispatchEvent: vi.fn(),
       }))
     );
-    mockGetConversations.mockResolvedValue({
-      conversations: [
-        {
-          id: 'conv-123',
-          createdAt: '2024-01-01T00:00:00Z',
-          updatedAt: '2024-01-03T00:00:00Z',
-          messageCount: 1,
-          summary: 'Running task',
-          isRunning: true,
-        },
-        {
-          id: 'conv-456',
-          createdAt: '2024-01-01T00:00:00Z',
-          updatedAt: '2024-01-02T00:00:00Z',
-          messageCount: 1,
-          summary: 'Current task',
-        },
-      ],
-      hasMore: false,
-      total: 2,
-      limit: 40,
-      offset: 0,
-    });
-    mockGetConversation.mockResolvedValue({
-      runnerId: 'runner-1',
-      id: 'conv-456',
-      createdAt: '2024-01-01T00:00:00Z',
-      updatedAt: '2024-01-01T00:00:00Z',
-      messageCount: 1,
+    const current = makeConversation('conv-456', {
       summary: 'Current task',
+      updatedAt: '2024-01-02T00:00:00Z',
+    });
+    mockGetConversations.mockResolvedValue(conversationList([running, current]));
+    mockGetConversation.mockResolvedValue({
+      ...current,
+      runnerId: 'runner-1',
       messages: [],
       toolResults: {},
     });
-
-    let streamOptions: { onEvent: (event: ChatStreamEvent) => void } | null = null;
-    mockStreamConversation.mockImplementation(
-      async (conversationId, options) =>
-        new Promise<void>(() => {
-          if (conversationId === 'conv-123') {
-            streamOptions = options as {
-              onEvent: (event: ChatStreamEvent) => void;
-            };
-          }
-        })
-    );
-    mockRespondToUIInput.mockResolvedValue({ success: true });
+    const streams = captureConversationStreams();
 
     setRouteParams({ id: 'conv-456' });
     render(<ChatPage />);
@@ -465,17 +331,9 @@ describe('ChatPage extension widgets and UI requests', () => {
     fireEvent.click(screen.getByTestId('workspace-tools-toggle'));
     await screen.findByTestId('terminal-panel');
 
-    await act(async () => {
-      streamOptions?.onEvent({
-        kind: 'ui-input-request',
-        conversation_id: 'conv-123',
-        ui_input: {
-          id: 'input-1',
-          title: 'Need background input',
-          message: 'Answer for background run',
-        },
-      });
-    });
+    const background = streams.find((stream) => stream.conversationId === task.id);
+    assert.isDefined(background);
+    await act(async () => background.onEvent(inputRequest));
 
     expect(screen.getByTestId('ui-input-dialog')).toBeInTheDocument();
     expect(screen.getByText('Need background input')).toBeInTheDocument();
@@ -484,202 +342,34 @@ describe('ChatPage extension widgets and UI requests', () => {
     fireEvent.keyDown(screen.getByTestId('ui-input-response'), { key: 'Tab' });
     expect(screen.getByTestId('ui-input-response')).toHaveFocus();
 
-    fireEvent.change(screen.getByTestId('ui-input-response'), {
-      target: { value: 'yes' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
-
-    await waitFor(() =>
-      expect(mockRespondToUIInput).toHaveBeenCalledWith('conv-123', 'input-1', {
-        status: 'submitted',
-        value: 'yes',
-      })
-    );
+    await submitAnswer('yes');
   });
 
-  it('shows blocking UI prompts from a resumed stream after switching conversations', async () => {
-    mockGetConversations.mockResolvedValue({
-      conversations: [
-        {
-          id: 'conv-123',
-          createdAt: '2024-01-01T00:00:00Z',
-          updatedAt: '2024-01-03T00:00:00Z',
-          messageCount: 1,
-          summary: 'Running task',
-        },
-        {
-          id: 'conv-456',
-          createdAt: '2024-01-01T00:00:00Z',
-          updatedAt: '2024-01-02T00:00:00Z',
-          messageCount: 1,
-          summary: 'Other task',
-        },
-      ],
-      hasMore: false,
-      total: 2,
-      limit: 40,
-      offset: 0,
+  it.each([
+    'resumed',
+    'submitted',
+  ] as const)('answers a blocking prompt from a %s stream after switching conversations', async (source) => {
+    const other = makeConversation('conv-456', {
+      summary: 'Other task',
+      updatedAt: '2024-01-02T00:00:00Z',
     });
+    mockGetConversations.mockResolvedValue(conversationList([task, other]));
     mockGetConversation.mockImplementation(async (id: string) => ({
-      id,
-      createdAt: '2024-01-01T00:00:00Z',
-      updatedAt: '2024-01-01T00:00:00Z',
-      messageCount: 1,
-      summary: id === 'conv-456' ? 'Other task' : 'Running task',
+      ...(id === other.id ? other : task),
       messages: [],
       toolResults: {},
     }));
 
-    let streamOptions: { onEvent: (event: ChatStreamEvent) => void } | null = null;
-    mockStreamConversation.mockImplementation(
-      async (conversationId, options) =>
-        new Promise<void>(() => {
-          if (conversationId === 'conv-123') {
-            streamOptions = options as {
-              onEvent: (event: ChatStreamEvent) => void;
-            };
-          }
-        })
-    );
-    mockRespondToUIInput.mockResolvedValue({ success: true });
-
-    setRouteParams({ id: 'conv-123' });
-    const { rerender } = render(<ChatPage />);
-
-    await waitFor(() =>
-      expect(mockStreamConversation).toHaveBeenCalledWith('conv-123', expect.any(Object))
-    );
-
+    const { rerender, stream } = await openTask(source);
     fireEvent.click(screen.getByText('Other task'));
     expect(mockNavigate).toHaveBeenCalledWith('/c/conv-456');
-
-    setRouteParams({ id: 'conv-456' });
+    setRouteParams({ id: other.id });
     rerender(<ChatPage />);
+    await waitFor(() => expect(mockGetConversation).toHaveBeenCalledWith(other.id));
 
-    await waitFor(() => expect(mockGetConversation).toHaveBeenCalledWith('conv-456'));
-
-    await act(async () => {
-      streamOptions?.onEvent({
-        kind: 'ui-input-request',
-        conversation_id: 'conv-123',
-        ui_input: {
-          id: 'input-1',
-          title: 'Need resumed input',
-          message: 'Answer for resumed run',
-        },
-      });
-    });
-
+    await act(async () => stream.onEvent(inputRequest));
     expect(screen.getByTestId('ui-input-dialog')).toBeInTheDocument();
-    expect(screen.getByText('Need resumed input')).toBeInTheDocument();
-
-    fireEvent.change(screen.getByTestId('ui-input-response'), {
-      target: { value: 'ok' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
-
-    await waitFor(() =>
-      expect(mockRespondToUIInput).toHaveBeenCalledWith('conv-123', 'input-1', {
-        status: 'submitted',
-        value: 'ok',
-      })
-    );
-  });
-
-  it('shows blocking UI prompts from a submitted stream after switching conversations', async () => {
-    mockGetConversations.mockResolvedValue({
-      conversations: [
-        {
-          id: 'conv-123',
-          createdAt: '2024-01-01T00:00:00Z',
-          updatedAt: '2024-01-03T00:00:00Z',
-          messageCount: 1,
-          summary: 'Running task',
-        },
-        {
-          id: 'conv-456',
-          createdAt: '2024-01-01T00:00:00Z',
-          updatedAt: '2024-01-02T00:00:00Z',
-          messageCount: 1,
-          summary: 'Other task',
-        },
-      ],
-      hasMore: false,
-      total: 2,
-      limit: 40,
-      offset: 0,
-    });
-    mockGetConversation.mockImplementation(async (id: string) => ({
-      id,
-      createdAt: '2024-01-01T00:00:00Z',
-      updatedAt: '2024-01-01T00:00:00Z',
-      messageCount: 1,
-      summary: id === 'conv-456' ? 'Other task' : 'Running task',
-      messages: [],
-      toolResults: {},
-    }));
-
-    let streamOptions: { onEvent: (event: ChatStreamEvent) => void } | null = null;
-    mockStreamChat.mockImplementation(
-      async (_request, options) =>
-        new Promise<void>(() => {
-          streamOptions = options as {
-            onEvent: (event: ChatStreamEvent) => void;
-          };
-        })
-    );
-
-    const { rerender } = await renderChatWithRunner();
-
-    await waitFor(() => expect(mockGetConversations).toHaveBeenCalled());
-
-    fireEvent.change(screen.getByPlaceholderText('Ask kodelet...'), {
-      target: { value: 'start running task' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-
-    await waitFor(() => expect(mockStreamChat).toHaveBeenCalled());
-
-    await act(async () => {
-      streamOptions?.onEvent({
-        kind: 'conversation',
-        conversation_id: 'conv-123',
-      });
-    });
-
-    fireEvent.click(screen.getByText('Other task'));
-    expect(mockNavigate).toHaveBeenCalledWith('/c/conv-456');
-
-    setRouteParams({ id: 'conv-456' });
-    rerender(<ChatPage />);
-
-    await waitFor(() => expect(mockGetConversation).toHaveBeenCalledWith('conv-456'));
-
-    await act(async () => {
-      streamOptions?.onEvent({
-        kind: 'ui-input-request',
-        conversation_id: 'conv-123',
-        ui_input: {
-          id: 'input-1',
-          title: 'Need switched input',
-          message: 'Answer for switched run',
-        },
-      });
-    });
-
-    expect(screen.getByTestId('ui-input-dialog')).toBeInTheDocument();
-    expect(screen.getByText('Need switched input')).toBeInTheDocument();
-
-    fireEvent.change(screen.getByTestId('ui-input-response'), {
-      target: { value: 'ok' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
-
-    await waitFor(() =>
-      expect(mockRespondToUIInput).toHaveBeenCalledWith('conv-123', 'input-1', {
-        status: 'submitted',
-        value: 'ok',
-      })
-    );
+    expect(screen.getByText('Need background input')).toBeInTheDocument();
+    await submitAnswer('ok');
   });
 });

@@ -1,6 +1,13 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, assert, beforeEach, expect, vi } from 'vitest';
-import type { BrowserTarget, Runner, WorkspaceTarget } from '../types';
+import type {
+  BrowserTarget,
+  ChatStreamEvent,
+  Conversation,
+  ConversationListResponse,
+  Runner,
+  WorkspaceTarget,
+} from '../types';
 import ChatPageComponent from './ChatPage';
 
 // Import the page through this module so its dependencies are mocked before it loads.
@@ -135,6 +142,68 @@ export const setRouteParams = (params: { id?: string }) => {
   routeParams = params;
 };
 
+export const makeConversation = (
+  id: string,
+  overrides: Partial<Conversation> = {}
+): Conversation => ({
+  id,
+  createdAt: '2024-01-01T00:00:00Z',
+  updatedAt: '2024-01-01T00:00:00Z',
+  messageCount: 1,
+  ...overrides,
+});
+
+export const conversationList = (
+  conversations: Conversation[],
+  overrides: Partial<ConversationListResponse> = {}
+): ConversationListResponse => ({
+  conversations,
+  total: conversations.length,
+  hasMore: false,
+  limit: 100,
+  offset: 0,
+  ...overrides,
+});
+
+export function createDeferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((fulfill) => {
+    resolve = fulfill;
+  });
+  return { promise, resolve };
+}
+
+export interface ControlledChatStream {
+  conversationId: string;
+  onEvent: (event: ChatStreamEvent) => void;
+  signal: AbortSignal;
+  resolve: () => void;
+  reject: (error: Error) => void;
+}
+
+// Keep submitted turns and observers independent: closing an observer does not finish a turn.
+export const captureSubmittedStreams = () => {
+  const streams: ControlledChatStream[] = [];
+  mockStreamChat.mockImplementation(
+    ({ conversationId }, options) =>
+      new Promise<void>((resolve, reject) => {
+        streams.push({ ...options, conversationId, resolve, reject });
+      })
+  );
+  return streams;
+};
+
+export const captureConversationStreams = () => {
+  const streams: ControlledChatStream[] = [];
+  mockStreamConversation.mockImplementation(
+    (conversationId, options) =>
+      new Promise<void>((resolve, reject) => {
+        streams.push({ ...options, conversationId, resolve, reject });
+      })
+  );
+  return streams;
+};
+
 export const makeRunner = (overrides: Partial<Runner> = {}): Runner => ({
   id: 'runner-1',
   displayName: 'kodelet-gpu',
@@ -178,6 +247,11 @@ export const getActiveTab = () => screen.getByRole('tab', { selected: true });
 /** Opens the active tab's menu; it holds the copy and close actions. */
 export const openActiveTabMenu = () =>
   fireEvent.click(screen.getByRole('button', { name: 'Current tab actions' }));
+
+export const sendChatMessage = (message: string) => {
+  fireEvent.change(screen.getByPlaceholderText('Ask kodelet...'), { target: { value: message } });
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+};
 
 export const renderChatWithRunner = async () => {
   const result = render(<ChatPage />);

@@ -1,11 +1,14 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ChatSettings, Runner } from '../types';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ChatSettings, CWDHintsResponse, Runner } from '../types';
 import {
   ChatPage,
+  conversationList,
+  createDeferred,
   flushAsyncUpdates,
   flushCwdBlurTimer,
   getActiveTab,
+  makeConversation,
   makeRunner,
   mockGetChatSettings,
   mockGetConversation,
@@ -20,6 +23,7 @@ import {
   runCwdSuggestionDebounce,
   selectNewChatOption,
   selectWorkspaceRunner,
+  sendChatMessage,
   setRouteParams,
   setupChatPageTests,
   waitForTerminalAccess,
@@ -28,33 +32,35 @@ import {
 describe('ChatPage working directories and runner selection', () => {
   setupChatPageTests();
 
-  it('shows cwd suggestions and applies a clicked suggestion', async () => {
-    vi.useFakeTimers();
+  describe('cwd suggestions', () => {
+    const hints = [{ path: '/workspace/kodelet' }, { path: '/workspace/koala' }];
 
-    mockGetCWDHints.mockImplementation((query: string) => {
-      if (query === '/workspace/ko') {
-        return Promise.resolve({
-          hints: [{ path: '/workspace/kodelet' }, { path: '/workspace/koala' }],
-        });
-      }
-      return Promise.resolve({
-        hints: [{ path: '/workspace/default' }],
-      });
+    beforeEach(() => {
+      vi.useFakeTimers();
     });
-    mockStreamChat.mockResolvedValue(undefined);
+    afterEach(() => {
+      vi.useRealTimers();
+    });
 
-    try {
+    const openDirectoryInput = async () => {
       render(<ChatPage />);
       await flushAsyncUpdates();
-
       expect(mockGetChatSettings).toHaveBeenCalled();
-
+      expect(mockGetCWDHints).not.toHaveBeenCalled();
       fireEvent.click(screen.getByTestId('sidebar-new-chat-button'));
       selectWorkspaceRunner();
       await flushAsyncUpdates();
+      const input = screen.getByLabelText('Working directory');
+      fireEvent.focus(input);
+      return input;
+    };
+
+    it.each(['click', 'Enter', 'Tab'])('applies the first suggestion with %s', async (action) => {
+      mockGetCWDHints.mockImplementation(async (query: string) => ({
+        hints: query === '/workspace/ko' ? hints : [{ path: '/workspace/default' }],
+      }));
+      const cwdInput = await openDirectoryInput();
       const settingsRequests = mockGetChatSettings.mock.calls.length;
-      const cwdInput = screen.getByLabelText('Working directory');
-      fireEvent.focus(cwdInput);
       expect(screen.queryByTestId('cwd-suggestions')).not.toBeInTheDocument();
       fireEvent.change(cwdInput, { target: { value: '/workspace/ko' } });
       await runCwdSuggestionDebounce();
@@ -68,8 +74,15 @@ describe('ChatPage working directories and runner selection', () => {
       });
       expect(screen.getByTestId('cwd-suggestions')).toBeInTheDocument();
 
-      fireEvent.mouseDown(screen.getByTestId('cwd-suggestion-0'));
-      fireEvent.click(screen.getByTestId('cwd-suggestion-0'));
+      if (action === 'click') {
+        const suggestion = screen.getByTestId('cwd-suggestion-0');
+        fireEvent.mouseDown(suggestion);
+        fireEvent.click(suggestion);
+      } else {
+        if (action === 'Enter') fireEvent.keyDown(cwdInput, { key: 'ArrowDown' });
+        fireEvent.keyDown(cwdInput, { key: action });
+      }
+      expect(cwdInput).toHaveValue('/workspace/kodelet');
       expect(screen.getByTestId('new-chat-dialog')).toBeInTheDocument();
       expect(screen.queryByTestId('cwd-suggestions')).not.toBeInTheDocument();
       expect(mockGetCWDHints).not.toHaveBeenLastCalledWith('/workspace/kodelet', expect.anything());
@@ -78,113 +91,16 @@ describe('ChatPage working directories and runner selection', () => {
       expect(screen.queryByTestId('new-chat-dialog')).not.toBeInTheDocument();
       expect(getActiveTab()).toHaveAttribute('title', 'New chat\n/workspace/kodelet');
       await flushCwdBlurTimer();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it('supports keyboard selection for cwd suggestions', async () => {
-    vi.useFakeTimers();
-
-    mockGetCWDHints.mockImplementation((query: string) => {
-      if (query === '/workspace/ko') {
-        return Promise.resolve({
-          hints: [{ path: '/workspace/kodelet' }, { path: '/workspace/koala' }],
-        });
-      }
-      return Promise.resolve({
-        hints: [{ path: '/workspace/default' }],
-      });
     });
 
-    try {
-      render(<ChatPage />);
-      await flushAsyncUpdates();
-
-      expect(mockGetChatSettings).toHaveBeenCalled();
-
-      fireEvent.click(screen.getByTestId('sidebar-new-chat-button'));
-      selectWorkspaceRunner();
-      const cwdInput = screen.getByLabelText('Working directory');
-      fireEvent.focus(cwdInput);
-      expect(screen.queryByTestId('cwd-suggestions')).not.toBeInTheDocument();
-      fireEvent.change(cwdInput, { target: { value: '/workspace/ko' } });
-      await runCwdSuggestionDebounce();
-
-      expect(screen.getByTestId('cwd-suggestions')).toBeInTheDocument();
-
-      fireEvent.keyDown(cwdInput, { key: 'ArrowDown' });
-      fireEvent.keyDown(cwdInput, { key: 'Enter' });
-      await flushAsyncUpdates();
-      fireEvent.click(screen.getByRole('button', { name: 'Start' }));
-
-      expect(getActiveTab()).toHaveAttribute('title', 'New chat\n/workspace/kodelet');
-      await flushCwdBlurTimer();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it('supports tab completion for cwd suggestions', async () => {
-    vi.useFakeTimers();
-
-    mockGetCWDHints.mockImplementation((query: string) => {
-      if (query === '/workspace/ko') {
-        return Promise.resolve({
-          hints: [{ path: '/workspace/kodelet' }, { path: '/workspace/koala' }],
-        });
-      }
-      return Promise.resolve({
-        hints: [{ path: '/workspace/default' }],
-      });
-    });
-
-    try {
-      render(<ChatPage />);
-      await flushAsyncUpdates();
-
-      expect(mockGetChatSettings).toHaveBeenCalled();
-
-      fireEvent.click(screen.getByTestId('sidebar-new-chat-button'));
-      selectWorkspaceRunner();
-      const cwdInput = screen.getByLabelText('Working directory');
-      fireEvent.focus(cwdInput);
-      fireEvent.change(cwdInput, { target: { value: '/workspace/ko' } });
-      await runCwdSuggestionDebounce();
-
-      expect(screen.getByTestId('cwd-suggestions')).toBeInTheDocument();
-
-      fireEvent.keyDown(cwdInput, { key: 'Tab' });
-      expect(screen.queryByTestId('cwd-suggestions')).not.toBeInTheDocument();
-      expect(cwdInput).toHaveValue('/workspace/kodelet');
-      await flushAsyncUpdates();
-      fireEvent.click(screen.getByRole('button', { name: 'Start' }));
-
-      expect(getActiveTab()).toHaveAttribute('title', 'New chat\n/workspace/kodelet');
-      await flushCwdBlurTimer();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it('narrows open cwd suggestions while typing and tabs to the visible top match', async () => {
-    vi.useFakeTimers();
-    mockGetCWDHints.mockImplementation((query: string) =>
-      Promise.resolve({
+    it('narrows while typing and tabs to the visible top match', async () => {
+      mockGetCWDHints.mockImplementation(async (query: string) => ({
         hints:
           query === 'ko'
             ? [{ path: '/workspace/koala' }, { path: '/workspace/kodelet' }, { path: '/.kodelet' }]
             : [],
-      })
-    );
-
-    try {
-      render(<ChatPage />);
-      await flushAsyncUpdates();
-      fireEvent.click(screen.getByTestId('sidebar-new-chat-button'));
-      selectWorkspaceRunner();
-      const cwdInput = screen.getByLabelText('Working directory');
-      fireEvent.focus(cwdInput);
+      }));
+      const cwdInput = await openDirectoryInput();
       fireEvent.change(cwdInput, { target: { value: 'ko' } });
       await runCwdSuggestionDebounce();
       expect(screen.getAllByRole('option')).toHaveLength(3);
@@ -201,27 +117,14 @@ describe('ChatPage working directories and runner selection', () => {
       await runCwdSuggestionDebounce();
       expect(mockGetCWDHints).not.toHaveBeenCalledWith('kode', expect.anything());
       await flushCwdBlurTimer();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it('keeps open cwd suggestions and their highlight across runner refreshes', async () => {
-    vi.useFakeTimers();
-    mockGetRunners.mockImplementation(() =>
-      Promise.resolve({ runners: [makeRunner({ workspaceDiscovery: true })] })
-    );
-    mockGetCWDHints.mockResolvedValue({
-      hints: [{ path: '/workspace/kodelet' }, { path: '/workspace/koala' }],
     });
 
-    try {
-      render(<ChatPage />);
-      await flushAsyncUpdates();
-      fireEvent.click(screen.getByTestId('sidebar-new-chat-button'));
-      selectWorkspaceRunner();
-      const cwdInput = screen.getByLabelText('Working directory');
-      fireEvent.focus(cwdInput);
+    it('keeps the suggestions and highlight across runner refreshes', async () => {
+      mockGetRunners.mockImplementation(async () => ({
+        runners: [makeRunner({ workspaceDiscovery: true })],
+      }));
+      mockGetCWDHints.mockResolvedValue({ hints });
+      const cwdInput = await openDirectoryInput();
       fireEvent.change(cwdInput, { target: { value: '/workspace/ko' } });
       await runCwdSuggestionDebounce();
       fireEvent.keyDown(cwdInput, { key: 'ArrowDown' });
@@ -229,11 +132,7 @@ describe('ChatPage working directories and runner selection', () => {
       const runnerRequests = mockGetRunners.mock.calls.length;
       const hintRequests = mockGetCWDHints.mock.calls.length;
 
-      await act(async () => {
-        vi.advanceTimersByTime(5000);
-        await Promise.resolve();
-        await Promise.resolve();
-      });
+      await act(async () => vi.advanceTimersByTimeAsync(5000));
       await runCwdSuggestionDebounce();
 
       expect(mockGetRunners.mock.calls.length).toBeGreaterThan(runnerRequests);
@@ -246,93 +145,41 @@ describe('ChatPage working directories and runner selection', () => {
       expect(screen.getByTestId('new-chat-dialog')).toBeInTheDocument();
       fireEvent.keyDown(cwdInput, { key: 'Escape' });
       expect(screen.queryByTestId('new-chat-dialog')).not.toBeInTheDocument();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it('keeps the latest cwd suggestions when earlier requests resolve later', async () => {
-    vi.useFakeTimers();
-
-    const createDeferred = <T,>() => {
-      let resolve!: (value: T) => void;
-      const promise = new Promise<T>((resolvePromise) => {
-        resolve = resolvePromise;
-      });
-      return { promise, resolve };
-    };
-
-    const initialRequest = createDeferred<{ hints: Array<{ path: string }> }>();
-    const typedRequest = createDeferred<{ hints: Array<{ path: string }> }>();
-
-    mockGetCWDHints.mockImplementation((query: string) => {
-      if (query === '/workspace/default') {
-        return initialRequest.promise;
-      }
-      if (query === '/workspace/ko') {
-        return typedRequest.promise;
-      }
-      return Promise.resolve({ hints: [] });
     });
 
-    try {
-      render(<ChatPage />);
+    it('keeps the latest suggestions when earlier requests resolve later', async () => {
+      const initialRequest = createDeferred<CWDHintsResponse>();
+      const typedRequest = createDeferred<CWDHintsResponse>();
+      mockGetCWDHints
+        .mockReturnValueOnce(initialRequest.promise)
+        .mockReturnValueOnce(typedRequest.promise);
 
-      await act(async () => {
-        await Promise.resolve();
-        await Promise.resolve();
-      });
-      expect(mockGetChatSettings).toHaveBeenCalled();
-      expect(mockGetCWDHints).not.toHaveBeenCalled();
-
-      fireEvent.click(screen.getByTestId('sidebar-new-chat-button'));
-      selectWorkspaceRunner();
-      const cwdInput = screen.getByLabelText('Working directory');
-      fireEvent.focus(cwdInput);
+      const cwdInput = await openDirectoryInput();
       fireEvent.change(cwdInput, { target: { value: '/workspace/default' } });
       await runCwdSuggestionDebounce();
+      expect(mockGetCWDHints).toHaveBeenLastCalledWith('/workspace/default', expect.anything());
       fireEvent.change(cwdInput, { target: { value: '/workspace/ko' } });
-
-      await act(async () => {
-        vi.runOnlyPendingTimers();
-      });
-
+      await runCwdSuggestionDebounce();
       expect(mockGetCWDHints).toHaveBeenLastCalledWith('/workspace/ko', {
         runnerId: 'runner-1',
         environmentProfile: '',
         profile: 'work',
       });
 
-      await act(async () => {
-        typedRequest.resolve({ hints: [{ path: '/workspace/kodelet' }] });
-        await Promise.resolve();
-        await Promise.resolve();
-      });
-
+      await act(async () => typedRequest.resolve({ hints: [{ path: '/workspace/kodelet' }] }));
       expect(screen.getByText('/workspace/kodelet')).toBeInTheDocument();
-
-      await act(async () => {
-        initialRequest.resolve({ hints: [{ path: '/workspace/default' }] });
-        await Promise.resolve();
-        await Promise.resolve();
-      });
-
+      await act(async () => initialRequest.resolve({ hints: [{ path: '/workspace/default' }] }));
       expect(screen.queryByTestId('cwd-suggestion-1')).not.toBeInTheDocument();
       expect(screen.getByTestId('cwd-suggestion-0')).toHaveTextContent('/workspace/kodelet');
-    } finally {
-      vi.useRealTimers();
-    }
+    });
   });
 
   it.each([false, true])('waits for committed directory discovery (cancel: %s)', async (cancel) => {
     const defaults = await mockGetChatSettings();
-    let resolveSettings!: (settings: ChatSettings) => void;
-    const pendingSettings = new Promise<ChatSettings>((resolve) => {
-      resolveSettings = resolve;
-    });
+    const pendingSettings = createDeferred<ChatSettings>();
     mockGetChatSettings.mockImplementation(
       (_profile?: string, _runnerId?: string, workspace?: { cwd?: string }) =>
-        workspace?.cwd === '/workspace/next' ? pendingSettings : Promise.resolve(defaults)
+        workspace?.cwd === '/workspace/next' ? pendingSettings.promise : Promise.resolve(defaults)
     );
     render(<ChatPage />);
     await flushAsyncUpdates();
@@ -348,7 +195,7 @@ describe('ChatPage working directories and runner selection', () => {
     expect(mockGetChatSettings).toHaveBeenCalledTimes(before + 1);
     expect(screen.getByTestId('new-chat-dialog')).toBeInTheDocument();
     if (cancel) fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    await act(async () => resolveSettings(defaults));
+    await act(async () => pendingSettings.resolve(defaults));
     expect(screen.queryByTestId('new-chat-dialog')).not.toBeInTheDocument();
     if (cancel) {
       expect(getActiveTab().getAttribute('title')).not.toContain('/workspace/next');
@@ -372,10 +219,7 @@ describe('ChatPage working directories and runner selection', () => {
     await flushAsyncUpdates();
     fireEvent.click(screen.getByRole('button', { name: 'Start' }));
     await flushAsyncUpdates();
-    fireEvent.change(screen.getByPlaceholderText('Ask kodelet...'), {
-      target: { value: 'hello' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    sendChatMessage('hello');
 
     await waitFor(() => expect(mockStreamChat).toHaveBeenCalled());
     expect(mockStreamChat).toHaveBeenCalledWith(
@@ -406,10 +250,7 @@ describe('ChatPage working directories and runner selection', () => {
     await flushAsyncUpdates();
     expect(screen.queryByTestId('workspace-tools-shell')).not.toBeInTheDocument();
 
-    fireEvent.change(screen.getByPlaceholderText('Ask kodelet...'), {
-      target: { value: 'hello remotely' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    sendChatMessage('hello remotely');
 
     await waitFor(() => expect(mockStreamChat).toHaveBeenCalled());
     expect(mockStreamChat).toHaveBeenCalledWith(
@@ -737,21 +578,9 @@ describe('ChatPage working directories and runner selection', () => {
   });
 
   it('does not offer recent local workspaces in the new chat dialog', async () => {
-    mockGetConversations.mockResolvedValue({
-      conversations: [
-        {
-          id: 'conv-1',
-          createdAt: '2023-01-01T00:00:00Z',
-          updatedAt: '2023-01-06T00:00:00Z',
-          messageCount: 1,
-          cwd: '/workspace/a',
-        },
-      ],
-      hasMore: false,
-      total: 1,
-      limit: 10,
-      offset: 0,
-    });
+    mockGetConversations.mockResolvedValue(
+      conversationList([makeConversation('conv-1', { cwd: '/workspace/a' })])
+    );
 
     render(<ChatPage />);
 
@@ -771,11 +600,7 @@ describe('ChatPage working directories and runner selection', () => {
   });
 
   describe('Start fresh chat', () => {
-    const source = {
-      id: 'conv-source',
-      createdAt: '2026-05-01T00:00:00Z',
-      updatedAt: '2026-05-02T00:00:00Z',
-      messageCount: 1,
+    const source = makeConversation('conv-source', {
       summary: 'Earlier work',
       runnerId: 'runner-1',
       environmentProfile: 'review',
@@ -785,15 +610,11 @@ describe('ChatPage working directories and runner selection', () => {
       reasoningEffort: 'high',
       messages: [{ role: 'user', content: 'hello' }],
       toolResults: {},
-    };
+    });
     const listSource = () =>
-      mockGetConversations.mockResolvedValue({
-        conversations: [{ ...source, messages: undefined, toolResults: undefined }],
-        hasMore: false,
-        total: 1,
-        limit: 10,
-        offset: 0,
-      });
+      mockGetConversations.mockResolvedValue(
+        conversationList([{ ...source, messages: undefined, toolResults: undefined }])
+      );
     const withSettings = (extra: Partial<ChatSettings>) => {
       const settings = mockGetChatSettings.getMockImplementation();
       mockGetChatSettings.mockImplementation(async (...args: unknown[]) => ({
@@ -840,10 +661,7 @@ describe('ChatPage working directories and runner selection', () => {
       setRouteParams({});
       rerender(<ChatPage />);
       await flushAsyncUpdates();
-      fireEvent.change(screen.getByPlaceholderText('Ask kodelet...'), {
-        target: { value: 'next task' },
-      });
-      fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+      sendChatMessage('next task');
       await waitFor(() => expect(mockStreamChat).toHaveBeenCalledTimes(1));
       const request = mockStreamChat.mock.calls[0][0];
       expect(request).toMatchObject({

@@ -3,6 +3,11 @@ import { describe, expect, it, vi } from 'vitest';
 import type { ChatStreamEvent, RealtimeEvent } from '../types';
 import {
   ChatPage,
+  type ControlledChatStream,
+  captureConversationStreams,
+  captureSubmittedStreams,
+  conversationList,
+  makeConversation,
   makeRunner,
   mockGetConversation,
   mockGetConversations,
@@ -10,11 +15,13 @@ import {
   mockGetSlashCommands,
   mockGetTranscriptionCapabilities,
   mockNavigate,
+  mockRespondToUIInput,
   mockSteerConversation,
   mockStopConversation,
   mockStreamChat,
   mockStreamConversation,
   renderChatWithRunner,
+  sendChatMessage,
   setRouteParams,
   setupChatPageTests,
   stubImageFileReader,
@@ -31,17 +38,6 @@ vi.mock('../features/chat/useRealtime', async (importOriginal) => {
   };
 });
 
-interface ControlledChatStream {
-  onEvent: (event: ChatStreamEvent) => void;
-  signal: AbortSignal;
-  resolve: () => void;
-  reject: (error: Error) => void;
-}
-
-interface ObservedChatStream extends ControlledChatStream {
-  conversationId: string;
-}
-
 type QueueRunSource = 'submitted' | 'observed';
 
 const setupCommandQueueStreams = () => {
@@ -53,40 +49,23 @@ const setupCommandQueueStreams = () => {
       { name: 'review', description: 'Review local git changes', hint: 'focus' },
     ],
   });
-  mockGetConversation.mockImplementation(async (id: string) => ({
-    id,
-    runnerId: 'runner-1',
-    cwd: '/runner/kodelet',
-    createdAt: '2024-01-01T00:00:00Z',
-    updatedAt: '2024-01-01T00:00:00Z',
-    messageCount: 1,
-    messages: [
-      { role: 'user', content: id === 'conv-123' ? 'First conversation' : 'Other conversation' },
-    ],
-    toolResults: {},
-  }));
-  const streams: ControlledChatStream[] = [];
-  mockStreamChat.mockImplementation(
-    async (_request, options) =>
-      new Promise<void>((resolve, reject) => {
-        streams.push({ ...options, resolve, reject });
-      })
+  mockGetConversation.mockImplementation(async (id: string) =>
+    makeConversation(id, {
+      runnerId: 'runner-1',
+      cwd: '/runner/kodelet',
+      messages: [
+        { role: 'user', content: id === 'conv-123' ? 'First conversation' : 'Other conversation' },
+      ],
+      toolResults: {},
+    })
   );
-  // Keep observers open unless a test explicitly completes them. Closing an
-  // observer must not masquerade as a successfully completed submitted run.
-  const observers: ObservedChatStream[] = [];
-  mockStreamConversation.mockImplementation(
-    async (conversationId, options) =>
-      new Promise<void>((resolve, reject) => {
-        observers.push({ ...options, conversationId, resolve, reject });
-      })
-  );
+  const streams = captureSubmittedStreams();
+  const observers = captureConversationStreams();
   // Start conv-123's run from this composer or observe one started elsewhere,
   // returning the stream whose completion decides the queued commands.
   const startRun = async (source: QueueRunSource): Promise<ControlledChatStream> => {
     if (source === 'submitted') {
-      fireEvent.change(screen.getByTestId('composer-textarea'), { target: { value: 'continue' } });
-      fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+      sendChatMessage('continue');
       await waitFor(() => expect(streams).toHaveLength(1));
       return streams[0];
     }
@@ -155,28 +134,15 @@ describe('ChatPage streaming, steering, and navigation', () => {
     expect(screen.getAllByText('Focus on tests')).toHaveLength(2);
   });
 
-  it('follows running conversations it is not showing without their transcript detail', async () => {
+  it('observes without taking control and only requests transcript detail for the selected run', async () => {
     setRouteParams({ id: 'conv-123' });
-    const summary = (id: string) => ({
-      id,
-      createdAt: '2024-01-01T00:00:00Z',
-      updatedAt: '2024-01-01T00:00:00Z',
-      messageCount: 1,
-      summary: id,
+    const shownTask = makeConversation('conv-123', { summary: 'Running task', isRunning: true });
+    const background = makeConversation('conv-background', {
+      summary: 'Other task',
       isRunning: true,
     });
-    mockGetConversations.mockResolvedValue({
-      conversations: [summary('conv-123'), summary('conv-background')],
-      hasMore: false,
-      total: 2,
-      limit: 100,
-      offset: 0,
-    });
-    mockGetConversation.mockResolvedValue({
-      ...summary('conv-123'),
-      messages: [],
-      toolResults: {},
-    });
+    mockGetConversations.mockResolvedValue(conversationList([shownTask, background]));
+    mockGetConversation.mockResolvedValue({ ...shownTask, messages: [], toolResults: {} });
     mockStreamConversation.mockImplementation(() => new Promise<void>(() => undefined));
 
     render(<ChatPage />);
@@ -192,6 +158,11 @@ describe('ChatPage streaming, steering, and navigation', () => {
     );
     const shown = mockStreamConversation.mock.calls.find(([id]) => id === 'conv-123');
     expect(shown?.[1]).not.toHaveProperty('level');
+    expect(screen.getByTestId('conversation-running-indicator-conv-123')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Take control' })).not.toBeInTheDocument();
+    expect(screen.queryByTestId('ui-input-dialog')).not.toBeInTheDocument();
+    expect(mockRespondToUIInput).not.toHaveBeenCalled();
+    expect(mockStopConversation).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -281,14 +252,7 @@ describe('ChatPage streaming, steering, and navigation', () => {
         ],
         toolResults: {},
       });
-    let streamListener: ((event: ChatStreamEvent) => void) | null = null;
-    let disconnect!: () => void;
-    mockStreamConversation.mockImplementation(async (_id, options) => {
-      streamListener = (options as { onEvent: (event: ChatStreamEvent) => void }).onEvent;
-      return new Promise<void>((resolve) => {
-        disconnect = resolve;
-      });
-    });
+    const observers = captureConversationStreams();
 
     render(<ChatPage />);
 
@@ -296,20 +260,20 @@ describe('ChatPage streaming, steering, and navigation', () => {
     await waitFor(() =>
       expect(mockStreamConversation).toHaveBeenCalledWith('conv-123', expect.any(Object))
     );
-
+    const [observer] = observers;
     await act(async () => {
-      streamListener?.({ kind: 'conversation', conversation_id: 'conv-123' });
-      streamListener?.({
+      observer.onEvent({ kind: 'conversation', conversation_id: 'conv-123' });
+      observer.onEvent({
         kind: 'user-message',
         conversation_id: 'conv-123',
         content: 'sent from the tui',
       });
-      streamListener?.({
+      observer.onEvent({
         kind: 'text-delta',
         conversation_id: 'conv-123',
         delta: 'hello from the runner',
       });
-      streamListener?.({ kind: 'done', conversation_id: 'conv-123' });
+      observer.onEvent({ kind: 'done', conversation_id: 'conv-123' });
     });
 
     await waitFor(() => expect(screen.getByText('sent from the tui')).toBeInTheDocument());
@@ -319,12 +283,14 @@ describe('ChatPage streaming, steering, and navigation', () => {
       realtimeEvents.emit({ kind, conversationId: 'conv-123', turnId });
     await act(async () => voiceEvent('agent-started', 'voice-1'));
     expect(mockStreamConversation).toHaveBeenCalledTimes(1);
-    expect(mockStreamConversation.mock.calls[0][1].signal.aborted).toBe(false);
+    expect(observer.signal.aborted).toBe(false);
 
-    await act(async () => disconnect());
+    await act(async () => observer.resolve());
     await act(async () => voiceEvent('agent-started', 'voice-2'));
     await waitFor(() => expect(mockStreamConversation).toHaveBeenCalledTimes(2));
-    await act(async () => streamListener?.({ kind: 'conversation', conversation_id: 'conv-123' }));
+    await act(async () =>
+      observers[1].onEvent({ kind: 'conversation', conversation_id: 'conv-123' })
+    );
     const fetched = mockGetConversation.mock.calls.length;
     await act(async () => voiceEvent('agent-completed', 'voice-1'));
     expect(mockGetConversation).toHaveBeenCalledTimes(fetched);
@@ -452,11 +418,7 @@ describe('ChatPage streaming, steering, and navigation', () => {
       toolResults: {},
     });
     mockGetRunners.mockResolvedValue({ runners: [busyRunner] });
-    let streamListener: ((event: ChatStreamEvent) => void) | null = null;
-    mockStreamConversation.mockImplementation(async (_id, options) => {
-      streamListener = (options as { onEvent: (event: ChatStreamEvent) => void }).onEvent;
-      return new Promise(() => undefined);
-    });
+    const observers = captureConversationStreams();
 
     render(<ChatPage />);
 
@@ -466,11 +428,10 @@ describe('ChatPage streaming, steering, and navigation', () => {
         within(screen.getByTestId('transcript-meta-details')).getByText('Status').nextElementSibling
       ).toHaveTextContent('1 active')
     );
-    await waitFor(() => expect(streamListener).not.toBeNull());
-
-    await act(async () => {
-      streamListener?.({ kind: 'conversation', conversation_id: 'conv-123' });
-    });
+    await waitFor(() => expect(observers).toHaveLength(1));
+    await act(async () =>
+      observers[0].onEvent({ kind: 'conversation', conversation_id: 'conv-123' })
+    );
 
     fireEvent.change(screen.getByPlaceholderText('Ask kodelet...'), {
       target: { value: 'Focus on the failing tests' },
@@ -490,75 +451,50 @@ describe('ChatPage streaming, steering, and navigation', () => {
     );
   });
 
-  it('queues steering while a conversation is streaming', async () => {
+  it.each([
+    'immediately',
+    'after tool use',
+  ])('queues steering %s while streaming and clears it on acknowledgement', async (timing) => {
     setRouteParams({ id: 'conv-123' });
-    mockGetConversation.mockResolvedValue({
-      runnerId: 'runner-1',
-      id: 'conv-123',
-      createdAt: '2023-01-01T00:00:00Z',
-      updatedAt: '2023-01-02T00:00:00Z',
-      messageCount: 1,
-      profile: 'anthropic',
-      profileLocked: true,
-      messages: [
-        {
-          role: 'user',
-          content: 'hello',
-        },
-      ],
-      toolResults: {},
-    });
-
-    let streamOptions: { onEvent: (event: ChatStreamEvent) => void } | null = null;
-    mockStreamChat.mockImplementation(async (_request, options) => {
-      streamOptions = options as { onEvent: (event: ChatStreamEvent) => void };
-      return new Promise(() => undefined);
-    });
-
-    render(<ChatPage />);
-
-    await waitFor(() => expect(mockGetConversation).toHaveBeenCalledWith('conv-123'));
-
-    fireEvent.change(screen.getByPlaceholderText('Ask kodelet...'), {
-      target: { value: 'continue' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-
-    await waitFor(() => expect(mockStreamChat).toHaveBeenCalled());
-    expect(screen.getByRole('button', { name: 'Stop' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Steer' })).toHaveAttribute(
-      'title',
-      'Steer (Shift+Enter)'
+    mockGetConversation.mockResolvedValue(
+      makeConversation('conv-123', {
+        runnerId: 'runner-1',
+        profile: 'anthropic',
+        profileLocked: true,
+        messages: [{ role: 'user', content: 'hello' }],
+        toolResults: {},
+      })
     );
+    const streams = captureSubmittedStreams();
+    render(<ChatPage />);
+    await waitFor(() => expect(mockGetConversation).toHaveBeenCalledWith('conv-123'));
+    sendChatMessage('continue');
+    await waitFor(() => expect(streams).toHaveLength(1));
+    const [stream] = streams;
+    expect(screen.getByRole('button', { name: 'Stop' })).toBeInTheDocument();
+    const steer = screen.getByRole('button', { name: 'Steer' });
+    expect(steer).toHaveAttribute('title', 'Steer (Shift+Enter)');
+    expect(steer).toBeDisabled();
 
-    await act(async () => {
-      streamOptions?.onEvent({
-        kind: 'tool-use',
-        tool_call_id: 'tool-1',
-        tool_name: 'search',
-        input: '{}',
+    if (timing === 'after tool use') {
+      await act(async () => {
+        stream.onEvent({
+          kind: 'tool-use',
+          tool_call_id: 'tool-1',
+          tool_name: 'search',
+          input: '{}',
+        });
       });
-    });
-
+    }
     fireEvent.change(screen.getByPlaceholderText('Ask kodelet...'), {
       target: { value: 'Focus on tests' },
     });
-
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Steer' })).toBeEnabled());
-
-    fireEvent.click(screen.getByRole('button', { name: 'Steer' }));
-
+    await waitFor(() => expect(steer).toBeEnabled());
+    fireEvent.click(steer);
     await waitFor(() =>
-      expect(mockSteerConversation).toHaveBeenCalledWith(
-        'conv-123',
-        'Focus on tests',
-        expect.arrayContaining([
-          expect.objectContaining({
-            type: 'text',
-            text: 'Focus on tests',
-          }),
-        ])
-      )
+      expect(mockSteerConversation).toHaveBeenCalledWith('conv-123', 'Focus on tests', [
+        { type: 'text', text: 'Focus on tests' },
+      ])
     );
 
     const pendingGuidance = await screen.findByRole('region', { name: 'Queued message' });
@@ -569,13 +505,13 @@ describe('ChatPage streaming, steering, and navigation', () => {
     expect(pendingGuidance).not.toHaveTextContent('You');
 
     await act(async () => {
-      streamOptions?.onEvent({
+      stream.onEvent({
         kind: 'user-message',
         conversation_id: 'conv-123',
         role: 'user',
         content: 'Focus on tests',
       });
-      streamOptions?.onEvent({
+      stream.onEvent({
         kind: 'conversation',
         conversation_id: 'conv-123',
       });
@@ -625,15 +561,12 @@ describe('ChatPage streaming, steering, and navigation', () => {
   });
 
   it('queues slash commands FIFO separately from steering and waits for successful stream cleanup', async () => {
-    const { streams } = setupCommandQueueStreams();
+    const { streams, startRun } = setupCommandQueueStreams();
     stubImageFileReader('data:image/png;base64,aGVsbG8=');
     render(<ChatPage />);
     await screen.findByText('First conversation');
-
     const textarea = screen.getByTestId('composer-textarea');
-    fireEvent.change(textarea, { target: { value: 'continue' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-    await waitFor(() => expect(streams).toHaveLength(1));
+    await startRun('submitted');
 
     await queueSlashCommand('/reload');
     const screenshot = new File(['hello'], 'review.png', { type: 'image/png' });
@@ -893,43 +826,19 @@ describe('ChatPage streaming, steering, and navigation', () => {
   });
 
   it('allows sidebar navigation while a conversation is streaming', async () => {
-    mockGetConversations.mockResolvedValue({
-      conversations: [
-        {
-          id: 'conv-123',
-          createdAt: '2024-01-01T00:00:00Z',
-          updatedAt: '2024-01-01T00:00:00Z',
-          messageCount: 1,
-          summary: 'Active conversation',
-        },
-        {
-          id: 'conv-456',
-          createdAt: '2024-01-01T00:00:00Z',
-          updatedAt: '2024-01-01T00:00:00Z',
-          messageCount: 1,
-          summary: 'Other conversation',
-        },
-      ],
-      hasMore: false,
-      total: 2,
-      limit: 40,
-      offset: 0,
-    });
-
+    mockGetConversations.mockResolvedValue(
+      conversationList([
+        makeConversation('conv-123', { summary: 'Active conversation' }),
+        makeConversation('conv-456', { summary: 'Other conversation' }),
+      ])
+    );
     mockStreamChat.mockImplementation(async (_request, options) => {
       options.onEvent({ kind: 'conversation', conversation_id: 'conv-123' });
       return new Promise(() => undefined);
     });
 
     await renderChatWithRunner();
-
-    await waitFor(() => expect(mockGetConversations).toHaveBeenCalled());
-
-    fireEvent.change(screen.getByPlaceholderText('Ask kodelet...'), {
-      target: { value: 'hello' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-
+    sendChatMessage('hello');
     await waitFor(() => expect(mockStreamChat).toHaveBeenCalled());
 
     fireEvent.click(screen.getByTestId('sidebar-hide-button'));
@@ -943,52 +852,18 @@ describe('ChatPage streaming, steering, and navigation', () => {
   });
 
   it('ignores stale new-chat stream events after switching conversations', async () => {
-    mockGetConversation.mockImplementation(async (id: string) => ({
-      id,
-      createdAt: '2024-01-01T00:00:00Z',
-      updatedAt: '2024-01-01T00:00:00Z',
-      messageCount: 1,
-      messages:
-        id === 'conv-456'
-          ? [
-              {
-                role: 'user',
-                content: 'Existing conversation',
-              },
-            ]
-          : [],
-      toolResults: {},
-    }));
-
-    let streamOptions: { onEvent: (event: ChatStreamEvent) => void } | null = null;
-    let resolveStream: (() => void) | null = null;
-    mockStreamChat.mockImplementation(
-      async (_request, options) =>
-        new Promise<void>((resolve) => {
-          streamOptions = options as {
-            onEvent: (event: ChatStreamEvent) => void;
-          };
-          resolveStream = resolve;
-        })
+    mockGetConversation.mockImplementation(async (id: string) =>
+      makeConversation(id, {
+        messages: id === 'conv-456' ? [{ role: 'user', content: 'Existing conversation' }] : [],
+        toolResults: {},
+      })
     );
-
+    const streams = captureSubmittedStreams();
     const { rerender } = await renderChatWithRunner();
-
-    await waitFor(() => expect(mockGetConversations).toHaveBeenCalled());
-
-    fireEvent.change(screen.getByPlaceholderText('Ask kodelet...'), {
-      target: { value: 'hello' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-
-    await waitFor(() => expect(mockStreamChat).toHaveBeenCalled());
-
-    await act(async () => {
-      streamOptions?.onEvent({
-        kind: 'conversation',
-        conversation_id: 'conv-123',
-      });
-    });
+    sendChatMessage('hello');
+    await waitFor(() => expect(streams).toHaveLength(1));
+    const [stream] = streams;
+    await act(async () => stream.onEvent({ kind: 'conversation', conversation_id: 'conv-123' }));
 
     setRouteParams({ id: 'conv-456' });
     rerender(<ChatPage />);
@@ -997,90 +872,17 @@ describe('ChatPage streaming, steering, and navigation', () => {
     await waitFor(() => expect(screen.getByText('Existing conversation')).toBeInTheDocument());
 
     await act(async () => {
-      streamOptions?.onEvent({
+      stream.onEvent({
         kind: 'text-delta',
         conversation_id: 'conv-123',
         delta: 'Leaked streamed text',
       });
-      resolveStream?.();
+      stream.resolve();
     });
 
     expect(screen.queryByText('Leaked streamed text')).not.toBeInTheDocument();
     expect(mockNavigate).not.toHaveBeenCalledWith('/c/conv-123');
     expect(mockGetConversation).not.toHaveBeenCalledWith('conv-123');
-  });
-
-  it('keeps the running indicator on the streaming conversation after switching conversations', async () => {
-    mockGetConversations.mockResolvedValue({
-      conversations: [
-        {
-          id: 'conv-123',
-          createdAt: '2024-01-01T00:00:00Z',
-          updatedAt: '2024-01-03T00:00:00Z',
-          messageCount: 1,
-          summary: 'Running task',
-        },
-        {
-          id: 'conv-456',
-          createdAt: '2024-01-01T00:00:00Z',
-          updatedAt: '2024-01-02T00:00:00Z',
-          messageCount: 1,
-          summary: 'Other conversation',
-        },
-      ],
-      hasMore: false,
-      total: 2,
-      limit: 40,
-      offset: 0,
-    });
-    mockGetConversation.mockImplementation(async (id: string) => ({
-      id,
-      createdAt: '2024-01-01T00:00:00Z',
-      updatedAt: '2024-01-01T00:00:00Z',
-      messageCount: 1,
-      summary: id === 'conv-456' ? 'Other conversation' : 'Running task',
-      messages: [],
-      toolResults: {},
-    }));
-
-    let streamOptions: { onEvent: (event: ChatStreamEvent) => void } | null = null;
-    mockStreamChat.mockImplementation(
-      async (_request, options) =>
-        new Promise<void>(() => {
-          streamOptions = options as {
-            onEvent: (event: ChatStreamEvent) => void;
-          };
-        })
-    );
-
-    const { rerender } = await renderChatWithRunner();
-
-    await waitFor(() => expect(mockGetConversations).toHaveBeenCalled());
-
-    fireEvent.change(screen.getByPlaceholderText('Ask kodelet...'), {
-      target: { value: 'start running task' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-
-    await waitFor(() => expect(mockStreamChat).toHaveBeenCalled());
-
-    await act(async () => {
-      streamOptions?.onEvent({
-        kind: 'conversation',
-        conversation_id: 'conv-123',
-      });
-    });
-
-    expect(screen.getByTestId('conversation-running-indicator-conv-123')).toBeInTheDocument();
-
-    setRouteParams({ id: 'conv-456' });
-    rerender(<ChatPage />);
-
-    await waitFor(() => expect(mockGetConversation).toHaveBeenCalledWith('conv-456'));
-
-    expect(screen.getByTestId('conversation-running-indicator-conv-123')).toBeInTheDocument();
-    expect(screen.getByTestId('conversation-row-conv-123')).toHaveClass('running');
-    expect(screen.queryByTestId('conversation-running-indicator-conv-456')).not.toBeInTheDocument();
   });
 
   it('offers reload when a conversation fails to load', async () => {
@@ -1120,15 +922,14 @@ describe('ChatPage streaming, steering, and navigation', () => {
     true,
   ])('offers reload on stream failure (received events: %s)', async (receivedEvents) => {
     setRouteParams({ id: 'conv-123' });
-    mockGetConversation.mockResolvedValue({
-      id: 'conv-123',
-      runnerId: 'runner-1',
-      createdAt: '2024-01-01T00:00:00Z',
-      updatedAt: '2024-01-01T00:00:00Z',
-      messageCount: 0,
-      messages: [],
-      toolResults: {},
-    });
+    mockGetConversation.mockResolvedValue(
+      makeConversation('conv-123', {
+        runnerId: 'runner-1',
+        messageCount: 0,
+        messages: [],
+        toolResults: {},
+      })
+    );
     mockStreamConversation.mockImplementation(async (_id, options) => {
       if (receivedEvents) {
         options.onEvent({ kind: 'conversation', conversation_id: 'conv-123' });
@@ -1145,32 +946,9 @@ describe('ChatPage streaming, steering, and navigation', () => {
 
   it('clears selected conversation running state when stream attach is stale', async () => {
     setRouteParams({ id: 'conv-123' });
-    mockGetConversations.mockResolvedValue({
-      conversations: [
-        {
-          id: 'conv-123',
-          createdAt: '2024-01-01T00:00:00Z',
-          updatedAt: '2024-01-03T00:00:00Z',
-          messageCount: 1,
-          summary: 'Stale running task',
-          isRunning: true,
-        },
-      ],
-      hasMore: false,
-      total: 1,
-      limit: 40,
-      offset: 0,
-    });
-    mockGetConversation.mockResolvedValue({
-      id: 'conv-123',
-      createdAt: '2024-01-01T00:00:00Z',
-      updatedAt: '2024-01-01T00:00:00Z',
-      messageCount: 1,
-      summary: 'Stale running task',
-      messages: [],
-      toolResults: {},
-      isRunning: true,
-    });
+    const stale = makeConversation('conv-123', { summary: 'Stale running task', isRunning: true });
+    mockGetConversations.mockResolvedValue(conversationList([stale]));
+    mockGetConversation.mockResolvedValue({ ...stale, messages: [], toolResults: {} });
     mockStreamConversation.mockRejectedValue(new Error('conversation is not actively streaming'));
 
     render(<ChatPage />);
@@ -1187,84 +965,41 @@ describe('ChatPage streaming, steering, and navigation', () => {
   });
 
   it('allows sending in another conversation while one conversation is streaming', async () => {
-    mockGetConversations.mockResolvedValue({
-      conversations: [
-        {
-          id: 'conv-123',
-          createdAt: '2024-01-01T00:00:00Z',
-          updatedAt: '2024-01-03T00:00:00Z',
-          messageCount: 1,
-          summary: 'Running task',
-        },
-        {
-          id: 'conv-456',
-          createdAt: '2024-01-01T00:00:00Z',
-          updatedAt: '2024-01-02T00:00:00Z',
-          messageCount: 1,
-          summary: 'Second task',
-        },
-      ],
-      hasMore: false,
-      total: 2,
-      limit: 40,
-      offset: 0,
+    const first = makeConversation('conv-123', {
+      summary: 'Running task',
+      updatedAt: '2024-01-03T00:00:00Z',
     });
+    const second = makeConversation('conv-456', {
+      summary: 'Second task',
+      updatedAt: '2024-01-02T00:00:00Z',
+    });
+    mockGetConversations.mockResolvedValue(conversationList([first, second]));
     mockGetConversation.mockImplementation(async (id: string) => ({
+      ...(id === second.id ? second : first),
       runnerId: 'runner-1',
-      id,
-      createdAt: '2024-01-01T00:00:00Z',
-      updatedAt: '2024-01-01T00:00:00Z',
-      messageCount: 1,
-      summary: id === 'conv-456' ? 'Second task' : 'Running task',
       messages: [],
       toolResults: {},
     }));
-
-    const streamOptionsByCall: Array<{
-      onEvent: (event: ChatStreamEvent) => void;
-    }> = [];
-    mockStreamChat.mockImplementation(
-      async (_request, options) =>
-        new Promise<void>(() => {
-          streamOptionsByCall.push(
-            options as {
-              onEvent: (event: ChatStreamEvent) => void;
-            }
-          );
-        })
-    );
-
+    const streams = captureSubmittedStreams();
     const { rerender } = await renderChatWithRunner();
+    sendChatMessage('start first task');
+    await waitFor(() => expect(streams).toHaveLength(1));
+    await act(async () => streams[0].onEvent({ kind: 'conversation', conversation_id: first.id }));
+    expect(screen.getByTestId('conversation-running-indicator-conv-123')).toBeInTheDocument();
 
-    await waitFor(() => expect(mockGetConversations).toHaveBeenCalled());
-
-    fireEvent.change(screen.getByPlaceholderText('Ask kodelet...'), {
-      target: { value: 'start first task' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-
-    await waitFor(() => expect(mockStreamChat).toHaveBeenCalledTimes(1));
-
-    await act(async () => {
-      streamOptionsByCall[0]?.onEvent({
-        kind: 'conversation',
-        conversation_id: 'conv-123',
-      });
-    });
-
-    setRouteParams({ id: 'conv-456' });
+    setRouteParams({ id: second.id });
     rerender(<ChatPage />);
-
+    await waitFor(() => expect(mockGetConversation).toHaveBeenCalledWith(second.id));
+    expect(screen.getByTestId('conversation-running-indicator-conv-123')).toBeInTheDocument();
+    expect(screen.getByTestId('conversation-row-conv-123')).toHaveClass('running');
+    expect(screen.queryByTestId('conversation-running-indicator-conv-456')).not.toBeInTheDocument();
     const secondComposer = await screen.findByPlaceholderText('Ask kodelet...');
     expect(secondComposer).toBeEnabled();
 
     expect(screen.queryByRole('button', { name: 'Stop' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Send' })).toBeInTheDocument();
 
-    fireEvent.change(secondComposer, {
-      target: { value: 'start second task' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    sendChatMessage('start second task');
 
     await waitFor(() => expect(mockStreamChat).toHaveBeenCalledTimes(2));
     expect(mockStreamChat).toHaveBeenLastCalledWith(
@@ -1274,106 +1009,25 @@ describe('ChatPage streaming, steering, and navigation', () => {
     expect(screen.getByTestId('conversation-running-indicator-conv-123')).toBeInTheDocument();
   });
 
-  it('queues steering immediately while a conversation is streaming', async () => {
-    setRouteParams({ id: 'conv-123' });
-    mockGetConversation.mockResolvedValue({
-      runnerId: 'runner-1',
-      id: 'conv-123',
-      createdAt: '2023-01-01T00:00:00Z',
-      updatedAt: '2023-01-02T00:00:00Z',
-      messageCount: 1,
-      profile: 'anthropic',
-      profileLocked: true,
-      messages: [
-        {
-          role: 'user',
-          content: 'hello',
-        },
-      ],
-      toolResults: {},
-    });
-
-    mockStreamChat.mockImplementation(async () => new Promise(() => undefined));
-
-    render(<ChatPage />);
-
-    await waitFor(() => expect(mockGetConversation).toHaveBeenCalledWith('conv-123'));
-
-    fireEvent.change(screen.getByPlaceholderText('Ask kodelet...'), {
-      target: { value: 'continue' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-
-    await waitFor(() => expect(mockStreamChat).toHaveBeenCalled());
-
-    const steerButton = await screen.findByRole('button', { name: 'Steer' });
-    expect(steerButton).toBeDisabled();
-
-    const textarea = screen.getByPlaceholderText('Ask kodelet...');
-    fireEvent.change(textarea, { target: { value: 'Focus on tests' } });
-    await waitFor(() => expect(steerButton).toBeEnabled());
-    fireEvent.click(steerButton);
-
-    await waitFor(() =>
-      expect(mockSteerConversation).toHaveBeenCalledWith(
-        'conv-123',
-        'Focus on tests',
-        expect.arrayContaining([
-          expect.objectContaining({
-            type: 'text',
-            text: 'Focus on tests',
-          }),
-        ])
-      )
-    );
-  });
-
   it('stops an active streaming conversation', async () => {
-    const abortSpy = vi.fn();
-    const originalAbortController = global.AbortController;
-    let rejectStream: ((reason?: unknown) => void) | null = null;
-
-    class MockAbortController {
-      signal = {} as AbortSignal;
-      abort = abortSpy;
-    }
-
-    global.AbortController = MockAbortController as unknown as typeof AbortController;
-
-    mockStreamChat.mockImplementation(
-      async (_request, options) =>
-        new Promise((_, reject) => {
-          options.onEvent({
-            kind: 'conversation',
-            conversation_id: 'conv-123',
-          } as ChatStreamEvent);
-          rejectStream = reject;
-        })
-    );
-
+    const streams = captureSubmittedStreams();
     await renderChatWithRunner();
-
-    await waitFor(() => expect(mockGetConversations).toHaveBeenCalled());
-
-    fireEvent.change(screen.getByPlaceholderText('Ask kodelet...'), {
-      target: { value: 'hello' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-
-    await waitFor(() => expect(mockStreamChat).toHaveBeenCalled());
+    sendChatMessage('hello');
+    await waitFor(() => expect(streams).toHaveLength(1));
+    const [stream] = streams;
+    await act(async () => stream.onEvent({ kind: 'conversation', conversation_id: 'conv-123' }));
+    expect(stream.signal.aborted).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
 
-    expect(abortSpy).toHaveBeenCalled();
+    expect(stream.signal.aborted).toBe(true);
     await waitFor(() => expect(mockStopConversation).toHaveBeenCalledWith('conv-123'));
     expect(screen.queryByRole('button', { name: 'Stop' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Send' })).toBeInTheDocument();
 
-    await act(async () => {
-      rejectStream?.(new DOMException('The operation was aborted', 'AbortError'));
-    });
-
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Send' })).toBeInTheDocument());
-
-    global.AbortController = originalAbortController;
+    await act(async () =>
+      stream.reject(new DOMException('The operation was aborted', 'AbortError'))
+    );
+    expect(screen.getByRole('button', { name: 'Send' })).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 });
