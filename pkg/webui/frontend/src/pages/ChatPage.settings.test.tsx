@@ -1,11 +1,13 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
-import type { ChatRequest, ChatSettings } from '../types';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ChatRequest, ChatSettings, Conversation } from '../types';
 import {
   ChatPage,
+  createDeferred,
   flushAsyncUpdates,
   getActiveTab,
+  makeConversation,
   makeRunner,
   mockGetChatSettings,
   mockGetConversation,
@@ -19,6 +21,7 @@ import {
   runCwdSuggestionDebounce,
   selectNewChatOption,
   selectWorkspaceRunner,
+  sendChatMessage,
   setRouteParams,
   setupChatPageTests,
 } from './ChatPage.testSupport';
@@ -267,10 +270,7 @@ describe('ChatPage model and reasoning settings', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Start' }));
 
     await flushAsyncUpdates();
-    fireEvent.change(screen.getByPlaceholderText('Ask kodelet...'), {
-      target: { value: 'hello' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    sendChatMessage('hello');
 
     await waitFor(() => expect(mockStreamChat).toHaveBeenCalled());
     expect(mockStreamChat).toHaveBeenCalledWith(
@@ -329,10 +329,7 @@ describe('ChatPage model and reasoning settings', () => {
     expect(screen.getByTestId('composer-quick-pick')).toHaveTextContent(
       /^work\/gpt-5-mini · medium$/
     );
-    fireEvent.change(screen.getByPlaceholderText('Ask kodelet...'), {
-      target: { value: 'hello' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    sendChatMessage('hello');
     await waitFor(() => expect(mockStreamChat).toHaveBeenCalledTimes(1));
     expect(mockStreamChat.mock.calls[0][0]).toMatchObject({
       profile: 'work',
@@ -347,10 +344,7 @@ describe('ChatPage model and reasoning settings', () => {
       /^work\/gpt-5-mini · medium$/
     );
     expect(screen.queryByTestId('composer-context-button')).not.toBeInTheDocument();
-    fireEvent.change(screen.getByPlaceholderText('Ask kodelet...'), {
-      target: { value: 'continue' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    sendChatMessage('continue');
     await waitFor(() => expect(mockStreamChat).toHaveBeenCalledTimes(2));
     expect(mockStreamChat.mock.calls[1][0].options).toBeUndefined();
   });
@@ -380,8 +374,7 @@ describe('ChatPage model and reasoning settings', () => {
     fireEvent.click(await screen.findByRole('option', { name: 'work/gpt-6.3-astra' }));
     fireEvent.click(screen.getByRole('combobox', { name: 'Reasoning effort quick pick' }));
     fireEvent.click(screen.getByRole('option', { name: 'persistent' }));
-    fireEvent.change(screen.getByPlaceholderText('Ask kodelet...'), { target: { value: 'hello' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    sendChatMessage('hello');
     await waitFor(() => expect(mockStreamChat).toHaveBeenCalledTimes(1));
     expect(mockStreamChat.mock.calls[0][0]).toMatchObject({
       options: { model: 'gpt-6.3-astra' },
@@ -465,10 +458,7 @@ describe('ChatPage model and reasoning settings', () => {
     expect(screen.getByLabelText('Reasoning effort')).toHaveTextContent('high');
     fireEvent.click(screen.getByRole('button', { name: 'Close new chat dialog' }));
 
-    fireEvent.change(screen.getByPlaceholderText('Ask kodelet...'), {
-      target: { value: 'hello' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    sendChatMessage('hello');
     await waitFor(() => expect(mockStreamChat).toHaveBeenCalledTimes(1));
     expect(mockStreamChat.mock.calls[0][0]).toMatchObject({
       profile: 'anthropic',
@@ -518,10 +508,7 @@ describe('ChatPage model and reasoning settings', () => {
     expect(screen.getByTestId('composer-quick-pick')).toHaveTextContent(
       /^anthropic\/custom-claude · max$/
     );
-    fireEvent.change(screen.getByPlaceholderText('Ask kodelet...'), {
-      target: { value: 'hello' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    sendChatMessage('hello');
     await waitFor(() => expect(mockStreamChat).toHaveBeenCalledTimes(1));
     expect(mockStreamChat.mock.calls[0][0]).toMatchObject({
       profile: 'anthropic',
@@ -555,44 +542,6 @@ describe('ChatPage model and reasoning settings', () => {
     expect(screen.getByLabelText('Model')).not.toHaveTextContent('gpt-5-mini');
   });
 
-  it('keeps dialog focus and discovery stable on profile changes and cancels pending suggestions', async () => {
-    vi.useFakeTimers();
-
-    try {
-      await renderChatWithRunner();
-      fireEvent.click(screen.getByTestId('composer-context-button'));
-      await flushAsyncUpdates();
-      act(() => vi.advanceTimersByTime(0));
-      const profileSelect = screen.getByLabelText('Profile');
-      profileSelect.focus();
-      const settingsRequests = mockGetChatSettings.mock.calls.length;
-
-      selectNewChatOption('Profile', 'anthropic');
-      await flushAsyncUpdates();
-      act(() => vi.advanceTimersByTime(0));
-
-      expect(profileSelect).toHaveFocus();
-      expect(profileSelect).toHaveTextContent('anthropic');
-      expect(mockGetChatSettings).toHaveBeenCalledTimes(settingsRequests + 1);
-      expect(mockGetChatSettings).toHaveBeenLastCalledWith('anthropic', 'runner-1', {
-        cwd: '',
-        environmentProfile: '',
-      });
-
-      fireEvent.change(screen.getByLabelText('Working directory'), {
-        target: { value: '/workspace/cancelled' },
-      });
-      fireEvent.keyDown(window, { key: 'Escape' });
-      await runCwdSuggestionDebounce();
-
-      expect(screen.queryByTestId('new-chat-dialog')).not.toBeInTheDocument();
-      expect(screen.getByTestId('composer-context-button')).toHaveTextContent(/^medium$/);
-      expect(mockGetCWDHints).not.toHaveBeenCalled();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
   it.each([
     'success',
     'failure',
@@ -602,14 +551,9 @@ describe('ChatPage model and reasoning settings', () => {
     mockGetRunners.mockResolvedValue({
       runners: [makeRunner(), makeRunner({ id: 'runner-2', displayName: 'second-runner' })],
     });
-    let resolveOld: (settings: ChatSettings) => void = () => {};
-    let rejectOld: (error: Error) => void = () => {};
-    const oldRequest = new Promise<ChatSettings>((resolve, reject) => {
-      resolveOld = resolve;
-      rejectOld = reject;
-    });
+    const oldRequest = createDeferred<ChatSettings>();
     mockGetChatSettings.mockImplementation((_profile?: string, runnerId?: string) => {
-      if (runnerId === 'runner-1') return oldRequest;
+      if (runnerId === 'runner-1') return oldRequest.promise;
       return Promise.resolve({
         ...defaults,
         model: 'new-model',
@@ -648,9 +592,9 @@ describe('ChatPage model and reasoning settings', () => {
 
     await act(async () => {
       if (outcome === 'failure') {
-        rejectOld(new Error('old runner unavailable'));
+        oldRequest.reject(new Error('old runner unavailable'));
       } else {
-        resolveOld({
+        oldRequest.resolve({
           ...defaults,
           model: 'old-model',
           modelOptions: ['old-model'],
@@ -678,12 +622,9 @@ describe('ChatPage model and reasoning settings', () => {
   it('discards a pending profile response when its runner changes', async () => {
     const defaults: ChatSettings = await mockGetChatSettings();
     mockGetRunners.mockResolvedValue({ runners: [makeRunner(), makeRunner({ id: 'runner-2' })] });
-    let resolveOld: (settings: ChatSettings) => void = () => {};
-    const oldRequest = new Promise<ChatSettings>((resolve) => {
-      resolveOld = resolve;
-    });
+    const oldRequest = createDeferred<ChatSettings>();
     mockGetChatSettings.mockImplementation((profile?: string, runnerId?: string) => {
-      if (profile === 'code-search' && runnerId === 'runner-1') return oldRequest;
+      if (profile === 'code-search' && runnerId === 'runner-1') return oldRequest.promise;
       return Promise.resolve({
         ...defaults,
         currentProfile: profile || defaults.currentProfile,
@@ -716,7 +657,7 @@ describe('ChatPage model and reasoning settings', () => {
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole('combobox', { name: 'Profile' }));
     await act(async () => {
-      resolveOld({
+      oldRequest.resolve({
         ...defaults,
         currentProfile: 'code-search',
         profiles: [{ name: 'code-search', scope: 'extension' }],
@@ -828,10 +769,7 @@ describe('ChatPage model and reasoning settings', () => {
       expect(screen.getByLabelText('Reasoning effort')).toHaveTextContent('medium');
       expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled();
       fireEvent.click(screen.getByRole('button', { name: 'Start' }));
-      fireEvent.change(screen.getByPlaceholderText('Ask kodelet...'), {
-        target: { value: 'hello' },
-      });
-      fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+      sendChatMessage('hello');
 
       await waitFor(() => expect(mockStreamChat).toHaveBeenCalled());
       expect(mockStreamChat).toHaveBeenCalledWith(
@@ -846,57 +784,106 @@ describe('ChatPage model and reasoning settings', () => {
     }
   });
 
-  it('opens and closes the new chat settings dialog', async () => {
-    render(<ChatPage />);
-
-    await waitFor(() => expect(mockGetChatSettings).toHaveBeenCalled());
-
-    fireEvent.click(screen.getByTestId('sidebar-new-chat-button'));
-    expect(screen.getByTestId('new-chat-dialog')).toBeInTheDocument();
-    selectWorkspaceRunner();
-    await waitFor(() => expect(screen.getByLabelText('Working directory')).toHaveFocus());
-    const closeButton = screen.getByRole('button', {
-      name: 'Close new chat dialog',
+  describe('new chat dialog focus', () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
     });
-    const startButton = screen.getByRole('button', { name: 'Start' });
-    startButton.focus();
-    fireEvent.keyDown(startButton, { key: 'Tab' });
-    expect(closeButton).toHaveFocus();
-    fireEvent.keyDown(closeButton, { key: 'Tab', shiftKey: true });
-    expect(startButton).toHaveFocus();
-    expect(screen.queryByTestId('cwd-suggestions')).not.toBeInTheDocument();
-    expect(screen.queryByText('Type a full path or nearby project name.')).not.toBeInTheDocument();
+    afterEach(() => {
+      vi.useRealTimers();
+    });
 
-    await new Promise((resolve) => window.setTimeout(resolve, 200));
-    expect(mockGetCWDHints).not.toHaveBeenCalled();
+    const openDialog = async () => {
+      render(<ChatPage />);
+      await flushAsyncUpdates();
+      fireEvent.click(screen.getByTestId('sidebar-new-chat-button'));
+    };
 
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    expect(screen.queryByTestId('new-chat-dialog')).not.toBeInTheDocument();
+    it('keeps dialog focus and discovery stable on profile changes and cancels pending suggestions', async () => {
+      await renderChatWithRunner();
+      fireEvent.click(screen.getByTestId('composer-context-button'));
+      await flushAsyncUpdates();
+      act(() => vi.advanceTimersByTime(0));
+      const profileSelect = screen.getByLabelText('Profile');
+      act(() => profileSelect.focus());
+      const settingsRequests = mockGetChatSettings.mock.calls.length;
+
+      selectNewChatOption('Profile', 'anthropic');
+      await flushAsyncUpdates();
+      act(() => vi.advanceTimersByTime(0));
+
+      expect(profileSelect).toHaveFocus();
+      expect(profileSelect).toHaveTextContent('anthropic');
+      expect(mockGetChatSettings).toHaveBeenCalledTimes(settingsRequests + 1);
+      expect(mockGetChatSettings).toHaveBeenLastCalledWith('anthropic', 'runner-1', {
+        cwd: '',
+        environmentProfile: '',
+      });
+
+      fireEvent.change(screen.getByLabelText('Working directory'), {
+        target: { value: '/workspace/cancelled' },
+      });
+      fireEvent.keyDown(window, { key: 'Escape' });
+      await runCwdSuggestionDebounce();
+
+      expect(screen.queryByTestId('new-chat-dialog')).not.toBeInTheDocument();
+      expect(screen.getByTestId('composer-context-button')).toHaveTextContent(/^medium$/);
+      expect(mockGetCWDHints).not.toHaveBeenCalled();
+    });
+
+    it('traps focus and does not request directory hints until the user types', async () => {
+      await openDialog();
+      selectWorkspaceRunner();
+      await runCwdSuggestionDebounce();
+      expect(screen.getByLabelText('Working directory')).toHaveFocus();
+      expect(mockGetCWDHints).not.toHaveBeenCalled();
+      expect(screen.queryByTestId('cwd-suggestions')).not.toBeInTheDocument();
+
+      const close = screen.getByRole('button', { name: 'Close new chat dialog' });
+      const start = screen.getByRole('button', { name: 'Start' });
+      act(() => start.focus());
+      fireEvent.keyDown(start, { key: 'Tab' });
+      expect(close).toHaveFocus();
+      fireEvent.keyDown(close, { key: 'Tab', shiftKey: true });
+      expect(start).toHaveFocus();
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+      expect(screen.queryByTestId('new-chat-dialog')).not.toBeInTheDocument();
+    });
+
+    it('closes the expanded Profile on Escape before dismissing the new chat dialog', async () => {
+      await openDialog();
+      const profile = screen.getByRole('combobox', { name: 'Profile' });
+      act(() => profile.focus());
+      fireEvent.click(profile);
+      expect(screen.getByRole('listbox', { name: 'Profile' })).toBeInTheDocument();
+      expect(profile).toHaveAttribute('aria-expanded', 'true');
+      fireEvent.keyDown(profile, { key: 'Escape' });
+      expect(screen.queryByRole('listbox', { name: 'Profile' })).not.toBeInTheDocument();
+      expect(profile).toHaveAttribute('aria-expanded', 'false');
+      expect(profile).toHaveFocus();
+      expect(screen.getByRole('dialog', { name: 'New chat' })).toBeInTheDocument();
+      fireEvent.keyDown(profile, { key: 'Escape' });
+      await flushAsyncUpdates();
+      expect(screen.queryByRole('dialog', { name: 'New chat' })).not.toBeInTheDocument();
+    });
   });
 
-  it('closes the expanded Profile on Escape before dismissing the new chat dialog', async () => {
+  const renderSavedChat = (overrides: Partial<Conversation>) => {
+    setRouteParams({ id: 'conv-123' });
+    mockGetConversation.mockResolvedValue(
+      makeConversation('conv-123', {
+        runnerId: 'runner-1',
+        profileLocked: true,
+        reasoningEffort: 'high',
+        messages: [{ role: 'user', content: 'hello' }],
+        toolResults: {},
+        ...overrides,
+      })
+    );
+    mockStreamChat.mockResolvedValue(undefined);
     render(<ChatPage />);
-    await flushAsyncUpdates();
-    fireEvent.click(screen.getByTestId('sidebar-new-chat-button'));
-    const profile = screen.getByRole('combobox', { name: 'Profile' });
-    profile.focus();
-    fireEvent.click(profile);
-
-    expect(screen.getByRole('listbox', { name: 'Profile' })).toBeInTheDocument();
-    expect(profile).toHaveAttribute('aria-expanded', 'true');
-    fireEvent.keyDown(profile, { key: 'Escape' });
-
-    expect(screen.queryByRole('listbox', { name: 'Profile' })).not.toBeInTheDocument();
-    expect(profile).toHaveAttribute('aria-expanded', 'false');
-    expect(profile).toHaveFocus();
-    expect(screen.getByRole('dialog', { name: 'New chat' })).toBeInTheDocument();
-    fireEvent.keyDown(profile, { key: 'Escape' });
-
-    expect(screen.queryByRole('dialog', { name: 'New chat' })).not.toBeInTheDocument();
-  });
+  };
 
   it.each([
-    { profile: 'anthropic', model: 'saved-claude', label: 'anthropic/saved-claude · high' },
     { profile: ' deep ', model: ' provider/model ', label: 'deep/provider/model · high' },
     { profile: undefined, model: 'saved-model', label: 'saved-model · high' },
     { profile: 'legacy', model: undefined, label: 'high' },
@@ -905,41 +892,22 @@ describe('ChatPage model and reasoning settings', () => {
     model,
     label,
   }) => {
+    renderSavedChat({ profile, model, reasoningEffortLocked: true });
+    await waitFor(() =>
+      expect(screen.getByTestId('composer-inline-context').textContent).toBe(label)
+    );
+    expect(screen.queryByTestId('composer-context-button')).not.toBeInTheDocument();
+  });
+
+  it('continues a conversation without overriding its locked settings', async () => {
     const defaults: ChatSettings = await mockGetChatSettings();
     mockGetChatSettings.mockResolvedValue({
       ...defaults,
       model: 'gpt-5',
       modelOptions: ['gpt-5', 'gpt-5-mini'],
     });
-    setRouteParams({ id: 'conv-123' });
-    mockGetConversation.mockResolvedValue({
-      runnerId: 'runner-1',
-      id: 'conv-123',
-      createdAt: '2023-01-01T00:00:00Z',
-      updatedAt: '2023-01-02T00:00:00Z',
-      messageCount: 1,
-      profile,
-      model,
-      profileLocked: true,
-      reasoningEffort: 'high',
-      reasoningEffortLocked: true,
-      messages: [
-        {
-          role: 'user',
-          content: 'hello',
-        },
-      ],
-      toolResults: {},
-    });
-    mockStreamChat.mockResolvedValue(undefined);
-
-    render(<ChatPage />);
-
-    await waitFor(() => expect(mockGetConversation).toHaveBeenCalledWith('conv-123'));
-
-    await waitFor(() =>
-      expect(screen.getByTestId('composer-inline-context').textContent).toBe(label)
-    );
+    renderSavedChat({ profile: 'anthropic', model: 'saved-claude', reasoningEffortLocked: true });
+    expect(await screen.findByText('anthropic/saved-claude · high')).toBeVisible();
     expect(screen.queryByTestId('composer-context-button')).not.toBeInTheDocument();
     openActiveTabMenu();
     expect(screen.queryByRole('menuitem', { name: 'Config' })).not.toBeInTheDocument();
@@ -957,42 +925,22 @@ describe('ChatPage model and reasoning settings', () => {
       })
     );
 
-    fireEvent.change(screen.getByPlaceholderText('Ask kodelet...'), {
-      target: { value: 'continue' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    sendChatMessage('continue');
 
     await waitFor(() => expect(mockStreamChat).toHaveBeenCalled());
-    expect(mockStreamChat).toHaveBeenCalledWith(
-      expect.not.objectContaining({ profile: expect.anything() }),
-      expect.any(Object)
-    );
-    expect(mockStreamChat).toHaveBeenCalledWith(
-      expect.not.objectContaining({ reasoningEffort: expect.anything() }),
-      expect.any(Object)
-    );
-    expect(mockStreamChat.mock.calls[0][0].options).toBeUndefined();
+    const [request] = mockStreamChat.mock.calls[0];
+    expect(request.conversationId).toBe('conv-123');
+    expect(request.profile).toBeUndefined();
+    expect(request.reasoningEffort).toBeUndefined();
+    expect(request.options).toBeUndefined();
   });
 
   it('changes the reasoning effort of a saved conversation for its next turn', async () => {
-    setRouteParams({ id: 'conv-123' });
-    mockGetConversation.mockResolvedValue({
-      runnerId: 'runner-1',
-      id: 'conv-123',
-      createdAt: '2023-01-01T00:00:00Z',
-      updatedAt: '2023-01-02T00:00:00Z',
-      messageCount: 1,
+    renderSavedChat({
       profile: 'work',
       model: 'gpt-5',
-      profileLocked: true,
-      reasoningEffort: 'high',
       reasoningEffortOptions: ['low', 'medium', 'high'],
-      messages: [{ role: 'user', content: 'hello' }],
-      toolResults: {},
     });
-    mockStreamChat.mockResolvedValue(undefined);
-
-    render(<ChatPage />);
 
     const saved = await screen.findByTestId('composer-saved-context');
     expect(saved).toHaveTextContent(/^work\/gpt-5 · high$/);
@@ -1013,10 +961,7 @@ describe('ChatPage model and reasoning settings', () => {
       reasoningEffort: 'low',
     });
 
-    fireEvent.change(screen.getByPlaceholderText('Ask kodelet...'), {
-      target: { value: 'continue' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    sendChatMessage('continue');
 
     await waitFor(() => expect(mockStreamChat).toHaveBeenCalled());
     expect(mockStreamChat.mock.calls[0][0]).toMatchObject({

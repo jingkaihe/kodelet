@@ -167,10 +167,12 @@ export const conversationList = (
 
 export function createDeferred<T>() {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((fulfill) => {
+  let reject!: (error: Error) => void;
+  const promise = new Promise<T>((fulfill, fail) => {
     resolve = fulfill;
+    reject = fail;
   });
-  return { promise, resolve };
+  return { promise, resolve, reject };
 }
 
 export interface ControlledChatStream {
