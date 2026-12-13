@@ -22,12 +22,16 @@
   font-size: 0.75rem;
 }
 
-.chat-tabs-strip {
+.chat-tabs-strip,
+.chat-tabs-trailing {
   display: flex;
-  flex: 1 1 auto;
   min-width: 0;
   align-items: center;
   gap: 0.15rem;
+}
+
+.chat-tabs-strip {
+  flex: 1 1 auto;
 }
 
 .chat-tabs-list {
@@ -99,7 +103,8 @@
   text-align: left;
 }
 
-.chat-tab-title {
+.chat-tab-title,
+.chat-tabs-menu-title {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -107,17 +112,21 @@
 }
 
 /* Replaces the close button: one menu holds the tab's copy and close actions. */
-.chat-tab-actions {
+.chat-tab-actions,
+.chat-tabs-icon-button {
   display: inline-flex;
   flex: 0 0 auto;
-  width: 1.4rem;
-  height: 1.4rem;
   align-items: center;
   justify-content: center;
-  margin-right: 0.2rem;
   border: 0;
-  border-radius: 0.2rem;
   background: transparent;
+}
+
+.chat-tab-actions {
+  width: 1.4rem;
+  height: 1.4rem;
+  margin-right: 0.2rem;
+  border-radius: 0.2rem;
   color: inherit;
   opacity: 0;
 }
@@ -177,15 +186,9 @@
 
 .chat-tabs-icon-button {
   position: relative;
-  display: inline-flex;
-  flex: 0 0 auto;
   width: var(--chat-tab-height);
   height: var(--chat-tab-height);
-  align-items: center;
-  justify-content: center;
-  border: 0;
   border-radius: 0.25rem;
-  background: transparent;
   color: var(--kodelet-muted);
 }
 
@@ -207,11 +210,7 @@
 
 .chat-tabs-trailing {
   position: relative;
-  display: flex;
   flex: 0 0 auto;
-  min-width: 0;
-  align-items: center;
-  gap: 0.15rem;
 }
 
 /* Only shown with the compact switcher, where the tabs and their menus are hidden. */
@@ -219,22 +218,26 @@
   display: none;
 }
 
-.chat-tab-menu {
+.chat-tab-menu,
+.chat-tabs-menu {
   position: absolute;
   top: calc(100% + 0.35rem);
   z-index: 30;
   display: flex;
-  width: 17rem;
-  max-width: calc(100% - 1rem);
-  /* The main panel clips the menu, so long content scrolls rather than hiding actions. */
-  max-height: min(24rem, calc(100dvh - 6rem));
-  overflow-y: auto;
   flex-direction: column;
   border: 1px solid var(--sidebar-stroke-strong);
   border-radius: 0.35rem;
   background: var(--sidebar-surface-opaque);
   padding: 0.3rem;
   box-shadow: 0 14px 34px rgb(20 20 19 / 0.14);
+}
+
+.chat-tab-menu {
+  width: 17rem;
+  max-width: calc(100% - 1rem);
+  /* The main panel clips the menu, so long content scrolls rather than hiding actions. */
+  max-height: min(24rem, calc(100dvh - 6rem));
+  overflow-y: auto;
 }
 
 .chat-tab-menu-header {
@@ -338,20 +341,10 @@
 }
 
 .chat-tabs-menu {
-  position: absolute;
-  top: calc(100% + 0.35rem);
   right: 0;
-  z-index: 30;
-  display: flex;
   width: min(24rem, calc(100vw - 1.5rem));
   max-height: min(28rem, 70vh);
-  flex-direction: column;
   overflow: hidden;
-  border: 1px solid var(--sidebar-stroke-strong);
-  border-radius: 0.35rem;
-  background: var(--sidebar-surface-opaque);
-  padding: 0.3rem;
-  box-shadow: 0 14px 34px rgb(20 20 19 / 0.14);
 }
 
 .chat-tabs-menu-list {
@@ -374,28 +367,28 @@
   color: var(--kodelet-dark);
 }
 
-.chat-tabs-menu-select {
+.chat-tabs-menu-select,
+.chat-tabs-menu-new {
   display: flex;
-  flex: 1 1 auto;
-  min-width: 0;
   min-height: 2.25rem;
   align-items: center;
   gap: 0.5rem;
   border: 0;
   background: transparent;
   padding: 0 0.5rem;
-  color: inherit;
   font: inherit;
   font-size: 0.74rem;
+}
+
+.chat-tabs-menu-select {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: inherit;
   text-align: left;
 }
 
 .chat-tabs-menu-title {
   flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .chat-tabs-menu-cwd {
@@ -409,18 +402,9 @@
 }
 
 .chat-tabs-menu-new {
-  display: flex;
-  min-height: 2.25rem;
-  align-items: center;
-  gap: 0.5rem;
   margin-top: 0.25rem;
-  border: 0;
   border-top: 1px solid var(--tui-surface);
-  background: transparent;
-  padding: 0 0.5rem;
   color: var(--kodelet-link);
-  font: inherit;
-  font-size: 0.74rem;
 }
 
 /* Tabs and menus stay put: opt out of the global button lift and spacing. */

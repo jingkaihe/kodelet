@@ -97,15 +97,19 @@
   box-shadow: none;
 }
 
-.conversation-group-chevron {
+.conversation-group-chevron,
+.conversation-group-count {
   display: inline-flex;
   flex-shrink: 0;
   align-items: center;
   justify-content: center;
-  width: 1.72rem;
   height: 1.72rem;
   color: var(--kodelet-muted);
   align-self: center;
+}
+
+.conversation-group-chevron {
+  width: 1.72rem;
   justify-self: start;
 }
 
@@ -121,24 +125,25 @@
   justify-content: center;
 }
 
-.conversation-group-title {
+.conversation-group-title,
+.conversation-group-path,
+.conversation-link-title,
+.sidebar-account-name {
   min-width: 0;
   font-family: var(--font-mono);
-  font-size: 0.78rem;
-  font-weight: 600;
-  line-height: 1.4;
-  color: var(--kodelet-dark);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.conversation-group-title {
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--kodelet-dark);
+}
+
 .conversation-group-path {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-family: var(--font-mono);
   font-size: 0.63rem;
   font-weight: 400;
   line-height: 1.5;
@@ -146,20 +151,13 @@
 }
 
 .conversation-group-count {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
   min-width: 1.72rem;
-  height: 1.72rem;
   padding: 0 0.44rem;
   text-align: center;
   font-family: var(--font-mono);
   font-size: 0.66rem;
   font-weight: 400;
   line-height: 1;
-  color: var(--kodelet-muted);
-  align-self: center;
   justify-self: end;
 }
 
@@ -217,11 +215,6 @@
   color: currentColor;
   flex-shrink: 0;
   transition: color 140ms ease;
-}
-
-.sidebar-action-link:hover:not(:disabled) .sidebar-action-icon,
-.sidebar-action-link:focus-visible .sidebar-action-icon {
-  color: currentColor;
 }
 
 .sidebar-action-label {
@@ -329,14 +322,7 @@
   box-shadow: none;
 }
 
-.conversation-link:hover {
-  background: color-mix(in srgb, var(--kodelet-light) 54%, transparent);
-  color: var(--kodelet-dark);
-  text-decoration: none;
-}
-
-.conversation-link-row.active .conversation-link,
-.conversation-link.active {
+.conversation-link-row.active .conversation-link {
   background: color-mix(in srgb, var(--kodelet-link) 6%, var(--kodelet-light));
   color: var(--kodelet-link);
   border-left-color: var(--kodelet-link);
@@ -345,11 +331,6 @@
 
 .conversation-link-title {
   flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-family: var(--font-mono);
   font-size: 0.76rem;
   line-height: 1.5;
   font-weight: 400;
@@ -424,21 +405,26 @@
   opacity: 1;
 }
 
-.conversation-action-menu {
+.conversation-action-menu,
+.sidebar-account-menu {
   position: absolute;
-  top: calc(100% + 0.35rem);
   right: 0;
-  z-index: 20;
-  /* Anchored to the small ••• button, so size to the longest action instead of wrapping it. */
-  width: max-content;
-  min-width: 9rem;
   padding: 0.35rem;
   border: 1px solid var(--sidebar-stroke-strong);
   border-radius: 2px;
   background: var(--sidebar-surface-opaque);
 }
 
-.conversation-action-menu-item {
+.conversation-action-menu {
+  top: calc(100% + 0.35rem);
+  z-index: 20;
+  /* Anchored to the small ••• button, so size to the longest action instead of wrapping it. */
+  width: max-content;
+  min-width: 9rem;
+}
+
+.conversation-action-menu-item,
+.sidebar-account-menu-item {
   display: flex;
   width: 100%;
   align-items: center;
@@ -449,12 +435,16 @@
   font-family: var(--font-mono);
   font-size: 0.76rem;
   font-weight: 400;
-  padding: 0.6rem 0.75rem;
   text-align: left;
+}
+
+.conversation-action-menu-item {
+  padding: 0.6rem 0.75rem;
   white-space: nowrap;
 }
 
-.conversation-action-menu-item:hover {
+.conversation-action-menu-item:hover,
+.sidebar-account-menu-item:hover {
   background: color-mix(in srgb, var(--kodelet-light-gray) 50%, transparent);
 }
 
@@ -519,47 +509,19 @@
 }
 
 .sidebar-account-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-family: var(--font-mono);
   font-size: 0.78rem;
   font-weight: 400;
 }
 
 .sidebar-account-menu {
-  position: absolute;
-  right: 0;
   bottom: calc(100% + 0.55rem);
   left: 0;
   z-index: 30;
-  padding: 0.35rem;
-  border: 1px solid var(--sidebar-stroke-strong);
-  border-radius: 2px;
-  background: var(--sidebar-surface-opaque);
 }
 
 .sidebar-account-menu-item {
-  display: flex;
-  align-items: center;
   gap: 0.62rem;
-  width: 100%;
-  border: 0;
-  background: transparent;
   padding: 0.62rem 0.72rem;
-  border-radius: 2px;
-  color: var(--kodelet-dark);
-  font-family: var(--font-mono);
-  font-size: 0.76rem;
-  font-weight: 400;
-  text-align: left;
-  text-decoration: none;
-}
-
-.sidebar-account-menu-item:hover {
-  background: color-mix(in srgb, var(--kodelet-light-gray) 50%, transparent);
-  color: var(--kodelet-dark);
   text-decoration: none;
 }
 
@@ -624,10 +586,7 @@
 }
 
 .sidebar-toggle-button:hover {
-  border-color: transparent;
-  background: transparent;
   color: var(--kodelet-dark);
-  box-shadow: none;
 }
 
 .sidebar-toggle-button:focus-visible {
@@ -637,7 +596,6 @@
 
 .sidebar-toggle-button:disabled {
   opacity: 0.58;
-  box-shadow: none;
   transform: none;
 }
 
@@ -663,10 +621,6 @@
   }
 }
 
-.sidebar-toggle-button-collapsed {
-  background: transparent;
-}
-
 .sidebar-toggle-button-mobile {
   position: absolute;
   top: calc(0.75rem + env(safe-area-inset-top));
@@ -674,17 +628,7 @@
   z-index: 30;
   width: 2.75rem;
   height: 2.75rem;
-  border-color: transparent;
   border-radius: 0.35rem;
-  background: transparent;
-  box-shadow: none;
-  backdrop-filter: none;
-}
-
-.sidebar-toggle-button-mobile:hover {
-  border-color: transparent;
-  background: transparent;
-  box-shadow: none;
 }
 
 .chat-sidebar-surface :is(button, a):focus-visible {
@@ -715,7 +659,6 @@
 @media (max-width: 1023px) {
   .chat-sidebar-surface {
     border-right: 1px solid var(--sidebar-stroke-strong);
-    background: var(--sidebar-surface-opaque);
     box-shadow: 4px 0 16px rgba(20, 20, 19, 0.06);
     backdrop-filter: none;
     padding-top: calc(1rem + env(safe-area-inset-top));

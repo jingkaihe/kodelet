@@ -85,7 +85,7 @@ export const ChatSidebarCollapsedRail: React.FC<ChatSidebarCollapsedRailProps> =
     <div className="sidebar-collapsed-actions">
       <button
         aria-label="Show panel"
-        className="sidebar-toggle-button sidebar-toggle-button-collapsed"
+        className="sidebar-toggle-button"
         data-testid="sidebar-attached-toggle"
         onClick={onOpen}
         type="button"
@@ -840,7 +840,7 @@ const ChatSidebar: React.FC<ChatSidebarProps> = ({
                                 </span>
                               ) : null}
                               <button
-                                className={cn('conversation-link', isActive && 'active')}
+                                className="conversation-link"
                                 disabled={disabled}
                                 onClick={() => {
                                   setOpenMenuConversationId(null);
