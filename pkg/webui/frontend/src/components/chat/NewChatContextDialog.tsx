@@ -1,18 +1,9 @@
 import { ArrowRight, FolderOpen, X } from 'lucide-react';
 import React from 'react';
+import { trapTabFocus } from '../../features/chat/useDialogFocus';
 import type { ChatProfileOption, CWDHint, Runner } from '../../types';
 import { cn, formatRunnerStatus } from '../../utils';
 import ListboxSelect from '../ListboxSelect';
-
-const FOCUSABLE_SELECTOR = [
-  'button:not([disabled])',
-  '[href]',
-  'input:not([disabled])',
-  'select:not([disabled])',
-  'textarea:not([disabled])',
-  "[contenteditable='true']",
-  "[tabindex]:not([tabindex='-1'])",
-].join(',');
 
 interface NewChatSelectProps {
   label: string;
@@ -182,24 +173,7 @@ const NewChatContextDialog = React.forwardRef<HTMLDivElement, NewChatContextDial
           return;
         }
         const dialog = dialogRef.current;
-        if (event.key !== 'Tab' || !dialog) return;
-        const focusableElements = Array.from(
-          dialog.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)
-        ).filter((element) => !element.hasAttribute('disabled'));
-        if (focusableElements.length === 0) {
-          event.preventDefault();
-          dialog.focus();
-          return;
-        }
-        const firstElement = focusableElements[0];
-        const lastElement = focusableElements[focusableElements.length - 1];
-        if (event.shiftKey && document.activeElement === firstElement) {
-          event.preventDefault();
-          lastElement.focus();
-        } else if (!event.shiftKey && document.activeElement === lastElement) {
-          event.preventDefault();
-          firstElement.focus();
-        }
+        if (event.key === 'Tab' && dialog) trapTabFocus(event, dialog);
       };
 
       window.addEventListener('mousedown', handlePointerDown);

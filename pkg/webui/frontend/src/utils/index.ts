@@ -1,6 +1,16 @@
 // Utility functions for Kodelet Web UI
 
-import type { Runner, Usage } from '../types';
+import type { Conversation, Runner, Usage } from '../types';
+
+export const getConversationTimestamp = (conversation: Conversation): number => {
+  const timestamp =
+    conversation.updatedAt ??
+    conversation.updated_at ??
+    conversation.createdAt ??
+    conversation.created_at;
+
+  return timestamp ? new Date(timestamp).getTime() : 0;
+};
 
 export const formatCompactRelativeTime = (dateString: string | null | undefined): string => {
   if (!dateString) return '—';
@@ -41,7 +51,7 @@ export const formatCost = (usage: Usage | null | undefined): string => {
 };
 
 export const formatRunnerStatus = (
-  runner: Pick<Runner, 'status' | 'activeRunId' | 'activeRunIds'> | null | undefined
+  runner: Pick<Runner, 'status' | 'activeRunIds'> | null | undefined
 ): string => {
   if (!runner) {
     return 'offline';
@@ -50,7 +60,7 @@ export const formatRunnerStatus = (
     return runner.status;
   }
 
-  const activeRunCount = runner.activeRunIds?.length || (runner.activeRunId ? 1 : 0) || 1;
+  const activeRunCount = runner.activeRunIds?.length || 1;
   return `${activeRunCount} active`;
 };
 

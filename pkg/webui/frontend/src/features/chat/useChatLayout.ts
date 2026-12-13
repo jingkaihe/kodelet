@@ -1,5 +1,6 @@
 import type React from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { trapTabFocus } from './useDialogFocus';
 
 const DEFAULT_SIDEBAR_WIDTH = 320;
 export const MIN_SIDEBAR_WIDTH = 260;
@@ -8,15 +9,7 @@ const SIDEBAR_WIDTH_STORAGE_KEY = 'kodelet.chat.sidebar.width';
 const SIDEBAR_VISIBLE_STORAGE_KEY = 'kodelet.chat.sidebar.visible';
 const MOBILE_LAYOUT_MEDIA_QUERY = '(max-width: 1023px)';
 const WORKSPACE_OVERLAY_MEDIA_QUERY = '(max-width: 1180px)';
-const OVERLAY_FOCUSABLE_SELECTOR = [
-  'button:not([disabled])',
-  '[href]',
-  'input:not([disabled])',
-  'select:not([disabled])',
-  'textarea:not([disabled])',
-  "[contenteditable='true']",
-  "[tabindex]:not([tabindex='-1'])",
-].join(',');
+
 type WorkspacePanelView = 'diff' | 'terminal' | 'browser';
 export type WorkspacePanelAvailability = Record<WorkspacePanelView, boolean>;
 
@@ -198,32 +191,10 @@ export const useChatLayout = (
         return;
       }
 
-      const focusableElements = Array.from(
-        overlay.querySelectorAll<HTMLElement>(OVERLAY_FOCUSABLE_SELECTOR)
-      ).filter((element) => !element.hasAttribute('disabled') && !element.closest('[inert]'));
-      if (focusableElements.length === 0) {
-        event.preventDefault();
-        overlay.focus();
-        return;
-      }
-
-      const firstElement = focusableElements[0];
-      const lastElement = focusableElements[focusableElements.length - 1];
-      const activeElement = document.activeElement;
-      if (!activeElement || !overlay.contains(activeElement)) {
-        event.preventDefault();
-        (event.shiftKey ? lastElement : firstElement).focus();
-        return;
-      }
-      if (event.shiftKey && activeElement === firstElement) {
-        event.preventDefault();
-        lastElement.focus();
-        return;
-      }
-      if (!event.shiftKey && activeElement === lastElement) {
-        event.preventDefault();
-        firstElement.focus();
-      }
+      trapTabFocus(event, overlay, {
+        recoverOutside: true,
+        filter: (element) => !element.closest('[inert]'),
+      });
     };
 
     window.addEventListener('keydown', handleKeyDown, true);

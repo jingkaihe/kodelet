@@ -1,20 +1,11 @@
 import { type RefObject, useCallback, useEffect, useRef, useState } from 'react';
 import apiService from '../../services/api';
 import type { Conversation } from '../../types';
+import { getConversationTimestamp } from '../../utils';
 
 export const SIDEBAR_CONVERSATION_LIMIT = 100;
 const CONVERSATION_POLL_INTERVAL_MS = 5000;
 const CONVERSATION_POLL_MAX_DELAY_MS = 30000;
-
-const getConversationTimestamp = (conversation: Conversation): number => {
-  const timestamp =
-    conversation.updatedAt ??
-    conversation.updated_at ??
-    conversation.createdAt ??
-    conversation.created_at;
-
-  return timestamp ? new Date(timestamp).getTime() : 0;
-};
 
 export const upsertConversationSummary = (
   conversations: Conversation[],
@@ -23,13 +14,9 @@ export const upsertConversationSummary = (
   const merged = conversations.filter((conversation) => conversation.id !== nextConversation.id);
   merged.unshift(nextConversation);
 
-  merged.sort((left, right) => {
-    const leftTime = getConversationTimestamp(left);
-    const rightTime = getConversationTimestamp(right);
-    return rightTime - leftTime;
-  });
-
-  return merged;
+  return merged.sort(
+    (left, right) => getConversationTimestamp(right) - getConversationTimestamp(left)
+  );
 };
 
 interface ConversationListOptions {

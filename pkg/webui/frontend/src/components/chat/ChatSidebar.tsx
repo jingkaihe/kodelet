@@ -11,21 +11,15 @@ import {
   X,
 } from 'lucide-react';
 import React from 'react';
+import { trapTabFocus } from '../../features/chat/useDialogFocus';
 import type { AuthPrincipal, Conversation } from '../../types';
-import { cn, truncateText } from '../../utils';
+import { cn, getConversationTimestamp, truncateText } from '../../utils';
 import KodeletBrand from '../KodeletBrand';
 import Spinner from '../Spinner';
 import ThemePicker from '../ThemePicker';
 
 const DEFAULT_VISIBLE_CONVERSATIONS_PER_GROUP = 10;
 const VISIBLE_CONVERSATIONS_STEP = 10;
-const SEARCH_DIALOG_FOCUSABLE_SELECTOR = [
-  'button:not([disabled])',
-  'input:not([disabled])',
-  'select:not([disabled])',
-  '[href]',
-  "[tabindex]:not([tabindex='-1'])",
-].join(',');
 
 interface ChatSidebarProps {
   authPrincipal?: AuthPrincipal | null;
@@ -156,34 +150,7 @@ export const previewConversation = (conversation: Conversation): string => {
   );
 };
 
-const getConversationTime = (conversation: Conversation): number => {
-  const timestamp =
-    conversation.updatedAt ??
-    conversation.updated_at ??
-    conversation.createdAt ??
-    conversation.created_at;
-
-  return timestamp ? new Date(timestamp).getTime() : 0;
-};
-
-const formatCwdGroupLabel = (cwd?: string): string => {
-  const normalized = cwd?.trim();
-  if (!normalized) {
-    return 'No directory';
-  }
-
-  return normalized;
-};
-
-const getCwdGroupPrimaryLabel = (cwd?: string): string => {
-  const normalized = cwd?.trim();
-  if (!normalized) {
-    return 'No directory';
-  }
-
-  const parts = normalized.split(/[\\/]+/).filter(Boolean);
-  return parts[parts.length - 1] || normalized;
-};
+const formatCwdGroupLabel = (cwd?: string): string => cwd?.trim() || 'No directory';
 
 export const ConversationSearchDialog: React.FC<ConversationSearchDialogProps> = ({
   conversations,
@@ -205,10 +172,21 @@ export const ConversationSearchDialog: React.FC<ConversationSearchDialogProps> =
 }) => {
   const dialogRef = React.useRef<HTMLDivElement | null>(null);
   const inputRef = React.useRef<HTMLInputElement | null>(null);
-  const onCloseRef = React.useRef(onClose);
-  const returnFocusSelectorRef = React.useRef(returnFocusSelector);
-  onCloseRef.current = onClose;
-  returnFocusSelectorRef.current = returnFocusSelector;
+  const closeOnEscape = React.useEffectEvent(onClose);
+  const restoreFocus = React.useEffectEvent((previousFocus: HTMLElement | null) => {
+    if (document.querySelector("[aria-modal='true']")) return;
+    const target = returnFocusSelector
+      ? document.querySelector<HTMLElement>(returnFocusSelector)
+      : null;
+    const fallback = previousFocus?.isConnected ? previousFocus : null;
+    (
+      target ??
+      fallback ??
+      document.querySelector<HTMLElement>(
+        "[data-testid='sidebar-search-toggle'], [data-testid='sidebar-collapsed-search'], [data-testid='sidebar-attached-toggle-mobile']"
+      )
+    )?.focus();
+  });
 
   React.useEffect(() => {
     const previousFocus =
@@ -218,46 +196,13 @@ export const ConversationSearchDialog: React.FC<ConversationSearchDialogProps> =
     const focusInput = window.setTimeout(() => inputRef.current?.focus(), 0);
     const handleKeyDown = (event: KeyboardEvent) => {
       const dialog = dialogRef.current;
-      if (!dialog) {
-        return;
-      }
-
+      if (!dialog) return;
       if (event.key === 'Escape') {
         event.preventDefault();
         event.stopPropagation();
-        onCloseRef.current();
-        return;
-      }
-
-      if (event.key !== 'Tab') {
-        return;
-      }
-
-      const focusableElements = Array.from(
-        dialog.querySelectorAll<HTMLElement>(SEARCH_DIALOG_FOCUSABLE_SELECTOR)
-      ).filter((element) => !element.hasAttribute('disabled'));
-      if (focusableElements.length === 0) {
-        event.preventDefault();
-        dialog.focus();
-        return;
-      }
-
-      const firstElement = focusableElements[0];
-      const lastElement = focusableElements[focusableElements.length - 1];
-      const activeElement = document.activeElement;
-      if (!activeElement || !dialog.contains(activeElement)) {
-        event.preventDefault();
-        (event.shiftKey ? lastElement : firstElement).focus();
-        return;
-      }
-      if (event.shiftKey && activeElement === firstElement) {
-        event.preventDefault();
-        lastElement.focus();
-        return;
-      }
-      if (!event.shiftKey && activeElement === lastElement) {
-        event.preventDefault();
-        firstElement.focus();
+        closeOnEscape();
+      } else if (event.key === 'Tab') {
+        trapTabFocus(event, dialog, { recoverOutside: true });
       }
     };
 
@@ -265,28 +210,7 @@ export const ConversationSearchDialog: React.FC<ConversationSearchDialogProps> =
     return () => {
       window.clearTimeout(focusInput);
       window.removeEventListener('keydown', handleKeyDown, true);
-      window.setTimeout(() => {
-        if (document.querySelector("[aria-modal='true']")) {
-          return;
-        }
-        const returnFocusSelector = returnFocusSelectorRef.current;
-        if (returnFocusSelector) {
-          const returnFocus = document.querySelector<HTMLElement>(returnFocusSelector);
-          if (returnFocus) {
-            returnFocus.focus();
-            return;
-          }
-        }
-        if (previousFocus?.isConnected) {
-          previousFocus.focus();
-          return;
-        }
-        document
-          .querySelector<HTMLElement>(
-            "[data-testid='sidebar-search-toggle'], [data-testid='sidebar-collapsed-search'], [data-testid='sidebar-attached-toggle-mobile']"
-          )
-          ?.focus();
-      }, 0);
+      window.setTimeout(() => restoreFocus(previousFocus), 0);
     };
   }, []);
 
@@ -502,7 +426,7 @@ export const groupConversationsByCwd = (conversations: Conversation[]) => {
       conversation,
       parentId: typeof parent === 'string' ? parent.trim() : '',
       children: [],
-      latestActivity: getConversationTime(conversation),
+      latestActivity: getConversationTimestamp(conversation),
       order: nodes.size,
     });
   }
@@ -569,11 +493,12 @@ export const groupConversationsByCwd = (conversations: Conversation[]) => {
     let group = groups.get(key);
     if (!group) {
       const label = formatCwdGroupLabel(normalizedCwd);
+      const parts = label.split(/[\\/]+/).filter(Boolean);
       group = {
         key,
         cwd: normalizedCwd,
         label,
-        primaryLabel: getCwdGroupPrimaryLabel(normalizedCwd),
+        primaryLabel: parts[parts.length - 1] || label,
         secondaryLabel: normalizedCwd ? label : undefined,
         conversations: [],
         latestActivity: root.latestActivity,
@@ -662,44 +587,19 @@ const ChatSidebar: React.FC<ChatSidebarProps> = ({
   const accountMenuRef = React.useRef<HTMLDivElement | null>(null);
 
   React.useEffect(() => {
-    if (!openMenuConversationId) {
-      return undefined;
-    }
+    if (!openMenuConversationId && !accountMenuOpen) return;
 
     const handlePointerDown = (event: MouseEvent) => {
-      if (!menuRef.current?.contains(event.target as Node)) {
+      if (openMenuConversationId && !menuRef.current?.contains(event.target as Node)) {
         setOpenMenuConversationId(null);
       }
-    };
-
-    const handleEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setOpenMenuConversationId(null);
-      }
-    };
-
-    document.addEventListener('mousedown', handlePointerDown);
-    document.addEventListener('keydown', handleEscape);
-
-    return () => {
-      document.removeEventListener('mousedown', handlePointerDown);
-      document.removeEventListener('keydown', handleEscape);
-    };
-  }, [openMenuConversationId]);
-
-  React.useEffect(() => {
-    if (!accountMenuOpen) {
-      return undefined;
-    }
-
-    const handlePointerDown = (event: MouseEvent) => {
-      if (!accountMenuRef.current?.contains(event.target as Node)) {
+      if (accountMenuOpen && !accountMenuRef.current?.contains(event.target as Node)) {
         setAccountMenuOpen(false);
       }
     };
-
     const handleEscape = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        setOpenMenuConversationId(null);
         setAccountMenuOpen(false);
       }
     };
@@ -711,7 +611,7 @@ const ChatSidebar: React.FC<ChatSidebarProps> = ({
       document.removeEventListener('mousedown', handlePointerDown);
       document.removeEventListener('keydown', handleEscape);
     };
-  }, [accountMenuOpen]);
+  }, [openMenuConversationId, accountMenuOpen]);
 
   const groupedConversations = React.useMemo(
     () => groupConversationsByCwd(conversations),

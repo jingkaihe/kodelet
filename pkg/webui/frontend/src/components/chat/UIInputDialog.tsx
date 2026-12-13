@@ -1,19 +1,12 @@
 import { ChevronDown, X } from 'lucide-react';
 import type React from 'react';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useId, useRef, useState } from 'react';
+import { trapTabFocus } from '../../features/chat/useDialogFocus';
 import type { UIConfirmRequestEvent, UIInputRequestEvent, UISelectRequestEvent } from '../../types';
 
 type UIInputDialogMode = 'input' | 'confirm' | 'select';
 
 const EMPTY_SELECT_OPTIONS: string[] = [];
-const DIALOG_FOCUSABLE_SELECTOR = [
-  'button:not([disabled])',
-  'input:not([disabled])',
-  'select:not([disabled])',
-  'textarea:not([disabled])',
-  '[href]',
-  "[tabindex]:not([tabindex='-1'])",
-].join(',');
 
 interface UIInputDialogProps {
   mode?: UIInputDialogMode;
@@ -40,10 +33,9 @@ const UIInputDialog: React.FC<UIInputDialogProps> = ({
   const selectRef = useRef<HTMLSelectElement | null>(null);
   const submitRef = useRef<HTMLButtonElement | null>(null);
   const dialogRef = useRef<HTMLFormElement | null>(null);
-  const onCancelRef = useRef(onCancel);
-  const submittingRef = useRef(submitting);
-  onCancelRef.current = onCancel;
-  submittingRef.current = submitting;
+  const cancelOnEscape = useEffectEvent(() => {
+    if (!submitting) onCancel();
+  });
 
   // biome-ignore lint/correctness/useExhaustiveDependencies(request.id): Reset the value and restart focus when a new input request arrives, even with the same defaults.
   useEffect(() => {
@@ -57,53 +49,18 @@ const UIInputDialog: React.FC<UIInputDialogProps> = ({
           : ''
     );
     const focusControl = window.setTimeout(() => {
-      if (mode === 'select') {
-        selectRef.current?.focus();
-        return;
-      }
-      if (mode === 'input') {
-        inputRef.current?.focus();
-        return;
-      }
-      submitRef.current?.focus();
+      const control = mode === 'select' ? selectRef : mode === 'input' ? inputRef : submitRef;
+      control.current?.focus();
     }, 0);
     const handleKeyDown = (event: KeyboardEvent) => {
       const dialog = dialogRef.current;
-      if (!dialog) {
-        return;
-      }
+      if (!dialog) return;
       if (event.key === 'Escape') {
         event.preventDefault();
         event.stopPropagation();
-        if (submittingRef.current) {
-          return;
-        }
-        onCancelRef.current();
-        return;
-      }
-      if (event.key !== 'Tab') {
-        return;
-      }
-
-      const focusableElements = Array.from(
-        dialog.querySelectorAll<HTMLElement>(DIALOG_FOCUSABLE_SELECTOR)
-      ).filter((element) => !element.hasAttribute('disabled'));
-      if (focusableElements.length === 0) {
-        event.preventDefault();
-        dialog.focus();
-        return;
-      }
-
-      const firstElement = focusableElements[0];
-      const lastElement = focusableElements[focusableElements.length - 1];
-      if (event.shiftKey && document.activeElement === firstElement) {
-        event.preventDefault();
-        lastElement.focus();
-        return;
-      }
-      if (!event.shiftKey && document.activeElement === lastElement) {
-        event.preventDefault();
-        firstElement.focus();
+        cancelOnEscape();
+      } else if (event.key === 'Tab') {
+        trapTabFocus(event, dialog);
       }
     };
 
