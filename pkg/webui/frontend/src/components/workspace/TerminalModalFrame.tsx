@@ -99,7 +99,7 @@ const TerminalModalFrame: React.FC<TerminalModalFrameProps> = ({
   return (
     <aside
       aria-label="Terminal"
-      className="workspace-side-panel workspace-terminal-panel surface-panel"
+      className="workspace-side-panel workspace-terminal-panel"
       data-testid="terminal-panel"
     >
       {tabBar ? (
@@ -110,16 +110,7 @@ const TerminalModalFrame: React.FC<TerminalModalFrameProps> = ({
       ) : null}
       {currentStatus && !popOutActive && statusVariant !== 'connecting' ? (
         <div className="workspace-terminal-status-bar">
-          <span
-            className={cn(
-              'workspace-terminal-status-dot',
-              statusVariant === 'error'
-                ? 'is-error'
-                : statusVariant === 'idle'
-                  ? 'is-idle'
-                  : 'is-live'
-            )}
-          />
+          <span className={`workspace-terminal-status-dot is-${statusVariant}`} />
           <span className="workspace-terminal-status-text">{currentStatus}</span>
           {onReconnect && (statusVariant === 'error' || statusVariant === 'idle') ? (
             <button className="workspace-terminal-key-button" onClick={onReconnect} type="button">

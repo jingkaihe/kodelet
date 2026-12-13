@@ -623,11 +623,7 @@ const BrowserPanel: React.FC<{ target: BrowserTarget }> = ({ target }) => {
           ? 'Reconnect browser'
           : 'Start browser';
   return (
-    <section
-      aria-label="Browser"
-      className="workspace-side-panel workspace-browser-panel surface-panel"
-      data-testid="browser-panel"
-    >
+    <section aria-label="Browser" className="workspace-side-panel" data-testid="browser-panel">
       <form
         aria-label="Browser navigation"
         className="workspace-browser-navigation"

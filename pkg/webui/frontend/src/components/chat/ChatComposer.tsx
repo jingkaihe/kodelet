@@ -640,12 +640,7 @@ const ChatComposer: React.FC<ChatComposerProps> = ({
               ) : null}
 
               <button
-                className={cn(
-                  'composer-action-icon-button composer-action-icon-button-submit',
-                  submitDisabled
-                    ? 'composer-action-icon-button-disabled'
-                    : 'composer-action-icon-button-ready'
-                )}
+                className="composer-action-icon-button composer-action-icon-button-submit"
                 aria-label={submitActionLabel}
                 disabled={submitDisabled}
                 onClick={() => void onSubmit()}

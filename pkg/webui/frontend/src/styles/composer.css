@@ -47,19 +47,28 @@
   outline-color: var(--kodelet-link);
 }
 
-.copy-button {
+.copy-button,
+.composer-icon-button,
+.composer-action-icon-button {
   display: inline-flex;
-  flex-shrink: 0;
   align-items: center;
   justify-content: center;
-  width: 2rem;
-  height: 2rem;
-  padding: 0.375rem;
   border: 1px solid transparent;
   border-radius: 0.25rem;
   background: transparent;
-  color: var(--kodelet-muted);
   box-shadow: none;
+}
+
+.copy-button,
+.composer-icon-button {
+  width: 2rem;
+  color: var(--kodelet-muted);
+}
+
+.copy-button {
+  flex-shrink: 0;
+  height: 2rem;
+  padding: 0.375rem;
 }
 
 .copy-button:hover,
@@ -70,7 +79,10 @@
   transform: none;
 }
 
-.copy-button:focus-visible {
+.copy-button:focus-visible,
+.composer-inline-context:focus-visible,
+.composer-icon-button:focus-visible,
+.composer-action-icon-button:focus-visible {
   outline: 2px solid var(--kodelet-link);
   outline-offset: 2px;
 }
@@ -184,11 +196,6 @@
   color: var(--kodelet-dark);
 }
 
-.composer-inline-context:focus-visible {
-  outline: 2px solid var(--kodelet-link);
-  outline-offset: 2px;
-}
-
 .composer-inline-context:disabled {
   cursor: not-allowed;
   opacity: 0.65;
@@ -199,15 +206,19 @@
   cursor: default;
 }
 
-.composer-inline-context-value {
+.composer-inline-context-value,
+.composer-slash-usage-hint code {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: var(--font-mono);
   font-size: 0.72rem;
-  font-weight: 400;
   color: var(--kodelet-muted);
+}
+
+.composer-inline-context-value {
+  font-weight: 400;
 }
 
 .composer-quick-pick {
@@ -299,16 +310,26 @@
   color: var(--kodelet-dark);
 }
 
+.composer-leading-actions,
 .composer-status-actions {
-  display: flex;
-  grid-column: 4;
   grid-row: 1;
   z-index: 1;
   flex-shrink: 0;
   align-self: start;
   align-items: center;
-  gap: 0.52rem;
   margin: 0;
+}
+
+.composer-leading-actions {
+  display: inline-flex;
+  grid-column: 1;
+  gap: 0;
+}
+
+.composer-status-actions {
+  display: flex;
+  grid-column: 4;
+  gap: 0.52rem;
   margin-inline-start: 0.5rem;
 }
 
@@ -436,18 +457,6 @@
   overflow-wrap: anywhere;
 }
 
-.composer-leading-actions {
-  display: inline-flex;
-  grid-column: 1;
-  grid-row: 1;
-  z-index: 1;
-  flex-shrink: 0;
-  align-self: start;
-  align-items: center;
-  gap: 0;
-  margin: 0;
-}
-
 .composer-editor {
   grid-column: 2;
   grid-row: 1;
@@ -478,13 +487,12 @@
 
 .composer-control-grid.is-multiline .composer-editor {
   grid-column: 1 / -1;
-  grid-row: 1;
   min-height: 4.25rem;
   padding: 0.5rem 0.25rem;
 }
 
-.composer-control-grid.is-multiline .composer-leading-actions {
-  grid-column: 1;
+.composer-control-grid.is-multiline .composer-leading-actions,
+.composer-control-grid.is-multiline .composer-status-actions {
   grid-row: 2;
   align-self: center;
 }
@@ -496,14 +504,7 @@
   align-self: center;
   justify-self: end;
   justify-content: flex-end;
-  margin: 0;
   padding: 0 0.25rem;
-}
-
-.composer-control-grid.is-multiline .composer-status-actions {
-  grid-column: 4;
-  grid-row: 2;
-  align-self: center;
 }
 
 .composer-control-grid.is-multiline .composer-footer-divider {
@@ -569,11 +570,15 @@
   color: var(--kodelet-link);
 }
 
-.composer-slash-suggestion-description {
+.composer-slash-suggestion-description,
+.composer-slash-suggestion-hint {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: var(--font-mono);
+}
+
+.composer-slash-suggestion-description {
   font-size: 0.75rem;
   font-weight: 400;
   color: color-mix(in srgb, var(--kodelet-dark) 78%, transparent);
@@ -581,10 +586,6 @@
 
 .composer-slash-suggestion-hint {
   grid-column: 2;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-family: var(--font-mono);
   font-size: 0.68rem;
   color: var(--kodelet-muted);
 }
@@ -606,27 +607,14 @@
   color: inherit;
 }
 
-.composer-slash-usage-hint code {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-family: var(--font-mono);
-  font-size: 0.72rem;
-  color: var(--kodelet-muted);
+.composer-icon-button:disabled,
+.composer-action-icon-button:disabled {
+  cursor: not-allowed;
+  transform: none;
 }
 
 .composer-icon-button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 2rem;
   height: 2.75rem;
-  border-radius: 0.25rem;
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--kodelet-muted);
-  box-shadow: none;
   transition:
     transform 140ms ease,
     border-color 140ms ease,
@@ -637,31 +625,16 @@
 
 .composer-icon-button:hover:not(:disabled) {
   transform: none;
-  border-color: transparent;
   background: color-mix(in srgb, var(--kodelet-dark) 4.5%, transparent);
   color: var(--kodelet-dark);
-  box-shadow: none;
-}
-
-.composer-icon-button.is-active {
-  border-color: color-mix(in srgb, var(--kodelet-link) 25%, transparent);
-  background: color-mix(in srgb, var(--kodelet-link) 6%, transparent);
-  color: var(--kodelet-link);
 }
 
 .composer-icon-button:focus-visible {
-  outline: 2px solid var(--kodelet-link);
-  outline-offset: 2px;
-  border-color: transparent;
   background: color-mix(in srgb, var(--kodelet-link) 6%, transparent);
-  box-shadow: none;
 }
 
 .composer-icon-button:disabled {
-  cursor: not-allowed;
   opacity: 0.55;
-  transform: none;
-  box-shadow: none;
 }
 
 .composer-attachment-icon {
@@ -671,15 +644,8 @@
 }
 
 .composer-action-icon-button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   width: 2.75rem;
   height: 2.75rem;
-  border: 1px solid transparent;
-  border-radius: 0.25rem;
-  background: transparent;
-  color: var(--sidebar-surface-ink);
   transition:
     background-color 160ms ease,
     box-shadow 160ms ease,
@@ -687,28 +653,13 @@
     transform 160ms ease;
 }
 
-.composer-action-icon-button:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--kodelet-dark) 8%, transparent);
-}
-
-.composer-action-icon-button:focus-visible {
-  outline: 2px solid var(--kodelet-link);
-  outline-offset: 2px;
-}
-
-.composer-action-icon-button:disabled {
-  cursor: not-allowed;
-  transform: none;
-  box-shadow: none;
-}
-
-.composer-action-icon-button-ready {
+.composer-action-icon-button-submit:not(:disabled) {
   border-color: var(--sidebar-surface-ink);
   background: var(--sidebar-surface-ink);
   color: var(--kodelet-on-accent);
 }
 
-.composer-action-icon-button-ready:hover:not(:disabled) {
+.composer-action-icon-button-submit:hover:not(:disabled) {
   border-color: var(--kodelet-dark);
   background: var(--kodelet-dark);
 }
@@ -719,7 +670,7 @@
   stroke-width: 2;
 }
 
-.composer-action-icon-button-disabled {
+.composer-action-icon-button-submit:disabled {
   border-color: color-mix(in srgb, var(--kodelet-muted) 14%, transparent);
   color: var(--kodelet-muted);
   opacity: 0.62;
@@ -729,26 +680,15 @@
   border-color: color-mix(in srgb, var(--kodelet-error) 20%, transparent);
   background: color-mix(in srgb, var(--kodelet-error) 4%, transparent);
   color: var(--kodelet-error);
-  box-shadow: none;
 }
 
 .composer-action-icon-button-stop:hover:not(:disabled) {
   background: color-mix(in srgb, var(--kodelet-error) 10%, transparent);
   color: color-mix(in srgb, var(--kodelet-error) 90%, var(--kodelet-dark));
-  box-shadow: none;
 }
 
 .composer-action-icon-button-stop:focus-visible {
   outline-color: var(--kodelet-error);
-  box-shadow: none;
-}
-
-.composer-action-icon-button-submit {
-  box-shadow: none;
-}
-
-.composer-action-icon-button-submit:hover:not(:disabled) {
-  box-shadow: none;
 }
 
 .composer-action-stop-icon {
@@ -787,25 +727,12 @@
     min-height: 0;
     align-self: auto;
     justify-content: flex-start;
-    margin: 0;
     padding: 0.5rem 0.25rem 0;
   }
 
   .composer-control-grid.is-multiline .composer-context-cluster {
     grid-column: 2;
-    grid-row: 2;
-    width: auto;
-    max-width: none;
-    min-height: 0;
-    align-self: center;
     justify-self: stretch;
-    justify-content: flex-end;
-    margin: 0;
-    padding: 0 0.25rem;
-  }
-
-  .composer-control-grid.is-multiline .composer-status-actions {
-    grid-column: 3;
   }
 }
 
@@ -816,10 +743,7 @@
 
   .composer-control-grid .composer-editor {
     grid-column: 1 / -1;
-    grid-row: 1;
-    min-height: 2.75rem;
     max-height: 9rem;
-    padding: calc((2.75rem - 1lh) / 2) 0.25rem;
     line-height: 1.5;
   }
 
@@ -835,7 +759,6 @@
     width: auto;
     align-self: center;
     justify-self: stretch;
-    justify-content: flex-start;
     padding: 0 0.25rem;
   }
 

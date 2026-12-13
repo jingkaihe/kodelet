@@ -469,10 +469,10 @@ const GitDiffModal: React.FC<GitDiffModalProps> = ({
   return (
     <aside
       aria-label="Changes"
-      className="workspace-side-panel workspace-diff-panel surface-panel"
+      className="workspace-side-panel workspace-diff-panel"
       data-testid="git-diff-panel"
     >
-      <div className="workspace-modal-body workspace-side-panel-body">
+      <div className="workspace-side-panel-body">
         <fieldset className="workspace-diff-toolbar" aria-label="Diff actions">
           {gitDiff?.has_diff && !loading ? (
             <>
