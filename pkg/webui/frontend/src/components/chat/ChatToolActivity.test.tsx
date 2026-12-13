@@ -293,7 +293,7 @@ describe('ChatToolActivity', () => {
     expect(screen.queryByText('pwd output')).not.toBeInTheDocument();
   });
 
-  it('keeps generated image previews visible outside collapsed tool details', () => {
+  it('shows generated images outside folded details only after completion', () => {
     const tool: ChatRenderToolCall = {
       callId: 'diagram-1',
       name: 'draw_diagram',
@@ -318,8 +318,13 @@ describe('ChatToolActivity', () => {
         ],
       },
     };
-    const { container } = render(<ChatToolActivity tools={[tool]} />);
+    const { container, rerender } = render(
+      <ChatToolActivity tools={[{ ...tool, inProgress: true }]} />
+    );
+    expect(screen.queryByRole('img')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Tool running')).toBeInTheDocument();
 
+    rerender(<ChatToolActivity tools={[tool]} />);
     expect(screen.getByText('Generated image')).toBeVisible();
     expect(container.querySelector('details')).not.toHaveAttribute('open');
     const preview = screen.getByRole('img', { name: 'Architecture diagram' });
@@ -329,31 +334,6 @@ describe('ChatToolActivity', () => {
     expect(
       screen.getByRole('link', { name: 'Download image: Architecture diagram' })
     ).toBeVisible();
-  });
-
-  it('does not show generated image previews from transient tool updates', () => {
-    render(
-      <ChatToolActivity
-        tools={[
-          {
-            callId: 'diagram-1',
-            name: 'draw_diagram',
-            input: '{}',
-            inProgress: true,
-            result: {
-              toolName: 'draw_diagram',
-              success: true,
-              attachments: [
-                { type: 'image', artifactId: 'art_1', shortCode: 'diagram', mimeType: 'image/png' },
-              ],
-            },
-          },
-        ]}
-      />
-    );
-
-    expect(screen.queryByRole('img')).not.toBeInTheDocument();
-    expect(screen.getByLabelText('Tool running')).toBeInTheDocument();
   });
 
   const browserTool = (
@@ -855,105 +835,65 @@ describe('ChatToolActivity', () => {
 
   it('collapses a successful command and reveals its shell transcript and duration on expansion', async () => {
     const user = userEvent.setup();
-    const { container } = render(
-      <ChatToolActivity
-        tools={[
-          {
-            callId: 'bash-1',
-            name: 'bash',
-            input: '{"command":"pwd","description":"Print working directory"}',
-            result: {
-              toolName: 'bash',
-              success: true,
-              metadata: {
-                command: 'pwd',
-                exitCode: 0,
-                output: '/workspace/kodelet',
-                executionTime: 119000000,
-                workingDir: '/workspace/kodelet',
-              },
-            },
-          },
-        ]}
-      />
-    );
+    const tool = bashTool('pwd', {
+      input: '{"command":"pwd","description":"Print working directory"}',
+    });
+    const { container } = render(<ChatToolActivity tools={[tool]} />);
 
     const group = container.querySelector('details.activity-card.activity-command-group');
     expect(group).not.toHaveAttribute('open');
     expect(screen.getByText('Ran 1 command')).toBeVisible();
     expect(screen.queryByText('Bash: pwd')).not.toBeInTheDocument();
     expect(screen.queryByText('$ pwd')).not.toBeInTheDocument();
-    expect(screen.queryByText('/workspace/kodelet')).not.toBeInTheDocument();
+    expect(screen.queryByText('pwd output')).not.toBeInTheDocument();
 
     await user.click(screen.getByText('Ran 1 command'));
 
     expect(group).toHaveAttribute('open');
     expect(screen.getByText('$ pwd')).toBeVisible();
-    expect(screen.getByLabelText('Tool 119ms')).toHaveTextContent('119ms');
     expect(screen.getByLabelText('Tool 119ms')).toBeVisible();
+    expect(screen.queryByLabelText('Tool done')).not.toBeInTheDocument();
     expect(screen.getByText('Print working directory')).toBeVisible();
-    expect(screen.getByText('/workspace/kodelet')).toBeVisible();
+    expect(screen.getByText('pwd output')).toBeVisible();
     expect(container.querySelector('.activity-card-live')).not.toBeInTheDocument();
   });
 
-  it('renders accumulated bash output while the tool is still running', () => {
-    const { container } = render(
-      <ChatToolActivity
-        tools={[
-          {
-            callId: 'bash-1',
-            name: 'bash',
-            input: '{"command":"long-task","description":"Run long task"}',
-            inProgress: true,
-            result: {
-              toolName: 'bash',
-              success: true,
-              metadata: {
-                command: 'long-task',
-                output: 'partial output',
-                exitCode: 0,
-              },
-            },
-          },
-        ]}
-      />
-    );
-
+  it('shows shell input and partial output while a command runs without exposing raw JSON', () => {
+    const pending = bashTool('long-task', { result: undefined });
+    const { container, rerender } = render(<ChatToolActivity tools={[pending]} />);
     expect(screen.getByText('Running 1 command')).toBeVisible();
     expect(screen.getByText('$ long-task')).toBeVisible();
-    expect(screen.getByLabelText('Tool running')).toHaveTextContent('running');
-    expect(screen.getByText('partial output')).toBeVisible();
+    expect(screen.getByLabelText('Tool running')).toBeVisible();
+    expect(container.querySelector('summary .spinner-glyph')).toHaveTextContent('⣾');
+    expect(screen.queryByText('Bash: long-task')).not.toBeInTheDocument();
+    expect(screen.queryByText(/"command"/)).not.toBeInTheDocument();
+    expect(container.querySelector('.running-tool-input-preview')).not.toBeInTheDocument();
+
+    rerender(<ChatToolActivity tools={[bashTool('long-task', { inProgress: true })]} />);
+    expect(screen.getByText('long-task output')).toBeVisible();
+    expect(screen.getByLabelText('Tool running')).toBeVisible();
     expect(container.querySelector('details.activity-command-group')).toHaveAttribute('open');
     expect(screen.queryByText('Awaiting tool result…')).not.toBeInTheDocument();
     expect(container.querySelector('.running-tool-input-preview')).not.toBeInTheDocument();
-    expect(container.querySelector('.activity-card-live')).toBeInTheDocument();
+  });
+
+  const failedCommand = bashTool('false', {
+    result: {
+      toolName: 'bash',
+      success: false,
+      error: 'Command exited with status 1.',
+      metadata: {
+        command: 'false',
+        output: 'failure output',
+        exitCode: 1,
+        executionTime: 119000000,
+      },
+    },
   });
 
   it('shows one exit status per failed command and keeps the collapsed failure count', async () => {
     const user = userEvent.setup();
-    const { container } = render(
-      <ChatToolActivity
-        tools={[
-          {
-            callId: 'bash-1',
-            name: 'bash',
-            input: '{"command":"false","description":"Run failing command"}',
-            result: {
-              toolName: 'bash',
-              success: false,
-              error: 'Command exited with status 1.',
-              metadata: {
-                command: 'false',
-                exitCode: 1,
-                output: '',
-                executionTime: 119000000,
-                workingDir: '/workspace/kodelet',
-              },
-            },
-          },
-        ]}
-      />
-    );
+    const { container } = render(<ChatToolActivity tools={[failedCommand]} />);
 
     expect(screen.getByText('Ran 1 command')).toBeVisible();
     expect(screen.queryByText('$ false')).not.toBeInTheDocument();
@@ -968,6 +908,7 @@ describe('ChatToolActivity', () => {
 
     expect(screen.getByText('$ false')).toBeVisible();
     expect(screen.queryByLabelText('Tool failed')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Tool 119ms')).not.toBeInTheDocument();
     expect(screen.queryByText('Command exited with status 1.')).not.toBeInTheDocument();
     expect(screen.getByText('exit 1')).toBeVisible();
     expect(screen.getAllByText('exit 1')).toHaveLength(1);
@@ -1055,32 +996,11 @@ describe('ChatToolActivity', () => {
     }
   });
 
-  it('shows pending command input without a Bash header or raw JSON', () => {
-    const { container } = render(
-      <ChatToolActivity tools={[bashTool('sleep 10', { result: undefined })]} />
-    );
-
-    expect(screen.getByText('Running 1 command')).toBeVisible();
-    expect(screen.getByText('$ sleep 10')).toBeVisible();
-    expect(screen.getByLabelText('Tool running')).toBeVisible();
-    expect(container.querySelector('summary .spinner-glyph')).toHaveTextContent('⣾');
-    expect(screen.queryByText('Bash: sleep 10')).not.toBeInTheDocument();
-    expect(screen.queryByText(/"command"/)).not.toBeInTheDocument();
-    expect(container.querySelector('.running-tool-input-preview')).not.toBeInTheDocument();
-  });
-
   it('collapses failed groups only after their last running command finishes', async () => {
     const user = userEvent.setup();
-    const failed = bashTool('false', {
-      result: {
-        toolName: 'bash',
-        success: false,
-        error: 'Command exited with status 1.',
-        metadata: { command: 'false', output: 'failure output', exitCode: 1 },
-      },
-    });
+
     const { container, rerender } = render(
-      <ChatToolActivity tools={[failed, bashTool('pwd', { result: undefined })]} />
+      <ChatToolActivity tools={[failedCommand, bashTool('pwd', { result: undefined })]} />
     );
 
     expect(screen.getByText('Running 2 commands')).toBeVisible();
@@ -1088,7 +1008,7 @@ describe('ChatToolActivity', () => {
     expect(screen.getByText('exit 1')).toBeVisible();
     expect(screen.getByText('failure output')).toBeVisible();
 
-    rerender(<ChatToolActivity tools={[failed, bashTool('pwd')]} />);
+    rerender(<ChatToolActivity tools={[failedCommand, bashTool('pwd')]} />);
 
     expect(screen.getByText('Ran 2 commands')).toBeVisible();
     expect(container.querySelector('.activity-command-group')).not.toHaveAttribute('open');
@@ -1220,280 +1140,85 @@ describe('ChatToolActivity', () => {
     expect(getToolSummary(openPageCall)).toBe('Open page: URL unavailable');
   });
 
-  it('uses generic extension presentation summaries without body previews', () => {
-    const spawnCall: ChatRenderToolCall = {
-      callId: 'spawn-1',
-      name: 'launch_worker',
-      input: '{"name":"parser-reviewer","task":"Review the parser and tests"}',
-      result: {
-        toolName: 'launch_worker',
-        success: true,
-        metadata: {
-          data: {
-            presentation: {
-              summary: 'Spawn parser-reviewer',
-              body: 'Review the parser and tests',
-            },
-          },
-        },
-      },
-    };
-    const listCall: ChatRenderToolCall = {
-      callId: 'list-1',
-      name: 'inventory_workers',
-      input: '{}',
-      result: {
-        toolName: 'inventory_workers',
-        success: true,
-        metadata: {
-          data: {
-            presentation: {
-              summary: 'List agents',
-              body: '- **parser-reviewer** — completed',
-            },
-          },
-        },
-      },
-    };
-    const followupCall: ChatRenderToolCall = {
-      callId: 'followup-1',
+  it('uses safe extension summaries without adding body previews to the header', () => {
+    const tool: ChatRenderToolCall = {
+      callId: 'followup',
       name: 'send_instruction',
-      input: '{"agent_id":"agt_123","task":"Review the parser\\nand tests"}',
-      result: {
-        toolName: 'send_instruction',
-        success: true,
-        metadata: {
-          data: {
-            presentation: {
-              summary: 'Follow up parser-reviewer',
-              body: 'Review the parser and tests',
-            },
-          },
-        },
-      },
+      input: '{"agent_id":"agt_123","task":"Review the parser"}',
     };
-    const steerCall: ChatRenderToolCall = {
-      callId: 'steer-1',
-      name: 'redirect_worker',
-      input: '{"agent_id":"agt_123","message":"Focus on error handling"}',
-      result: {
-        toolName: 'redirect_worker',
-        success: true,
-        metadata: {
-          data: {
-            presentation: {
-              summary: 'Steer parser-reviewer',
-              body: 'Focus on error handling',
-            },
-          },
-        },
-      },
-    };
-    const waitCall: ChatRenderToolCall = {
-      callId: 'wait-1',
-      name: 'observe_worker',
-      input: '{"agent_id":"agt_123"}',
-      result: {
-        toolName: 'observe_worker',
-        success: true,
-        metadata: {
-          data: { presentation: { summary: 'Wait for parser-reviewer' } },
-        },
-      },
-    };
-    const cancelCall: ChatRenderToolCall = {
-      callId: 'cancel-1',
-      name: 'stop_worker',
-      input: '{"agent_id":"agt_123"}',
-      result: {
-        toolName: 'stop_worker',
-        success: true,
-        metadata: {
-          data: {
-            presentation: {
-              summary: 'Cancel parser-reviewer',
-              body: 'The agent is permanently canceled.',
-            },
-          },
-        },
-      },
-    };
-    const runningWaitCall: ChatRenderToolCall = {
-      ...waitCall,
-      result: {
-        toolName: 'observe_worker',
-        success: true,
-        metadata: {
-          data: {
-            taskRun: {
-              version: 1,
-              revision: 1,
-              kind: 'worker',
-              status: 'running',
-              phase: 'starting',
-              title: 'Wait for parser-reviewer',
-              elapsedMs: 10,
-              counts: { succeeded: 0, failed: 0, running: 0 },
-              activities: [],
-            },
-          },
-        },
-      },
-      inProgress: true,
-    };
-
-    expect(getToolSummary(spawnCall)).toBe('Spawn parser-reviewer');
-    expect(getToolSummary(listCall)).toBe('List agents');
-    expect(getToolSummary(followupCall)).toBe('Follow up parser-reviewer');
-    expect(getToolSummary(steerCall)).toBe('Steer parser-reviewer');
-    expect(getToolSummary(waitCall)).toBe('Wait for parser-reviewer');
-    expect(getToolSummary(cancelCall)).toBe('Cancel parser-reviewer');
-    expect(getToolSummary(runningWaitCall)).toBe('Wait for parser-reviewer');
-    expect(getToolSummary({ ...followupCall, result: undefined })).toBe('Send Instruction');
-    expect(
-      getToolSummary({
-        ...steerCall,
-        result: { toolName: 'redirect_worker', success: false },
-      })
-    ).toBe('Redirect Worker');
-    expect(getToolSummary({ ...waitCall, result: undefined })).toBe('Observe Worker');
-    expect(
-      getToolSummary({
-        ...followupCall,
-        result: {
-          toolName: 'send_instruction',
-          success: true,
-          metadata: {
-            data: { presentation: { summary: 'Follow up \u202eparser-reviewer' } },
-          },
-        },
-      })
-    ).toBe('Send Instruction');
-
+    const result = (summary: string): ToolResult => ({
+      toolName: tool.name,
+      success: true,
+      metadata: { data: { presentation: { summary, body: 'Review the parser and tests' } } },
+    });
+    const summary = 'Follow up parser-reviewer';
     const { container } = render(
-      <ChatToolActivity
-        tools={[spawnCall, listCall, followupCall, steerCall, waitCall, cancelCall]}
-      />
+      <ChatToolActivity tools={[{ ...tool, result: result(summary) }]} />
     );
-    const summaries = container.querySelectorAll('summary');
-    expect(summaries[0]).toHaveTextContent('Spawn parser-reviewer');
-    expect(summaries[0]).not.toHaveTextContent('Review the parser');
-    expect(summaries[1]).toHaveTextContent('List agents');
-    expect(summaries[1]).not.toHaveTextContent('completed');
-    expect(summaries[2]).toHaveTextContent('Follow up parser-reviewer');
-    expect(summaries[2]).not.toHaveTextContent('Review the parser');
-    expect(summaries[3]).toHaveTextContent('Steer parser-reviewer');
-    expect(summaries[3]).not.toHaveTextContent('Focus on error handling');
-    expect(summaries[4]).toHaveTextContent('Wait for parser-reviewer');
-    expect(summaries[5]).toHaveTextContent('Cancel parser-reviewer');
-    expect(summaries[5]).not.toHaveTextContent('permanently canceled');
+    const header = container.querySelector('summary');
+    expect(header).toHaveTextContent(summary);
+    expect(header).not.toHaveTextContent('Review the parser');
+    expect(getToolSummary(tool)).toBe('Send Instruction');
+    expect(getToolSummary({ ...tool, result: { toolName: tool.name, success: false } })).toBe(
+      'Send Instruction'
+    );
+    expect(getToolSummary({ ...tool, result: result('Follow up \u202eparser-reviewer') })).toBe(
+      'Send Instruction'
+    );
   });
 
-  it('exposes tool status and preview helpers for focused formatting tests', () => {
-    expect(
-      getToolActivityStatus({
-        callId: 'bash-1',
-        name: 'bash',
-        input: '{"command":"pwd"}',
-        result: {
-          toolName: 'bash',
-          success: true,
-          metadata: {
-            command: 'pwd',
-            executionTime: 119000000,
-          },
-        },
-      })
-    ).toBe('119ms');
-
+  it('pretty-prints short JSON previews without truncation', () => {
     expect(formatToolInputPreview('{"command":"pwd"}')).toBe('{\n  "command": "pwd"\n}');
   });
 
-  it('summarizes and opens a live code-search agent run', () => {
-    const { container } = render(
-      <ChatToolActivity
-        tools={[
-          {
-            callId: 'search-1',
-            name: 'code_search',
-            input: '{"query":"Trace tool updates"}',
-            inProgress: true,
-            result: {
-              toolName: 'code_search',
-              success: true,
-              metadataType: 'extension_tool',
-              metadata: {
-                extensionId: 'code-search',
-                toolName: 'code_search',
-                output: 'Searching code',
-                data: {
-                  taskRun: {
-                    version: 1,
-                    revision: 1,
-                    kind: 'code_search',
-                    status: 'running',
-                    phase: 'starting',
-                    title: 'Searching code',
-                    detail: 'starting task',
-                    elapsedMs: 1000,
-                    counts: { succeeded: 0, failed: 0, running: 0 },
-                    activities: [],
-                  },
-                },
-              },
-            },
-          },
-        ]}
-      />
-    );
-
-    expect(screen.getByText('Searching code')).toBeInTheDocument();
-    expect(screen.queryByText('Trace tool updates')).not.toBeInTheDocument();
+  it.each([
+    { name: 'code_search', input: { query: 'Trace tool updates' }, title: 'Searching code' },
+    {
+      name: 'subagent',
+      input: { task: 'Review the task progress renderer' },
+      title: 'Delegated task',
+    },
+    { name: 'observe_worker', input: { agent_id: 'agt_123' }, title: 'Wait for parser-reviewer' },
+  ])('opens a live $name run using its supplied title, not its input or detail', ({
+    name,
+    input,
+    title,
+  }) => {
+    const detail = 'Starting task';
+    const taskRun = {
+      version: 1,
+      revision: 1,
+      kind: name,
+      status: 'running',
+      phase: 'starting',
+      title,
+      detail,
+      elapsedMs: 1000,
+      counts: { succeeded: 0, failed: 0, running: 0 },
+      activities: [],
+    };
+    const tool: ChatRenderToolCall = {
+      callId: 'task-1',
+      name,
+      input: JSON.stringify(input),
+      inProgress: true,
+      result: {
+        toolName: name,
+        success: true,
+        metadataType: 'extension_tool',
+        metadata: {
+          extensionId: name,
+          toolName: name,
+          output: 'Raw task output',
+          data: { taskRun },
+        },
+      },
+    };
+    const { container } = render(<ChatToolActivity tools={[tool]} />);
+    expect(screen.getByText(title)).toBeVisible();
+    expect(screen.queryByText(Object.values(input)[0])).not.toBeInTheDocument();
     expect(container.querySelector('.activity-card[open]')).toBeInTheDocument();
-  });
-
-  it('uses a live task-run title without reconstructing extension-specific labels', () => {
-    const { container } = render(
-      <ChatToolActivity
-        tools={[
-          {
-            callId: 'subagent-1',
-            name: 'subagent',
-            input: '{"task":"Review the task progress renderer"}',
-            inProgress: true,
-            result: {
-              toolName: 'subagent',
-              success: true,
-              metadataType: 'extension_tool',
-              metadata: {
-                extensionId: 'subagent',
-                toolName: 'subagent',
-                output: 'Delegated task - Review the task progress renderer',
-                data: {
-                  taskRun: {
-                    version: 1,
-                    revision: 1,
-                    kind: 'subagent',
-                    status: 'running',
-                    phase: 'starting',
-                    title: 'Delegated task',
-                    detail: 'Review the task progress renderer',
-                    elapsedMs: 1000,
-                    counts: { succeeded: 0, failed: 0, running: 0 },
-                    activities: [],
-                  },
-                },
-              },
-            },
-          },
-        ]}
-      />
-    );
-
-    expect(screen.getByText('Delegated task')).toBeInTheDocument();
-    expect(container.querySelector('.activity-detail-content')).not.toHaveTextContent(
-      'Review the task progress renderer'
-    );
+    expect(container.querySelector('.activity-detail-content')).not.toHaveTextContent(detail);
     expect(container.querySelector('.task-run-headline')).not.toBeInTheDocument();
   });
 

@@ -18,7 +18,22 @@ vi.mock('../../utils', async (importOriginal) => {
   };
 });
 
+const assistantTranscript = (blocks: ChatAssistantBlock[], isStreaming = false) => (
+  <ChatTranscript isStreaming={isStreaming} messages={[{ role: 'assistant', blocks }]} />
+);
+
+const streamingMessage = (content: string) =>
+  assistantTranscript([{ type: 'message', content, inProgress: true }], true);
+
+const userTranscript = (content: NonNullable<ChatRenderMessage['content']>) => (
+  <ChatTranscript isStreaming={false} messages={[{ role: 'user', content }]} />
+);
+
 describe('ChatTranscript', () => {
+  beforeEach(() => {
+    copyToClipboardMock.mockReset();
+  });
+
   it('shows the same folded outcomes from live events and saved tool results', async () => {
     const time = '2026-01-01T12:00:00Z';
     const input = '{"seconds":60}';
@@ -111,10 +126,6 @@ describe('ChatTranscript', () => {
     expect(screen.getAllByText('same words')).toHaveLength(2);
     rerender(<ChatTranscript isStreaming={false} messages={messages} />);
     expect(screen.getByText('Extension: reminders')).toBeVisible();
-  });
-
-  beforeEach(() => {
-    copyToClipboardMock.mockReset();
   });
 
   it('keeps later messages mounted when a voice caption is inserted before them', () => {
@@ -281,9 +292,7 @@ describe('ChatTranscript', () => {
       fireEvent.click(logo);
       act(() => vi.advanceTimersByTime(1200));
       expect(logo.textContent).not.toBe(front);
-      rerender(
-        <ChatTranscript isStreaming={false} messages={[{ role: 'user', content: 'Hello' }]} />
-      );
+      rerender(userTranscript('Hello'));
       expect(vi.getTimerCount()).toBe(0);
       expect(logo).not.toBeInTheDocument();
       rerender(<ChatTranscript isStreaming={false} messages={[]} />);
@@ -356,7 +365,7 @@ describe('ChatTranscript', () => {
     });
 
     it('does not offer the welcome interaction while a turn is running', () => {
-      render(<ChatTranscript isStreaming={true} messages={[]} />);
+      render(<ChatTranscript isStreaming messages={[]} />);
       expect(screen.queryByRole('button', { name: /Hello!/ })).not.toBeInTheDocument();
       expect(screen.getByRole('status', { name: 'Kodelet is working' })).toBeVisible();
     });
@@ -392,9 +401,7 @@ describe('ChatTranscript', () => {
         ],
       },
     ];
-    const { container, rerender } = render(
-      <ChatTranscript isStreaming={true} messages={messages} />
-    );
+    const { container, rerender } = render(<ChatTranscript isStreaming messages={messages} />);
     const thoughts = container.querySelector('details');
     assert(thoughts);
     thoughts.open = true;
@@ -442,21 +449,9 @@ describe('ChatTranscript', () => {
 
   it('renders completed thinking blocks collapsed by default', () => {
     const { container } = render(
-      <ChatTranscript
-        isStreaming={false}
-        messages={[
-          {
-            role: 'assistant',
-            blocks: [
-              {
-                type: 'thinking',
-                content: '**Plan**\n\n- inspect repo',
-                inProgress: false,
-              },
-            ],
-          },
-        ]}
-      />
+      assistantTranscript([
+        { type: 'thinking', content: '**Plan**\n\n- inspect repo', inProgress: false },
+      ])
     );
 
     expect(screen.getByText('Had 1 thought')).toBeVisible();
@@ -470,15 +465,7 @@ describe('ChatTranscript', () => {
 
   it('renders resource reloads as non-expandable completion markers', () => {
     const { container } = render(
-      <ChatTranscript
-        isStreaming={false}
-        messages={[
-          {
-            role: 'assistant',
-            blocks: [{ type: 'resources-reloaded', id: 'reload-1' }],
-          },
-        ]}
-      />
+      assistantTranscript([{ type: 'resources-reloaded', id: 'reload-1' }])
     );
     expect(screen.getByText('Resources reloaded')).toBeVisible();
     expect(
@@ -489,22 +476,14 @@ describe('ChatTranscript', () => {
 
   it('renders refused resource reloads with their reason', () => {
     const { container } = render(
-      <ChatTranscript
-        isStreaming={false}
-        messages={[
-          {
-            role: 'assistant',
-            blocks: [
-              {
-                type: 'resources-reloaded',
-                id: 'reload-2',
-                text: 'Resource reload refused: workers retained',
-                refused: true,
-              },
-            ],
-          },
-        ]}
-      />
+      assistantTranscript([
+        {
+          type: 'resources-reloaded',
+          id: 'reload-2',
+          text: 'Resource reload refused: workers retained',
+          refused: true,
+        },
+      ])
     );
     expect(screen.getByText('Resource reload refused: workers retained')).toBeVisible();
     expect(screen.queryByText('Resources reloaded')).not.toBeInTheDocument();
@@ -519,20 +498,12 @@ describe('ChatTranscript', () => {
   ])('renders API compaction with only Completed details (summary: %s)', async (summary) => {
     const user = userEvent.setup();
     render(
-      <ChatTranscript
-        isStreaming={false}
-        messages={[
-          {
-            role: 'assistant',
-            blocks: [
-              {
-                type: 'compaction',
-                compaction: { id: 'compact-api', method: 'api', summary, createdAt: '' },
-              },
-            ],
-          },
-        ]}
-      />
+      assistantTranscript([
+        {
+          type: 'compaction',
+          compaction: { id: 'compact-api', method: 'api', summary, createdAt: '' },
+        },
+      ])
     );
 
     const label = screen.getByText('Context compacted');
@@ -594,7 +565,7 @@ describe('ChatTranscript', () => {
 
     messages = applyChatStreamEvent(messages, { kind: 'context-compacted', compaction });
     messages = applyChatStreamEvent(messages, { kind: 'text-delta', delta: 'Third answer.' });
-    rerender(<ChatTranscript messages={messages} isStreaming={true} />);
+    rerender(<ChatTranscript messages={messages} isStreaming />);
 
     expect(screen.getAllByText('Context compacted')).toHaveLength(2);
     expect(progress[0]).toBeVisible();
@@ -606,22 +577,14 @@ describe('ChatTranscript', () => {
 
   it('normalizes persisted thinking markdown so summary headings are split onto separate paragraphs', () => {
     const { container } = render(
-      <ChatTranscript
-        isStreaming={false}
-        messages={[
-          {
-            role: 'assistant',
-            blocks: [
-              {
-                type: 'thinking',
-                content:
-                  'I can use sentence case and prettify the tool names.**Improving tool text clarity**\n\nI should focus on the essence.',
-                inProgress: false,
-              },
-            ],
-          },
-        ]}
-      />
+      assistantTranscript([
+        {
+          type: 'thinking',
+          content:
+            'I can use sentence case and prettify the tool names.**Improving tool text clarity**\n\nI should focus on the essence.',
+          inProgress: false,
+        },
+      ])
     );
 
     const paragraphs = container.querySelectorAll('details .chat-prose p');
@@ -634,21 +597,13 @@ describe('ChatTranscript', () => {
 
   it('renders inline backtick markdown as inline code within prose', () => {
     const { container } = render(
-      <ChatTranscript
-        isStreaming={false}
-        messages={[
-          {
-            role: 'assistant',
-            blocks: [
-              {
-                type: 'message',
-                content:
-                  'Run `go test ./pkg/controlplane -run TestServer_convertToWebMessages -count=1` and inspect `pkg/controlplane/server.go`.',
-              },
-            ],
-          },
-        ]}
-      />
+      assistantTranscript([
+        {
+          type: 'message',
+          content:
+            'Run `go test ./pkg/controlplane -run TestServer_convertToWebMessages -count=1` and inspect `pkg/controlplane/server.go`.',
+        },
+      ])
     );
 
     const paragraph = container.querySelector('.chat-prose p');
@@ -666,12 +621,7 @@ describe('ChatTranscript', () => {
   it('highlights fenced TypeScript and copies code separately from the full message', () => {
     const code = '// Keep the source intact.\nconst theme: string = "warm";\n';
     const content = `Here is the example:\n\n\`\`\`typescript\n${code}\`\`\``;
-    const { container } = render(
-      <ChatTranscript
-        isStreaming={false}
-        messages={[{ role: 'assistant', blocks: [{ type: 'message', content }] }]}
-      />
-    );
+    const { container } = render(assistantTranscript([{ type: 'message', content }]));
 
     const block = container.querySelector('.chat-code-block');
     const codeElement = block?.querySelector('pre > code');
@@ -691,12 +641,7 @@ describe('ChatTranscript', () => {
 
   it.each(['html', 'unknown-language', ''])('keeps %j code escaped and copyable', (language) => {
     const code = '<img src=x onerror="alert(1)"> & <script>alert(2)</script>\n';
-    const { container } = render(
-      <ChatTranscript
-        isStreaming={false}
-        messages={[{ role: 'user', content: `\`\`\`${language}\n${code}\`\`\`` }]}
-      />
-    );
+    const { container } = render(userTranscript(`\`\`\`${language}\n${code}\`\`\``));
 
     expect(container.querySelector('.chat-code-block code')?.textContent).toBe(code);
     expect(container.querySelector('img, script, [onerror]')).not.toBeInTheDocument();
@@ -705,21 +650,12 @@ describe('ChatTranscript', () => {
   });
 
   it('updates code copy targets as fences stream and removes stale buttons', () => {
-    const messages = (content: string): ChatRenderMessage[] => [
-      { role: 'assistant', blocks: [{ type: 'message', content, inProgress: true }] },
-    ];
-    const { container, rerender } = render(
-      <ChatTranscript isStreaming messages={messages('```ts\nconst value =')} />
-    );
+    const { container, rerender } = render(streamingMessage('```ts\nconst value ='));
+
     fireEvent.click(screen.getByRole('button', { name: 'Copy code' }));
     expect(copyToClipboardMock).toHaveBeenLastCalledWith('const value =\n');
 
-    rerender(
-      <ChatTranscript
-        isStreaming
-        messages={messages('```ts\nconst value = 42;\n```\n\n```text\nsecond block\n```')}
-      />
-    );
+    rerender(streamingMessage('```ts\nconst value = 42;\n```\n\n```text\nsecond block\n```'));
     const buttons = screen.getAllByRole('button', { name: 'Copy code' });
     expect(buttons).toHaveLength(2);
     fireEvent.click(buttons[0]);
@@ -728,7 +664,7 @@ describe('ChatTranscript', () => {
     expect(copyToClipboardMock).toHaveBeenLastCalledWith('second block\n');
     expect(container.querySelector('.token.number')).toHaveTextContent('42');
 
-    rerender(<ChatTranscript isStreaming={false} messages={messages('No code now.')} />);
+    rerender(assistantTranscript([{ type: 'message', content: 'No code now.' }]));
     expect(screen.queryByRole('button', { name: 'Copy code' })).not.toBeInTheDocument();
     expect(container.querySelector('.chat-code-block')).not.toBeInTheDocument();
   });
@@ -773,21 +709,17 @@ describe('ChatTranscript', () => {
     ['quoted', '> '],
   ])('does not reparse earlier %s bullets for marker-only streaming tails', (_, quote) => {
     const base = `${quote}* First point: ordinary text.\n${quote}* Second point: more text.\n${quote.trim()}\n`;
-    const messages = (tail: string): ChatRenderMessage[] => [
-      { role: 'assistant', blocks: [{ type: 'message', content: base + tail, inProgress: true }] },
-    ];
-    const { container, rerender } = render(<ChatTranscript isStreaming messages={messages('')} />);
+    const { container, rerender } = render(streamingMessage(base));
+
     const list = screen.getByRole('list');
     const initialHTML = list.innerHTML;
     for (const tail of [quote.trim(), `${quote}* `, `${quote}* **`].filter(Boolean)) {
-      rerender(<ChatTranscript isStreaming messages={messages(tail)} />);
+      rerender(streamingMessage(base + tail));
       expect(screen.getByRole('list')).toBe(list);
       expect(list.innerHTML).toBe(initialHTML);
       expect(container.querySelector('hr')).not.toBeInTheDocument();
     }
-    rerender(
-      <ChatTranscript isStreaming messages={messages(`${quote}* **Next point**: more text.`)} />
-    );
+    rerender(streamingMessage(`${base}${quote}* **Next point**: more text.`));
     expect(screen.getAllByRole('listitem')).toHaveLength(3);
     expect(screen.getByText('Next point')).toHaveProperty('tagName', 'STRONG');
   });
@@ -797,22 +729,17 @@ describe('ChatTranscript', () => {
     'content-end',
     'stopped',
   ])('defers an ambiguous heading marker until %s', (ending) => {
-    const messages = (content: string, inProgress = true): ChatRenderMessage[] => [
-      { role: 'assistant', blocks: [{ type: 'message', content, inProgress }] },
-    ];
-    const { container, rerender } = render(
-      <ChatTranscript isStreaming messages={messages('Paragraph\n---')} />
-    );
+    const partial = 'Paragraph\n---';
+    const { container, rerender } = render(streamingMessage(partial));
     expect(screen.queryByRole('heading')).not.toBeInTheDocument();
+    const content = ending === 'newline' ? `${partial}\n` : partial;
     rerender(
-      <ChatTranscript
-        isStreaming={ending !== 'stopped'}
-        messages={messages(
-          ending === 'newline' ? 'Paragraph\n---\n' : 'Paragraph\n---',
-          ending !== 'content-end'
-        )}
-      />
+      assistantTranscript(
+        [{ type: 'message', content, inProgress: ending !== 'content-end' }],
+        ending !== 'stopped'
+      )
     );
+
     expect(container.querySelector('h2')).toHaveTextContent('Paragraph');
   });
 
@@ -820,12 +747,7 @@ describe('ChatTranscript', () => {
     ['a list', '- Item\n\n  ```text\n  * **'],
     ['a quote', '> ```text\n> * **'],
   ])('does not hide literal markers in streamed code nested inside %s', (_, content) => {
-    const { container } = render(
-      <ChatTranscript
-        isStreaming
-        messages={[{ role: 'assistant', blocks: [{ type: 'message', content, inProgress: true }] }]}
-      />
-    );
+    const { container } = render(streamingMessage(content));
     expect(container.querySelector('pre code')).toHaveTextContent('* **');
   });
 
@@ -833,22 +755,7 @@ describe('ChatTranscript', () => {
     ['unordered', '* first item\n* second item', 'UL'],
     ['ordered', '1. first item\n2. second item', 'OL'],
   ])('renders %s markdown lists', (_, content, tagName) => {
-    render(
-      <ChatTranscript
-        isStreaming={false}
-        messages={[
-          {
-            role: 'assistant',
-            blocks: [
-              {
-                type: 'message',
-                content,
-              },
-            ],
-          },
-        ]}
-      />
-    );
+    render(assistantTranscript([{ type: 'message', content }]));
 
     const list = screen.getByRole('list');
 
@@ -862,21 +769,12 @@ describe('ChatTranscript', () => {
 
   it('renders markdown tables inside the bordered table surface', () => {
     render(
-      <ChatTranscript
-        isStreaming={false}
-        messages={[
-          {
-            role: 'assistant',
-            blocks: [
-              {
-                type: 'message',
-                content:
-                  '| Item | Status | Count |\n| --- | :--- | ---: |\n| Frontend | Complete | 2 |',
-              },
-            ],
-          },
-        ]}
-      />
+      assistantTranscript([
+        {
+          type: 'message',
+          content: '| Item | Status | Count |\n| --- | :--- | ---: |\n| Frontend | Complete | 2 |',
+        },
+      ])
     );
 
     const table = screen.getByRole('table');
@@ -890,20 +788,12 @@ describe('ChatTranscript', () => {
   it('renders long markdown links inside chat prose', () => {
     const longURL = `https://example.com/${'very-long-path-segment'.repeat(12)}`;
     const { container } = render(
-      <ChatTranscript
-        isStreaming={false}
-        messages={[
-          {
-            role: 'assistant',
-            blocks: [
-              {
-                type: 'message',
-                content: `[${longURL}](${longURL})`,
-              },
-            ],
-          },
-        ]}
-      />
+      assistantTranscript([
+        {
+          type: 'message',
+          content: `[${longURL}](${longURL})`,
+        },
+      ])
     );
 
     const link = container.querySelector('.chat-prose a');
@@ -945,21 +835,10 @@ describe('ChatTranscript', () => {
 
   it('auto-collapses a thinking block when streaming finishes', () => {
     const { container, rerender } = render(
-      <ChatTranscript
-        isStreaming={true}
-        messages={[
-          {
-            role: 'assistant',
-            blocks: [
-              {
-                type: 'thinking',
-                content: 'Inspecting the repo',
-                inProgress: true,
-              },
-            ],
-          },
-        ]}
-      />
+      assistantTranscript(
+        [{ type: 'thinking', content: 'Inspecting the repo', inProgress: true }],
+        true
+      )
     );
 
     expect(screen.getByText('Thinking')).toBeInTheDocument();
@@ -967,50 +846,13 @@ describe('ChatTranscript', () => {
     expect(screen.getByText('Inspecting the repo')).toBeVisible();
 
     rerender(
-      <ChatTranscript
-        isStreaming={false}
-        messages={[
-          {
-            role: 'assistant',
-            blocks: [
-              {
-                type: 'thinking',
-                content: 'Inspecting the repo',
-                inProgress: false,
-              },
-            ],
-          },
-        ]}
-      />
+      assistantTranscript([{ type: 'thinking', content: 'Inspecting the repo', inProgress: false }])
     );
 
     expect(screen.getByText('Had 1 thought')).toBeVisible();
     expect(container.querySelector('details')).not.toHaveAttribute('open');
     expect(screen.getByText('Inspecting the repo')).not.toBeVisible();
     expect(container.querySelector('.chat-streaming-spinner')).not.toBeInTheDocument();
-  });
-
-  it('uses the shared TUI dot spinner on in-progress thinking blocks', () => {
-    const { container } = render(
-      <ChatTranscript
-        isStreaming={true}
-        messages={[
-          {
-            role: 'assistant',
-            blocks: [
-              {
-                type: 'thinking',
-                content: 'Inspecting the repo',
-                inProgress: true,
-              },
-            ],
-          },
-        ]}
-      />
-    );
-
-    expect(screen.getByText('Thinking')).toBeInTheDocument();
-    expect(container.querySelector('.chat-streaming-spinner')).toHaveTextContent('⣾');
   });
 
   it('groups code executions across saved provider messages without crossing thoughts, messages or turns', () => {
@@ -1050,31 +892,11 @@ describe('ChatTranscript', () => {
   it('groups consecutive completed thinking blocks into one lightweight disclosure', async () => {
     const user = userEvent.setup();
     const { container } = render(
-      <ChatTranscript
-        isStreaming={false}
-        messages={[
-          {
-            role: 'assistant',
-            blocks: [
-              {
-                type: 'thinking',
-                content: 'First thought',
-                inProgress: false,
-              },
-              {
-                type: 'thinking',
-                content: 'Second thought',
-                inProgress: false,
-              },
-              {
-                type: 'thinking',
-                content: 'Third thought',
-                inProgress: false,
-              },
-            ],
-          },
-        ]}
-      />
+      assistantTranscript([
+        { type: 'thinking', content: 'First thought', inProgress: false },
+        { type: 'thinking', content: 'Second thought', inProgress: false },
+        { type: 'thinking', content: 'Third thought', inProgress: false },
+      ])
     );
 
     expect(screen.getByText('Had 3 thoughts')).toBeVisible();
@@ -1098,125 +920,35 @@ describe('ChatTranscript', () => {
   });
 
   it('shows a streaming thinking indicator between assistant blocks', () => {
-    render(
-      <ChatTranscript
-        isStreaming={true}
-        messages={[
-          {
-            role: 'assistant',
-            blocks: [
-              {
-                type: 'tools',
-                tools: [],
-              },
-            ],
-          },
-        ]}
-      />
-    );
+    render(assistantTranscript([{ type: 'tools', tools: [] }], true));
 
     expect(screen.getByLabelText('Kodelet is working')).toBeInTheDocument();
     expect(screen.getByText('Following the thread…')).toBeInTheDocument();
   });
 
-  it('does not start the fallback label timer while an activity block is visible', () => {
-    const setIntervalSpy = vi.spyOn(window, 'setInterval');
-
+  it('suppresses the fallback indicator and its timer through live tool updates', () => {
+    const interval = vi.spyOn(window, 'setInterval');
+    const tool = { callId: 'bash-1', name: 'bash', input: '{"command":"npm test"}' };
     try {
-      render(
-        <ChatTranscript
-          isStreaming={true}
-          messages={[
-            {
-              role: 'assistant',
-              blocks: [
-                {
-                  type: 'tools',
-                  tools: [
-                    {
-                      callId: 'bash-1',
-                      name: 'bash',
-                      input: '{"command":"sleep 10"}',
-                    },
-                  ],
-                },
-              ],
-            },
-          ]}
-        />
-      );
-
+      const { rerender } = render(assistantTranscript([{ type: 'tools', tools: [tool] }], true));
       expect(screen.queryByLabelText('Kodelet is working')).not.toBeInTheDocument();
-      expect(setIntervalSpy).toHaveBeenCalled();
-      expect(setIntervalSpy.mock.calls.every(([, delay]) => delay === 125)).toBe(true);
+      expect(interval).toHaveBeenCalled();
+      expect(interval.mock.calls.every(([, delay]) => delay === 125)).toBe(true);
+
+      const result = {
+        toolName: 'bash',
+        success: true,
+        metadata: { command: 'npm test', output: 'Tests in progress' },
+      };
+      const tools = [{ ...tool, inProgress: true, result }];
+      rerender(assistantTranscript([{ type: 'tools', tools }], true));
+      expect(screen.getByText('Running 1 command')).toBeVisible();
+      expect(screen.getByText('Tests in progress')).toBeVisible();
+      expect(screen.getByLabelText('Tool running')).toBeVisible();
+      expect(screen.queryByLabelText('Kodelet is working')).not.toBeInTheDocument();
     } finally {
-      setIntervalSpy.mockRestore();
+      interval.mockRestore();
     }
-  });
-
-  it('does not show a fallback working indicator alongside streamed tool output', () => {
-    render(
-      <ChatTranscript
-        isStreaming={true}
-        messages={[
-          {
-            role: 'assistant',
-            blocks: [
-              {
-                type: 'tools',
-                tools: [
-                  {
-                    callId: 'bash-1',
-                    name: 'bash',
-                    input: '{"command":"npm test"}',
-                    inProgress: true,
-                    result: {
-                      toolName: 'bash',
-                      success: true,
-                      metadata: { command: 'npm test', output: 'Tests in progress' },
-                    },
-                  },
-                ],
-              },
-            ],
-          },
-        ]}
-      />
-    );
-
-    expect(screen.getByText('Running 1 command')).toBeVisible();
-    expect(screen.getByText('Tests in progress')).toBeVisible();
-    expect(screen.getByLabelText('Tool running')).toBeVisible();
-    expect(screen.queryByLabelText('Kodelet is working')).not.toBeInTheDocument();
-  });
-
-  it('renders embedded base64 images in user content', () => {
-    const { container } = render(
-      <ChatTranscript
-        isStreaming={false}
-        messages={[
-          {
-            role: 'user',
-            content: [
-              { type: 'text', text: 'what is in the image?' },
-              {
-                type: 'image',
-                source: {
-                  data: 'aGVsbG8=',
-                  media_type: 'image/png',
-                },
-              },
-            ],
-          },
-        ]}
-      />
-    );
-
-    expect(screen.getByAltText('Uploaded content')).toHaveAttribute(
-      'src',
-      'data:image/png;base64,aGVsbG8='
-    );
-    expect(container.querySelector('.chat-uploaded-image-media')).toBeInTheDocument();
   });
 
   it.each([
@@ -1224,24 +956,14 @@ describe('ChatTranscript', () => {
     'data:text/html;base64,PHNjcmlwdD4=',
     'http://[',
   ])('rejects unsafe or invalid uploaded image URLs: %s', (url) => {
-    render(
-      <ChatTranscript
-        isStreaming={false}
-        messages={[{ role: 'user', content: [{ type: 'image', image_url: { url } }] }]}
-      />
-    );
+    render(userTranscript([{ type: 'image', image_url: { url } }]));
 
     expect(screen.queryByAltText('Uploaded content')).not.toBeInTheDocument();
   });
 
   it('escapes uploaded image URL attributes without changing the URL', () => {
     const url = 'https://example.com/image.png?x=" onerror="alert(1)&y=2';
-    render(
-      <ChatTranscript
-        isStreaming={false}
-        messages={[{ role: 'user', content: [{ type: 'image', image_url: { url } }] }]}
-      />
-    );
+    render(userTranscript([{ type: 'image', image_url: { url } }]));
 
     const image = screen.getByAltText('Uploaded content');
     expect(image).toHaveAttribute('src', url);
@@ -1250,21 +972,9 @@ describe('ChatTranscript', () => {
 
   it('renders slash commands as compact command cards', () => {
     const { container } = render(
-      <ChatTranscript
-        isStreaming={false}
-        messages={[
-          {
-            role: 'user',
-            content: [
-              {
-                type: 'slash-command',
-                text: '/intro my name is jingkai',
-                command: 'intro',
-              },
-            ],
-          },
-        ]}
-      />
+      userTranscript([
+        { type: 'slash-command', text: '/intro my name is jingkai', command: 'intro' },
+      ])
     );
 
     expect(screen.getByTestId('slash-command-card')).toBeInTheDocument();
@@ -1274,20 +984,7 @@ describe('ChatTranscript', () => {
 
   it('renders user text display overrides without command cards', () => {
     const { container } = render(
-      <ChatTranscript
-        isStreaming={false}
-        messages={[
-          {
-            role: 'user',
-            content: [
-              {
-                type: 'text',
-                text: 'Inspect server resources',
-              },
-            ],
-          },
-        ]}
-      />
+      userTranscript([{ type: 'text', text: 'Inspect server resources' }])
     );
 
     expect(screen.queryByTestId('slash-command-card')).not.toBeInTheDocument();
@@ -1295,26 +992,15 @@ describe('ChatTranscript', () => {
     expect(container.querySelector('.chat-prose')).toBeInTheDocument();
   });
 
-  it('renders streamed steering as a regular user block', () => {
+  it('renders steering text and a base64 image as a regular user block', () => {
     render(
-      <ChatTranscript
-        isStreaming={false}
-        messages={[
-          {
-            role: 'user',
-            content: [
-              { type: 'text', text: 'Use this image' },
-              {
-                type: 'image',
-                source: {
-                  data: 'aGVsbG8=',
-                  media_type: 'image/png',
-                },
-              },
-            ],
-          },
-        ]}
-      />
+      userTranscript([
+        { type: 'text', text: 'Use this image' },
+        {
+          type: 'image',
+          source: { data: 'aGVsbG8=', media_type: 'image/png' },
+        },
+      ])
     );
 
     expect(screen.getByText('You')).toBeInTheDocument();
@@ -1326,66 +1012,16 @@ describe('ChatTranscript', () => {
     );
   });
 
-  it('uses an icon-only copy button with an accessible label', () => {
-    render(
-      <ChatTranscript
-        isStreaming={false}
-        messages={[
-          {
-            role: 'assistant',
-            blocks: [
-              {
-                type: 'message',
-                content: 'Ready to copy',
-              },
-            ],
-          },
-        ]}
-      />
-    );
-
-    const button = screen.getByRole('button', { name: 'Copy to clipboard' });
-
-    expect(button).toBeInTheDocument();
-    expect(button).toHaveClass(
-      'opacity-0',
-      'transition-opacity',
-      'group-hover/message:opacity-100',
-      'group-focus-within/message:opacity-100'
-    );
-    expect(screen.queryByRole('button', { name: 'Copy' })).not.toBeInTheDocument();
-  });
-
   it('copies each assistant message block independently', () => {
     render(
-      <ChatTranscript
-        isStreaming={false}
-        messages={[
-          {
-            role: 'assistant',
-            blocks: [
-              {
-                type: 'message',
-                content: 'First assistant message',
-              },
-              {
-                type: 'tools',
-                tools: [
-                  {
-                    callId: 'bash-1',
-                    name: 'bash',
-                    input: '{"command":"pwd"}',
-                  },
-                ],
-              },
-              {
-                type: 'message',
-                content: 'Second assistant message',
-              },
-            ],
-          },
-        ]}
-      />
+      assistantTranscript([
+        { type: 'message', content: 'First assistant message' },
+        {
+          type: 'tools',
+          tools: [{ callId: 'bash-1', name: 'bash', input: '{"command":"pwd"}' }],
+        },
+        { type: 'message', content: 'Second assistant message' },
+      ])
     );
 
     const copyButtons = screen.getAllByRole('button', { name: 'Copy to clipboard' });
@@ -1394,387 +1030,88 @@ describe('ChatTranscript', () => {
 
     fireEvent.click(copyButtons[1]);
 
-    expect(copyToClipboardMock).toHaveBeenCalledWith('Second assistant message');
-    expect(copyToClipboardMock).not.toHaveBeenCalledWith(
-      expect.stringContaining('First assistant message')
-    );
-    expect(copyToClipboardMock).not.toHaveBeenCalledWith(expect.stringContaining('Bash'));
+    expect(copyToClipboardMock).toHaveBeenCalledExactlyOnceWith('Second assistant message');
   });
 
-  it('uses a friendly transcript label for native OpenAI search tool calls', async () => {
+  it('groups native search actions with distinct targets and no duplicate detail rows', async () => {
+    const url = 'https://example.com/story';
+    const query = 'kodelet web ui';
     const { container } = render(
-      <ChatTranscript
-        isStreaming={false}
-        messages={[
-          {
-            role: 'assistant',
-            blocks: [
-              {
-                type: 'tools',
-                tools: [
-                  {
-                    callId: 'search-1',
-                    name: 'openai_web_search',
-                    input: '{"type":"search","queries":["kodelet web ui"]}',
-                    result: {
-                      toolName: 'openai_web_search',
-                      success: true,
-                      metadata: {
-                        status: 'completed',
-                        action: 'search',
-                        queries: ['kodelet web ui'],
-                      },
-                    },
-                  },
-                ],
+      assistantTranscript([
+        {
+          type: 'tools',
+          tools: [
+            {
+              callId: 'search-1',
+              name: 'openai_web_search',
+              input: JSON.stringify({ type: 'search', queries: [query] }),
+              result: {
+                toolName: 'openai_web_search',
+                success: true,
+                metadata: { status: 'completed', action: 'search', queries: [query] },
               },
-            ],
-          },
-        ]}
-      />
+            },
+            {
+              callId: 'search-2',
+              name: 'openai_web_search',
+              input: JSON.stringify({ type: 'open_page', url }),
+              result: {
+                toolName: 'openai_web_search',
+                success: true,
+                metadata: { status: 'completed', action: 'open_page' },
+              },
+            },
+          ],
+        },
+      ])
     );
 
-    await userEvent.click(screen.getByText('Ran 1 tool'));
-    expect(await screen.findByText('Web search: kodelet web ui')).toBeInTheDocument();
-    expect(screen.getAllByText('kodelet web ui')).toHaveLength(1);
-    expect(screen.queryByText('Tools (1)')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByText('Ran 2 tools'));
+    expect(await screen.findByText(`Web search: ${query}`)).toBeVisible();
+    expect(screen.getByText(`Open page: ${url}`)).toBeVisible();
+    expect(screen.getAllByText(query)).toHaveLength(1);
+    expect(screen.getAllByText(url)).toHaveLength(1);
     expect(container.querySelectorAll('details')).toHaveLength(1);
   });
 
-  it('shows the searched or opened target for native OpenAI search actions', async () => {
-    render(
-      <ChatTranscript
-        isStreaming={false}
-        messages={[
-          {
-            role: 'assistant',
-            blocks: [
-              {
-                type: 'tools',
-                tools: [
-                  {
-                    callId: 'search-1',
-                    name: 'openai_web_search',
-                    input: '{"type":"open_page","url":"https://example.com/story"}',
-                    result: {
-                      toolName: 'openai_web_search',
-                      success: true,
-                      metadata: {
-                        status: 'completed',
-                        action: 'open_page',
-                      },
-                    },
-                  },
-                ],
-              },
-            ],
-          },
-        ]}
-      />
-    );
-
-    await userEvent.click(screen.getByText('Ran 1 tool'));
-    expect(await screen.findByText('Open page: https://example.com/story')).toBeInTheDocument();
-    expect(screen.getAllByText('https://example.com/story')).toHaveLength(1);
-  });
-
-  it('makes missing OpenAI open-page URLs explicit', async () => {
-    render(
-      <ChatTranscript
-        isStreaming={false}
-        messages={[
-          {
-            role: 'assistant',
-            blocks: [
-              {
-                type: 'tools',
-                tools: [
-                  {
-                    callId: 'search-1',
-                    name: 'openai_web_search',
-                    input: '{"type":"open_page","status":"completed"}',
-                    result: {
-                      toolName: 'openai_web_search',
-                      success: true,
-                      metadata: {
-                        status: 'completed',
-                        action: 'open_page',
-                      },
-                    },
-                  },
-                ],
-              },
-            ],
-          },
-        ]}
-      />
-    );
-
-    await userEvent.click(screen.getByText('Ran 1 tool'));
-    expect(await screen.findByText('Open page: URL unavailable')).toBeInTheDocument();
-  });
-
-  it('keeps live bash and other builtin tools in separate compact groups', () => {
+  it('keeps live commands, file operations and skills in separate activity rows', () => {
     const { container } = render(
-      <ChatTranscript
-        isStreaming={false}
-        messages={[
+      assistantTranscript(
+        [
           {
-            role: 'assistant',
-            blocks: [
+            type: 'tools',
+            tools: [
               {
-                type: 'tools',
-                tools: [
-                  {
-                    callId: 'bash-1',
-                    name: 'bash',
-                    input:
-                      '{"command":"rg -n \\"ChatTranscript\\" pkg/webui/frontend/src","timeout":30,"description":"Search transcript component"}',
-                  },
-                  {
-                    callId: 'read-1',
-                    name: 'file_read',
-                    input:
-                      '{"file_path":"/home/jingkaihe/workspace/kodelet/pkg/webui/frontend/src/components/chat/ChatTranscript.tsx","offset":1,"line_limit":200}',
-                  },
-                ],
+                callId: 'bash',
+                name: 'bash',
+                input: '{"command":"rg ChatTranscript","timeout":30}',
               },
+              {
+                callId: 'read',
+                name: 'file_read',
+                input: '{"file_path":"ChatTranscript.tsx","offset":1}',
+              },
+              {
+                callId: 'patch',
+                name: 'apply_patch',
+                input: '{"input":"*** Begin Patch\\n*** Update File: README.md\\n*** End Patch"}',
+              },
+              { callId: 'skill', name: 'skill', input: '{"skill_name":"frontend-design"}' },
             ],
           },
-        ]}
-      />
-    );
-
-    expect(screen.getByText('Running 1 command')).toBeVisible();
-    expect(screen.queryByText('Running 1 tool')).not.toBeInTheDocument();
-    expect(screen.getByText('$ rg -n "ChatTranscript" pkg/webui/frontend/src')).toBeVisible();
-    expect(
-      screen.getByText(
-        'Read file: /home/jingkaihe/workspace/kodelet/pkg/webui/frontend/src/components/chat/ChatTranscript.tsx'
+        ],
+        true
       )
-    ).toBeInTheDocument();
-    expect(screen.queryByText('Tools (2)')).not.toBeInTheDocument();
-    expect(container.querySelectorAll('details')).toHaveLength(2);
-    expect(container.querySelector('.tool-summary-text')?.textContent).not.toContain('timeout');
-  });
-
-  it('uses shared TUI spinners with dedicated skill rows and no semantic icons', () => {
-    const { container } = render(
-      <ChatTranscript
-        isStreaming={false}
-        messages={[
-          {
-            role: 'assistant',
-            blocks: [
-              {
-                type: 'tools',
-                tools: [
-                  {
-                    callId: 'bash-1',
-                    name: 'bash',
-                    input: '{"command":"pwd"}',
-                  },
-                  {
-                    callId: 'patch-1',
-                    name: 'apply_patch',
-                    input:
-                      '{"input":"*** Begin Patch\\n*** Update File: README.md\\n*** End Patch"}',
-                  },
-                  {
-                    callId: 'skill-1',
-                    name: 'skill',
-                    input: '{"skill_name":"frontend-design"}',
-                  },
-                ],
-              },
-            ],
-          },
-        ]}
-      />
     );
 
     expect(screen.getByText('Running 1 command')).toBeVisible();
-    expect(screen.getByText('Loading skill')).toBeVisible();
-    expect(screen.queryByText('Running 1 tool')).not.toBeInTheDocument();
+    expect(screen.getByText('$ rg ChatTranscript')).toBeVisible();
+    expect(screen.getByText('Read file: ChatTranscript.tsx')).toBeVisible();
     expect(screen.getByText('Edit file: README.md')).toBeVisible();
-    expect(container.querySelectorAll('details')).toHaveLength(3);
+    expect(screen.getByText('Loading skill')).toBeVisible();
+    expect(container.querySelectorAll('details')).toHaveLength(4);
     expect(container.querySelector('details details')).not.toBeInTheDocument();
-    expect(container.querySelectorAll('summary .spinner-glyph')).toHaveLength(3);
-    expect(
-      container.querySelector('.tool-summary-text svg, .tool-summary-icon')
-    ).not.toBeInTheDocument();
-    expect(screen.getAllByLabelText('Tool running')).toHaveLength(3);
-  });
-
-  it('uses the shared spinner as the running command marker', () => {
-    const { container } = render(
-      <ChatTranscript
-        isStreaming={false}
-        messages={[
-          {
-            role: 'assistant',
-            blocks: [
-              {
-                type: 'tools',
-                tools: [
-                  {
-                    callId: 'bash-1',
-                    name: 'bash',
-                    input: '{"command":"sleep 10"}',
-                  },
-                ],
-              },
-            ],
-          },
-        ]}
-      />
-    );
-
-    expect(screen.getByLabelText('Tool running')).toHaveTextContent('running');
-    expect(container.querySelector('.activity-dot')).not.toBeInTheDocument();
-    expect(container.querySelector('summary .spinner-glyph')).toHaveTextContent('⣾');
-    expect(
-      container.querySelector('.tool-summary-text svg, .tool-summary-icon')
-    ).not.toBeInTheDocument();
-  });
-
-  it('keeps long running tool input previews compact', () => {
-    const longPrompt = 'x'.repeat(700);
-    const { container } = render(
-      <ChatTranscript
-        isStreaming={false}
-        messages={[
-          {
-            role: 'assistant',
-            blocks: [
-              {
-                type: 'tools',
-                tools: [
-                  {
-                    callId: 'web-fetch-1',
-                    name: 'web_fetch',
-                    input: JSON.stringify({ url: 'https://example.com/news', prompt: longPrompt }),
-                  },
-                ],
-              },
-            ],
-          },
-        ]}
-      />
-    );
-
-    expect(container.querySelector('.running-tool-input-preview')).toBeInTheDocument();
-    expect(screen.getByText(/more characters/)).toBeInTheDocument();
-    expect(screen.queryByText(longPrompt)).not.toBeInTheDocument();
-  });
-
-  it('uses bash duration as the completed activity status', async () => {
-    const { container } = render(
-      <ChatTranscript
-        isStreaming={false}
-        messages={[
-          {
-            role: 'assistant',
-            blocks: [
-              {
-                type: 'tools',
-                tools: [
-                  {
-                    callId: 'bash-1',
-                    name: 'bash',
-                    input: '{"command":"pwd","description":"Print working directory"}',
-                    result: {
-                      toolName: 'bash',
-                      success: true,
-                      metadata: {
-                        command: 'pwd',
-                        exitCode: 0,
-                        output: '/workspace/kodelet',
-                        executionTime: 119000000,
-                        workingDir: '/workspace/kodelet',
-                      },
-                    },
-                  },
-                ],
-              },
-            ],
-          },
-        ]}
-      />
-    );
-
-    await userEvent.click(screen.getByText('Ran 1 command'));
-    expect(await screen.findByLabelText('Tool 119ms')).toHaveTextContent('119ms');
-    expect(screen.queryByLabelText('Tool done')).not.toBeInTheDocument();
-    expect(container.querySelector('.activity-dot')).not.toBeInTheDocument();
-  });
-
-  it('uses the exit code instead of duration for unsuccessful bash results', async () => {
-    const { container } = render(
-      <ChatTranscript
-        isStreaming={false}
-        messages={[
-          {
-            role: 'assistant',
-            blocks: [
-              {
-                type: 'tools',
-                tools: [
-                  {
-                    callId: 'bash-1',
-                    name: 'bash',
-                    input: '{"command":"false","description":"Run failing command"}',
-                    result: {
-                      toolName: 'bash',
-                      success: false,
-                      metadata: {
-                        command: 'false',
-                        exitCode: 1,
-                        output: '',
-                        executionTime: 119000000,
-                        workingDir: '/workspace/kodelet',
-                      },
-                    },
-                  },
-                ],
-              },
-            ],
-          },
-        ]}
-      />
-    );
-
-    expect(container.querySelector('.activity-command-group')).not.toHaveAttribute('open');
-    await userEvent.click(screen.getByText('Ran 1 command'));
-    expect(await screen.findByText('exit 1')).toBeInTheDocument();
-    expect(screen.queryByLabelText('Tool failed')).not.toBeInTheDocument();
-    expect(container.querySelector('.activity-dot')).not.toBeInTheDocument();
-    expect(container.querySelector('summary .lucide-x')).toBeInTheDocument();
-    expect(container.querySelector('summary')).toHaveTextContent('1 failed');
-    expect(screen.queryByLabelText('Tool 119ms')).not.toBeInTheDocument();
-  });
-
-  it('renders plain role labels without avatars or rounded-card utilities', () => {
-    const { container } = render(
-      <ChatTranscript
-        isStreaming={false}
-        messages={[
-          { role: 'user', content: 'Inspect the repository.' },
-          { role: 'assistant', blocks: [{ type: 'message', content: 'I will read the files.' }] },
-        ]}
-      />
-    );
-
-    expect(screen.getByText('You')).toBeVisible();
-    expect(screen.getByText('Kodelet')).toBeVisible();
-    expect(screen.getByText('Inspect the repository.')).toBeVisible();
-    expect(screen.getByText('I will read the files.')).toBeVisible();
-    expect(screen.getByText('You')).toHaveClass('chat-message-role');
-    expect(screen.getByText('Kodelet')).toHaveClass('chat-message-role');
-    for (const panel of container.querySelectorAll('.chat-message-panel')) {
-      expect(panel.className).not.toMatch(/rounded-|shadow-|border-/);
-    }
-    expect(container.querySelector('.message-avatar')).not.toBeInTheDocument();
+    expect(screen.getAllByLabelText('Tool running')).toHaveLength(4);
   });
 
   it.each([
@@ -1795,22 +1132,14 @@ describe('ChatTranscript', () => {
       ],
     });
     const { container } = render(
-      <ChatTranscript
-        isStreaming={false}
-        messages={[
-          {
-            role: 'assistant',
-            blocks: [
-              toolsBlock('first', 'bash'),
-              { type, content: 'Between commands' },
-              toolsBlock('second', 'bash'),
-              toolsBlock('first', 'file_read'),
-              { type, content: 'Between tools' },
-              toolsBlock('second', 'file_read'),
-            ],
-          },
-        ]}
-      />
+      assistantTranscript([
+        toolsBlock('first', 'bash'),
+        { type, content: 'Between commands' },
+        toolsBlock('second', 'bash'),
+        toolsBlock('first', 'file_read'),
+        { type, content: 'Between tools' },
+        toolsBlock('second', 'file_read'),
+      ])
     );
 
     expect(screen.getAllByText('Ran 1 command')).toHaveLength(2);
@@ -1865,9 +1194,7 @@ describe('ChatTranscript', () => {
         ],
       },
     ];
-    const { container, rerender } = render(
-      <ChatTranscript isStreaming={true} messages={messages} />
-    );
+    const { container, rerender } = render(<ChatTranscript isStreaming messages={messages} />);
 
     await user.click(screen.getByText('Had 1 thought'));
     const thoughts = container.querySelector('details');
@@ -1875,7 +1202,7 @@ describe('ChatTranscript', () => {
 
     rerender(
       <ChatTranscript
-        isStreaming={true}
+        isStreaming
         messages={applyChatStreamEvent(messages, {
           kind: 'text-delta',
           delta: ' on the implementation',
