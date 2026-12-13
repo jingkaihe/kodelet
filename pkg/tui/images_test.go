@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -276,35 +277,31 @@ func TestTerminalVersionEnablesImages(t *testing.T) {
 }
 
 func TestImageSizesRequestedInOnePassAreKept(t *testing.T) {
-	runner := &imageTestRunner{images: map[string][]byte{"chart": imageTestPNG(t)}}
-	m, _, _ := newImageTestModel(t, runner, termimage.Kitty)
-	attachment := tooltypes.ToolAttachment{Type: "image", ShortCode: "chart", Width: 300, Height: 200}
-	// Indentation gives the same image three widths on a narrow terminal.
-	renderPass := func() {
-		m.images.beginPass()
-		for i, cols := range []int{20, 18, 16} {
-			m.images.lines(attachment, cols, 30, i*20, nil)
+	synctest.Test(t, func(t *testing.T) {
+		runner := &imageTestRunner{images: map[string][]byte{"chart": imageTestPNG(t)}}
+		m, _, _ := newImageTestModel(t, runner, termimage.Kitty)
+		attachment := tooltypes.ToolAttachment{Type: "image", ShortCode: "chart", Width: 300, Height: 200}
+		// Indentation gives the same image three widths on a narrow terminal.
+		renderPass := func() {
+			m.images.beginPass()
+			for i, cols := range []int{20, 18, 16} {
+				m.images.lines(attachment, cols, 30, i*20, nil)
+			}
+			m.images.endPass()
+			m.images.loadNear(0, 60)
 		}
-		m.images.endPass()
-		m.images.loadNear(0, 60)
-	}
-	ids := func() []uint32 {
-		m.images.mu.Lock()
-		defer m.images.mu.Unlock()
-		return slices.Sorted(maps.Keys(m.images.byID))
-	}
 
-	drainImageUpdates(t, &m, renderPass, func() bool { return renditionsReady(m.images, 3) })
-	rendered := ids()
-	for range 3 {
-		renderPass()
-	}
-	assert.Equal(t, rendered, ids(), "no size is evicted and rendered again")
-	select {
-	case msg := <-m.runCh:
-		t.Fatalf("unexpected image update %T", msg)
-	case <-time.After(100 * time.Millisecond):
-	}
+		drainImageUpdates(t, &m, renderPass, func() bool { return renditionsReady(m.images, 3) })
+		synctest.Wait()
+		rendered := slices.Sorted(maps.Keys(m.images.byID))
+		pending := len(m.runCh)
+		for range 3 {
+			renderPass()
+		}
+		synctest.Wait()
+		assert.Equal(t, rendered, slices.Sorted(maps.Keys(m.images.byID)), "no size is evicted and rendered again")
+		assert.Len(t, m.runCh, pending, "cached sizes must not schedule new image updates")
+	})
 }
 
 func TestImagesLoadNearTheViewport(t *testing.T) {
@@ -391,107 +388,70 @@ func TestImagesLoadingAboveTheViewportKeepTheTextInPlace(t *testing.T) {
 	}
 }
 
-func TestImageFetchesAreBounded(t *testing.T) {
-	runner := &imageTestRunner{images: map[string][]byte{}, gate: make(chan struct{})}
-	m, _, _ := newImageTestModel(t, runner, termimage.Kitty)
-	m.images.beginPass()
-	for i := range 6 {
-		code := fmt.Sprintf("image%d", i)
-		runner.images[code] = imageTestPNG(t)
-		m.images.lines(tooltypes.ToolAttachment{Type: "image", ShortCode: code}, 30, 10, i, nil)
-	}
-	m.images.endPass()
-	m.images.loadNear(0, 10)
+func TestImageFetchQueue(t *testing.T) {
+	for _, action := range []string{"stay", "scroll", "cancel"} {
+		t.Run(action, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				const count = maxImageFetches + 2
+				png := imageTestPNG(t)
+				runner := &imageTestRunner{images: map[string][]byte{"next": png}, gate: make(chan struct{})}
+				m, _, _ := newImageTestModel(t, runner, termimage.Kitty)
+				m.images.beginPass()
+				for i := range count {
+					code := fmt.Sprintf("image%d", i)
+					runner.images[code] = png
+					m.images.lines(tooltypes.ToolAttachment{Type: "image", ShortCode: code}, 30, 10, i, nil)
+				}
+				m.images.lines(tooltypes.ToolAttachment{Type: "image", ShortCode: "next"}, 30, 10, 1000, nil)
+				m.images.endPass()
+				m.images.loadNear(0, 10)
+				synctest.Wait() // All slots are busy; the remaining fetches must wait.
+				assert.Len(t, runner.fetched, maxImageFetches)
 
-	time.Sleep(50 * time.Millisecond)
-	close(runner.gate)
-	for range 6 {
-		<-m.runCh
+				want := count
+				switch action {
+				case "scroll":
+					m.images.loadNear(1000, 10)
+					want = maxImageFetches + 1 // Only the newly visible image should start.
+				case "cancel":
+					m.cancel()
+					synctest.Wait()
+					want = maxImageFetches
+				}
+				close(runner.gate)
+				synctest.Wait()
+				assert.Len(t, runner.fetched, want)
+				assert.Equal(t, action == "scroll", m.images.sources["next"].data != nil)
+				if action != "cancel" {
+					assert.Len(t, m.runCh, want, "each completed fetch notifies the UI")
+				}
+			})
+		})
 	}
-	runner.mu.Lock()
-	defer runner.mu.Unlock()
-	assert.Len(t, runner.fetched, 6)
-	assert.Equal(t, maxImageFetches, runner.maxActive)
-}
-
-func TestQueuedImageFetchesSkipImagesAwayFromTheViewport(t *testing.T) {
-	runner := &imageTestRunner{images: map[string][]byte{}, gate: make(chan struct{})}
-	m, _, _ := newImageTestModel(t, runner, termimage.Kitty)
-	codes := []string{"image0", "image1", "image2", "image3", "image4", "image5", "visible"}
-	for _, code := range codes {
-		runner.images[code] = imageTestPNG(t)
-	}
-	place := func(near func(string) bool) {
-		m.images.beginPass()
-		for i, code := range codes {
-			line := 1000 + i*10
-			if near(code) {
-				line = i
-			}
-			m.images.lines(tooltypes.ToolAttachment{Type: "image", ShortCode: code}, 30, 10, line, nil)
-		}
-		m.images.endPass()
-		m.images.loadNear(0, 10)
-	}
-
-	place(func(code string) bool { return code != "visible" })
-	require.Eventually(t, func() bool {
-		runner.mu.Lock()
-		defer runner.mu.Unlock()
-		return runner.active == maxImageFetches
-	}, 5*time.Second, 5*time.Millisecond)
-	place(func(code string) bool { return code == "visible" })
-	close(runner.gate)
-	require.Eventually(t, func() bool {
-		m.images.mu.Lock()
-		defer m.images.mu.Unlock()
-		for _, source := range m.images.sources {
-			if source.loading {
-				return false
-			}
-		}
-		return m.images.sources["visible"].data != nil
-	}, 5*time.Second, 5*time.Millisecond)
-	runner.mu.Lock()
-	defer runner.mu.Unlock()
-	assert.Len(t, runner.fetched, maxImageFetches+1, "only downloads in flight and the visible image are fetched")
 }
 
 func TestQueuedImageRendersSkipImagesAwayFromTheViewport(t *testing.T) {
-	m, _, _ := newImageTestModel(t, &imageTestRunner{}, termimage.Kitty)
-	m.images.mu.Lock()
-	for _, code := range []string{"old", "new"} {
-		m.images.sources[code] = &imageSource{shortCode: code, data: imageTestPNG(t), width: 300, height: 200}
-	}
-	m.images.mu.Unlock()
-	place := func(near string) {
-		m.images.beginPass()
-		for _, code := range []string{"old", "new"} {
-			line := 1000
-			if code == near {
-				line = 0
-			}
-			m.images.lines(tooltypes.ToolAttachment{Type: "image", ShortCode: code}, 30, 10, line, nil)
+	synctest.Test(t, func(t *testing.T) {
+		m, _, _ := newImageTestModel(t, &imageTestRunner{}, termimage.Kitty)
+		images := m.images
+		images.beginPass()
+		for i, code := range []string{"old", "new"} {
+			images.sources[code] = &imageSource{shortCode: code, data: imageTestPNG(t), width: 300, height: 200}
+			images.lines(tooltypes.ToolAttachment{Type: "image", ShortCode: code}, 30, 10, i*1000, nil)
 		}
-		m.images.endPass()
-		m.images.loadNear(0, 10)
-	}
+		images.endPass()
+		images.renders <- struct{}{} // A decode is running while the viewport moves.
+		images.loadNear(0, 10)
+		images.cacheBytes = 1
+		images.loadNear(1000, 10)
+		<-images.renders
+		synctest.Wait()
 
-	m.images.renders <- struct{}{} // a decode is running
-	place("old")
-	m.images.cacheBytes = 1
-	place("new")
-	<-m.images.renders
-	require.Eventually(t, func() bool {
-		m.images.mu.Lock()
-		defer m.images.mu.Unlock()
-		renditions := m.images.sources["new"].renditions
-		return len(renditions) == 1 && renditions[0].rendition != nil
-	}, 5*time.Second, 5*time.Millisecond)
-	m.images.mu.Lock()
-	defer m.images.mu.Unlock()
-	assert.Empty(t, m.images.sources["old"].renditions, "a decode queued before scrolling away is skipped")
-	assert.Nil(t, m.images.sources["old"].data)
+		assert.Empty(t, images.sources["old"].renditions)
+		assert.Nil(t, images.sources["old"].data)
+		require.Len(t, images.sources["new"].renditions, 1)
+		assert.NotNil(t, images.sources["new"].renditions[0].rendition)
+	})
 }
 
 func TestQueuedImageRenderRefetchesAnEvictedImage(t *testing.T) {
@@ -558,10 +518,9 @@ func TestImageCacheEvictsImagesAwayFromTheViewport(t *testing.T) {
 type imageTestRunner struct {
 	images map[string][]byte
 	// gate, when set, holds each fetch until it is closed.
-	gate              chan struct{}
-	mu                sync.Mutex
-	fetched           map[string]int
-	active, maxActive int
+	gate    chan struct{}
+	mu      sync.Mutex
+	fetched map[string]int
 }
 
 func (*imageTestRunner) Run(context.Context, chat.ChatRequest, chat.ChatEventSink) (string, error) {
@@ -574,15 +533,10 @@ func (r *imageTestRunner) FetchImage(_ context.Context, shortCode string) ([]byt
 		r.fetched = map[string]int{}
 	}
 	r.fetched[shortCode]++
-	r.active++
-	r.maxActive = max(r.maxActive, r.active)
 	r.mu.Unlock()
 	if r.gate != nil {
 		<-r.gate
 	}
-	r.mu.Lock()
-	r.active--
-	r.mu.Unlock()
 	if data, ok := r.images[shortCode]; ok {
 		return data, nil
 	}
