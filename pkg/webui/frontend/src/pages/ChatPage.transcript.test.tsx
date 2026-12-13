@@ -1,8 +1,9 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import type { ChatStreamEvent, CompactionMarker, Conversation } from '../types';
+import type { CompactionMarker, Conversation } from '../types';
 import {
   ChatPage,
+  captureConversationStreams,
   flushAsyncUpdates,
   mockGetConversation,
   mockStreamConversation,
@@ -33,19 +34,15 @@ describe('ChatPage transcript statistics and scrolling', () => {
         { role: 'user', content: 'new notice', extensionId: 'reminders' },
       ],
     });
-    let streamListener: ((event: ChatStreamEvent) => void) | null = null;
-    mockStreamConversation.mockImplementation(async (_id, options) => {
-      streamListener = options.onEvent;
-      return new Promise(() => undefined);
-    });
+    const streams = captureConversationStreams();
     render(<ChatPage />);
-    await waitFor(() => expect(streamListener).not.toBeNull());
+    await waitFor(() => expect(streams).toHaveLength(1));
     expect(screen.getByText('Extension: reminders')).toBeVisible();
     expect(screen.getAllByText('You')).toHaveLength(1);
     expect(screen.getAllByText('same words')).toHaveLength(2);
     await act(async () => {
-      streamListener?.({ kind: 'conversation', conversation_id: 'conv-123' });
-      streamListener?.({
+      streams[0].onEvent({ kind: 'conversation', conversation_id: 'conv-123' });
+      streams[0].onEvent({
         kind: 'user-message',
         content: 'new notice',
         extensionId: 'reminders',
@@ -53,7 +50,7 @@ describe('ChatPage transcript statistics and scrolling', () => {
     });
     expect(screen.getAllByText('Extension: reminders')).toHaveLength(2);
     await act(async () => {
-      streamListener?.({ kind: 'done', conversation_id: 'conv-123' });
+      streams[0].onEvent({ kind: 'done', conversation_id: 'conv-123' });
     });
     await waitFor(() => expect(mockGetConversation).toHaveBeenCalledTimes(2));
     expect(screen.getAllByText('Extension: reminders')).toHaveLength(2);
@@ -96,27 +93,23 @@ describe('ChatPage transcript statistics and scrolling', () => {
         { role: 'assistant', content: 'Second answer.' },
       ],
     });
-    let streamListener: ((event: ChatStreamEvent) => void) | null = null;
-    mockStreamConversation.mockImplementation(async (_id, options) => {
-      streamListener = (options as { onEvent: (event: ChatStreamEvent) => void }).onEvent;
-      return new Promise(() => undefined);
-    });
+    const streams = captureConversationStreams();
 
     const { container } = render(<ChatPage />);
-    await waitFor(() => expect(streamListener).not.toBeNull());
+    await waitFor(() => expect(streams).toHaveLength(1));
     expect(screen.getByText('Context compacted')).toBeVisible();
     expect(screen.getByText('First answer.')).toBeVisible();
 
     await act(async () => {
-      streamListener?.({ kind: 'conversation', conversation_id: 'conv-123' });
-      streamListener?.({ kind: 'user-message', content: 'Second question.' });
-      streamListener?.({
+      streams[0].onEvent({ kind: 'conversation', conversation_id: 'conv-123' });
+      streams[0].onEvent({ kind: 'user-message', content: 'Second question.' });
+      streams[0].onEvent({
         kind: 'context-compacted',
         compaction: summaryCompaction,
         before_current_user: true,
       });
-      streamListener?.({ kind: 'text-delta', delta: 'Second answer.' });
-      streamListener?.({ kind: 'content-end' });
+      streams[0].onEvent({ kind: 'text-delta', delta: 'Second answer.' });
+      streams[0].onEvent({ kind: 'content-end' });
     });
 
     expect(screen.getAllByText('Context compacted')).toHaveLength(2);
@@ -127,7 +120,7 @@ describe('ChatPage transcript statistics and scrolling', () => {
     );
 
     await act(async () => {
-      streamListener?.({ kind: 'done', conversation_id: 'conv-123' });
+      streams[0].onEvent({ kind: 'done', conversation_id: 'conv-123' });
     });
     await waitFor(() => expect(mockGetConversation).toHaveBeenCalledTimes(2));
     expect(screen.getAllByText('Context compacted')).toHaveLength(2);
@@ -250,11 +243,7 @@ describe('ChatPage transcript statistics and scrolling', () => {
       },
     });
 
-    const streamListeners: Array<(event: ChatStreamEvent) => void> = [];
-    mockStreamConversation.mockImplementation(async (_id, options) => {
-      streamListeners.push((options as { onEvent: (event: ChatStreamEvent) => void }).onEvent);
-      return new Promise(() => undefined);
-    });
+    const streams = captureConversationStreams();
 
     render(<ChatPage />);
 
@@ -262,7 +251,7 @@ describe('ChatPage transcript statistics and scrolling', () => {
     await waitFor(() =>
       expect(mockStreamConversation).toHaveBeenCalledWith('conv-123', expect.any(Object))
     );
-    expect(streamListeners).toHaveLength(1);
+    expect(streams).toHaveLength(1);
 
     expect(screen.getByTestId('transcript-meta-strip')).toHaveTextContent('in 100');
     expect(screen.getByTestId('transcript-meta-strip')).toHaveTextContent('$0.00');
@@ -270,7 +259,7 @@ describe('ChatPage transcript statistics and scrolling', () => {
     expect(screen.getByTestId('transcript-meta-details')).toBeVisible();
 
     await act(async () => {
-      streamListeners[0]?.({
+      streams[0].onEvent({
         kind: 'usage',
         conversation_id: 'conv-123',
         usage: {
@@ -303,7 +292,7 @@ describe('ChatPage transcript statistics and scrolling', () => {
     expect(mockStreamConversation).toHaveBeenCalledTimes(1);
 
     await act(async () => {
-      streamListeners[0]?.({
+      streams[0].onEvent({
         kind: 'text-delta',
         conversation_id: 'conv-123',
         delta: 'stream continues',
@@ -330,15 +319,11 @@ describe('ChatPage transcript statistics and scrolling', () => {
       toolResults: {},
     });
 
-    let streamListener: ((event: ChatStreamEvent) => void) | null = null;
-    mockStreamConversation.mockImplementation(async (_id, options) => {
-      streamListener = (options as { onEvent: (event: ChatStreamEvent) => void }).onEvent;
-      return new Promise(() => undefined);
-    });
+    const streams = captureConversationStreams();
 
     render(<ChatPage />);
 
-    await waitFor(() => expect(streamListener).not.toBeNull());
+    await waitFor(() => expect(streams).toHaveLength(1));
 
     const scrollIntoView = vi.mocked(window.HTMLElement.prototype.scrollIntoView);
     scrollIntoView.mockClear();
@@ -351,7 +336,7 @@ describe('ChatPage transcript statistics and scrolling', () => {
     });
     const emitText = async (delta: string) =>
       act(async () => {
-        streamListener?.({ kind: 'text-delta', conversation_id: 'conv-123', delta });
+        streams[0].onEvent({ kind: 'text-delta', conversation_id: 'conv-123', delta });
       });
     await emitText('Initial response. ');
     expect(transcriptScroll.scrollTop).toBe(1000);

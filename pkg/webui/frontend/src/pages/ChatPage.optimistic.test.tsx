@@ -1,10 +1,11 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import type { ChatStreamEvent } from '../types';
 import {
   ChatPage,
+  captureSubmittedStreams,
   flushAsyncUpdates,
   getActiveTab,
+  makeConversation,
   makeRunner,
   mockDiscardDraftWorkspace,
   mockGetChatSettings,
@@ -20,6 +21,7 @@ import {
   openNewChatSettings,
   renderChatWithRunner,
   selectWorkspaceRunner,
+  sendChatMessage,
   setRouteParams,
   setupChatPageTests,
   startOptimisticRemoteConversation,
@@ -43,13 +45,8 @@ describe('ChatPage optimistic conversations and route handoff', () => {
     mockGetRunners.mockResolvedValue({
       runners: [runner],
     });
-    let finishStream = () => {};
-    mockStreamChat.mockImplementation(
-      () =>
-        new Promise<void>((resolve) => {
-          finishStream = resolve;
-        })
-    );
+    const streams = captureSubmittedStreams();
+
     mockGetConversation.mockImplementation(async (id: string) => ({
       id,
       createdAt: '2026-09-14T00:00:00Z',
@@ -84,13 +81,10 @@ describe('ChatPage optimistic conversations and route handoff', () => {
         })
     );
     window.dispatchEvent(new Event('pageshow'));
-    fireEvent.change(screen.getByPlaceholderText('Ask kodelet...'), {
-      target: { value: 'hello remotely' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    sendChatMessage('hello remotely');
 
     await waitFor(() => expect(mockStreamChat).toHaveBeenCalled());
-    const preallocatedId = mockStreamChat.mock.calls[0]?.[0]?.conversationId;
+    const preallocatedId = streams[0].conversationId;
     expect(preallocatedId).toBe(draftId);
     await act(async () => expireHeartbeat());
     window.dispatchEvent(new Event('pageshow'));
@@ -121,20 +115,17 @@ describe('ChatPage optimistic conversations and route handoff', () => {
     fireEvent.click(screen.getByRole('button', { name: `Show ${view}` }));
     const pendingPanel = await screen.findByTestId(`${view}-panel`);
     expect(pendingPanel).toHaveAttribute('data-conversation-id', draftId);
-    await act(async () => finishStream());
+    await act(async () => streams[0].resolve());
     await waitFor(() => expect(mockGetConversation).toHaveBeenCalledWith(draftId));
     expect(screen.getByTestId(`${view}-panel`)).toBe(pendingPanel);
 
-    fireEvent.change(screen.getByPlaceholderText('Ask kodelet...'), {
-      target: { value: 'second turn' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    sendChatMessage('second turn');
     await waitFor(() => expect(mockStreamChat).toHaveBeenCalledTimes(2));
-    expect(mockStreamChat.mock.calls[1]?.[0]?.conversationId).toBe(draftId);
+    expect(streams[1].conversationId).toBe(draftId);
     expect(screen.getByTestId(`${view}-panel`)).toBe(pendingPanel);
     expect(mockStopConversation).not.toHaveBeenCalled();
 
-    await act(async () => finishStream());
+    await act(async () => streams[1].resolve());
     window.dispatchEvent(new Event('pageshow'));
     expect(mockHeartbeatDraftWorkspace).toHaveBeenCalledOnce();
     setRouteParams({});
@@ -174,10 +165,7 @@ describe('ChatPage optimistic conversations and route handoff', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Start' }));
 
     await flushAsyncUpdates();
-    fireEvent.change(screen.getByPlaceholderText('Ask kodelet...'), {
-      target: { value: 'retry' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    sendChatMessage('retry');
 
     await waitFor(() => expect(mockStreamChat).toHaveBeenCalledTimes(2));
     expect(mockStreamChat.mock.calls[1]?.[0]).toEqual(
@@ -196,109 +184,50 @@ describe('ChatPage optimistic conversations and route handoff', () => {
     ).toBeInTheDocument();
   });
 
-  it('locks optimistic context after the server confirms the conversation', async () => {
-    let streamOptions: { onEvent: (event: ChatStreamEvent) => void } | undefined;
-    mockStreamChat.mockImplementation(async (_request, options) => {
-      streamOptions = options as { onEvent: (event: ChatStreamEvent) => void };
-      return new Promise(() => undefined);
-    });
+  it('keeps context editable until the server supplies a canonical cwd', async () => {
+    const streams = captureSubmittedStreams();
+    const id = await startOptimisticRemoteConversation({ message: 'confirm context' });
+    const confirmation = { kind: 'conversation', conversation_id: id } as const;
+    await act(async () => streams[0].onEvent(confirmation));
+    expect(screen.getByTestId('composer-context-button')).toBeInTheDocument();
 
-    const preallocatedId = await startOptimisticRemoteConversation({
-      message: 'confirm context',
-    });
-
-    await act(async () => {
-      streamOptions?.onEvent({
-        kind: 'conversation',
-        conversation_id: preallocatedId,
-        cwd: '/runner/canonical-project',
-      });
-    });
-
+    await act(async () =>
+      streams[0].onEvent({ ...confirmation, cwd: '/runner/canonical-project' })
+    );
     expect(getActiveTab().title).toContain('/runner/canonical-project');
     expect(screen.getByTestId('composer-inline-context')).toHaveTextContent(/^medium$/);
     expect(screen.queryByTestId('composer-context-button')).not.toBeInTheDocument();
   });
 
-  it('keeps optimistic context editable until the server supplies a canonical cwd', async () => {
-    let streamOptions: { onEvent: (event: ChatStreamEvent) => void } | undefined;
-    mockStreamChat.mockImplementation(async (_request, options) => {
-      streamOptions = options as { onEvent: (event: ChatStreamEvent) => void };
-      return new Promise(() => undefined);
-    });
-
-    const preallocatedId = await startOptimisticRemoteConversation({
-      message: 'await canonical cwd',
-    });
-
-    await act(async () => {
-      streamOptions?.onEvent({
-        kind: 'conversation',
-        conversation_id: preallocatedId,
-      });
-    });
-
-    expect(screen.getByTestId('composer-context-button')).toBeInTheDocument();
-  });
-
-  it('clears confirmed optimistic parameters when the stream later reports an error', async () => {
+  it.each([
+    'error event',
+    'rejection',
+  ])('drops optimistic parameters on a confirmed %s before route handoff', async (failure) => {
     mockGetConversation.mockRejectedValue(new Error('conversation refresh failed'));
+    const message = 'Failed after confirmation';
     mockStreamChat
-      .mockImplementationOnce(async (request, options) => {
-        const streamRequest = request as { conversationId: string };
-        const streamOptions = options as { onEvent: (event: ChatStreamEvent) => void };
-        streamOptions.onEvent({
+      .mockImplementationOnce(async ({ conversationId }, { onEvent }) => {
+        onEvent({
           kind: 'conversation',
-          conversation_id: streamRequest.conversationId,
+          conversation_id: conversationId,
           cwd: '/runner/canonical-project',
         });
-        streamOptions.onEvent({
-          kind: 'error',
-          conversation_id: streamRequest.conversationId,
-          error: 'model failed after opening the conversation',
-        });
+        if (failure === 'rejection') throw new Error(message);
+        onEvent({ kind: 'error', conversation_id: conversationId, error: message });
       })
-      .mockImplementationOnce(async () => new Promise(() => undefined));
+      .mockImplementationOnce(() => new Promise(() => {}));
 
     const conversationId = await startOptimisticRemoteConversation();
-    await waitFor(() =>
-      expect(
-        screen.getAllByText('model failed after opening the conversation').length
-      ).toBeGreaterThan(0)
-    );
+    await screen.findAllByText(message);
     await waitFor(() => expect(mockGetConversation).toHaveBeenCalledWith(conversationId));
 
-    fireEvent.change(screen.getByPlaceholderText('Ask kodelet...'), {
-      target: { value: 'retry established conversation' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-
+    sendChatMessage('retry established conversation');
     await waitFor(() => expect(mockStreamChat).toHaveBeenCalledTimes(2));
-    expect(mockStreamChat.mock.calls[1]?.[0]).toEqual(expect.objectContaining({ conversationId }));
-    expect(mockStreamChat.mock.calls[1]?.[0]?.runnerId).toBeUndefined();
-    expect(mockStreamChat.mock.calls[1]?.[0]?.environmentProfile).toBeUndefined();
-    expect(mockStreamChat.mock.calls[1]?.[0]?.cwd).toBeUndefined();
-  });
-
-  it('loads a confirmed conversation normally when the stream later rejects', async () => {
-    mockGetConversation.mockRejectedValue(new Error('conversation refresh failed'));
-    mockStreamChat.mockImplementationOnce(async (request, options) => {
-      const streamRequest = request as { conversationId: string };
-      const streamOptions = options as { onEvent: (event: ChatStreamEvent) => void };
-      streamOptions.onEvent({
-        kind: 'conversation',
-        conversation_id: streamRequest.conversationId,
-        cwd: '/runner/canonical-project',
-      });
-      throw new Error('connection lost after confirmation');
-    });
-
-    const conversationId = await startOptimisticRemoteConversation();
-    await waitFor(() =>
-      expect(screen.getAllByText('connection lost after confirmation').length).toBeGreaterThan(0)
-    );
-
-    await waitFor(() => expect(mockGetConversation).toHaveBeenCalledWith(conversationId));
+    const [retry] = mockStreamChat.mock.calls[1];
+    expect(retry.conversationId).toBe(conversationId);
+    expect(retry.runnerId).toBeUndefined();
+    expect(retry.environmentProfile).toBeUndefined();
+    expect(retry.cwd).toBeUndefined();
   });
 
   it('clears optimistic runner parameters after a successful stream even when refresh fails', async () => {
@@ -315,10 +244,7 @@ describe('ChatPage optimistic conversations and route handoff', () => {
     selectWorkspaceRunner();
     await flushAsyncUpdates();
     fireEvent.click(screen.getByRole('button', { name: 'Start' }));
-    fireEvent.change(screen.getByPlaceholderText('Ask kodelet...'), {
-      target: { value: 'first message' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    sendChatMessage('first message');
 
     await waitFor(() => expect(mockStreamChat).toHaveBeenCalledTimes(1));
     const conversationId = mockStreamChat.mock.calls[0]?.[0]?.conversationId;
@@ -332,10 +258,7 @@ describe('ChatPage optimistic conversations and route handoff', () => {
     expect(terminal).toHaveAttribute('data-conversation-id', conversationId);
     expect(terminal).toHaveAttribute('data-show-pop-out', 'true');
 
-    fireEvent.change(screen.getByPlaceholderText('Ask kodelet...'), {
-      target: { value: 'second message' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    sendChatMessage('second message');
 
     await waitFor(() => expect(mockStreamChat).toHaveBeenCalledTimes(2));
     expect(mockStreamChat.mock.calls[1]?.[0]).toEqual(expect.objectContaining({ conversationId }));
@@ -344,30 +267,19 @@ describe('ChatPage optimistic conversations and route handoff', () => {
   });
 
   it('updates the URL as soon as a new chat receives a conversation id', async () => {
-    let streamOptions: { onEvent: (event: ChatStreamEvent) => void } | null = null;
-    mockStreamChat.mockImplementation(
-      async (_request, options) =>
-        new Promise<void>(() => {
-          streamOptions = options as {
-            onEvent: (event: ChatStreamEvent) => void;
-          };
-        })
-    );
+    const streams = captureSubmittedStreams();
 
     await renderChatWithRunner();
 
     await waitFor(() => expect(mockGetConversations).toHaveBeenCalled());
 
-    fireEvent.change(screen.getByPlaceholderText('Ask kodelet...'), {
-      target: { value: 'hello' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    sendChatMessage('hello');
 
     await waitFor(() => expect(mockStreamChat).toHaveBeenCalled());
     expect(mockNavigate).not.toHaveBeenCalledWith('/c/conv-123', expect.anything());
 
     await act(async () => {
-      streamOptions?.onEvent({
+      streams[0].onEvent({
         kind: 'conversation',
         conversation_id: 'conv-123',
       });
@@ -380,23 +292,13 @@ describe('ChatPage optimistic conversations and route handoff', () => {
   });
 
   it('keeps using the selected cwd while a started conversation record is still loading', async () => {
-    let streamOptions: { onEvent: (event: ChatStreamEvent) => void } | null = null;
-    mockGetConversation.mockResolvedValue({
-      id: 'conv-123',
-      createdAt: '2024-01-01T00:00:00Z',
-      updatedAt: '2024-01-01T00:00:00Z',
-      messageCount: 1,
-      messages: [],
-      toolResults: {},
-      cwd: '/workspace/from-server',
-    });
-    mockStreamChat.mockImplementation(
-      async (_request, options) =>
-        new Promise<void>(() => {
-          streamOptions = options as {
-            onEvent: (event: ChatStreamEvent) => void;
-          };
-        })
+    const streams = captureSubmittedStreams();
+    mockGetConversation.mockResolvedValue(
+      makeConversation('conv-123', {
+        messages: [],
+        toolResults: {},
+        cwd: '/workspace/from-server',
+      })
     );
 
     const { rerender } = render(<ChatPage />);
@@ -418,15 +320,12 @@ describe('ChatPage optimistic conversations and route handoff', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Start' }));
 
     await flushAsyncUpdates();
-    fireEvent.change(screen.getByPlaceholderText('Ask kodelet...'), {
-      target: { value: 'hello' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    sendChatMessage('hello');
 
     await waitFor(() => expect(mockStreamChat).toHaveBeenCalled());
 
     await act(async () => {
-      streamOptions?.onEvent({
+      streams[0].onEvent({
         kind: 'conversation',
         conversation_id: 'conv-123',
       });

@@ -10,9 +10,11 @@ import {
 } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import type { ChatRequest, ChatStreamEvent, RealtimeEvent } from '../types';
+import type { ChatRequest, RealtimeEvent } from '../types';
 import {
   ChatPage,
+  captureConversationStreams,
+  captureSubmittedStreams,
   flushAsyncUpdates,
   getActiveTab,
   makeRunner,
@@ -33,6 +35,7 @@ import {
   mockTranscribeAudio,
   openNewChatSettings,
   renderChatWithRunner,
+  sendChatMessage,
   setRouteParams,
   setupChatPageTests,
   stubImageFileReader,
@@ -649,18 +652,14 @@ describe('ChatPage composer, attachments, and slash commands', () => {
   it.each([false, true])('preserves typed punctuation with streaming=%s', async (streaming) => {
     const text = '... ............ >= -> => != <= :: ';
     const user = userEvent.setup();
-    let streamListener: ((event: ChatStreamEvent) => void) | null = null;
-    mockStreamChat.mockImplementation(async (_request, options) => {
-      streamListener = options.onEvent;
-      return new Promise(() => undefined);
-    });
+    const streams = captureSubmittedStreams();
     await renderChatWithRunner();
     const textarea = screen.getByTestId<HTMLTextAreaElement>('composer-textarea');
 
     if (streaming) {
       fireEvent.change(textarea, { target: { value: 'Start working' } });
       fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-      await waitFor(() => expect(streamListener).not.toBeNull());
+      await waitFor(() => expect(streams).toHaveLength(1));
     }
 
     // Let React schedule input updates normally instead of forcing an act flush per event.
@@ -670,7 +669,7 @@ describe('ChatPage composer, attachments, and slash commands', () => {
     const streamTimer = streaming
       ? window.setInterval(() => {
           streamUpdates += 1;
-          streamListener?.({ kind: 'text-delta', delta: 'Working ' });
+          streams[0].onEvent({ kind: 'text-delta', delta: 'Working ' });
         }, 1)
       : undefined;
     try {
@@ -843,38 +842,27 @@ describe('ChatPage composer, attachments, and slash commands', () => {
     mockGetSlashCommands.mockResolvedValue({
       commands: [{ name: 'obsolete', description: 'Old extension command' }],
     });
-    let observedListener: ((event: ChatStreamEvent) => void) | undefined;
-    let submittedListener: ((event: ChatStreamEvent) => void) | undefined;
-    let finishSubmission: (() => void) | undefined;
-    mockStreamConversation.mockImplementation((_id, options) => {
-      observedListener = options.onEvent;
-      return new Promise(() => undefined);
-    });
-    mockStreamChat.mockImplementation((_request, options) => {
-      submittedListener = options.onEvent;
-      return new Promise<void>((resolve) => {
-        finishSubmission = resolve;
-      });
-    });
+    const observers = captureConversationStreams();
+    const submissions = captureSubmittedStreams();
 
     render(<ChatPage />);
     const textarea = await screen.findByTestId('composer-textarea');
     fireEvent.change(textarea, { target: { value: '/' } });
     expect(await screen.findByText('/obsolete')).toBeInTheDocument();
-    await waitFor(() => expect(observedListener).toBeDefined());
+    await waitFor(() => expect(observers).toHaveLength(1));
     await flushAsyncUpdates();
     const discoveryCount = mockGetSlashCommands.mock.calls.length;
 
     if (source === 'submitted') {
       fireEvent.change(textarea, { target: { value: '/reload' } });
       fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-      await waitFor(() => expect(submittedListener).toBeDefined());
+      await waitFor(() => expect(submissions).toHaveLength(1));
       fireEvent.change(textarea, { target: { value: '/' } });
     } else {
       // Ordinary turns must not invalidate resource discovery.
       await act(async () => {
-        observedListener?.({ kind: 'conversation', conversation_id: 'conv-123' });
-        observedListener?.({ kind: 'done', conversation_id: 'conv-123' });
+        observers[0].onEvent({ kind: 'conversation', conversation_id: 'conv-123' });
+        observers[0].onEvent({ kind: 'done', conversation_id: 'conv-123' });
       });
       expect(mockGetSlashCommands).toHaveBeenCalledTimes(discoveryCount);
     }
@@ -883,13 +871,13 @@ describe('ChatPage composer, attachments, and slash commands', () => {
       commands: [{ name: 'fresh', description: 'New extension command' }],
     });
     await act(async () => {
-      const listener = source === 'submitted' ? submittedListener : observedListener;
+      const stream = source === 'submitted' ? submissions[0] : observers[0];
       if (source === 'observed') {
-        listener?.({ kind: 'conversation', conversation_id: 'conv-123' });
+        stream.onEvent({ kind: 'conversation', conversation_id: 'conv-123' });
       }
-      listener?.({ kind: 'resources-reloaded', conversation_id: 'conv-123' });
-      listener?.({ kind: 'done', conversation_id: 'conv-123' });
-      if (source === 'submitted') finishSubmission?.();
+      stream.onEvent({ kind: 'resources-reloaded', conversation_id: 'conv-123' });
+      stream.onEvent({ kind: 'done', conversation_id: 'conv-123' });
+      if (source === 'submitted') stream.resolve();
     });
 
     expect(await screen.findByText('/fresh')).toBeInTheDocument();
@@ -968,11 +956,7 @@ describe('ChatPage composer, attachments, and slash commands', () => {
       toolResults: {},
     });
 
-    let streamOptions: { onEvent: (event: ChatStreamEvent) => void } | null = null;
-    mockStreamChat.mockImplementation(async (_request, options) => {
-      streamOptions = options as { onEvent: (event: ChatStreamEvent) => void };
-      return new Promise(() => undefined);
-    });
+    const streams = captureSubmittedStreams();
 
     stubImageFileReader('data:image/png;base64,aGVsbG8=');
 
@@ -980,14 +964,11 @@ describe('ChatPage composer, attachments, and slash commands', () => {
 
     await waitFor(() => expect(mockGetConversation).toHaveBeenCalledWith('conv-123'));
 
-    fireEvent.change(screen.getByPlaceholderText('Ask kodelet...'), {
-      target: { value: 'continue' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    sendChatMessage('continue');
 
     await waitFor(() => expect(mockStreamChat).toHaveBeenCalled());
     await act(async () => {
-      streamOptions?.onEvent({
+      streams[0].onEvent({
         kind: 'tool-use',
         tool_call_id: 'tool-1',
         tool_name: 'search',

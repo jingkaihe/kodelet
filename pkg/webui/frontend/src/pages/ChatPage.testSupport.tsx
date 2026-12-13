@@ -340,10 +340,7 @@ export const startOptimisticRemoteConversation = async ({
   await flushAsyncUpdates();
   fireEvent.click(screen.getByRole('button', { name: 'Start' }));
   await flushAsyncUpdates();
-  fireEvent.change(screen.getByPlaceholderText('Ask kodelet...'), {
-    target: { value: message },
-  });
-  fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+  sendChatMessage(message);
 
   await waitFor(() => expect(mockStreamChat).toHaveBeenCalledTimes(1));
   const conversationId = mockStreamChat.mock.calls[0]?.[0]?.conversationId as string | undefined;
