@@ -748,64 +748,6 @@ func TestTUIRunPausesAndRecreatesRemoteConversationStream(t *testing.T) {
 	assert.Len(t, m.entries, entryCount)
 }
 
-func TestRemoteConversationHistoryLoadsFromControlPlaneSource(t *testing.T) {
-	updatedAt := time.Now()
-	runner := &conversationSourceRunner{history: chat.ConversationHistory{
-		ID:              "conversation-remote",
-		CWD:             "/Users/jingkaihe/Workspace/kodelet",
-		Title:           "Remote conversation",
-		Provider:        "OpenAI",
-		Profile:         "deep",
-		ReasoningEffort: "max",
-		UpdatedAt:       updatedAt,
-		Messages: []conversations.StreamableMessage{
-			{Kind: "text", Role: "user", Content: "old prompt"},
-			{Kind: "text", Role: "assistant", Content: "old answer"},
-		},
-	}}
-
-	msg, ok := loadConversationHistoryFromSource(t.Context(), "conversation-remote", "conversation-remote", runner)().(initialHistoryMsg)
-	require.True(t, ok)
-	require.NoError(t, msg.err)
-	assert.True(t, msg.loaded)
-	assert.Equal(t, runner.history.CWD, msg.cwd)
-	assert.Equal(t, "deep", msg.profile)
-	assert.Equal(t, "max", msg.reasoningEffort)
-	assert.Equal(t, updatedAt, msg.updatedAt)
-	require.Len(t, msg.entries, 2)
-	assert.Equal(t, "old prompt", msg.entries[0].content)
-	assert.Equal(t, "old answer", msg.entries[1].blocks[0].text)
-}
-
-func TestRemoteHistoryQueuesSubmitWithoutLocalExtensionLifecycle(t *testing.T) {
-	runner := &conversationSourceRunner{}
-	runner.conversationID = "conversation-remote"
-	m := newTestModel(t, Config{ConversationID: "conversation-remote", Runner: runner})
-	m.submitAfterHistoryLoad = "continue remotely"
-
-	cmd := m.step(initialHistoryMsg{
-		conversationKey: m.activeConversationKey,
-		conversationID:  "conversation-remote",
-		loaded:          true,
-		cwd:             "/Users/jingkaihe/Workspace/kodelet",
-		entries:         []chatEntry{{kind: entryUser, content: "old prompt"}},
-	})
-	require.NotNil(t, cmd)
-	assert.True(t, m.running)
-
-	if batch, ok := cmd().(tea.BatchMsg); ok {
-		for _, child := range batch {
-			if child != nil {
-				_ = child()
-			}
-		}
-	}
-	_, ok := receiveRunMsg(t, m.runCh).(chatEventMsg)
-	require.True(t, ok)
-	assert.Equal(t, "continue remotely", runner.req.Message)
-	assert.Equal(t, "conversation-remote", runner.req.ConversationID)
-}
-
 func itemConversationIDs(items []conversationPickerItem) []string {
 	ids := make([]string, 0, len(items))
 	for _, item := range items {
@@ -1145,40 +1087,36 @@ func TestConversationPickerKeepsSelectedConversationAcrossAsyncReorder(t *testin
 }
 
 func TestPickerSelectedConversationQueuesSubmitUntilHistoryLoads(t *testing.T) {
-	m := newTestModel(t, Config{Runner: &recordingRunner{}})
+	runner := &conversationSourceRunner{history: chat.ConversationHistory{
+		ID: "conversation-persisted", CWD: "/runner/project",
+		Messages: []conversations.StreamableMessage{{Kind: "text", Role: "user", Content: "earlier prompt"}},
+	}}
+	m := newTestModel(t, Config{Runner: runner})
 	m.conversationPicker = &conversationPickerState{
-		query: "persisted",
-		summaries: []convtypes.ConversationSummary{{
-			ID:           "conversation-persisted",
-			FirstMessage: "Persisted conversation",
-			CWD:          t.TempDir(),
-		}},
+		query:     "persisted",
+		summaries: []convtypes.ConversationSummary{{ID: runner.history.ID, FirstMessage: "Persisted conversation"}},
 	}
-	require.NotNil(t, m.selectConversationPickerItem())
-	state := m.conversationState
-	require.True(t, state.initialHistoryPending)
-	require.True(t, state.deferSubmitUntilHistory)
-
+	load := m.selectConversationPickerItem()
+	require.NotNil(t, load)
+	require.True(t, m.initialHistoryPending)
 	m.textarea.SetValue("continue after history")
 	assert.Nil(t, m.submit())
-	assert.False(t, state.running)
-	assert.Empty(t, state.entries)
-	assert.Equal(t, "continue after history", state.submitAfterHistoryLoad)
+	assert.False(t, m.running)
+	assert.Empty(t, m.entries)
+	assert.Equal(t, "continue after history", m.submitAfterHistoryLoad)
 
-	cmd := m.step(initialHistoryMsg{
-		conversationKey: state.key,
-		conversationID:  state.conversationID,
-		loaded:          true,
-		cwd:             state.cwd,
-		entries:         []chatEntry{{kind: entryUser, content: "earlier prompt"}},
-	})
-	require.NotNil(t, cmd)
-	assert.True(t, state.running)
-	assert.Empty(t, state.submitAfterHistoryLoad)
+	run := m.step(load())
+	require.NotNil(t, run)
+	assert.True(t, m.running)
+	assert.Empty(t, m.submitAfterHistoryLoad)
 	assert.Empty(t, m.textarea.Value())
-	require.Len(t, state.entries, 2)
-	assert.Equal(t, "earlier prompt", state.entries[0].content)
-	assert.Equal(t, "continue after history", state.entries[1].content)
+	require.Len(t, m.entries, 2)
+	assert.Equal(t, "earlier prompt", m.entries[0].content)
+	assert.Equal(t, "continue after history", m.entries[1].content)
+	assert.Nil(t, run())
+	assert.IsType(t, chatEventMsg{}, receiveRunMsg(t, m.runCh))
+	assert.Equal(t, "continue after history", runner.req.Message)
+	assert.Equal(t, runner.history.ID, runner.req.ConversationID)
 }
 
 func TestPickerSelectedConversationUsesStoredWorkspaceAndReloadsMessageHistory(t *testing.T) {
@@ -1530,28 +1468,6 @@ func TestHistoryNotificationRendersAbovePickerAndDialog(t *testing.T) {
 	assert.Equal(t, "../project", m.activeUIPrompt.input.Value())
 }
 
-func TestRunCompletionKeepsNewConversationPromptOpen(t *testing.T) {
-	m := newTestModel(t, Config{CWD: t.TempDir(), Runner: &recordingRunner{}})
-	state := m.conversationState
-	require.NotNil(t, m.startConversationRun(state, "background request"))
-	runID := state.activeRunID
-	targetCWD := t.TempDir()
-	m.openNewConversationPrompt("")
-	require.NotNil(t, m.activeUIPrompt)
-	m.activeUIPrompt.input.SetValue(targetCWD)
-
-	m.step(chatDoneMsg{
-		runID:           runID,
-		conversationKey: state.key,
-		conversationID:  state.conversationID,
-	})
-
-	require.NotNil(t, m.activeUIPrompt)
-	assert.Equal(t, uiPromptNewConversation, m.activeUIPrompt.origin)
-	assert.Equal(t, targetCWD, m.activeUIPrompt.input.Value())
-	assert.Equal(t, "ready", m.status)
-}
-
 func TestNewConversationPromptPreservesCompletedRunStatusOnDismiss(t *testing.T) {
 	for _, test := range []struct {
 		name       string
@@ -1559,6 +1475,7 @@ func TestNewConversationPromptPreservesCompletedRunStatusOnDismiss(t *testing.T)
 		cancelling bool
 		wantStatus string
 	}{
+		{name: "success", wantStatus: "ready"},
 		{name: "error", err: errors.New("run failed"), wantStatus: "error"},
 		{name: "cancelled", cancelling: true, wantStatus: "cancelled"},
 	} {
@@ -1569,6 +1486,8 @@ func TestNewConversationPromptPreservesCompletedRunStatusOnDismiss(t *testing.T)
 			runID := state.activeRunID
 			state.runCancelling = test.cancelling
 			m.openNewConversationPrompt("")
+			require.NotNil(t, m.activeUIPrompt)
+			m.activeUIPrompt.input.SetValue("../project")
 
 			m.step(chatDoneMsg{
 				runID:           runID,
@@ -1578,6 +1497,8 @@ func TestNewConversationPromptPreservesCompletedRunStatusOnDismiss(t *testing.T)
 			})
 
 			require.NotNil(t, m.activeUIPrompt)
+			assert.Equal(t, uiPromptNewConversation, m.activeUIPrompt.origin)
+			assert.Equal(t, "../project", m.activeUIPrompt.input.Value())
 			assert.Equal(t, test.wantStatus, m.status)
 			m.dismissUIPrompt()
 			assert.Nil(t, m.activeUIPrompt)
@@ -1784,9 +1705,14 @@ func TestParallelConversationRunsRouteEventsAndCompletion(t *testing.T) {
 	m := newSizedTestModel(t, Config{Runner: &recordingRunner{}}, 100, 30)
 
 	first := m.conversationState
-	require.NotNil(t, m.startConversationRun(first, "first request"))
 	firstKey := first.key
+	require.NotNil(t, m.startConversationRun(first, "first request"))
 	firstRunID := first.activeRunID
+	assert.NotEmpty(t, first.conversationID)
+	assert.Equal(t, firstKey, first.key, "allocating a conversation ID must not change the routing key")
+	assert.Equal(t, firstKey, m.activeConversationKey)
+	assert.Same(t, first, m.stateForKey(firstKey))
+	assert.Same(t, first, m.stateForRun(firstRunID))
 
 	second := newConversationState("new:2", "", false, m.conversationDefaults)
 	m.conversations[second.key] = second
@@ -1941,20 +1867,6 @@ func TestConversationRenameEventUpdatesOpenPickerTitle(t *testing.T) {
 		}
 	}
 	assert.Equal(t, "New title", current.title)
-}
-
-func TestGeneratedConversationIDKeepsStableStateKey(t *testing.T) {
-	m := newTestModel(t, Config{Runner: &recordingRunner{}})
-	state := m.conversationState
-	originalKey := state.key
-
-	require.NotNil(t, m.startConversationRun(state, "first request"))
-
-	assert.NotEmpty(t, state.conversationID)
-	assert.Equal(t, originalKey, state.key)
-	assert.Equal(t, originalKey, m.activeConversationKey)
-	assert.Same(t, state, m.stateForKey(originalKey))
-	assert.Same(t, state, m.stateForRun(state.activeRunID))
 }
 
 func TestBackgroundHistoryQueuedSubmitPreservesActiveDraft(t *testing.T) {

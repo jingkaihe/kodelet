@@ -13,7 +13,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 	xansi "github.com/charmbracelet/x/ansi"
 	chat "github.com/jingkaihe/kodelet/pkg/chat"
-	"github.com/jingkaihe/kodelet/pkg/conversations"
 	"github.com/jingkaihe/kodelet/pkg/extensions"
 	"github.com/jingkaihe/kodelet/pkg/slashcommands"
 	"github.com/stretchr/testify/assert"
@@ -350,17 +349,6 @@ func TestInitRequestsBackgroundColorOnlyForAutoTheme(t *testing.T) {
 	require.True(t, ok)
 
 	assert.Len(t, autoBatch, len(explicitBatch)+1)
-}
-
-func TestHistoryFailureBlocksExtensionDiscovery(t *testing.T) {
-	runner := &remoteDiscoveryRunner{}
-	m := newTestModel(t, Config{ConversationID: "conversation-123", Runner: runner})
-
-	cmd := m.step(initialHistoryMsg{err: conversations.ErrCWDConflict})
-	assert.Nil(t, cmd)
-	assert.ErrorIs(t, m.err, conversations.ErrCWDConflict)
-	assert.Zero(t, m.discoveryID)
-	assert.Empty(t, runner.target)
 }
 
 func TestUpdateIgnoresStaleRunEvents(t *testing.T) {
