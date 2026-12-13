@@ -1,27 +1,16 @@
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import type { GrepMetadata, ToolResult } from '../../types';
+import type { GrepMetadata } from '../../types';
 import GrepRenderer from './GrepRenderer';
 
 describe('GrepRenderer', () => {
-  const createToolResult = (metadata: Partial<GrepMetadata>): ToolResult => ({
-    toolName: 'grep_tool',
-    success: true,
-    timestamp: '2023-01-01T00:00:00Z',
-    metadata: metadata as GrepMetadata,
-  });
+  const grep = (metadata: GrepMetadata) => (
+    <GrepRenderer toolResult={{ toolName: 'grep_tool', success: true, metadata }} />
+  );
+  const renderGrep = (metadata: GrepMetadata) => render(grep(metadata));
 
-  it('returns null when metadata is missing', () => {
-    const toolResult = createToolResult({});
-    const { container } = render(
-      <GrepRenderer toolResult={{ ...toolResult, metadata: undefined }} />
-    );
-
-    expect(container.firstChild).toBeNull();
-  });
-
-  it('renders the search summary and per-file matches', () => {
-    const toolResult = createToolResult({
+  it('shows the search summary and highlights per-file matches', () => {
+    const { container } = renderGrep({
       pattern: 'error',
       path: '/src',
       include: '*.ts',
@@ -29,14 +18,12 @@ describe('GrepRenderer', () => {
         {
           filePath: 'app.ts',
           matches: [
-            { lineNumber: 10, content: 'console.error("failed")' },
+            { lineNumber: 10, content: '  console.error("failed")' },
             { lineNumber: 11, content: 'return error' },
           ],
         },
       ],
     });
-
-    render(<GrepRenderer toolResult={toolResult} />);
 
     expect(screen.getByText('2 matches')).toBeInTheDocument();
     expect(screen.getByText('1 files')).toBeInTheDocument();
@@ -44,35 +31,14 @@ describe('GrepRenderer', () => {
     expect(screen.getByText('*.ts')).toBeInTheDocument();
     expect(screen.getByText('app.ts')).toBeInTheDocument();
     expect(screen.getByText('10')).toBeInTheDocument();
-  });
-
-  it('highlights matched text and keeps context lines muted', () => {
-    const toolResult = createToolResult({
-      pattern: 'error',
-      results: [
-        {
-          filePath: 'app.ts',
-          matches: [
-            { lineNumber: 9, content: 'function handleError() {', isContext: true },
-            { lineNumber: 10, content: '  console.error("failed")' },
-          ],
-        },
-      ],
-    });
-
-    const { container } = render(<GrepRenderer toolResult={toolResult} />);
-
     expect(container.querySelector('mark.grep-mark')?.textContent).toBe('error');
-    expect(container.querySelector('.grep-line.context')).toBeInTheDocument();
   });
 
   it('supports flat fallback results and unknown files', () => {
-    const toolResult = createToolResult({
+    const { container } = renderGrep({
       pattern: 'TODO',
       results: [{ filePath: '', lineNumber: 1, content: 'TODO: follow up' }],
     });
-
-    const { container } = render(<GrepRenderer toolResult={toolResult} />);
 
     expect(screen.getByText('Unknown')).toBeInTheDocument();
     expect(container.querySelector('.grep-line')?.textContent).toContain('TODO: follow up');
@@ -85,12 +51,10 @@ describe('GrepRenderer', () => {
     '',
   ])('renders HTML as text while highlighting literal %j', (pattern) => {
     const content = '[todo] & .* <img src=x onerror="alert(1)">';
-    const toolResult = createToolResult({
+    const { container } = renderGrep({
       pattern,
       results: [{ filePath: 'app.ts', matches: [{ lineNumber: 1, content }] }],
     });
-
-    const { container } = render(<GrepRenderer toolResult={toolResult} />);
     const line = container.querySelector('.grep-line > span:last-child');
 
     expect(line?.textContent).toBe(content);
@@ -101,14 +65,19 @@ describe('GrepRenderer', () => {
     expect(container.querySelector('img')).toBeNull();
   });
 
-  it('highlights every occurrence without changing its case', () => {
-    const toolResult = createToolResult({
+  it('preserves case and highlights every occurrence except in context lines', () => {
+    const matches = [
+      { lineNumber: 9, content: 'function handleError() {', isContext: true },
+      { lineNumber: 10, content: 'Error error ERROR' },
+    ];
+    const { container } = renderGrep({
       pattern: 'error',
-      results: [{ filePath: 'app.ts', matches: [{ lineNumber: 1, content: 'Error error ERROR' }] }],
+      results: [{ filePath: 'app.ts', matches }],
     });
 
-    const { container } = render(<GrepRenderer toolResult={toolResult} />);
-
+    expect(container.querySelector('.grep-line.context')).toHaveTextContent(
+      'function handleError()'
+    );
     expect(Array.from(container.querySelectorAll('mark'), (mark) => mark.textContent)).toEqual([
       'Error',
       'error',
@@ -121,16 +90,9 @@ describe('GrepRenderer', () => {
       { filePath: 'app.ts', lineNumber: 1, content: 'TODO: first' },
       { filePath: 'app.ts', lineNumber: 2, content: 'TODO: second' },
     ];
-    const { container, rerender } = render(
-      <GrepRenderer toolResult={createToolResult({ pattern: 'TODO', results })} />
-    );
+    const { container, rerender } = renderGrep({ pattern: 'TODO', results });
     const blocks = container.querySelectorAll('.grep-block');
-
-    rerender(
-      <GrepRenderer
-        toolResult={createToolResult({ pattern: 'TODO', results: [...results].reverse() })}
-      />
-    );
+    rerender(grep({ pattern: 'TODO', results: [...results].reverse() }));
 
     const reordered = container.querySelectorAll('.grep-block');
     expect(reordered[0]).toBe(blocks[1]);
@@ -138,7 +100,7 @@ describe('GrepRenderer', () => {
   });
 
   it('renders truncation details when results are capped', () => {
-    const toolResult = createToolResult({
+    const { container } = renderGrep({
       pattern: 'test',
       truncated: true,
       truncationReason: 'file_limit',
@@ -146,19 +108,12 @@ describe('GrepRenderer', () => {
       results: [{ filePath: 'file.ts', matches: [{ lineNumber: 1, content: 'test value' }] }],
     });
 
-    const { container } = render(<GrepRenderer toolResult={toolResult} />);
-
     expect(screen.getByText('Truncated: max 25 files')).toBeInTheDocument();
     expect(container.querySelector('.quiet-tool-warning')).toBeInTheDocument();
   });
 
   it('shows an empty state when no matches exist', () => {
-    const toolResult = createToolResult({
-      pattern: 'nonexistent',
-      results: [],
-    });
-
-    render(<GrepRenderer toolResult={toolResult} />);
+    renderGrep({ pattern: 'nonexistent', results: [] });
 
     expect(screen.getByText('No matches found')).toBeInTheDocument();
   });

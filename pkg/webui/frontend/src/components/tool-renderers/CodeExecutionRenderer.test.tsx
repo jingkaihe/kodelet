@@ -7,7 +7,17 @@ import ChatToolActivity from '../chat/ChatToolActivity';
 import ToolRenderer from '../ToolRenderer';
 import CodeExecutionRenderer, { codeExecutionSummary } from './CodeExecutionRenderer';
 
-const result: ToolResult = {
+type Call = CodeExecutionMetadata['calls'][number];
+const child = (toolName: string, status: string, overrides: Partial<Call> = {}): Call => ({
+  callId: toolName,
+  toolName,
+  status,
+  durationMs: 0,
+  ...overrides,
+});
+
+const invocation = { callId: 'code', name: 'code_execute', input: '{}' };
+const result = {
   toolName: 'code_execute',
   metadataType: 'code_execute',
   success: true,
@@ -16,17 +26,18 @@ const result: ToolResult = {
     durationMs: 12,
     outputs: ['Selected output'],
     calls: [
-      { callId: 'one', toolName: 'search', status: 'completed', durationMs: 4 },
-      { callId: 'two', toolName: 'write', status: 'blocked', durationMs: 0, errorKind: 'blocked' },
+      child('search', 'completed', { durationMs: 4 }),
+      child('write', 'blocked', { errorKind: 'blocked' }),
     ],
   },
-};
+} satisfies ToolResult;
+const previous = { ...invocation, callId: 'prev', result };
 
 const imageShapedJSON = { type: 'image', artifactId: 'art_unselected' };
 const typedResult: ToolResult = {
   ...result,
   metadata: {
-    ...(result.metadata as CodeExecutionMetadata),
+    ...result.metadata,
     items: [
       { type: 'json', value: 'Before' },
       { type: 'image', artifactId: 'art_viewed', detail: 'original' },
@@ -46,23 +57,13 @@ const typedResult: ToolResult = {
 
 describe('CodeExecutionRenderer', () => {
   it('counts child outcomes separately and warns even on a folded cancelled parent', async () => {
-    type Call = CodeExecutionMetadata['calls'][number];
-    const child = (toolName: string, overrides: Partial<Call>): Call => ({
-      callId: toolName,
-      toolName,
-      status: 'failed',
-      durationMs: 0,
-      ...overrides,
-    });
     const calls = [
-      child('bash', {
-        status: 'unknown',
+      child('bash', 'unknown', {
         outcome: 'cancelled',
         input: { command: 'echo test' },
         result: { toolName: 'bash', success: true },
       }),
-      child('file_read', {
-        status: 'blocked',
+      child('file_read', 'blocked', {
         result: {
           toolName: 'file_read',
           success: false,
@@ -70,14 +71,12 @@ describe('CodeExecutionRenderer', () => {
           error: 'policy denied',
         },
       }),
-      child('file_edit', { outcome: 'blocked_by_extension', detailsOmitted: true }),
-      child('file_write', { errorKind: 'cancelled' }),
-      child('clock_sleep', { errorKind: 'invalid_input' }),
+      child('file_edit', 'failed', { outcome: 'blocked_by_extension', detailsOmitted: true }),
+      child('file_write', 'failed', { errorKind: 'cancelled' }),
+      child('clock_sleep', 'failed', { errorKind: 'invalid_input' }),
     ];
     const parent = {
-      callId: 'parent',
-      name: 'code_execute',
-      input: '{}',
+      ...invocation,
       result: {
         ...result,
         success: false,
@@ -86,11 +85,7 @@ describe('CodeExecutionRenderer', () => {
         metadata: { status: 'cancelled', durationMs: 12, calls },
       },
     };
-    render(
-      <ChatToolActivity
-        tools={[{ callId: 'prev', name: 'code_execute', input: '{}', result }, parent]}
-      />
-    );
+    render(<ChatToolActivity tools={[previous, parent]} />);
     const title = screen.getByText('Run code · Cancelled');
     const group = title.closest('details');
     expect(group).not.toHaveAttribute('open');
@@ -129,37 +124,29 @@ describe('CodeExecutionRenderer', () => {
     const toolResult: ToolResult = {
       ...result,
       metadata: {
-        status: 'completed',
-        durationMs: 12,
+        ...result.metadata,
         items: [{ type: 'json', value: { output: 'Latest output' } }],
         calls: [],
       },
     };
     const view = (code: string) => (
       <ChatToolActivity
-        tools={[
-          {
-            callId: 'code',
-            name: 'code_execute',
-            input: JSON.stringify({ code }),
-            result: toolResult,
-          },
-        ]}
+        tools={[{ ...invocation, input: JSON.stringify({ code }), result: toolResult }]}
       />
     );
     try {
       const { container, rerender } = render(view('return "old";'));
       const parentSummary = screen.getByText('Code execution');
-      expect(screen.queryByText('Code', { exact: true })).not.toBeInTheDocument();
+      expect(screen.queryByText('Code')).not.toBeInTheDocument();
       expect(highlight).not.toHaveBeenCalled();
 
       await user.click(parentSummary);
-      expect(screen.getByText('Code', { exact: true })).toBeVisible();
+      expect(screen.getByText('Code')).toBeVisible();
       expect(container.querySelector('pre')).not.toBeInTheDocument();
       rerender(view('return "latest";'));
       expect(highlight).not.toHaveBeenCalled();
 
-      await user.click(screen.getByText('Code', { exact: true }));
+      await user.click(screen.getByText('Code'));
       const code = container.querySelector('code.language-javascript');
       expect(code).toHaveTextContent('return "latest";');
       expect(highlight).toHaveBeenCalledTimes(1);
@@ -184,10 +171,8 @@ describe('CodeExecutionRenderer', () => {
     restored.metadata.calls[1].detailsOmitted = true;
     render(<CodeExecutionRenderer toolResult={restored} />);
     expect(screen.queryByText('Selected output')).not.toBeInTheDocument();
-    await userEvent.click(screen.getByText('Code', { exact: true }));
+    await userEvent.click(screen.getByText('Code'));
     expect(screen.getByText('Selected output', { selector: 'code' })).toBeInTheDocument();
-    expect(screen.getByText('search · completed')).toBeInTheDocument();
-    expect(screen.getByText('Write · Not permitted for this turn')).toBeInTheDocument();
     await userEvent.click(screen.getByText('search · completed'));
     await userEvent.click(screen.getByText('Write · Not permitted for this turn'));
     expect(
@@ -204,20 +189,10 @@ describe('CodeExecutionRenderer', () => {
     [['unknown', 'cancelled'], 'Code execution · 2 tool calls · 1 cancelled · 1 unknown'],
     [['queued', 'running'], 'Code execution · 2 tool calls · 2 running'],
   ])('omits zero counts for %j', (statuses, expected) => {
-    expect(
-      codeExecutionSummary({
-        ...result,
-        metadata: {
-          ...(result.metadata as CodeExecutionMetadata),
-          calls: statuses.map((status, i) => ({
-            callId: `${i}`,
-            toolName: 'bash',
-            status,
-            durationMs: 0,
-          })),
-        },
-      })
-    ).toBe(expected);
+    const calls = statuses.map((status) => child('bash', status, { callId: status }));
+    expect(codeExecutionSummary({ ...result, metadata: { ...result.metadata, calls } })).toBe(
+      expected
+    );
   });
 
   it('renders parent errors and live snapshots', async () => {
@@ -236,20 +211,10 @@ describe('CodeExecutionRenderer', () => {
   });
 
   it('shows spinners only for queued and running children', () => {
-    const snapshot: ToolResult = {
-      ...result,
-      metadata: {
-        status: 'running',
-        durationMs: 0,
-        calls: ['queued', 'running', 'completed'].map((status) => ({
-          callId: status,
-          toolName: 'bash',
-          status,
-          durationMs: 0,
-          input: { description: `${status} command` },
-        })),
-      },
-    };
+    const calls = ['queued', 'running', 'completed'].map((status) =>
+      child('bash', status, { callId: status, input: { description: `${status} command` } })
+    );
+    const snapshot = { ...result, metadata: { status: 'running', durationMs: 0, calls } };
     const { container, rerender } = render(
       <CodeExecutionRenderer isPartial toolResult={snapshot} />
     );
@@ -269,32 +234,20 @@ describe('CodeExecutionRenderer', () => {
 
   it('shows code for a pending invocation without metadata', async () => {
     expect(codeExecutionSummary()).toBe('Code execution');
-    const { container } = render(
-      <ChatToolActivity
-        tools={[
-          {
-            callId: 'pending',
-            name: 'code_execute',
-            input: '{"code":"return 42;"}',
-          },
-        ]}
-      />
-    );
-    await userEvent.click(screen.getByText('Code', { exact: true }));
+    const pending = { ...invocation, input: '{"code":"return 42;"}' };
+    const { container } = render(<ChatToolActivity tools={[pending]} />);
+    await userEvent.click(screen.getByText('Code'));
     expect(container.querySelector('code.language-javascript')).toBeVisible();
     expect(container.querySelector('code.language-javascript')).toHaveTextContent('return 42;');
   });
 
   it('shows a withheld result when policy strips metadata', () => {
-    render(
-      <CodeExecutionRenderer
-        toolResult={{
-          toolName: 'code_execute',
-          success: false,
-          error: 'Output withheld by policy',
-        }}
-      />
-    );
+    const toolResult = {
+      toolName: 'code_execute',
+      success: false,
+      error: 'Output withheld by policy',
+    };
+    render(<CodeExecutionRenderer toolResult={toolResult} />);
     expect(screen.getByText('Output withheld by policy')).toBeInTheDocument();
   });
 
@@ -338,13 +291,9 @@ describe('CodeExecutionRenderer', () => {
     true,
   ])('keeps a single inline gallery when code cards are toggled (grouped: %s)', async (grouped) => {
     const user = userEvent.setup();
+    const current = { ...invocation, result: typedResult };
     const { container } = render(
-      <ChatToolActivity
-        tools={[
-          ...(grouped ? [{ callId: 'code-0', name: 'code_execute', input: '{}', result }] : []),
-          { callId: 'code-1', name: 'code_execute', input: '{}', result: typedResult },
-        ]}
-      />
+      <ChatToolActivity tools={grouped ? [previous, current] : [current]} />
     );
     const details = container.querySelector('details');
     const summary = container.querySelector('summary');
@@ -366,73 +315,52 @@ describe('CodeExecutionRenderer', () => {
   it('nests highlighted code and ordinary child visuals without expanding text output', async () => {
     const user = userEvent.setup();
     const code = 'const reply = await tools.bash({command: "echo done"});';
-    const command = {
-      callId: 'command',
-      toolName: 'bash',
-      status: 'failed',
-      durationMs: 4,
+    const command = child('bash', 'failed', {
       input: { command: 'echo done', description: 'Confirm command' },
       result: {
         toolName: 'bash',
         success: true,
         metadata: { command: 'echo done', output: 'done', exitCode: 0 },
       },
+    });
+    const patch = child('apply_patch', 'completed', {
+      result: {
+        toolName: 'apply_patch',
+        success: true,
+        metadata: {
+          changes: [
+            { path: 'test.js', operation: 'update', unifiedDiff: '@@ -1 +1 @@\n-old\n+new\n' },
+          ],
+        },
+      },
+    });
+    const metadata: CodeExecutionMetadata = {
+      ...result.metadata,
+      items: [{ type: 'json', value: 'Selected' }],
+      calls: [
+        command,
+        { ...command, callId: 'command-2' },
+        patch,
+        { ...command, callId: 'command-3' },
+      ],
     };
-    const { container } = render(
-      <ChatToolActivity
-        tools={[
-          {
-            callId: 'code',
-            name: 'Code_execute',
-            input: JSON.stringify({ code }),
-            result: {
-              ...result,
-              toolName: 'Code_execute',
-              metadataType: undefined,
-              metadata: {
-                status: 'completed',
-                durationMs: 12,
-                items: [{ type: 'json', value: 'Selected' }],
-                calls: [
-                  command,
-                  { ...command, callId: 'command-2' },
-                  {
-                    callId: 'patch',
-                    toolName: 'apply_patch',
-                    status: 'completed',
-                    durationMs: 4,
-                    result: {
-                      toolName: 'apply_patch',
-                      success: true,
-                      metadata: {
-                        changes: [
-                          {
-                            path: 'test.js',
-                            operation: 'update',
-                            unifiedDiff: '@@ -1 +1 @@\n-old\n+new\n',
-                          },
-                        ],
-                      },
-                    },
-                  },
-                  { ...command, callId: 'command-3' },
-                ],
-              },
-            },
-          },
-        ]}
-      />
-    );
+    const tool = {
+      ...invocation,
+      name: 'Code_execute',
+      input: JSON.stringify({ code }),
+      result: { toolName: 'Code_execute', success: true, metadata },
+    };
+    const { container } = render(<ChatToolActivity tools={[tool]} />);
     expect(screen.queryByText('Show raw data')).not.toBeInTheDocument();
     await user.click(screen.getByText('Code execution'));
     expect(screen.queryByText('Selected')).not.toBeInTheDocument();
-    await user.click(screen.getByText('Code', { exact: true }));
+    await user.click(screen.getByText('Code'));
     expect(container.querySelector('code.language-javascript')).toHaveTextContent(code);
     expect(container.querySelector('.token.keyword')).toBeVisible();
     expect(screen.getByText('Selected')).toBeVisible();
     expect(screen.queryByText('Selected output')).not.toBeInTheDocument();
     expect(screen.getByText('Selected').closest('details')).toBe(
-      screen.getByText('Code', { exact: true }).closest('details')
+      screen.getByText('Code').closest('details')
     );
     expect(container.querySelector('.tool-terminal')).not.toBeInTheDocument();
     expect(
@@ -448,9 +376,7 @@ describe('CodeExecutionRenderer', () => {
     await user.click(screen.getAllByText('bash · Confirm command')[0]);
     expect(container.querySelector('.tool-terminal')).toBeVisible();
     expect(container.querySelector('.bash-tool-badge')).toHaveClass('is-error');
-    const commands = screen.getAllByText('Confirm command');
-    expect(commands).toHaveLength(1);
-    expect(commands[0]).toBeVisible();
+    expect(screen.getByText('Confirm command')).toBeVisible();
     expect(screen.queryByText('Apply patch', { exact: true })).not.toBeInTheDocument();
     expect(screen.getByText('test.js')).toBeVisible();
     await user.click(screen.getByText('test.js'));
@@ -459,54 +385,37 @@ describe('CodeExecutionRenderer', () => {
 
   it('streams bash and extension rows independently and preserves nested folds through completion', async () => {
     const user = userEvent.setup();
-    const calls: CodeExecutionMetadata['calls'] = [
-      {
-        callId: 'tests',
+    const command = child('bash', 'running', {
+      input: { command: 'npm run tests', description: 'Run tests' },
+    });
+    const withOutput = (status: string, output: string): Call => ({
+      ...command,
+      status,
+      result: {
         toolName: 'bash',
-        status: 'running',
-        durationMs: 0,
-        input: { command: 'npm run tests', description: 'Run tests' },
+        success: true,
+        metadata: { command: 'npm run tests', output, exitCode: 0 },
       },
-      {
-        callId: 'extension',
+    });
+    const presentation = {
+      summary: 'Streaming extension',
+      body: 'partial extension',
+      format: 'markdown',
+    };
+    const stream = child('stream_tool', 'running', {
+      result: {
         toolName: 'stream_tool',
-        status: 'running',
-        durationMs: 0,
-        result: {
-          toolName: 'stream_tool',
-          metadataType: 'extension_tool',
-          success: true,
-          metadata: {
-            data: {
-              presentation: {
-                summary: 'Streaming extension',
-                body: 'partial extension',
-                format: 'markdown',
-              },
-            },
-          },
-        },
+        metadataType: 'extension_tool',
+        success: true,
+        metadata: { data: { presentation } },
       },
-    ];
-    const view = (inProgress = true) => (
-      <ChatToolActivity
-        tools={[
-          {
-            callId: 'parent',
-            name: 'code_execute',
-            input: '{}',
-            inProgress,
-            result: {
-              toolName: 'code_execute',
-              success: true,
-              metadataType: 'code_execute',
-              metadata: { status: inProgress ? 'running' : 'completed', durationMs: 10, calls },
-            },
-          },
-        ]}
-      />
-    );
-    const { container, rerender } = render(view());
+    });
+    const view = (calls: Call[], inProgress = true) => {
+      const metadata = { status: inProgress ? 'running' : 'completed', durationMs: 10, calls };
+      const tool = { ...invocation, inProgress, result: { ...result, metadata } };
+      return <ChatToolActivity tools={[tool]} />;
+    };
+    const { container, rerender } = render(view([command, stream]));
     const parent = container.querySelector('details');
     const tests = screen.getByText('bash · Run tests').closest('details');
     const extension = screen.getByText('Streaming extension').closest('details');
@@ -515,33 +424,19 @@ describe('CodeExecutionRenderer', () => {
     expect(extension).not.toHaveAttribute('open');
     await user.click(screen.getByText('bash · Run tests'));
     expect(screen.getByText('$ npm run tests')).toBeVisible();
-    calls[0].result = {
-      toolName: 'bash',
-      success: true,
-      metadata: { command: 'npm run tests', output: 'partial tests', exitCode: 0 },
-    };
-    rerender(view());
+    rerender(view([withOutput('running', 'partial tests'), stream]));
     expect(screen.getByText('partial tests')).toBeVisible();
     expect(screen.queryByText('partial extension')).not.toBeInTheDocument();
     expect(tests?.querySelector('.bash-tool-badge')).toHaveTextContent('running');
-    calls[0] = {
-      ...calls[0],
-      status: 'completed',
-      result: {
-        toolName: 'bash',
-        success: true,
-        metadata: { command: 'npm run tests', output: 'tests finished', exitCode: 0 },
-      },
-    };
-    rerender(view());
+    const finished = withOutput('completed', 'tests finished');
+    rerender(view([finished, stream]));
     expect(screen.getByText('tests finished')).toBeVisible();
     expect(screen.queryByText('partial tests')).not.toBeInTheDocument();
     expect(tests?.querySelector('.bash-tool-badge')).toHaveTextContent('exit 0');
     await user.click(screen.getByText('bash · Run tests'));
     await user.click(screen.getByText('Streaming extension'));
     expect(screen.getByText('partial extension')).toBeVisible();
-    calls[1] = { ...calls[1], status: 'completed' };
-    rerender(view(false));
+    rerender(view([finished, { ...stream, status: 'completed' }], false));
     expect(container.querySelector('details')).toBe(parent);
     expect(parent).not.toHaveAttribute('open');
     expect(tests).not.toHaveAttribute('open');
@@ -557,19 +452,10 @@ describe('CodeExecutionRenderer', () => {
     true,
   ])('preserves a user-selected parent fold (open: %s) through completion', async (open) => {
     const user = userEvent.setup();
-    const view = (inProgress: boolean) => (
-      <ChatToolActivity
-        tools={[
-          {
-            callId: 'parent',
-            name: 'code_execute',
-            input: '{}',
-            inProgress,
-            result: inProgress ? undefined : result,
-          },
-        ]}
-      />
-    );
+    const view = (inProgress: boolean) => {
+      const tool = { ...invocation, inProgress, result: inProgress ? undefined : result };
+      return <ChatToolActivity tools={[tool]} />;
+    };
     const { rerender } = render(view(true));
     const summary = screen.getByText(/^Code execution/);
     const parent = summary.closest('details') as HTMLDetailsElement;
@@ -585,33 +471,23 @@ describe('CodeExecutionRenderer', () => {
 
   it('preserves a nested file row when its live result completes', async () => {
     const user = userEvent.setup();
-    const call: CodeExecutionMetadata['calls'][number] = {
-      callId: 'file',
-      toolName: 'file_read',
-      status: 'running',
-      durationMs: 0,
-      result: {
-        toolName: 'file_read',
-        success: true,
-        metadata: { filePath: 'notes.txt', lines: ['file content'], offset: 1 },
-      },
+    const view = (status: string) => {
+      const call = child('file_read', status, {
+        result: {
+          toolName: 'file_read',
+          success: true,
+          metadata: { filePath: 'notes.txt', lines: ['file content'], offset: 1 },
+        },
+      });
+      const metadata = { status: 'running', durationMs: 1, calls: [call] };
+      return <CodeExecutionRenderer isPartial toolResult={{ ...result, metadata }} />;
     };
-    const view = () => (
-      <CodeExecutionRenderer
-        isPartial
-        toolResult={{
-          ...result,
-          metadata: { status: 'running', durationMs: 1, calls: [call] },
-        }}
-      />
-    );
-    const { container, rerender } = render(view());
+    const { container, rerender } = render(view('running'));
     const details = container.querySelector('details.activity-file');
     expect(details).not.toHaveAttribute('open');
     await user.click(screen.getByText('Read file: notes.txt'));
     expect(screen.getByText('file content')).toBeVisible();
-    call.status = 'completed';
-    rerender(view());
+    rerender(view('completed'));
     expect(container.querySelector('details.activity-file')).toBe(details);
     expect(screen.getByText('file content')).toBeVisible();
   });

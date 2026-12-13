@@ -1,15 +1,61 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import type { ToolResult } from '../types';
 import ToolRenderer from './ToolRenderer';
 
 describe('ToolRenderer', () => {
+  const circular: Record<string, unknown> = { key: 'value' };
+  circular.self = circular;
+
+  it.each([
+    {
+      name: 'object',
+      metadata: { key: 'value', number: 42 },
+      expected: '{\n  "key": "value",\n  "number": 42\n}',
+    },
+    { name: 'empty object', metadata: {}, expected: '{}' },
+    { name: 'null', metadata: null, expected: 'null' },
+    {
+      name: 'circular object',
+      metadata: circular,
+      expected: '{\n  "key": "value",\n  "self": "[Circular]"\n}',
+    },
+  ])('reveals an unknown tool’s $name metadata on demand', ({ metadata, expected }) => {
+    const toolResult = {
+      toolName: 'unregistered-tool',
+      success: true,
+      metadata: metadata as Record<string, unknown>,
+    };
+    const { container } = render(<ToolRenderer toolResult={toolResult} />);
+
+    expect(screen.getByText('completed')).toBeInTheDocument();
+    const button = screen.getByRole('button', { name: 'Show raw data' });
+    expect(button).toHaveAttribute('type', 'button');
+    expect(container.querySelector('pre')).toBeNull();
+    fireEvent.click(button);
+    expect(button).not.toBeInTheDocument();
+    expect(container.querySelector('pre code')?.textContent).toBe(expected);
+  });
+
+  it.each([
+    'apply_patch',
+    'bash',
+    'file_edit',
+    'file_read',
+    'file_write',
+    'glob_tool',
+    'grep_tool',
+    'skill',
+  ])('renders nothing for %s without metadata', (toolName) => {
+    const { container } = render(<ToolRenderer toolResult={{ toolName, success: true }} />);
+    expect(container).toBeEmptyDOMElement();
+  });
+
   it('uses the bash renderer for failed bash commands so output is still visible', () => {
     const toolResult: ToolResult = {
       toolName: 'bash',
       success: false,
       error: 'Command exited with status 1',
-      timestamp: '2023-01-01T00:00:00Z',
       metadata: {
         command: 'cat missing-file',
         exitCode: 1,
@@ -27,63 +73,52 @@ describe('ToolRenderer', () => {
     expect(screen.queryByText('Error (bash):')).not.toBeInTheDocument();
   });
 
-  it('keeps the generic error renderer for other failed tools', () => {
-    const toolResult: ToolResult = {
+  it.each([
+    {
       toolName: 'file_read',
-      success: false,
       error: 'permission denied',
-      timestamp: '2023-01-01T00:00:00Z',
-      metadata: {
-        filePath: '/tmp/secret.txt',
-      },
-    };
+      metadata: { filePath: '/tmp/secret.txt' },
+    },
+    { toolName: 'bash', error: undefined, metadata: undefined },
+  ])('falls back to an alert when $toolName cannot render a failure', (failure) => {
+    render(<ToolRenderer toolResult={{ ...failure, success: false }} />);
 
-    render(<ToolRenderer toolResult={toolResult} />);
-
-    expect(screen.getByText('Error (file_read):')).toBeInTheDocument();
-    expect(screen.getByText('permission denied')).toBeInTheDocument();
+    const alert = screen.getByRole('alert');
+    expect(alert).toHaveTextContent(`Error (${failure.toolName}):`);
+    expect(alert).toHaveTextContent(failure.error ?? 'Unknown error');
   });
 
-  it('uses the patch-style renderer for failed file edits', () => {
-    const toolResult: ToolResult = {
+  const filePath = '/tmp/edit.go';
+  const unifiedDiff = '@@ -7 +7 @@\n-old\n+new\n';
+  it.each([
+    {
       toolName: 'file_edit',
-      success: false,
-      error: 'failed to write file',
-      timestamp: '2026-07-25T00:00:00Z',
+      operation: 'Edit',
       metadata: {
-        filePath: '/tmp/edit.go',
-        unifiedDiff: '@@ -7 +7 @@\n-old\n+new\n',
+        filePath,
+        unifiedDiff,
         edits: [{ startLine: 7, endLine: 7, oldContent: 'old', newContent: 'new' }],
       },
-    };
-
-    const { container } = render(<ToolRenderer toolResult={toolResult} />);
-
-    expect(container.firstChild).toHaveClass('apply-patch-result-failed');
-    expect(screen.getByText('failed to write file')).toBeInTheDocument();
-    expect(screen.getByText('/tmp/edit.go')).toBeInTheDocument();
-    expect(screen.queryByText('Error (file_edit):')).not.toBeInTheDocument();
-  });
-
-  it('uses the patch-style renderer for failed file writes', () => {
-    const toolResult: ToolResult = {
-      toolName: 'file_write',
-      success: false,
-      error: 'failed to write file',
-      metadata: {
-        filePath: '/tmp/write.go',
-        unifiedDiff: '@@ -7 +7 @@\n-old\n+new\n',
-      },
-    };
-
-    const { container } = render(<ToolRenderer toolResult={toolResult} />);
+    },
+    { toolName: 'file_write', operation: 'Write', metadata: { filePath, unifiedDiff } },
+    {
+      toolName: 'apply_patch',
+      operation: 'Edit',
+      metadata: { changes: [{ path: filePath, operation: 'update', unifiedDiff }] },
+    },
+  ])('keeps the diff and error for failed $toolName', ({ toolName, operation, metadata }) => {
+    const error = 'failed to write file';
+    const { container } = render(
+      <ToolRenderer toolResult={{ toolName, success: false, error, metadata }} />
+    );
 
     expect(container.firstChild).toHaveClass('apply-patch-result-failed');
-    expect(screen.getByText('Write')).toBeInTheDocument();
-    expect(screen.getByText('failed to write file')).toBeInTheDocument();
-    expect(screen.getByText('/tmp/write.go')).toBeInTheDocument();
-    expect(container.querySelector('.diff-block')).toBeInTheDocument();
-    expect(screen.queryByText('Error (file_write):')).not.toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByText(error)).toBeInTheDocument();
+    expect(screen.getByText(operation)).toBeInTheDocument();
+    expect(screen.getByText(filePath)).toBeInTheDocument();
+    expect(container.querySelector('.diff-line-removed')).toHaveTextContent('old');
+    expect(container.querySelector('.diff-line-added')).toHaveTextContent('new');
   });
 
   it('uses the native search renderer for failed OpenAI web search results', () => {
@@ -91,7 +126,6 @@ describe('ToolRenderer', () => {
       toolName: 'openai_web_search',
       success: false,
       error: 'OpenAI web search failed',
-      timestamp: '2026-04-03T00:00:00Z',
       metadata: {
         status: 'failed',
         action: 'search',
@@ -113,7 +147,6 @@ describe('ToolRenderer', () => {
       toolName: 'workspace_summary',
       metadataType: 'extension_tool',
       success: true,
-      timestamp: '2026-05-12T00:00:00Z',
       metadata: {
         extensionId: 'workspace',
         toolName: 'workspace_summary',

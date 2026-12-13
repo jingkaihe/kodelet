@@ -1,27 +1,16 @@
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import type { GlobMetadata, ToolResult } from '../../types';
+import type { GlobMetadata } from '../../types';
 import GlobRenderer from './GlobRenderer';
 
 describe('GlobRenderer', () => {
-  const createToolResult = (metadata: Partial<GlobMetadata>): ToolResult => ({
-    toolName: 'glob_tool',
-    success: true,
-    timestamp: '2023-01-01T00:00:00Z',
-    metadata: metadata as GlobMetadata,
-  });
-
-  it('returns null when metadata is missing', () => {
-    const toolResult = createToolResult({});
-    const { container } = render(
-      <GlobRenderer toolResult={{ ...toolResult, metadata: undefined }} />
-    );
-    expect(container.firstChild).toBeNull();
-  });
+  const renderGlob = (metadata: GlobMetadata) =>
+    render(<GlobRenderer toolResult={{ toolName: 'glob_tool', success: true, metadata }} />);
 
   it('renders the glob summary and file metadata', () => {
-    const toolResult = createToolResult({
+    const { container } = renderGlob({
       pattern: '*.ts',
+      truncated: true,
       path: '/src',
       files: [
         { path: 'src/app.ts', type: 'file', size: 1024, language: 'typescript' },
@@ -29,8 +18,7 @@ describe('GlobRenderer', () => {
       ],
     });
 
-    render(<GlobRenderer toolResult={toolResult} />);
-
+    expect(container.querySelector('.quiet-tool-warning')).toHaveTextContent('truncated');
     expect(screen.getByText('*.ts')).toBeInTheDocument();
     expect(screen.getByText('2 entries')).toBeInTheDocument();
     expect(screen.getByText('/src')).toBeInTheDocument();
@@ -40,36 +28,19 @@ describe('GlobRenderer', () => {
     expect(screen.getByText('directory')).toBeInTheDocument();
   });
 
-  it('shows a warning badge when the results are truncated', () => {
-    const toolResult = createToolResult({
-      pattern: '*',
-      truncated: true,
-      files: [{ path: 'file.ts' }],
-    });
-
-    const { container } = render(<GlobRenderer toolResult={toolResult} />);
-
-    expect(container.querySelector('.quiet-tool-warning')).toBeInTheDocument();
-  });
-
   it('shows a note when more than 24 files are matched', () => {
-    const toolResult = createToolResult({
+    renderGlob({
       pattern: '*',
       files: Array.from({ length: 25 }, (_, index) => ({ path: `file${index}.ts` })),
     });
 
-    render(<GlobRenderer toolResult={toolResult} />);
-
+    expect(screen.getByText('file23.ts')).toBeInTheDocument();
+    expect(screen.queryByText('file24.ts')).not.toBeInTheDocument();
     expect(screen.getByText('Showing first 24 of 25 matched entries.')).toBeInTheDocument();
   });
 
   it('shows an empty state when no files are found', () => {
-    const toolResult = createToolResult({
-      pattern: '*.txt',
-      files: [],
-    });
-
-    render(<GlobRenderer toolResult={toolResult} />);
+    renderGlob({ pattern: '*.txt', files: [] });
 
     expect(screen.getByText('No files found')).toBeInTheDocument();
   });

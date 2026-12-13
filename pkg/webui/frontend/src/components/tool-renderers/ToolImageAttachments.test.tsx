@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import type { ToolAttachment, ToolResult } from '../../types';
+import type { ToolAttachment } from '../../types';
 import ToolImageAttachments from './ToolImageAttachments';
 
 const image: ToolAttachment = {
@@ -14,15 +14,14 @@ const image: ToolAttachment = {
   alt: 'Monthly build durations',
 };
 
-const result: ToolResult = {
-  toolName: 'draw_chart',
-  success: true,
-  attachments: [image],
+const renderImages = (...attachments: ToolAttachment[]) => {
+  const toolResult = { toolName: 'draw_chart', success: true, attachments };
+  return render(<ToolImageAttachments toolResult={toolResult} />);
 };
 
 describe('ToolImageAttachments', () => {
   it('uses a same-origin image source and provides open and download actions', () => {
-    render(<ToolImageAttachments toolResult={result} />);
+    renderImages(image);
 
     const preview = screen.getByRole('img', { name: image.alt });
     expect(preview).toHaveAttribute('src', '/i/public_image-code');
@@ -52,7 +51,7 @@ describe('ToolImageAttachments', () => {
 
   it('keeps the preview and both actions in the keyboard tab order', async () => {
     const user = userEvent.setup();
-    render(<ToolImageAttachments toolResult={result} />);
+    renderImages(image);
 
     await user.tab();
     expect(screen.getByRole('link', { name: `Open full-size image: ${image.alt}` })).toHaveFocus();
@@ -65,17 +64,7 @@ describe('ToolImageAttachments', () => {
   });
 
   it('renders all attached images and uses the filename as alternate text when needed', () => {
-    render(
-      <ToolImageAttachments
-        toolResult={{
-          ...result,
-          attachments: [
-            image,
-            { ...image, artifactId: 'art_second', shortCode: 'second', alt: '' },
-          ],
-        }}
-      />
-    );
+    renderImages(image, { ...image, artifactId: 'art_second', shortCode: 'second', alt: '' });
 
     expect(screen.getAllByRole('img')).toHaveLength(2);
     expect(screen.getByRole('img', { name: 'chart.png' })).toHaveAttribute('src', '/i/second');
@@ -86,16 +75,9 @@ describe('ToolImageAttachments', () => {
     ['browser', 'view_image', 'Viewed image'],
     ['draw_chart', 'extension_tool', 'Generated image'],
   ])('labels unnamed %s attachments using their image semantics', (toolName, metadataType, alt) => {
-    render(
-      <ToolImageAttachments
-        toolResult={{
-          ...result,
-          toolName,
-          metadataType,
-          attachments: [{ ...image, alt: undefined, filename: undefined }],
-        }}
-      />
-    );
+    const attachments = [{ ...image, alt: undefined, filename: undefined }];
+    const toolResult = { toolName, metadataType, success: true, attachments };
+    render(<ToolImageAttachments toolResult={toolResult} />);
 
     expect(screen.getByRole('img', { name: alt })).toBeVisible();
     expect(screen.getByRole('link', { name: `Download image: ${alt}` })).toBeVisible();
@@ -106,8 +88,8 @@ describe('ToolImageAttachments', () => {
     { ...image, shortCode: '../private' },
     { ...image, shortCode: 'invalid?token=secret' },
     { ...image, mimeType: 'image/svg+xml' },
-  ])('does not load unregistered or unsafe image references', (attachment) => {
-    render(<ToolImageAttachments toolResult={{ ...result, attachments: [attachment] }} />);
+  ])('rejects unsafe image references: $shortCode ($mimeType)', (attachment) => {
+    renderImages(attachment);
 
     expect(screen.queryByRole('img')).not.toBeInTheDocument();
     expect(screen.queryByRole('link')).not.toBeInTheDocument();
@@ -116,34 +98,20 @@ describe('ToolImageAttachments', () => {
   });
 
   it('ignores arbitrary view URLs and fetches only the registered image route', () => {
-    render(
-      <ToolImageAttachments
-        toolResult={{
-          ...result,
-          attachments: [{ ...image, viewUrl: 'javascript:alert(1)' }],
-        }}
-      />
-    );
+    renderImages({ ...image, viewUrl: 'javascript:alert(1)' });
 
     expect(screen.getByRole('img')).toHaveAttribute('src', '/i/public_image-code');
   });
 
   it('shows an upload failure without trying to fetch the image', () => {
-    render(
-      <ToolImageAttachments
-        toolResult={{
-          ...result,
-          attachments: [{ type: 'image', error: 'Upload interrupted' }],
-        }}
-      />
-    );
+    renderImages({ type: 'image', error: 'Upload interrupted' });
 
     expect(screen.getByRole('status')).toHaveTextContent('Image unavailable: Upload interrupted');
     expect(screen.queryByRole('img')).not.toBeInTheDocument();
   });
 
   it('replaces a failed preview with a useful fallback while retaining the open action', () => {
-    render(<ToolImageAttachments toolResult={result} />);
+    renderImages(image);
     fireEvent.error(screen.getByRole('img'));
 
     expect(screen.getByRole('status')).toHaveTextContent('Image preview unavailable.');

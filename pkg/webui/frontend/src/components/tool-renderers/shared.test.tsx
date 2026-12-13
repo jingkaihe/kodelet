@@ -1,100 +1,56 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import * as utils from '../../utils';
-import { CopyButton, ExternalLink, formatJsonObjectOrArray, safeStringify } from './shared';
+import { CopyButton, ExternalLink, formatJsonObjectOrArray } from './shared';
 
-// Mock utils
-vi.mock('../../utils', async () => {
-  const actual = await vi.importActual('../../utils');
-  return {
-    ...actual,
-    copyToClipboard: vi.fn(),
-    escapeUrl: vi.fn((url) => url),
-  };
+vi.mock('../../utils', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../utils')>();
+  return { ...actual, copyToClipboard: vi.fn(), escapeUrl: vi.fn(actual.escapeUrl) };
 });
 
 describe('CopyButton', () => {
-  it('renders copy button', () => {
+  it('copies the supplied content with a non-submit button', () => {
     render(<CopyButton content="Copy me" />);
 
     const button = screen.getByRole('button', { name: 'Copy to clipboard' });
-    expect(button).toBeInTheDocument();
     expect(button).toHaveClass('copy-button');
     expect(button).not.toHaveClass('panel-action-button');
     expect(button).toHaveAttribute('type', 'button');
-  });
-
-  it('calls copyToClipboard when clicked', () => {
-    render(<CopyButton content="Copy this text" />);
-
-    const button = screen.getByRole('button', { name: 'Copy to clipboard' });
     fireEvent.click(button);
-
-    expect(utils.copyToClipboard).toHaveBeenCalledWith('Copy this text');
-  });
-
-  it('applies custom className', () => {
-    render(<CopyButton content="Copy me" className="custom-copy" />);
-
-    const button = screen.getByRole('button', { name: 'Copy to clipboard' });
-    expect(button).toHaveClass('copy-button', 'custom-copy');
+    expect(utils.copyToClipboard).toHaveBeenCalledWith('Copy me');
   });
 
   it('uses the supplied label for both the accessible name and tooltip', () => {
-    render(<CopyButton content="const value = 1;" label="Copy code" />);
+    render(<CopyButton content="const value = 1;" className="custom-copy" label="Copy code" />);
 
-    expect(screen.getByRole('button', { name: 'Copy code' })).toHaveAttribute('title', 'Copy code');
+    const button = screen.getByRole('button', { name: 'Copy code' });
+    expect(button).toHaveAttribute('title', 'Copy code');
+    expect(button).toHaveClass('copy-button', 'custom-copy');
   });
 });
 
 describe('ExternalLink', () => {
-  it('renders link with children', () => {
-    render(<ExternalLink href="https://example.com">Example Link</ExternalLink>);
-
-    const link = screen.getByRole('link', { name: 'Open in new tab' });
-    expect(link).toHaveAttribute('href', 'https://example.com');
-    expect(link).toHaveAttribute('target', '_blank');
-    expect(link).toHaveAttribute('rel', 'noopener noreferrer');
-    expect(screen.getByText('Example Link')).toBeInTheDocument();
-  });
-
-  it('applies custom className', () => {
+  it('opens the sanitized URL in a new tab without granting opener access', () => {
+    vi.mocked(utils.escapeUrl).mockReturnValueOnce('https://safe-url.com');
     render(
       <ExternalLink href="https://example.com" className="custom-link">
-        Link
+        Example Link
       </ExternalLink>
     );
 
-    const link = screen.getByRole('link');
+    const link = screen.getByRole('link', { name: 'Open in new tab' });
+    expect(link).toHaveTextContent('Example Link');
     expect(link).toHaveClass('tool-action-link', 'custom-link');
+    expect(link).toHaveAttribute('href', 'https://safe-url.com');
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer');
   });
 
-  it('handles invalid URL', () => {
-    vi.mocked(utils.escapeUrl).mockReturnValueOnce('#');
-
+  it('rejects javascript URLs', () => {
     render(<ExternalLink href="javascript:alert(1)">Bad Link</ExternalLink>);
 
     expect(screen.getByText('Invalid URL')).toBeInTheDocument();
     expect(screen.queryByRole('link')).not.toBeInTheDocument();
-  });
-
-  it('uses escaped URL', () => {
-    vi.mocked(utils.escapeUrl).mockReturnValueOnce('https://safe-url.com');
-
-    render(<ExternalLink href="https://example.com">Link</ExternalLink>);
-
-    const link = screen.getByRole('link');
-    expect(link).toHaveAttribute('href', 'https://safe-url.com');
-  });
-});
-
-describe('safeStringify', () => {
-  it('pretty-prints objects and handles circular references', () => {
-    const value: Record<string, unknown> = { key: 'value' };
-    value.self = value;
-
-    expect(safeStringify(value)).toContain('[Circular]');
-    expect(safeStringify({ key: 'value' })).toBe('{\n  "key": "value"\n}');
   });
 });
 

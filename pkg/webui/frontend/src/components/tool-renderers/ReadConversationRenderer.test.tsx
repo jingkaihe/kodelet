@@ -1,22 +1,20 @@
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import type { ToolResult } from '../../types';
+import type { ReadConversationMetadata } from '../../types';
 import ReadConversationRenderer from './ReadConversationRenderer';
 
 describe('ReadConversationRenderer', () => {
-  it('renders a compact conversation summary', () => {
-    const toolResult: ToolResult = {
-      toolName: 'read_conversation',
-      success: true,
-      timestamp: '2026-05-12T00:00:00Z',
-      metadata: {
-        conversationID: 'conv-123',
-        goal: 'Extract the implementation detail',
-        content: '# Saved conversation summary\n\n## Details\n\nFound the bug.',
-      },
-    };
+  const renderSummary = (metadata: ReadConversationMetadata) => {
+    const toolResult = { toolName: 'read_conversation', success: true, metadata };
+    return render(<ReadConversationRenderer toolResult={toolResult} />);
+  };
 
-    render(<ReadConversationRenderer toolResult={toolResult} />);
+  it('renders a compact conversation summary', () => {
+    renderSummary({
+      conversationID: 'conv-123',
+      goal: 'Extract the implementation detail',
+      content: '# Saved conversation summary\n\n## Details\n\nFound the bug.',
+    });
 
     expect(screen.getByText('conversation loaded')).toBeInTheDocument();
     expect(screen.getByText('conv-123')).toBeInTheDocument();
@@ -30,18 +28,11 @@ describe('ReadConversationRenderer', () => {
   });
 
   it('hides generated default goals', () => {
-    const toolResult: ToolResult = {
-      toolName: 'read_conversation',
-      success: true,
-      timestamp: '2026-05-12T00:00:00Z',
-      metadata: {
-        conversationId: 'conv-456',
-        goal: 'Summarize what this saved conversation contains: include implementation details.',
-        content: 'Useful implementation detail.',
-      },
-    };
-
-    render(<ReadConversationRenderer toolResult={toolResult} />);
+    renderSummary({
+      conversationId: 'conv-456',
+      goal: 'Summarize what this saved conversation contains: include implementation details.',
+      content: 'Useful implementation detail.',
+    });
 
     expect(screen.getByText('conv-456')).toBeInTheDocument();
     expect(
@@ -51,17 +42,11 @@ describe('ReadConversationRenderer', () => {
   });
 
   it('escapes raw HTML and rejects unsafe links in conversation summaries', () => {
-    const toolResult: ToolResult = {
-      toolName: 'read_conversation',
-      success: true,
-      metadata: {
-        conversationID: 'conv-123',
-        content:
-          '<img src=x onerror="alert(1)">\n\n[unsafe](jav&#x61;script&colon;alert(1))\n\n**Safe** [docs](https://example.com)',
-      },
-    };
-
-    const { container } = render(<ReadConversationRenderer toolResult={toolResult} />);
+    const { container } = renderSummary({
+      conversationID: 'conv-123',
+      content:
+        '<img src=x onerror="alert(1)">\n\n[unsafe](jav&#x61;script&colon;alert(1))\n\n**Safe** [docs](https://example.com)',
+    });
 
     expect(container.querySelector('img')).toBeNull();
     expect(screen.queryByRole('link', { name: 'unsafe' })).not.toBeInTheDocument();

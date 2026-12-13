@@ -18,174 +18,94 @@ describe('BashRenderer', () => {
     vi.mocked(utils.copyToClipboard).mockReset();
   });
 
-  const createToolResult = (metadata: Partial<BashMetadata>): ToolResult => ({
+  const bashResult = (metadata: BashMetadata, error?: string): ToolResult => ({
     toolName: 'bash',
-    success: true,
-    timestamp: '2023-01-01T00:00:00Z',
-    metadata: metadata as BashMetadata,
+    success: !error,
+    error,
+    metadata,
   });
 
-  it('returns null when metadata is missing', () => {
-    const toolResult = createToolResult({});
-    const { container } = render(
-      <BashRenderer toolResult={{ ...toolResult, metadata: undefined }} />
-    );
-
-    expect(container.firstChild).toBeNull();
-  });
-
-  it('renders a compact result header and output', () => {
-    const toolResult = createToolResult({
+  it('shows a compact result with an action to copy the hidden command', () => {
+    const toolResult = bashResult({
       command: 'ls -la',
       exitCode: 0,
       executionTime: 250000000,
       workingDir: '/tmp/work',
       output: 'file1.txt\nfile2.txt',
     });
-
     const { container } = render(<BashRenderer toolResult={toolResult} />);
 
-    expect(screen.getByText('exit 0')).toBeInTheDocument();
+    expect(screen.getByText('exit 0')).toHaveClass('bash-tool-badge', 'is-success');
     expect(screen.getByText('command output')).toBeInTheDocument();
-    expect(screen.queryByText('ls -la')).not.toBeInTheDocument();
-    expect(screen.queryByText('250ms')).not.toBeInTheDocument();
-    expect(screen.queryByText('/tmp/work')).not.toBeInTheDocument();
-    expect(screen.queryByText('shell command')).not.toBeInTheDocument();
-    expect(screen.queryByText(/B$/)).not.toBeInTheDocument();
-    expect(container.querySelector('.bash-tool-badge.is-success')).toBeInTheDocument();
-    expect(container.querySelector('.tool-terminal')).toBeInTheDocument();
-  });
-
-  it('copies the command from the compact action', () => {
-    const toolResult = createToolResult({
-      command: 'ls -la',
-      exitCode: 0,
-      output: 'file1.txt',
-    });
-
-    render(<BashRenderer toolResult={toolResult} />);
+    for (const hidden of ['ls -la', '250ms', '/tmp/work', 'shell command', /B$/]) {
+      expect(screen.queryByText(hidden)).not.toBeInTheDocument();
+    }
+    expect(container.querySelector('.tool-terminal')).toHaveTextContent('file1.txt');
 
     fireEvent.click(screen.getByRole('button', { name: 'Copy to clipboard' }));
-
     expect(utils.copyToClipboard).toHaveBeenCalledWith('ls -la');
   });
 
   it('renders the tool-call description when provided', () => {
-    const toolResult = createToolResult({
-      command: 'pwd',
-      exitCode: 0,
-      output: '/tmp/work',
-    });
-
     render(
       <BashRenderer
         toolInput='{"command":"pwd","description":"Print the working directory"}'
-        toolResult={toolResult}
+        toolResult={bashResult({ command: 'pwd', output: '/tmp/work' })}
       />
     );
 
     expect(screen.getByText('Print the working directory')).toBeInTheDocument();
   });
 
-  it('renders an error badge for non-zero exits', () => {
-    const toolResult = createToolResult({
-      command: 'invalid-command',
-      exitCode: 127,
-      output: 'command not found',
-    });
-
-    const { container } = render(<BashRenderer toolResult={toolResult} />);
-
-    expect(screen.getByText('exit 127')).toBeInTheDocument();
-    expect(container.querySelector('.bash-tool-badge.is-error')).toBeInTheDocument();
-  });
-
   it.each([
+    [undefined, false],
     ['Command exited with status 127', false],
     ['Command exited with status 127.', false],
     ['Failed to start command: permission denied', true],
-  ])('deduplicates exit status while preserving distinct error details: %s', (error, showError) => {
-    const toolResult: ToolResult = {
-      toolName: 'bash',
-      success: false,
-      error,
-      timestamp: '2023-01-01T00:00:00Z',
-      metadata: {
-        command: 'invalid-command',
-        exitCode: 127,
-        output: 'command not found',
-      } as BashMetadata,
-    };
-
+  ])('marks non-zero exits and shows only distinct errors: %s', (error, showError) => {
+    const toolResult = bashResult(
+      { command: 'invalid-command', exitCode: 127, output: 'command not found' },
+      error
+    );
     render(<BashRenderer toolResult={toolResult} />);
 
-    if (showError) {
-      expect(screen.getByText(error)).toBeInTheDocument();
-    } else {
-      expect(screen.queryByText(error)).not.toBeInTheDocument();
-    }
+    expect(screen.getByText('exit 127')).toHaveClass('bash-tool-badge', 'is-error');
     expect(screen.getByText('command not found')).toBeInTheDocument();
-    expect(screen.getByText('exit 127')).toBeInTheDocument();
+    if (error) expect(screen.queryAllByText(error)).toHaveLength(showError ? 1 : 0);
   });
 
-  it('shows a failed badge instead of exit 0 when execution failed without an exit code', () => {
-    const toolResult: ToolResult = {
-      toolName: 'bash',
-      success: false,
-      error: 'Command timed out after 10 seconds',
-      timestamp: '2023-01-01T00:00:00Z',
-      metadata: {
-        command: 'sleep 20',
-        exitCode: 0,
-        output: '',
-      } as BashMetadata,
-    };
-
+  it('shows a failure instead of exit 0 when execution times out', () => {
+    const error = 'Command timed out after 10 seconds';
+    const toolResult = bashResult({ command: 'sleep 20', exitCode: 0, output: '' }, error);
     render(<BashRenderer toolResult={toolResult} />);
 
-    expect(screen.getByText('failed')).toBeInTheDocument();
+    expect(screen.getByText('failed')).toHaveClass('is-error');
     expect(screen.queryByText('exit 0')).not.toBeInTheDocument();
-    expect(screen.getByText('Command timed out after 10 seconds')).toBeInTheDocument();
-    expect(screen.queryByText('Command failed without output.')).not.toBeInTheDocument();
+    expect(screen.getByText(error)).toBeInTheDocument();
+    expect(screen.queryByText(/without output/)).not.toBeInTheDocument();
   });
 
-  it('shows a note when the command produces no output', () => {
-    const toolResult = createToolResult({
-      command: 'touch newfile.txt',
-      exitCode: 0,
-      output: '   \n\t  ',
-    });
+  it('replaces the waiting state when a command finishes without output', () => {
+    const toolResult = bashResult({ command: 'long-task', exitCode: 0, output: '' });
+    const { rerender } = render(<BashRenderer isPartial toolResult={toolResult} />);
 
-    render(<BashRenderer toolResult={toolResult} />);
-
-    expect(screen.getByText('Command completed without output.')).toBeInTheDocument();
-  });
-
-  it('renders a running state for partial snapshots', () => {
-    const toolResult = createToolResult({
-      command: 'long-task',
-      exitCode: 0,
-      output: '',
-    });
-
-    const { container } = render(<BashRenderer isPartial toolResult={toolResult} />);
-
-    expect(screen.getByText('running')).toBeInTheDocument();
+    expect(screen.getByText('running')).not.toHaveClass('is-success');
     expect(screen.getByText('Waiting for command output…')).toBeInTheDocument();
     expect(screen.queryByText('exit 0')).not.toBeInTheDocument();
-    expect(container.querySelector('.bash-tool-badge.is-success')).not.toBeInTheDocument();
+
+    const finished = bashResult({ command: 'long-task', exitCode: 0, output: '   \n\t  ' });
+    rerender(<BashRenderer toolResult={finished} />);
+    expect(screen.getByText('Command completed without output.')).toBeInTheDocument();
+    expect(screen.queryByText('Waiting for command output…')).not.toBeInTheDocument();
   });
 
   it('escapes HTML in terminal output', () => {
-    const toolResult = createToolResult({
-      command: 'echo',
-      exitCode: 0,
-      output: '<script>alert("xss")</script>',
-    });
-
+    const output = '<script>alert("xss")</script>';
+    const toolResult = bashResult({ command: 'echo', output });
     const { container } = render(<BashRenderer toolResult={toolResult} />);
 
-    expect(screen.queryByText('alert("xss")')).not.toBeInTheDocument();
+    expect(screen.getByText(output)).toBeInTheDocument();
+    expect(container.querySelector('script')).toBeNull();
     expect(container.querySelector('.tool-terminal-body pre')?.innerHTML).toContain(
       '&lt;script&gt;'
     );
@@ -253,33 +173,25 @@ describe('ReferenceTerminal ANSI output', () => {
       opacity: 0.7,
       fontStyle: 'italic',
     });
-    expect(decorated.style.textDecorationLine || decorated.style.textDecoration).toContain(
-      'underline'
-    );
-    expect(decorated.style.textDecorationLine || decorated.style.textDecoration).toContain(
-      'line-through'
-    );
+    const decoration = (node: HTMLElement) =>
+      node.style.textDecorationLine || node.style.textDecoration;
+    expect(decoration(decorated)).toContain('underline');
+    expect(decoration(decorated)).toContain('line-through');
 
     const normalIntensity = screen.getByText('Normal intensity');
     expect(normalIntensity.style.fontWeight).toBe('');
     expect(normalIntensity.style.opacity).toBe('');
     expect(normalIntensity).toHaveStyle({ color: 'var(--ansi-green)', fontStyle: 'italic' });
-    expect(
-      normalIntensity.style.textDecorationLine || normalIntensity.style.textDecoration
-    ).toContain('underline');
-    expect(
-      normalIntensity.style.textDecorationLine || normalIntensity.style.textDecoration
-    ).toContain('line-through');
+    expect(decoration(normalIntensity)).toContain('underline');
+    expect(decoration(normalIntensity)).toContain('line-through');
 
     const strikeOnly = screen.getByText('Strike only');
     expect(strikeOnly.style.fontStyle).toBe('');
-    expect(strikeOnly.style.textDecorationLine || strikeOnly.style.textDecoration).toBe(
-      'line-through'
-    );
+    expect(decoration(strikeOnly)).toBe('line-through');
 
     const colorOnly = screen.getByText('Color only');
     expect(colorOnly).toHaveStyle({ color: 'var(--ansi-green)' });
-    expect(colorOnly.style.textDecorationLine || colorOnly.style.textDecoration).toBe('');
+    expect(decoration(colorOnly)).toBe('');
   });
 
   it('restores inherited defaults with foreground, background, and full resets', () => {
@@ -319,11 +231,12 @@ describe('ReferenceTerminal ANSI output', () => {
     );
     const lines = container.querySelectorAll('.tool-terminal-line');
 
-    expect(lines).toHaveLength(4);
-    expect(lines[0].textContent).toBe('First line');
-    expect(lines[1].textContent).toBe('\u00a0');
-    expect(lines[2].textContent).toBe('  Second line');
-    expect(lines[3].textContent).toBe('Plain line');
+    expect(Array.from(lines, (line) => line.textContent)).toEqual([
+      'First line',
+      '\u00a0',
+      '  Second line',
+      'Plain line',
+    ]);
     expect(screen.getByText('First line')).toHaveStyle({ color: 'var(--ansi-green)' });
     expect(screen.getByText('Second line')).toHaveStyle({ color: 'var(--ansi-green)' });
     expect(screen.getByText('Plain line').style.color).toBe('');

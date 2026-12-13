@@ -1,28 +1,13 @@
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import type { ToolResult } from '../../types';
 import FileEditRenderer from './FileEditRenderer';
 
 describe('FileEditRenderer', () => {
-  const createToolResult = (
-    metadata: Record<string, unknown> | null | undefined,
-    overrides: Partial<ToolResult> = {}
-  ): ToolResult => ({
-    toolName: 'file_edit',
-    success: true,
-    timestamp: '2023-01-01T00:00:00Z',
-    metadata: metadata as Record<string, unknown> | undefined,
-    ...overrides,
-  });
-
-  it('returns null when metadata is missing', () => {
-    const toolResult = createToolResult(undefined);
-    const { container } = render(<FileEditRenderer toolResult={toolResult} />);
-    expect(container.firstChild).toBeNull();
-  });
+  const renderEdit = (metadata: Record<string, unknown>) =>
+    render(<FileEditRenderer toolResult={{ toolName: 'file_edit', success: true, metadata }} />);
 
   it('renders with the same operation, counts, and absolute line gutters as apply_patch', () => {
-    const toolResult = createToolResult({
+    const { container } = renderEdit({
       filePath: '/src/main.js',
       unifiedDiff:
         '--- /src/main.js\n+++ /src/main.js\n@@ -10 +10 @@\n-const x = 1;\n+const x = 2;\n',
@@ -31,8 +16,6 @@ describe('FileEditRenderer', () => {
       ],
     });
 
-    const { container } = render(<FileEditRenderer toolResult={toolResult} />);
-
     expect(screen.getByText('Edit')).toBeInTheDocument();
     expect(screen.getByText('/src/main.js')).toBeInTheDocument();
     expect(screen.getByText('+1')).toBeInTheDocument();
@@ -40,17 +23,14 @@ describe('FileEditRenderer', () => {
     expect(screen.queryByText('1 replacement')).not.toBeInTheDocument();
     expect(screen.queryByText('targeted edit')).not.toBeInTheDocument();
 
-    const addedLine = container.querySelector('.diff-line-added');
-    expect(addedLine?.querySelectorAll('.diff-line-number')[0]).toHaveTextContent('');
-    expect(addedLine?.querySelectorAll('.diff-line-number')[1]).toHaveTextContent('10');
-
-    const removedLine = container.querySelector('.diff-line-removed');
-    expect(removedLine?.querySelectorAll('.diff-line-number')[0]).toHaveTextContent('10');
-    expect(removedLine?.querySelectorAll('.diff-line-number')[1]).toHaveTextContent('');
+    const numbers = (selector: string) =>
+      Array.from(container.querySelectorAll(selector), (node) => node.textContent);
+    expect(numbers('.diff-line-removed .diff-line-number')).toEqual(['10', '']);
+    expect(numbers('.diff-line-added .diff-line-number')).toEqual(['', '10']);
   });
 
   it('combines replace-all hunks under one file header', () => {
-    const toolResult = createToolResult({
+    const { container } = renderEdit({
       filePath: '/src/app.js',
       replaceAll: true,
       replacedCount: 2,
@@ -61,8 +41,7 @@ describe('FileEditRenderer', () => {
       ],
     });
 
-    const { container } = render(<FileEditRenderer toolResult={toolResult} />);
-
+    expect(screen.getByText('/src/app.js')).toBeInTheDocument();
     expect(screen.getByText('+3')).toBeInTheDocument();
     expect(screen.getByText('-2')).toBeInTheDocument();
     expect(screen.getByText('@@ -5 +5,2 @@')).toBeInTheDocument();
@@ -73,35 +52,14 @@ describe('FileEditRenderer', () => {
   });
 
   it('renders without diff blocks when there are no edits', () => {
-    const toolResult = createToolResult({
+    const { container } = renderEdit({
       filePath: '/empty.txt',
       edits: [],
     });
-
-    const { container } = render(<FileEditRenderer toolResult={toolResult} />);
 
     expect(screen.getByText('/empty.txt')).toBeInTheDocument();
     expect(screen.getByText('+0')).toBeInTheDocument();
     expect(screen.getByText('-0')).toBeInTheDocument();
     expect(container.querySelector('.diff-block')).not.toBeInTheDocument();
-  });
-
-  it('renders partial diff content and error details on failure', () => {
-    const toolResult = createToolResult(
-      {
-        filePath: '/src/main.js',
-        unifiedDiff: '@@ -10 +10 @@\n-old\n+new\n',
-        edits: [{ startLine: 10, endLine: 10, oldContent: 'old', newContent: 'new' }],
-      },
-      { success: false, error: 'failed to write file' }
-    );
-
-    const { container } = render(<FileEditRenderer toolResult={toolResult} />);
-
-    expect(container.firstChild).toHaveClass('apply-patch-result-failed');
-    expect(screen.getByText('failed to write file')).toBeInTheDocument();
-    expect(screen.getByText('/src/main.js')).toBeInTheDocument();
-    expect(screen.getByText('old')).toBeInTheDocument();
-    expect(screen.getByText('new')).toBeInTheDocument();
   });
 });
