@@ -345,6 +345,9 @@ func loadConfigFromSettings(settings map[string]any) (llmtypes.Config, error) {
 	if !llmtypes.ValidCodeMode(config.CodeMode) {
 		return config, errors.New("code_mode must be off, on, or only")
 	}
+	if !llmtypes.ValidClockTools(config.ClockTools) {
+		return config, errors.New("clock_tools must be auto, on, or off")
+	}
 	if config.OpenAI != nil {
 		if err := llmtypes.NormalizeOpenAITextVerbosity(&config); err != nil {
 			return config, err

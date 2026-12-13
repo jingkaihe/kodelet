@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -192,6 +193,15 @@ func WithMainTools() BasicStateOption {
 }
 
 func mainToolsForConfig(ctx context.Context, config llmtypes.Config) []tooltypes.Tool {
+	selected := selectMainTools(ctx, config)
+	if config.ClockToolsEnabled() {
+		return selected
+	}
+	// Like enable_fs_search_tools, clock_tools also filters explicit allowlists.
+	return slices.DeleteFunc(selected, isClockTool)
+}
+
+func selectMainTools(ctx context.Context, config llmtypes.Config) []tooltypes.Tool {
 	if config.ExecutionOptions != nil && config.ExecutionOptions.AllowedTools != nil {
 		// Explicit selection resolves from the catalog, not from a parent's
 		// presentation defaults. Mandatory policy still wins, including deny-all.

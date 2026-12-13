@@ -364,6 +364,21 @@ func TestCodeModeConfiguration(t *testing.T) {
 	assert.Equal(t, "only", config.CodeMode)
 }
 
+func TestClockToolsConfiguration(t *testing.T) {
+	for _, mode := range []string{"", "auto", "on", "off"} {
+		t.Run(mode, func(t *testing.T) {
+			v := viper.New()
+			v.SetConfigType("yaml")
+			require.NoError(t, v.ReadConfig(strings.NewReader("clock_tools: "+mode)))
+			config, err := GetConfigFromSettingsWithEnvironmentProfile(v.AllSettings(), "")
+			require.NoError(t, err)
+			assert.Equal(t, mode, config.ClockTools, "unquoted YAML modes must remain strings")
+		})
+	}
+	_, err := GetConfigFromSettingsWithEnvironmentProfile(map[string]any{"clock_tools": "sometimes"}, "")
+	require.ErrorContains(t, err, "clock_tools must be auto, on, or off")
+}
+
 func TestValidateModelProfiles(t *testing.T) {
 	const validProfiles = `
 profiles:

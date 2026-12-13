@@ -82,6 +82,11 @@ var defaultMainTools = []string{
 	ClockSleepToolName,
 }
 
+func isClockTool(tool tooltypes.Tool) bool {
+	name := tool.Name()
+	return name == ClockNowToolName || name == ClockSleepToolName
+}
+
 // BuiltinToolNames returns the executable built-in tool names in name order.
 // Provider-native virtual tools are excluded.
 func BuiltinToolNames() []string {

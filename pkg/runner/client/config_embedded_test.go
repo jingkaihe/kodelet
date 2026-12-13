@@ -17,6 +17,7 @@ import (
 func embeddedConfigTestSettings(cwd string) map[string]any {
 	return map[string]any{
 		"tool_mode":              "patch",
+		"clock_tools":            "on",
 		"sysprompt":              filepath.Join(cwd, "prompt.tmpl"),
 		"sysprompt_args":         map[string]any{"origin": "daemon", "purpose": "review"},
 		"enable_fs_search_tools": true,
@@ -63,6 +64,7 @@ func assertEmbeddedConfigEnvironment(t *testing.T, config llmtypes.Config, cwd s
 	t.Helper()
 	assert.Equal(t, cwd, config.WorkingDirectory)
 	assert.Equal(t, llmtypes.ToolModePatch, config.ToolMode)
+	assert.Equal(t, llmtypes.ClockToolsOn, config.ClockTools)
 	assert.Equal(t, filepath.Join(cwd, "prompt.tmpl"), config.Sysprompt)
 	assert.Equal(t, map[string]string{"origin": "daemon", "purpose": "review"}, config.SyspromptArgs)
 	assert.True(t, config.EnableFSSearchTools)

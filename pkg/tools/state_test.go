@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -571,6 +572,34 @@ func TestWithMainTools(t *testing.T) {
 		assert.Contains(t, toolNames, "file_read")
 		assert.NotContains(t, toolNames, "apply_patch")
 	})
+}
+
+func TestClockToolsSetting(t *testing.T) {
+	clockTools := []string{ClockNowToolName, ClockSleepToolName}
+	for _, tt := range []struct {
+		clockTools, provider string
+		allowedTools         []string
+		want                 bool
+	}{
+		{provider: "openai", want: true},
+		{provider: "anthropic", want: false},
+		{provider: "google", want: false},
+		{clockTools: llmtypes.ClockToolsOn, provider: "anthropic", want: true},
+		{clockTools: llmtypes.ClockToolsOff, provider: "openai", want: false},
+		{clockTools: llmtypes.ClockToolsOff, provider: "openai", allowedTools: clockTools, want: false},
+	} {
+		t.Run(tt.clockTools+"/"+tt.provider, func(t *testing.T) {
+			config := llmtypes.Config{Provider: tt.provider, ClockTools: tt.clockTools, AllowedTools: tt.allowedTools}
+			state := NewBasicState(t.Context(), WithLLMConfig(config), WithMainTools())
+			var names []string
+			for _, tool := range state.Tools() {
+				names = append(names, tool.Name())
+			}
+			for _, name := range clockTools {
+				assert.Equal(t, tt.want, slices.Contains(names, name), name)
+			}
+		})
+	}
 }
 
 func TestNoToolsConfigured_PreventsAdditionalToolRegistration(t *testing.T) {

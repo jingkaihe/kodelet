@@ -67,6 +67,40 @@ const (
 	DefaultCompactRatio = 0.8
 )
 
+const (
+	// ClockToolsAuto enables clock_now and clock_sleep except for Anthropic and Google.
+	ClockToolsAuto = "auto"
+	// ClockToolsOn enables clock_now and clock_sleep for every provider.
+	ClockToolsOn = "on"
+	// ClockToolsOff disables clock_now and clock_sleep.
+	ClockToolsOff = "off"
+)
+
+// ValidClockTools reports whether mode is a clock_tools setting; empty means auto.
+func ValidClockTools(mode string) bool {
+	switch mode {
+	case "", ClockToolsAuto, ClockToolsOn, ClockToolsOff:
+		return true
+	}
+	return false
+}
+
+// ClockToolsEnabled reports whether clock_now and clock_sleep are available to the run.
+func (c Config) ClockToolsEnabled() bool {
+	switch c.ClockTools {
+	case ClockToolsOn:
+		return true
+	case ClockToolsOff:
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(c.Provider)) {
+	case "anthropic", "google":
+		return false
+	default:
+		return true
+	}
+}
+
 // IsPatchMode reports whether the tool mode should use apply_patch-only workflows.
 func (m ToolMode) IsPatchMode() bool {
 	return m == ToolModePatch
@@ -87,6 +121,7 @@ type Config struct {
 	WorkingDirectory        string             `mapstructure:"working_directory" json:"working_directory" yaml:"working_directory"`
 	ToolMode                ToolMode           `mapstructure:"tool_mode" json:"tool_mode" yaml:"tool_mode"`                                    // ToolMode controls file-interaction behavior (e.g. full or patch)
 	CodeMode                string             `mapstructure:"code_mode" json:"code_mode,omitempty" yaml:"code_mode,omitempty"`                // Runner-owned code execution: off (default), on, or only.
+	ClockTools              string             `mapstructure:"clock_tools" json:"clock_tools,omitempty" yaml:"clock_tools,omitempty"`          // Runner-owned clock_now/clock_sleep selection: auto (default), on, or off.
 	AnthropicAPIAccess      AnthropicAPIAccess `mapstructure:"anthropic_api_access" json:"anthropic_api_access" yaml:"anthropic_api_access"`   // AnthropicAPIAccess controls how to authenticate with Anthropic API
 	AnthropicAccount        string             `mapstructure:"anthropic_account" json:"anthropic_account" yaml:"anthropic_account"`            // AnthropicAccount specifies which Anthropic subscription account to use
 	Aliases                 map[string]string  `mapstructure:"aliases" json:"aliases,omitempty" yaml:"aliases,omitempty"`                      // Aliases maps short model names to full model names

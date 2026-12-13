@@ -375,6 +375,15 @@ tool_mode: full
 # Override per run with --code-mode, the SDK codeMode option, or code_mode in an extension profile.
 code_mode: off
 
+# Clock tools: clock_now returns UTC time; clock_sleep waits up to 10 minutes,
+# ending early when the user steers.
+# - auto: enabled for OpenAI, disabled for Anthropic and Google
+# - on: enabled for every provider
+# - off: disabled
+# Set on the runner, in workspace config, or in an environment profile.
+# Tool allowlists can omit the clock tools but cannot add them when this disables them.
+clock_tools: auto
+
 # Enable built-in filesystem search tools (glob_tool and grep_tool).
 # Disabled by default; the agent is instructed to use fd/rg via the bash tool instead.
 # enable_fs_search_tools: true

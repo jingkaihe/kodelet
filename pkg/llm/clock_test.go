@@ -23,7 +23,8 @@ import (
 func TestClockSleepWakesOnSteeringAcrossProviders(t *testing.T) {
 	store := steer.NewStore(dbtest.OpenTemp(t))
 	newBase := func(provider, id string, mode llmtypes.ToolMode) *base.Thread {
-		config := llmtypes.Config{Provider: provider, ToolMode: mode}
+		// The default auto setting omits clock tools for Anthropic and Google.
+		config := llmtypes.Config{Provider: provider, ToolMode: mode, ClockTools: llmtypes.ClockToolsOn}
 		thread := base.NewThread(config, id)
 		thread.SetState(tools.NewBasicState(t.Context(), tools.WithLLMConfig(config), tools.WithMainTools()))
 		thread.SetStorage(base.Storage{Steering: store})

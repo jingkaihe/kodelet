@@ -2104,6 +2104,16 @@ kodelet run --enable-fs-search-tools "your query"
 
 This can also be set via configuration file (`enable_fs_search_tools: true`) or environment variable (`KODELET_ENABLE_FS_SEARCH_TOOLS=true`).
 
+### Clock Tools
+
+`clock_now` returns the current UTC time, and `clock_sleep` waits up to 10 minutes without busy polling; steering ends a wait early. Choose when the agent gets them in the runner's configuration (for the built-in runner, the daemon's configuration or a model profile), the workspace's `kodelet-config.yaml`, or an environment profile:
+
+```yaml
+clock_tools: auto # auto (default), on, or off
+```
+
+`auto` enables both tools for OpenAI and disables them for Anthropic and Google. `on` enables them for every provider, and `off` disables them. A tool allowlist can leave them out but cannot add them when `clock_tools` disables them. This can also be set with the `KODELET_CLOCK_TOOLS` environment variable.
+
 ### Context Compaction Ratio
 
 Kodelet automatically compacts conversation context when context-window utilization reaches the configured ratio:

@@ -95,7 +95,7 @@ The daemon-backed `run` adapter rejects each explicit flag below before reading 
 
 ### Embedded runner configuration inheritance
 
-The embedded runner inherits the trusted daemon's top-level environment subset: `tool_mode`, `sysprompt`, `sysprompt_args`, `enable_fs_search_tools`, `bash`, `context`, `skills`, `extensions`, `allowed_tools`, `allowed_domains_file`, and `environment_profiles`. The selected daemon model profile contributes its environment subset per run, rather than requiring operators to duplicate it in `serve.runner_settings`.
+The embedded runner inherits the trusted daemon's top-level environment subset: `tool_mode`, `clock_tools`, `sysprompt`, `sysprompt_args`, `enable_fs_search_tools`, `bash`, `context`, `skills`, `extensions`, `allowed_tools`, `allowed_domains_file`, and `environment_profiles`. The selected daemon model profile contributes its environment subset per run, rather than requiring operators to duplicate it in `serve.runner_settings`.
 
 Preference precedence, from lowest to highest, is: shared top-level daemon settings → selected model profile environment settings → explicit `serve.runner_settings` → permitted per-CWD repository settings → selected trusted environment profile → request narrowing. Explicit runner settings override preferences such as `tool_mode`, `sysprompt`/`sysprompt_args`, `enable_fs_search_tools`, `context`, and `bash`, and may narrow permissions. Repository settings cannot widen effective trusted runner constraints, including `skills.allowed`, extension allow/deny and per-tool settings, and `allowed_domains_file`, or define either kind of profile. Request options only narrow the resulting policy.
 

@@ -245,6 +245,12 @@ Restrict model tools for a run:
 kodelet run --allowed-tools "file_read,grep_tool,bash" "analyze code"
 ```
 
+Choose when the agent gets `clock_now` and `clock_sleep`. `auto` enables both for OpenAI and disables them for Anthropic and Google; `on` and `off` apply to every provider. Set it with the other runner settings or `KODELET_CLOCK_TOOLS`. An allowlist can omit the clock tools but cannot add them when `clock_tools` disables them:
+
+```yaml
+clock_tools: auto # auto (default), on, or off
+```
+
 ## Code mode
 
 Code mode lets the model call tools from JavaScript scripts through the `code_execute` tool. Set it in the runner's configuration, the workspace's `kodelet-config.yaml`, or an environment profile:
@@ -254,7 +260,7 @@ code_mode: on # off (default), on, or only
 ```
 
 - `on` adds `code_execute` alongside ordinary tools; `only` advertises `code_execute` and permitted model-only tools such as `skill` and `clock_sleep`.
-- All providers can use `clock_now` and `clock_sleep` subject to tool permissions. Scripts can call `clock_now`, but only the model can call `clock_sleep`. Steering interrupts the wait.
+- When `clock_tools` enables them, scripts can call `clock_now`, but only the model can call `clock_sleep`. Steering interrupts the wait.
 - Scripts can call only tools the agent is already allowed to use, and hooks still apply. A run whose tool allowlist leaves out `code_execute` runs with code mode off and uses its allowed tools directly.
 - `only` disables provider-native web search. If an extension's `agent.init` tool list removes `code_execute` for a turn, `only` still hides script-callable tools and warns if no tools remain visible.
 - Override the mode for one run with `kodelet run --code-mode off|on|only` (also `kodelet acp`), the SDK `codeMode` session option, or `code_mode` in an extension-registered profile.

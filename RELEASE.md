@@ -6,7 +6,7 @@ Added [persistent reasoning](docs/MANUAL.md#persistent-reasoning) for `gpt-6.3-a
 
 Added `gpt-6.3-astra` for OpenAI and Codex. Voice calls on OpenAI API profiles now default to `gpt-realtime-2.1`.
 
-Added `clock_now` and `clock_sleep` so agents can check the time and wait up to 10 minutes without busy polling; steering ends a wait early. If you use a tool allowlist, add the clock tools you want.
+Added `clock_now` and `clock_sleep` so agents can check the time and wait up to 10 minutes without busy polling; steering ends a wait early. They are on by default for OpenAI; set [`clock_tools`](docs/MANUAL.md#clock-tools) to `on` to enable them for Anthropic and Google, or `off` to disable them. If you use a tool allowlist, add the clock tools you want.
 
 The TUI and Web UI now show when a tool call was blocked, cancelled before it ran, or has an unknown outcome.
 
