@@ -283,9 +283,7 @@ func (m *model) updateAudio(msg tuiAudioMsg) tea.Cmd {
 		// which an idle conversation stream does not report.
 		if state := m.stateForKey(session.key); state != nil {
 			state.cwd = msg.cwd
-			if m.remote {
-				state.requestedCWD = msg.cwd
-			}
+			state.requestedCWD = msg.cwd
 		}
 		return nil
 	}

@@ -16,7 +16,6 @@ import (
 	"github.com/charmbracelet/colorprofile"
 	chat "github.com/jingkaihe/kodelet/pkg/chat"
 	"github.com/jingkaihe/kodelet/pkg/extensions"
-	"github.com/jingkaihe/kodelet/pkg/messagehistory"
 	"github.com/jingkaihe/kodelet/pkg/runner/protocol"
 	"github.com/jingkaihe/kodelet/pkg/tui/termimage"
 	"github.com/pkg/errors"
@@ -193,30 +192,15 @@ func (m *model) configure(config Config) {
 	m.conversationStream, _ = config.Runner.(chat.ConversationStreamer)
 	m.serverURL = strings.TrimSpace(config.ServerURL)
 	m.remote = config.Remote
-	m.remoteDefaultCWD = strings.TrimSpace(config.DefaultCWD)
+	m.defaultCWD = strings.TrimSpace(config.DefaultCWD)
 	m.environmentProfile = strings.TrimSpace(config.EnvironmentProfile)
 	m.profileSettings = cloneProfileSettings(config.ProfileSettings)
 	requestedCWD := strings.TrimSpace(config.CWD)
 	cwd := requestedCWD
-	if cwd == "" && config.Remote {
-		cwd = strings.TrimSpace(config.DefaultCWD)
-	}
-	if cwd == "" && !config.Remote {
-		if wd, err := os.Getwd(); err == nil {
-			cwd = wd
-		}
-	}
-	var messageHistoryStore *messagehistory.Store
-	if !config.Remote {
-		messageHistoryStore, _ = messagehistory.NewStore()
+	if cwd == "" {
+		cwd = m.defaultCWD
 	}
 	conversationID := strings.TrimSpace(config.ConversationID)
-	conversationWasResumed := conversationID != ""
-	initialHistoryPending := conversationID != ""
-	var messageHistoryScopeCWD string
-	if !initialHistoryPending && !config.Remote {
-		messageHistoryScopeCWD, _ = messagehistory.ResolveScopeCWD(cwd)
-	}
 	profile := displayProfile(config.Profile)
 	profileOptionsInput := config.ProfileOptions
 	if len(profileOptionsInput) == 0 {
@@ -274,9 +258,8 @@ func (m *model) configure(config Config) {
 	if conversationKey == "" {
 		conversationKey = "new:1"
 	}
-	conversation := newConversationState(conversationKey, conversationID, conversationWasResumed, defaults)
-	conversation.initialHistoryPending = initialHistoryPending
-	conversation.messageHistoryScopeCWD = messageHistoryScopeCWD
+	conversation := newConversationState(conversationKey, conversationID, conversationID != "", defaults)
+	conversation.initialHistoryPending = conversation.conversationWasResumed
 	conversation.draft = m.textarea.Value()
 	if conversation.conversationID == "" {
 		conversation.readinessStartedAt = m.startupStartedAt
@@ -286,7 +269,6 @@ func (m *model) configure(config Config) {
 	m.conversations = map[string]*conversationState{conversationKey: conversation}
 	m.activeConversationKey = conversationKey
 	m.conversationDefaults = defaults
-	m.messageHistoryStore = messageHistoryStore
 }
 
 func (m model) Init() tea.Cmd {
@@ -298,7 +280,7 @@ func (m model) Init() tea.Cmd {
 	if m.startupPending {
 		cmds = append(cmds, m.initializeCommand())
 	} else {
-		cmds = append(cmds, m.initialResourceCommands()...)
+		cmds = append(cmds, m.initialHistoryCommand())
 	}
 	if m.themeSelection == AutoThemeName {
 		cmds = append(cmds, tea.RequestBackgroundColor)
@@ -331,12 +313,8 @@ func (m model) initializeCommand() tea.Cmd {
 	}
 }
 
-func (m model) initialResourceCommands() []tea.Cmd {
-	cmds := []tea.Cmd{loadConversationHistoryFromSource(m.ctx, m.activeConversationKey, m.conversationID, m.conversationSource)}
-	if !m.remote {
-		cmds = append(cmds, loadMessageHistoryForConversation(m.ctx, m.activeConversationKey, m.messageHistoryStore, m.messageHistoryScopeCWD))
-	}
-	return cmds
+func (m model) initialHistoryCommand() tea.Cmd {
+	return loadConversationHistoryFromSource(m.ctx, m.activeConversationKey, m.conversationID, m.conversationSource)
 }
 
 func (m model) loadRemoteSlashCommands(state *conversationState) tea.Cmd {
@@ -361,7 +339,7 @@ func (m model) loadRemoteSlashCommands(state *conversationState) tea.Cmd {
 		state.readinessStartedAt = time.Now()
 	}
 	startedAt := state.readinessStartedAt
-	key, cwd := state.key, slashCommandCWDForState(state)
+	key, cwd := state.key, state.workspaceCWD()
 	target := m.workspaceTargetForState(state)
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(m.ctx, 30*time.Second)
@@ -396,15 +374,12 @@ func (m model) loadRemoteSlashCommands(state *conversationState) tea.Cmd {
 func (m model) workspaceTargetForState(state *conversationState) chat.WorkspaceTarget {
 	target := chat.WorkspaceTarget{ConversationID: state.conversationID}
 	if target.ConversationID == "" {
-		target.CWD, target.Profile, target.EnvironmentProfile = slashCommandCWDForState(state), state.profile, m.environmentProfile
+		target.CWD, target.Profile, target.EnvironmentProfile = state.workspaceCWD(), state.profile, m.environmentProfile
 	}
 	return target
 }
 
-func slashCommandCWDForState(state *conversationState) string {
-	if state == nil {
-		return ""
-	}
+func (state *conversationState) workspaceCWD() string {
 	if strings.TrimSpace(state.requestedCWD) != "" {
 		return state.requestedCWD
 	}

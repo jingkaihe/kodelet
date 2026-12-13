@@ -15,9 +15,7 @@ func (m *model) applyChatEvent(event chat.ChatEvent) {
 	}
 	if cwd := strings.TrimSpace(event.CWD); cwd != "" {
 		m.cwd = cwd
-		if m.remote {
-			m.requestedCWD = cwd
-		}
+		m.requestedCWD = cwd
 	}
 	if strings.TrimSpace(event.ConversationName) != "" {
 		m.title = strings.TrimSpace(event.ConversationName)

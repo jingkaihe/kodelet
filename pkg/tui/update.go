@@ -112,7 +112,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.resize()
 		welcomeCmd := m.startWelcomeAnimation()
 		m.refreshViewport(false)
-		return m, tea.Batch(append(m.initialResourceCommands(), welcomeCmd)...)
+		return m, tea.Batch(m.initialHistoryCommand(), welcomeCmd)
 
 	case welcomeTickMsg:
 		return m, m.updateWelcomeAnimation(time.Time(msg))
@@ -297,7 +297,6 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		queuedHistoryPreserveComposer := m.submitAfterHistoryLoadPreserveComposer
 		m.submitAfterHistoryLoad = ""
 		m.submitAfterHistoryLoadPreserveComposer = false
-		var reloadMessageHistory tea.Cmd
 		if msg.err != nil {
 			m.err = msg.err
 			m.status = "history load failed"
@@ -331,10 +330,6 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			if strings.TrimSpace(msg.cwd) != "" {
 				m.cwd = strings.TrimSpace(msg.cwd)
-				m.refreshNewConversationPromptCWD(m.cwd)
-				if !m.remote {
-					reloadMessageHistory = m.updateMessageHistoryScope(m.cwd)
-				}
 			}
 			if len(m.entries) == 0 && len(msg.entries) > 0 {
 				m.clearActiveAssistantEntry()
@@ -346,11 +341,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.conversationState = currentState
 		if msg.err == nil {
-			cmds = append(cmds, m.loadRemoteSlashCommands(state))
-			if m.remote {
-				reloadMessageHistory = m.loadRemoteMessageHistory(state)
-			}
-			cmds = append(cmds, reloadMessageHistory)
+			cmds = append(cmds, m.loadRemoteSlashCommands(state), m.loadRemoteMessageHistory(state))
 		}
 		if msg.loaded && wasInitialHistoryPending && !state.running && strings.TrimSpace(queuedHistoryMessage) != "" {
 			cmds = append(cmds, m.startConversationRunWithComposer(state, queuedHistoryMessage, !queuedHistoryPreserveComposer))
@@ -516,7 +507,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.conversationID != state.conversationID || (msg.conversationID == "" && msg.profile != state.profile) {
 			break
 		}
-		if msg.discoveryID != state.discoveryID || strings.TrimSpace(msg.cwd) != strings.TrimSpace(slashCommandCWDForState(state)) {
+		if msg.discoveryID != state.discoveryID || strings.TrimSpace(msg.cwd) != strings.TrimSpace(state.workspaceCWD()) {
 			break
 		}
 		active := state == m.conversationState
@@ -593,44 +584,24 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case messageHistoryMsg:
 		state := m.stateForKey(msg.conversationKey)
-		if state == nil {
-			break
-		}
-		if msg.remote {
-			if msg.cwd != slashCommandCWDForState(state) {
-				break
-			}
-			if msg.err != nil {
-				return m, m.addUINotification(uiNotification{conversationKey: state.key, level: uiNotificationWarning, title: "Message history unavailable", message: msg.err.Error()})
-			}
-			currentState := m.conversationState
-			m.conversationState = state
-			m.messageHistoryScopeCWD = msg.scopeCWD
-			// Loading is asynchronous: prompts submitted in the meantime must
-			// remain newer than the saved history, not be reordered behind it.
-			m.prependMessageHistoryTexts(msg.messages)
-			if state == currentState && m.historySearch != nil {
-				m.applyHistorySearchQuery()
-				m.resize()
-				m.refreshViewport(false)
-			}
-			m.conversationState = currentState
-			break
-		}
-		currentState := m.conversationState
-		m.conversationState = state
-		if strings.TrimSpace(msg.scopeCWD) != strings.TrimSpace(m.messageHistoryScopeCWD) {
-			m.conversationState = currentState
+		if state == nil || msg.cwd != state.workspaceCWD() {
 			break
 		}
 		if msg.err != nil {
-			m.err = msg.err
-			m.status = "history unavailable"
-			m.conversationState = currentState
-			break
+			return m, m.addUINotification(uiNotification{
+				conversationKey: state.key,
+				level:           uiNotificationWarning,
+				title:           "Message history unavailable",
+				message:         msg.err.Error(),
+			})
 		}
-		m.appendMessageHistoryTexts(msg.messages)
-		m.conversationState = currentState
+		// Prompts submitted during the load must stay newer than saved history.
+		state.prependMessageHistoryTexts(msg.messages)
+		if state == m.conversationState && m.historySearch != nil {
+			m.applyHistorySearchQuery()
+			m.resize()
+			m.refreshViewport(false)
+		}
 
 	case messageHistorySavedMsg:
 		if msg.err != nil && !errors.Is(msg.err, context.Canceled) && m.stateForKey(msg.conversationKey) != nil {
@@ -1809,8 +1780,7 @@ func (m *model) startConversationRunWithComposer(state *conversationState, messa
 		}
 		m.draft = ""
 	}
-	m.appendSubmittedMessageToHistory(message)
-	persistMessageHistory := m.persistSubmittedMessageCommandForState(state, message)
+	persistMessageHistory := m.recordSubmittedMessage(state, message)
 	m.clearActiveAssistantEntry()
 	m.entries = append(m.entries, chatEntry{kind: entryUser, content: strings.TrimSpace(message)})
 	m.running = true
@@ -1850,11 +1820,10 @@ func (m *model) startConversationRunWithComposer(state *conversationState, messa
 
 	return func() tea.Msg {
 		if persistMessageHistory != nil {
-			if msg := persistMessageHistory(); msg != nil {
-				select {
-				case runCh <- msg:
-				case <-uiDone:
-				}
+			saved := persistMessageHistory()
+			select {
+			case runCh <- saved:
+			case <-uiDone:
 			}
 		}
 		go func() {

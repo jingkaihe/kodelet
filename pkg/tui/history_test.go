@@ -161,7 +161,7 @@ func TestRemoteMessageHistoryLoadsAfterInitializationAndRefreshesSearch(t *testi
 
 	// A submission and Ctrl+R can happen while the initial history request is
 	// in flight. The current message stays newest and results refresh in place.
-	m.appendSubmittedMessageToHistory("run new tests")
+	m.recordSubmittedMessage(m.conversationState, "run new tests")
 	m.textarea.SetValue("draft")
 	updated, _ = m.Update(keyPressWithMod('r', tea.ModCtrl))
 	m = updated.(model)
@@ -171,11 +171,9 @@ func TestRemoteMessageHistoryLoadsAfterInitializationAndRefreshesSearch(t *testi
 	updated, _ = m.Update(load())
 	m = updated.(model)
 	assert.Equal(t, chat.WorkspaceTarget{CWD: "/runner/project/subdir", Profile: "work", EnvironmentProfile: "sandbox"}, runner.loadTarget)
-	assert.Equal(t, "/runner/project", m.messageHistoryScopeCWD)
 	assert.Equal(t, []string{"run old tests", "run new tests"}, m.messageHistory)
 	assert.Equal(t, []string{"run old tests"}, m.historySearch.matches)
 	assert.Equal(t, "run old tests", m.textarea.Value())
-	assert.Nil(t, m.messageHistoryStore)
 	data, err := os.ReadFile(base)
 	require.NoError(t, err)
 	assert.Equal(t, "no client storage", string(data))
@@ -227,7 +225,8 @@ func TestRemoteMessageHistoryPersistsRawSubmissionsWithoutLocalScopeResolution(t
 				m.textarea.SetValue(" /goal ship raw history ")
 				submit := m.submit()
 				require.NotNil(t, submit)
-				assert.Empty(t, m.messageHistoryScopeCWD, "the TUI must not resolve a remote path on the client")
+				assert.Equal(t, []string{"/goal ship raw history"}, m.messageHistory)
+				assert.Equal(t, chatEntry{kind: entryUser, content: "/goal ship raw history"}, m.entries[0])
 				assert.Nil(t, submit())
 				saved := receiveRunMsg(t, m.runCh).(messageHistorySavedMsg)
 				assert.Equal(t, historyErr, saved.err)
@@ -271,7 +270,6 @@ func TestRemoteMessageHistoryLoadFailureKeepsInMemoryHistory(t *testing.T) {
 	assert.Equal(t, "draft", m.textarea.Value())
 	require.Len(t, m.uiNotifications, 1)
 	assert.Equal(t, "Message history unavailable", m.uiNotifications[0].title)
-	assert.Nil(t, m.messageHistoryStore, "a failed runner must never fall back to the client store")
 }
 
 func TestLoadInitialHistorySkipsBlankConversationID(t *testing.T) {
@@ -442,30 +440,31 @@ func TestInitialHistoryUpdatesDisplayedCWDForEmptyConversation(t *testing.T) {
 	assert.Equal(t, "/tmp/project", m.cwd)
 }
 
-func TestInitialHistoryRefreshesCWDAndScopeForActiveRun(t *testing.T) {
-	shell := t.TempDir()
-	project := t.TempDir()
-	projectScope, err := messagehistory.ResolveScopeCWD(project)
-	require.NoError(t, err)
-
-	m := newModel(context.Background(), Config{ConversationID: "conversation-123456789", CWD: shell})
+func TestInitialHistoryRefreshesCWDWithoutDroppingActiveRunHistory(t *testing.T) {
+	runner := &remoteMessageHistoryRunner{}
+	runner.result.Messages = []string{"old prompt"}
+	m := newModel(t.Context(), Config{ConversationID: "saved", Runner: runner})
 	t.Cleanup(m.cancel)
 	m.running = true
 	m.entries = []chatEntry{{kind: entryUser, content: "local prompt"}}
 	m.messageHistory = []string{"local prompt"}
 	m.historySearch = &historySearchState{query: "local"}
 
-	updated, _ := m.Update(initialHistoryMsg{
+	updated, load := m.Update(initialHistoryMsg{
 		loaded:  true,
 		entries: []chatEntry{{kind: entryUser, content: "old prompt"}},
-		cwd:     project,
+		cwd:     "/runner/project",
 	})
 	m = updated.(model)
 
-	assert.Equal(t, project, m.cwd)
-	assert.Equal(t, projectScope, m.messageHistoryScopeCWD)
-	assert.Nil(t, m.messageHistory)
-	assert.Nil(t, m.historySearch)
+	assert.Equal(t, "/runner/project", m.cwd)
+	require.NotNil(t, load)
+	updated, _ = m.Update(load())
+	m = updated.(model)
+	assert.Equal(t, chat.WorkspaceTarget{ConversationID: "saved"}, runner.loadTarget)
+	assert.Equal(t, []string{"old prompt", "local prompt"}, m.messageHistory)
+	require.NotNil(t, m.historySearch)
+	assert.Equal(t, []string{"local prompt"}, m.historySearch.matches)
 	assert.Equal(t, []chatEntry{{kind: entryUser, content: "local prompt"}}, m.entries)
 }
 

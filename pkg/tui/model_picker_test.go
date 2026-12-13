@@ -329,7 +329,7 @@ func TestModelPickerProfileResetAndDraftIsolation(t *testing.T) {
 	assert.Equal(t, "default-model", m.selectedModel, "switching profiles must select the chosen model, not the CLI override")
 	m.handleModelCommand("other-model")
 	firstDraft := m.conversationState
-	m.createNewConversation()
+	m.createNewConversationAt("")
 	assert.Equal(t, "cli-model", m.selectedModel, "new drafts use startup defaults")
 	m.modelOptions[0] = "new-draft-only"
 	assert.Equal(t, "other-model", firstDraft.modelOptions[0])

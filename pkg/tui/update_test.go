@@ -20,7 +20,6 @@ import (
 	chat "github.com/jingkaihe/kodelet/pkg/chat"
 	"github.com/jingkaihe/kodelet/pkg/conversations"
 	"github.com/jingkaihe/kodelet/pkg/extensions"
-	"github.com/jingkaihe/kodelet/pkg/messagehistory"
 	"github.com/jingkaihe/kodelet/pkg/runner/protocol"
 	"github.com/jingkaihe/kodelet/pkg/slashcommands"
 	"github.com/spf13/viper"
@@ -1696,34 +1695,6 @@ func TestReasoningPickerChangesExistingConversationBetweenRuns(t *testing.T) {
 	assert.Equal(t, "low", runner.req.ReasoningEffort)
 }
 
-func TestSubmitRecordsAndPersistsRawMessageHistory(t *testing.T) {
-	basePath := t.TempDir()
-	workspace := t.TempDir()
-	runner := &recordingRunner{conversationID: "conversation-done"}
-	m := newModel(context.Background(), Config{ConversationID: "conversation-123", Profile: "work", CWD: workspace, Runner: runner})
-	t.Cleanup(m.cancel)
-	m.messageHistoryStore = messagehistory.NewStoreWithBasePath(basePath)
-	m.messageHistoryScopeCWD = workspace
-	m.width = 100
-	m.height = 30
-	m.resize()
-	m.textarea.SetValue(" /goal ship raw history ")
-
-	cmd := m.submit()
-	require.NotNil(t, cmd)
-
-	assert.Equal(t, []string{"/goal ship raw history"}, m.messageHistory)
-	assert.Equal(t, chatEntry{kind: entryUser, content: "/goal ship raw history"}, m.entries[0])
-
-	assert.Nil(t, cmd())
-	entries, err := m.messageHistoryStore.List(context.Background(), workspace, messagehistory.MaxEntriesPerScope)
-	require.NoError(t, err)
-	require.Len(t, entries, 1)
-	assert.Equal(t, "/goal ship raw history", entries[0].Text)
-	assert.Equal(t, "conversation-123", entries[0].ConversationID)
-	assert.Equal(t, "work", entries[0].Profile)
-}
-
 func TestHistorySearchOpensSearchesCyclesAcceptsAndCancels(t *testing.T) {
 	m := newModel(context.Background(), Config{CWD: t.TempDir()})
 	t.Cleanup(m.cancel)
@@ -1896,7 +1867,7 @@ func TestSubmitWithInjectedRunnerKeepsRelativeCWDAsRequestOnly(t *testing.T) {
 
 func TestSubmitResumedChatWithoutExplicitCWDDoesNotSendCurrentDirectory(t *testing.T) {
 	runner := &recordingRunner{conversationID: "conversation-done"}
-	m := newModel(context.Background(), Config{ConversationID: "conversation-123", Runner: runner})
+	m := newModel(t.Context(), Config{ConversationID: "conversation-123", DefaultCWD: "/runner/default", Runner: runner})
 	t.Cleanup(m.cancel)
 	m.textarea.SetValue("hello")
 
@@ -1909,7 +1880,7 @@ func TestSubmitResumedChatWithoutExplicitCWDDoesNotSendCurrentDirectory(t *testi
 
 	assert.Equal(t, "conversation-123", runner.req.ConversationID)
 	assert.Empty(t, runner.req.CWD)
-	assert.NotEmpty(t, m.cwd)
+	assert.Equal(t, "/runner/default", m.cwd)
 }
 
 func TestSubmitIgnoresEmptyComposer(t *testing.T) {

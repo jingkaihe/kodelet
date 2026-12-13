@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -16,7 +15,6 @@ import (
 	"github.com/jingkaihe/kodelet/pkg/chat"
 	"github.com/jingkaihe/kodelet/pkg/conversations"
 	"github.com/jingkaihe/kodelet/pkg/extensions"
-	"github.com/jingkaihe/kodelet/pkg/messagehistory"
 	convtypes "github.com/jingkaihe/kodelet/pkg/types/conversations"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -1263,10 +1261,11 @@ func TestPickerSelectedConversationQueuesSubmitUntilHistoryLoads(t *testing.T) {
 	assert.Equal(t, "continue after history", state.entries[1].content)
 }
 
-func TestPickerSelectedConversationUsesStoredWorkspaceAndReloadsMessageHistoryScope(t *testing.T) {
-	explicitCWD := t.TempDir()
-	storedCWD := t.TempDir()
-	m := newModel(context.Background(), Config{CWD: explicitCWD})
+func TestPickerSelectedConversationUsesStoredWorkspaceAndReloadsMessageHistory(t *testing.T) {
+	const storedCWD = "/runner/stored"
+	runner := &remoteMessageHistoryRunner{}
+	runner.result.Messages = []string{"saved prompt"}
+	m := newModel(t.Context(), Config{CWD: "../requested", Runner: runner})
 	t.Cleanup(m.cancel)
 	m.conversationPicker = &conversationPickerState{
 		query: "persisted",
@@ -1280,9 +1279,9 @@ func TestPickerSelectedConversationUsesStoredWorkspaceAndReloadsMessageHistorySc
 	state := m.conversationState
 	assert.Empty(t, state.requestedCWD)
 	assert.Equal(t, storedCWD, state.cwd)
-	assert.Empty(t, state.messageHistoryScopeCWD)
+	assert.Empty(t, state.messageHistory)
 
-	updated, _ := m.Update(initialHistoryMsg{
+	updated, load := m.Update(initialHistoryMsg{
 		conversationKey:      state.key,
 		conversationID:       state.conversationID,
 		parentConversationID: " main ",
@@ -1290,9 +1289,11 @@ func TestPickerSelectedConversationUsesStoredWorkspaceAndReloadsMessageHistorySc
 		cwd:                  storedCWD,
 	})
 	m = updated.(model)
-	wantScope, err := messagehistory.ResolveScopeCWD(storedCWD)
-	require.NoError(t, err)
-	assert.Equal(t, wantScope, state.messageHistoryScopeCWD)
+	require.NotNil(t, load)
+	updated, _ = m.Update(load())
+	m = updated.(model)
+	assert.Equal(t, chat.WorkspaceTarget{ConversationID: state.conversationID}, runner.loadTarget)
+	assert.Equal(t, []string{"saved prompt"}, state.messageHistory)
 	assert.Equal(t, "main", state.parentConversationID, "initial history supplies the parent missing from the summary")
 	m.conversationPicker = &conversationPickerState{summaries: []convtypes.ConversationSummary{pickerConversationSummary("main", "")}}
 	items := m.filteredConversationPickerItems()
@@ -1551,15 +1552,13 @@ func TestConversationPickerKeepsIdenticalUntitledRowsStable(t *testing.T) {
 	assert.Equal(t, "conversation:assigned-id", m.conversationPicker.selectedKey)
 }
 
-func TestNewConversationPromptDefaultsToActiveCWDAndReturnsToPickerOnCancel(t *testing.T) {
-	startupCWD := t.TempDir()
-	activeCWD := t.TempDir()
-	m := newModel(context.Background(), Config{CWD: startupCWD})
+func TestNewConversationPromptReturnsToPickerOnCancel(t *testing.T) {
+	m := newModel(t.Context(), Config{CWD: "/startup", DefaultCWD: "/runner/default"})
 	t.Cleanup(m.cancel)
 	m.width = 100
 	m.height = 30
 	m.resize()
-	m.cwd = activeCWD
+	m.cwd = "/runner/active"
 	m.requestedCWD = ""
 	m.conversationPicker = &conversationPickerState{}
 	previousKey := m.activeConversationKey
@@ -1569,8 +1568,8 @@ func TestNewConversationPromptDefaultsToActiveCWDAndReturnsToPickerOnCancel(t *t
 	require.NotNil(t, cmd)
 	require.NotNil(t, m.activeUIPrompt)
 	assert.Equal(t, uiPromptNewConversation, m.activeUIPrompt.origin)
-	assert.Equal(t, displayCWD(activeCWD), m.activeUIPrompt.input.Value())
-	assert.Equal(t, activeCWD, m.activeUIPrompt.newConversationCWDBase)
+	assert.Empty(t, m.activeUIPrompt.input.Value())
+	assert.Contains(t, m.activeUIPrompt.helpText, "/runner/default")
 	assert.Equal(t, "Back", m.activeUIPrompt.cancelButtonText)
 	assert.Contains(t, xansi.Strip(m.renderUIDialog()), "Working directory")
 
@@ -1579,28 +1578,11 @@ func TestNewConversationPromptDefaultsToActiveCWDAndReturnsToPickerOnCancel(t *t
 	assert.Nil(t, m.activeUIPrompt)
 	require.NotNil(t, m.conversationPicker)
 	assert.Equal(t, previousKey, m.activeConversationKey)
-
-	m.openNewConversationPrompt("")
-	cmd = m.submitUIPrompt()
-
-	require.NotNil(t, cmd)
-	assert.Nil(t, m.activeUIPrompt)
-	assert.Nil(t, m.conversationPicker)
-	assert.NotEqual(t, previousKey, m.activeConversationKey)
-	expectedCWD, err := conversations.NormalizeCWD(activeCWD)
-	require.NoError(t, err)
-	assert.Equal(t, expectedCWD, m.cwd)
-	assert.Equal(t, expectedCWD, m.requestedCWD)
-	assert.Equal(t, startupCWD, m.conversationDefaults.cwd)
-	assert.Equal(t, startupCWD, m.conversationDefaults.requestedCWD)
 }
 
 func TestNewSlashCommandPrefillsAndCreatesConversationInRelativeCWD(t *testing.T) {
-	currentCWD := t.TempDir()
-	targetCWD := t.TempDir()
-	relativeCWD, err := filepath.Rel(currentCWD, targetCWD)
-	require.NoError(t, err)
-	m := newModel(context.Background(), Config{CWD: currentCWD})
+	const relativeCWD = "../only-on-runner"
+	m := newModel(t.Context(), Config{CWD: "/runner/current"})
 	t.Cleanup(m.cancel)
 	previousKey := m.activeConversationKey
 	m.textarea.SetValue("/new " + relativeCWD)
@@ -1611,7 +1593,6 @@ func TestNewSlashCommandPrefillsAndCreatesConversationInRelativeCWD(t *testing.T
 	require.NotNil(t, m.activeUIPrompt)
 	assert.Equal(t, uiPromptNewConversation, m.activeUIPrompt.origin)
 	assert.Equal(t, relativeCWD, m.activeUIPrompt.input.Value())
-	assert.Equal(t, currentCWD, m.activeUIPrompt.newConversationCWDBase)
 	assert.Equal(t, "Cancel", m.activeUIPrompt.cancelButtonText)
 	assert.Equal(t, previousKey, m.activeConversationKey)
 	assert.Empty(t, m.textarea.Value())
@@ -1619,47 +1600,16 @@ func TestNewSlashCommandPrefillsAndCreatesConversationInRelativeCWD(t *testing.T
 	cmd = m.submitUIPrompt()
 
 	require.NotNil(t, cmd)
-	expectedCWD, err := conversations.NormalizeCWD(targetCWD)
-	require.NoError(t, err)
 	assert.NotEqual(t, previousKey, m.activeConversationKey)
-	assert.Equal(t, expectedCWD, m.cwd)
-	assert.Equal(t, expectedCWD, m.requestedCWD)
-	assert.Equal(t, currentCWD, m.conversationDefaults.cwd)
-	assert.Equal(t, currentCWD, m.conversationDefaults.requestedCWD)
+	assert.Equal(t, relativeCWD, m.cwd)
+	assert.Equal(t, relativeCWD, m.requestedCWD)
+	assert.Equal(t, "/runner/current", m.conversationDefaults.cwd)
+	assert.Equal(t, "/runner/current", m.conversationDefaults.requestedCWD)
 }
 
-func TestNewConversationPromptRejectsInvalidCWDBeforeCreatingState(t *testing.T) {
-	baseCWD := t.TempDir()
-	missingCWD := filepath.Join(baseCWD, "missing-workspace")
-	m := newModel(context.Background(), Config{CWD: baseCWD})
-	t.Cleanup(m.cancel)
-	m.width = 100
-	m.height = 30
-	m.resize()
-	m.openNewConversationPrompt(missingCWD)
-	previousKey := m.activeConversationKey
-	previousCount := len(m.conversations)
-	previousNextKey := m.nextConversationKey
-
-	cmd := m.submitUIPrompt()
-
-	require.NotNil(t, cmd)
-	require.NotNil(t, m.activeUIPrompt)
-	require.Len(t, m.uiNotifications, 1)
-	notification := m.uiNotifications[0]
-	assert.Equal(t, uiNotificationError, notification.level)
-	assert.Equal(t, "Working directory unavailable", notification.title)
-	assert.Equal(t, "Directory does not exist: "+missingCWD, notification.message)
-	assert.NotContains(t, xansi.Strip(m.renderUIDialog()), "Directory does not exist")
-	assert.Equal(t, previousKey, m.activeConversationKey)
-	assert.Len(t, m.conversations, previousCount)
-	assert.Equal(t, previousNextKey, m.nextConversationKey)
-}
-
-func TestNewConversationCWDNotificationRendersAbovePickerAndDialog(t *testing.T) {
-	baseCWD := t.TempDir()
-	missingCWD := filepath.Join(baseCWD, "missing-workspace")
-	m := newModel(context.Background(), Config{CWD: baseCWD})
+func TestHistoryNotificationRendersAbovePickerAndDialog(t *testing.T) {
+	runner := &remoteMessageHistoryRunner{historyErr: errors.New("Runner unavailable")}
+	m := newModel(t.Context(), Config{Runner: runner})
 	t.Cleanup(m.cancel)
 	m.width = 100
 	m.height = 16
@@ -1671,16 +1621,16 @@ func TestNewConversationCWDNotificationRendersAbovePickerAndDialog(t *testing.T)
 			FirstMessage: fmt.Sprintf("Conversation %02d", index),
 		})
 	}
-	m.openNewConversationPrompt(missingCWD)
-
-	require.NotNil(t, m.submitUIPrompt())
+	m.openNewConversationPrompt("../project")
+	updated, _ := m.Update(m.loadRemoteMessageHistory(m.conversationState)())
+	m = updated.(model)
 	view := xansi.Strip(m.View().Content)
 
-	assert.Contains(t, view, "Working directory unavailable")
-	assert.Contains(t, view, "Directory does not exist")
+	assert.Contains(t, view, "Message history unavailable")
+	assert.Contains(t, view, "Runner unavailable")
 	require.NotNil(t, m.conversationPicker)
 	require.NotNil(t, m.activeUIPrompt)
-	assert.Equal(t, missingCWD, m.activeUIPrompt.input.Value())
+	assert.Equal(t, "../project", m.activeUIPrompt.input.Value())
 }
 
 func TestRunCompletionKeepsNewConversationPromptOpen(t *testing.T) {
@@ -1788,55 +1738,28 @@ func TestExtensionPromptTemporarilySuspendsNewConversationPrompt(t *testing.T) {
 	}
 }
 
-func TestInitialHistoryRefreshesNewConversationPromptCWD(t *testing.T) {
-	shellCWD := t.TempDir()
-	projectCWD := t.TempDir()
-	m := newModel(context.Background(), Config{ConversationID: "conversation-resumed", CWD: shellCWD})
-	t.Cleanup(m.cancel)
-	m.openNewConversationPrompt("")
-	require.NotNil(t, m.activeUIPrompt)
-	assert.Equal(t, displayCWD(shellCWD), m.activeUIPrompt.input.Value())
+func TestInitialHistoryDoesNotRewriteNewConversationPath(t *testing.T) {
+	for _, input := range []string{"", "nested"} {
+		m := newModel(t.Context(), Config{ConversationID: "saved", DefaultCWD: "/runner/default"})
+		t.Cleanup(m.cancel)
+		m.openNewConversationPrompt("")
+		require.NotNil(t, m.activeUIPrompt)
+		m.activeUIPrompt.input.SetValue(input)
 
-	updated, _ := m.Update(initialHistoryMsg{loaded: true, cwd: projectCWD})
-	m = updated.(model)
-
-	require.NotNil(t, m.activeUIPrompt)
-	assert.Equal(t, displayCWD(projectCWD), m.activeUIPrompt.input.Value())
-	assert.Equal(t, displayCWD(projectCWD), m.activeUIPrompt.defaultValue)
-	assert.Equal(t, projectCWD, m.activeUIPrompt.newConversationCWDBase)
+		updated, _ := m.Update(initialHistoryMsg{loaded: true, cwd: "/runner/resumed"})
+		m = updated.(model)
+		require.NotNil(t, m.activeUIPrompt)
+		assert.Equal(t, input, m.activeUIPrompt.input.Value())
+		assert.Contains(t, m.activeUIPrompt.helpText, "/runner/default")
+		require.NotNil(t, m.submitUIPrompt())
+		assert.Equal(t, input, m.requestedCWD)
+	}
 }
 
-func TestInitialHistoryRefreshPreservesEditedNewConversationPath(t *testing.T) {
-	shellCWD := t.TempDir()
-	projectCWD := t.TempDir()
-	targetCWD := filepath.Join(projectCWD, "nested")
-	require.NoError(t, os.Mkdir(targetCWD, 0o755))
-	m := newModel(context.Background(), Config{ConversationID: "conversation-resumed", CWD: shellCWD})
-	t.Cleanup(m.cancel)
-	m.openNewConversationPrompt("")
-	require.NotNil(t, m.activeUIPrompt)
-	m.activeUIPrompt.input.SetValue("nested")
-
-	updated, _ := m.Update(initialHistoryMsg{loaded: true, cwd: projectCWD})
-	m = updated.(model)
-
-	require.NotNil(t, m.activeUIPrompt)
-	assert.Equal(t, "nested", m.activeUIPrompt.input.Value())
-	assert.Equal(t, projectCWD, m.activeUIPrompt.newConversationCWDBase)
-	require.NotNil(t, m.submitUIPrompt())
-	expectedCWD, err := conversations.NormalizeCWD(targetCWD)
-	require.NoError(t, err)
-	assert.Equal(t, expectedCWD, m.cwd)
-}
-
-func TestInitialHistoryRefreshesSuspendedNewConversationPromptCWD(t *testing.T) {
-	shellCWD := t.TempDir()
-	projectCWD := t.TempDir()
-	targetCWD := filepath.Join(projectCWD, "nested")
-	require.NoError(t, os.Mkdir(targetCWD, 0o755))
+func TestInitialHistoryPreservesSuspendedNewConversationPromptCWD(t *testing.T) {
 	m := newModel(context.Background(), Config{
 		ConversationID: "conversation-resumed",
-		CWD:            shellCWD,
+		CWD:            "/runner/current",
 		Runner:         &recordingRunner{},
 	})
 	t.Cleanup(m.cancel)
@@ -1860,19 +1783,16 @@ func TestInitialHistoryRefreshesSuspendedNewConversationPromptCWD(t *testing.T) 
 	m = updated.(model)
 	require.NotNil(t, m.suspendedUIPrompt)
 
-	updated, _ = m.Update(initialHistoryMsg{loaded: true, cwd: projectCWD})
+	updated, _ = m.Update(initialHistoryMsg{loaded: true, cwd: "/runner/resumed"})
 	m = updated.(model)
 
 	require.NotNil(t, m.suspendedUIPrompt)
 	assert.Equal(t, "nested", m.suspendedUIPrompt.input.Value())
-	assert.Equal(t, projectCWD, m.suspendedUIPrompt.newConversationCWDBase)
 	require.NotNil(t, m.submitUIPrompt())
 	require.NotNil(t, m.activeUIPrompt)
 	assert.Equal(t, uiPromptNewConversation, m.activeUIPrompt.origin)
 	require.NotNil(t, m.submitUIPrompt())
-	expectedCWD, err := conversations.NormalizeCWD(targetCWD)
-	require.NoError(t, err)
-	assert.Equal(t, expectedCWD, m.cwd)
+	assert.Equal(t, "nested", m.cwd)
 	select {
 	case response := <-responses:
 		assert.Equal(t, extensions.UIInputStatusSubmitted, response.Status)

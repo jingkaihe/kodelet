@@ -23,7 +23,7 @@ func (m model) messageHistoryTarget(state *conversationState) chat.WorkspaceTarg
 	}
 	// A fresh conversation receives its ID before its first submission is saved
 	// by the daemon. Use the selected workspace, not that not-yet-saved ID.
-	return chat.WorkspaceTarget{CWD: slashCommandCWDForState(state), Profile: profileForRequest(state.profile), EnvironmentProfile: m.environmentProfile}
+	return chat.WorkspaceTarget{CWD: state.workspaceCWD(), Profile: profileForRequest(state.profile), EnvironmentProfile: m.environmentProfile}
 }
 
 func (m model) loadRemoteMessageHistory(state *conversationState) tea.Cmd {
@@ -31,119 +31,46 @@ func (m model) loadRemoteMessageHistory(state *conversationState) tea.Cmd {
 	if !ok || state == nil {
 		return nil
 	}
-	key, cwd := state.key, slashCommandCWDForState(state)
+	key, cwd := state.key, state.workspaceCWD()
 	target := m.messageHistoryTarget(state)
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(m.ctx, 10*time.Second)
 		defer cancel()
 		result, err := source.LoadMessageHistory(ctx, target)
-		return messageHistoryMsg{conversationKey: key, cwd: cwd, scopeCWD: result.ScopeCWD, messages: result.Messages, remote: true, err: err}
+		return messageHistoryMsg{conversationKey: key, cwd: cwd, messages: result.Messages, err: err}
 	}
 }
 
-func loadMessageHistoryForConversation(ctx context.Context, conversationKey string, store *messagehistory.Store, scopeCWD string) tea.Cmd {
+// Keep submissions searchable immediately, even when the runner cannot persist them.
+func (m *model) recordSubmittedMessage(state *conversationState, message string) tea.Cmd {
+	state.messageHistory = trimMessageHistory(appendMessageHistoryTexts(state.messageHistory, []string{message}))
+	source, ok := m.runner.(runnerMessageHistory)
+	if !ok {
+		return nil
+	}
+	key, target := state.key, m.messageHistoryTarget(state)
+	entry := messagehistory.Entry{
+		CreatedAt:      time.Now().UTC(),
+		ConversationID: state.conversationID,
+		Profile:        state.profile,
+		Source:         "tui",
+		Text:           message,
+	}
 	return func() tea.Msg {
-		conversationKey = strings.TrimSpace(conversationKey)
-		scopeCWD = strings.TrimSpace(scopeCWD)
-		if store == nil || scopeCWD == "" {
-			return messageHistoryMsg{conversationKey: conversationKey, scopeCWD: scopeCWD}
-		}
-
-		entries, err := store.List(ctx, scopeCWD, messagehistory.MaxEntriesPerScope)
-		if err != nil {
-			return messageHistoryMsg{conversationKey: conversationKey, scopeCWD: scopeCWD, err: err}
-		}
-
-		messages := make([]string, 0, len(entries))
-		for _, entry := range entries {
-			if text := strings.TrimSpace(entry.Text); text != "" {
-				messages = append(messages, text)
-			}
-		}
-		return messageHistoryMsg{conversationKey: conversationKey, scopeCWD: scopeCWD, messages: messages}
+		ctx, cancel := context.WithTimeout(m.ctx, 10*time.Second)
+		defer cancel()
+		return messageHistorySavedMsg{conversationKey: key, err: source.AppendMessageHistory(ctx, target, entry)}
 	}
 }
 
-func (m *model) updateMessageHistoryScope(cwd string) tea.Cmd {
-	scopeCWD, err := messagehistory.ResolveScopeCWD(cwd)
-	if err != nil || strings.TrimSpace(scopeCWD) == "" || scopeCWD == m.messageHistoryScopeCWD {
-		return nil
-	}
-	m.messageHistoryScopeCWD = scopeCWD
-	m.messageHistory = nil
-	m.historySearch = nil
-	return loadMessageHistoryForConversation(m.ctx, m.key, m.messageHistoryStore, m.messageHistoryScopeCWD)
-}
-
-func (m *model) appendSubmittedMessageToHistory(message string) {
-	message = strings.TrimSpace(message)
-	if message == "" {
-		return
-	}
-	if !m.remote && strings.TrimSpace(m.messageHistoryScopeCWD) == "" && !m.initialHistoryPending {
-		if scopeCWD, err := messagehistory.ResolveScopeCWD(m.cwd); err == nil {
-			m.messageHistoryScopeCWD = scopeCWD
-		}
-	}
-	m.appendMessageHistoryTexts([]string{message})
-}
-
-func (m *model) persistSubmittedMessageCommandForState(state *conversationState, message string) tea.Cmd {
-	message = strings.TrimSpace(message)
-	store := m.messageHistoryStore
-	if state == nil || message == "" {
-		return nil
-	}
-	if m.remote {
-		source, ok := m.runner.(runnerMessageHistory)
-		if !ok {
-			return nil
-		}
-		key, target := state.key, m.messageHistoryTarget(state)
-		entry := messagehistory.Entry{CreatedAt: time.Now().UTC(), ConversationID: state.conversationID, Profile: state.profile, Source: "tui", Text: message}
-		return func() tea.Msg {
-			ctx, cancel := context.WithTimeout(m.ctx, 10*time.Second)
-			defer cancel()
-			return messageHistorySavedMsg{conversationKey: key, err: source.AppendMessageHistory(ctx, target, entry)}
-		}
-	}
-	scopeCWD := strings.TrimSpace(state.messageHistoryScopeCWD)
-	if store == nil {
-		return nil
-	}
-	conversationID := strings.TrimSpace(state.conversationID)
-	profile := strings.TrimSpace(state.profile)
-
-	return func() tea.Msg {
-		if scopeCWD == "" {
-			return nil
-		}
-		entry := messagehistory.Entry{
-			CreatedAt:      time.Now().UTC(),
-			ScopeCWD:       scopeCWD,
-			ConversationID: conversationID,
-			Profile:        profile,
-			Source:         "tui",
-			Text:           message,
-		}
-		_ = store.Append(context.Background(), entry)
-		return nil
-	}
-}
-
-func (m *model) prependMessageHistoryTexts(messages []string) {
+func (state *conversationState) prependMessageHistoryTexts(messages []string) {
 	if len(messages) == 0 {
 		return
 	}
-	merged := make([]string, 0, len(messages)+len(m.messageHistory))
+	merged := make([]string, 0, len(messages)+len(state.messageHistory))
 	merged = appendMessageHistoryTexts(merged, messages)
-	merged = appendMessageHistoryTexts(merged, m.messageHistory)
-	m.messageHistory = trimMessageHistory(merged)
-}
-
-func (m *model) appendMessageHistoryTexts(messages []string) {
-	m.messageHistory = appendMessageHistoryTexts(m.messageHistory, messages)
-	m.messageHistory = trimMessageHistory(m.messageHistory)
+	merged = appendMessageHistoryTexts(merged, state.messageHistory)
+	state.messageHistory = trimMessageHistory(merged)
 }
 
 func appendMessageHistoryTexts(history []string, messages []string) []string {

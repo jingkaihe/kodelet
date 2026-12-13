@@ -9,9 +9,7 @@ import (
 	"charm.land/bubbles/v2/textarea"
 	tea "charm.land/bubbletea/v2"
 	"github.com/jingkaihe/kodelet/pkg/chat"
-	"github.com/jingkaihe/kodelet/pkg/conversations"
 	"github.com/jingkaihe/kodelet/pkg/extensions"
-	"github.com/jingkaihe/kodelet/pkg/messagehistory"
 	convtypes "github.com/jingkaihe/kodelet/pkg/types/conversations"
 	llmtypes "github.com/jingkaihe/kodelet/pkg/types/llm"
 	"github.com/pkg/errors"
@@ -140,40 +138,25 @@ func (m *model) activateConversation(key string) (bool, tea.Cmd) {
 	return true, tea.Sequence(cmds...)
 }
 
-func (m *model) createNewConversation() tea.Cmd {
-	return m.createNewConversationAt("")
-}
-
 func (m *model) createNewConversationAt(cwd string) tea.Cmd {
 	m.nextConversationKey++
 	key := fmt.Sprintf("new:%d", m.nextConversationKey)
 	defaults := m.conversationDefaults
-	if m.remote {
-		defaults.cwd = m.remoteDefaultCWD
-		defaults.requestedCWD = ""
-	}
-	if cwd = strings.TrimSpace(cwd); cwd != "" {
-		defaults.cwd = cwd
-		defaults.requestedCWD = cwd
+	defaults.cwd = m.defaultCWD
+	defaults.requestedCWD = strings.TrimSpace(cwd)
+	if defaults.requestedCWD != "" {
+		defaults.cwd = defaults.requestedCWD
 	}
 	state := newConversationState(key, "", false, defaults)
-	if !m.remote {
-		state.messageHistoryScopeCWD, _ = messagehistory.ResolveScopeCWD(state.cwd)
-	}
 	m.conversations[key] = state
 	_, activateCmd := m.activateConversation(key)
-	cmds := []tea.Cmd{
+	return tea.Batch(
 		activateCmd,
 		m.closeConversationPicker(),
 		textarea.Blink,
-	}
-	cmds = append(cmds, m.loadRemoteSlashCommands(state))
-	if m.remote {
-		cmds = append(cmds, m.loadRemoteMessageHistory(state))
-	} else {
-		cmds = append(cmds, loadMessageHistoryForConversation(m.ctx, key, m.messageHistoryStore, state.messageHistoryScopeCWD))
-	}
-	return tea.Batch(cmds...)
+		m.loadRemoteSlashCommands(state),
+		m.loadRemoteMessageHistory(state),
+	)
 }
 
 func (m *model) openNewConversationPrompt(initialCWD string) tea.Cmd {
@@ -182,114 +165,20 @@ func (m *model) openNewConversationPrompt(initialCWD string) tea.Cmd {
 		cancelButtonText = "Back"
 	}
 
-	baseCWD := m.newConversationDefaultCWD()
-	if m.remote {
-		value := strings.TrimSpace(initialCWD)
-		helpText := "Leave blank to use the execution environment's default working directory. Relative paths and ~ are resolved on the execution host."
-		if strings.TrimSpace(baseCWD) != "" {
-			helpText = fmt.Sprintf("Leave blank to use %s. Relative paths and ~ are resolved on the execution host.", displayCWD(baseCWD))
-		}
-		return m.openUIPrompt(uiPromptState{
-			mode:                   uiPromptInput,
-			origin:                 uiPromptNewConversation,
-			title:                  "New conversation",
-			message:                "Working directory",
-			helpText:               helpText,
-			defaultValue:           value,
-			submitButtonText:       "Create",
-			cancelButtonText:       cancelButtonText,
-			newConversationCWDBase: baseCWD,
-		})
-	}
-
-	value := strings.TrimSpace(initialCWD)
-	if value == "" {
-		value = displayCWD(baseCWD)
+	helpText := "Leave blank to use the execution environment's default working directory. Relative paths and ~ are resolved on the execution host."
+	if m.defaultCWD != "" {
+		helpText = fmt.Sprintf("Leave blank to use %s. Relative paths and ~ are resolved on the execution host.", displayCWD(m.defaultCWD))
 	}
 	return m.openUIPrompt(uiPromptState{
-		mode:                   uiPromptInput,
-		origin:                 uiPromptNewConversation,
-		title:                  "New conversation",
-		message:                "Working directory",
-		helpText:               "Relative paths are resolved from the current workspace.",
-		defaultValue:           value,
-		submitButtonText:       "Create",
-		cancelButtonText:       cancelButtonText,
-		required:               true,
-		newConversationCWDBase: baseCWD,
+		mode:             uiPromptInput,
+		origin:           uiPromptNewConversation,
+		title:            "New conversation",
+		message:          "Working directory",
+		helpText:         helpText,
+		defaultValue:     strings.TrimSpace(initialCWD),
+		submitButtonText: "Create",
+		cancelButtonText: cancelButtonText,
 	})
-}
-
-func (m model) newConversationDefaultCWD() string {
-	if m.remote {
-		return strings.TrimSpace(m.remoteDefaultCWD)
-	}
-	if !m.remote && m.conversationState != nil {
-		if cwd := strings.TrimSpace(slashCommandCWDForState(m.conversationState)); cwd != "" {
-			return cwd
-		}
-	}
-	return strings.TrimSpace(m.conversationDefaults.cwd)
-}
-
-func (m *model) refreshNewConversationPromptCWD(cwd string) {
-	cwd = strings.TrimSpace(cwd)
-	if cwd == "" {
-		return
-	}
-
-	for _, prompt := range []*uiPromptState{m.activeUIPrompt, m.suspendedUIPrompt} {
-		if prompt == nil || prompt.origin != uiPromptNewConversation || prompt.mode != uiPromptInput {
-			continue
-		}
-		inputUnchanged := prompt.input.Value() == prompt.defaultValue
-		prompt.newConversationCWDBase = cwd
-		if m.remote {
-			continue
-		}
-		prompt.defaultValue = displayCWD(cwd)
-		if inputUnchanged {
-			prompt.input.SetValue(prompt.defaultValue)
-		}
-	}
-}
-
-func resolveNewConversationCWD(input, baseCWD string) (string, error) {
-	processCWD, err := chat.ResolveConfiguredDefaultCWD("")
-	if err != nil {
-		return "", err
-	}
-
-	expandedBase := strings.TrimSpace(baseCWD)
-	if expandedBase == "" {
-		expandedBase = processCWD
-	} else {
-		expandedBase, err = chat.ExpandCWDInput(expandedBase, processCWD)
-		if err != nil {
-			return "", err
-		}
-		if normalizedBase, normalizeErr := conversations.NormalizeCWD(expandedBase); normalizeErr == nil {
-			expandedBase = normalizedBase
-		}
-	}
-
-	expandedCWD, err := chat.ExpandCWDInput(input, expandedBase)
-	if err != nil {
-		return "", err
-	}
-	return conversations.NormalizeCWD(expandedCWD)
-}
-
-func newConversationCWDErrorMessage(err error) string {
-	if err == nil {
-		return ""
-	}
-	message := err.Error()
-	const missingDirectoryPrefix = "cwd directory does not exist:"
-	if path, found := strings.CutPrefix(message, missingDirectoryPrefix); found {
-		return "Directory does not exist:" + path
-	}
-	return message
 }
 
 func (m *model) ensureConversationID(state *conversationState) string {
@@ -315,9 +204,7 @@ func (m model) conversationRequest(state *conversationState) chat.ChatRequest {
 			request.Options = &llmtypes.ExecutionOptions{Model: &selected}
 		}
 		request.ReasoningEffort = state.reasoningEffort
-		if m.remote {
-			request.EnvironmentProfile = m.environmentProfile
-		}
+		request.EnvironmentProfile = m.environmentProfile
 	} else if state.reasoningEffortExplicit {
 		// Resumed conversations keep their saved effort unless one is chosen.
 		request.ReasoningEffort = state.reasoningEffort

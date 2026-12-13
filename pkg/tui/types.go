@@ -10,7 +10,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 	chat "github.com/jingkaihe/kodelet/pkg/chat"
 	"github.com/jingkaihe/kodelet/pkg/extensions"
-	"github.com/jingkaihe/kodelet/pkg/messagehistory"
 	"github.com/jingkaihe/kodelet/pkg/slashcommands"
 	llmtypes "github.com/jingkaihe/kodelet/pkg/types/llm"
 	tooltypes "github.com/jingkaihe/kodelet/pkg/types/tools"
@@ -209,7 +208,6 @@ type conversationState struct {
 	readinessStartedAt   time.Time
 	readyDuration        time.Duration
 
-	messageHistoryScopeCWD                 string
 	initialHistoryPending                  bool
 	deferSubmitUntilHistory                bool
 	submitAfterHistoryLoad                 string
@@ -297,7 +295,7 @@ type model struct {
 	conversationStream chat.ConversationStreamer
 	serverURL          string
 	remote             bool
-	remoteDefaultCWD   string
+	defaultCWD         string
 	environmentProfile string
 	profileSettings    map[string]ProfileSettings
 	extensionUI        *tuiExtensionUIHost
@@ -321,8 +319,6 @@ type model struct {
 	themeSelection string
 
 	images *tuiImages
-
-	messageHistoryStore *messagehistory.Store
 
 	viewport    viewport.Model
 	textarea    textarea.Model
@@ -463,9 +459,7 @@ type slashCommandsMsg struct {
 type messageHistoryMsg struct {
 	conversationKey string
 	cwd             string
-	scopeCWD        string
 	messages        []string
-	remote          bool
 	err             error
 }
 

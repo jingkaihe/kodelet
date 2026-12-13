@@ -147,7 +147,7 @@ func TestDeferredInitializationKeepsComposerResponsive(t *testing.T) {
 	assert.Equal(t, "work", m.profile)
 	assert.Equal(t, "high", m.reasoningEffort)
 	assert.Equal(t, "/runner/project", m.cwd)
-	assert.Equal(t, "/runner/default", m.remoteDefaultCWD)
+	assert.Equal(t, "/runner/default", m.defaultCWD)
 	assert.Equal(t, "sandbox", m.environmentProfile)
 	assert.Equal(t, DefaultThemeName, m.themeSelection)
 	assert.True(t, m.remote, "prepared settings must not enable a client-local runtime")
@@ -623,16 +623,14 @@ func TestNewModelRemoteModeKeepsDisplayWorkspaceWithoutLocalDiscovery(t *testing
 	t.Cleanup(m.cancel)
 
 	assert.True(t, m.remote)
-	assert.Nil(t, m.messageHistoryStore)
 	assert.Equal(t, "~/runner/kodelet", m.cwd)
 	assert.Empty(t, m.requestedCWD)
-	assert.Empty(t, m.messageHistoryScopeCWD)
 	assert.Equal(t, "~/runner/kodelet", displayCWD(m.cwd))
 	assert.ElementsMatch(t, []string{
 		"about", "model", "new", "reload", "rename", "sessions", "stop", "talk", "theme", "voice",
 	}, slashCommandNames(m.slashCommands))
 
-	m.createNewConversation()
+	m.createNewConversationAt("")
 	assert.ElementsMatch(t, []string{
 		"about", "model", "new", "reload", "rename", "sessions", "stop", "talk", "theme", "voice",
 	}, slashCommandNames(m.slashCommands))

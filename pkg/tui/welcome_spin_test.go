@@ -154,7 +154,7 @@ func TestWelcomeSpinStopsWhenLeavingWelcome(t *testing.T) {
 					updated, _ = m.Update(tea.WindowSizeMsg{Width: 30, Height: 10})
 					m = updated.(model)
 				case "conversation":
-					m.createNewConversation()
+					m.createNewConversationAt("")
 				case "transcript":
 					m.entries = []chatEntry{{kind: entryUser, content: "hello"}}
 				case "overlay":

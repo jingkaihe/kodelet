@@ -265,7 +265,7 @@ func TestWelcomeAnimationStopsWhenLeavingWelcome(t *testing.T) {
 				m.entries = []chatEntry{{kind: entryUser, content: "work"}}
 				m.refreshViewport(true)
 			case "new conversation":
-				m.createNewConversation()
+				m.createNewConversationAt("")
 			}
 			updated, cmd := m.Update(welcomeTickMsg(time.Now()))
 			m = updated.(model)

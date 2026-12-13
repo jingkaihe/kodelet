@@ -53,8 +53,6 @@ type uiPromptState struct {
 	required         bool
 	secret           bool
 
-	newConversationCWDBase string
-
 	options      []string
 	optionValues []string
 	selectIndex  int
@@ -564,30 +562,13 @@ func (m *model) submitUIPrompt() tea.Cmd {
 			return nil
 		}
 		if prompt.origin == uiPromptNewConversation {
-			if m.remote {
-				cwd := strings.TrimSpace(value)
-				focusCmd := m.resolveUIPrompt(extensions.UIInputResponse{Status: extensions.UIInputStatusSubmitted, Value: cwd})
-				return tea.Batch(focusCmd, m.createNewConversationAt(cwd))
-			}
-			cwd, err := resolveNewConversationCWD(value, prompt.newConversationCWDBase)
-			if err != nil {
-				return m.addUINotification(uiNotification{
-					conversationKey: m.activeConversationKey,
-					level:           uiNotificationError,
-					title:           "Working directory unavailable",
-					message:         newConversationCWDErrorMessage(err),
-				})
-			}
+			cwd := strings.TrimSpace(value)
 			focusCmd := m.resolveUIPrompt(extensions.UIInputResponse{Status: extensions.UIInputStatusSubmitted, Value: cwd})
 			return tea.Batch(focusCmd, m.createNewConversationAt(cwd))
 		}
 		return m.resolveUIPrompt(extensions.UIInputResponse{Status: extensions.UIInputStatusSubmitted, Value: value})
 	case uiPromptConfirm:
-		focusCmd := m.resolveUIPrompt(extensions.UIInputResponse{Status: extensions.UIInputStatusSubmitted, Confirmed: true, Value: "true"})
-		if prompt.origin == uiPromptNewConversation {
-			return tea.Batch(focusCmd, m.createNewConversation())
-		}
-		return focusCmd
+		return m.resolveUIPrompt(extensions.UIInputResponse{Status: extensions.UIInputStatusSubmitted, Confirmed: true, Value: "true"})
 	case uiPromptSelect:
 		if len(prompt.options) == 0 {
 			return nil
