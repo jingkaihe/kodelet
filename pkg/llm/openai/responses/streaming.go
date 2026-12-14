@@ -699,11 +699,6 @@ func (t *Thread) executeFunctionCall(ctx context.Context, call functionCallInvoc
 	return execution
 }
 
-// updateUsage updates the thread's usage statistics from a response.
-func (t *Thread) updateUsage(usage responses.ResponseUsage, model string) {
-	t.updateUsageAccounting(usage, model, "", true, 0)
-}
-
 // updateUsageWithLocalInput includes client-produced input items, such as
 // function outputs, that were appended after the server calculated response usage.
 func (t *Thread) updateUsageWithLocalInput(

@@ -76,8 +76,8 @@ func TestResponsesTransportTimeoutErrorIsRetryable(t *testing.T) {
 	err := &responsesTransportTimeoutError{operation: "connect Responses API websocket", timeout: time.Second}
 
 	assert.NotErrorIs(t, err, context.DeadlineExceeded)
-	assert.True(t, isRetryableResponsesStreamError(err))
-	assert.True(t, isRetryableResponsesStreamError(&responsesStreamIdleTimeoutError{transport: "websocket", timeout: time.Second}))
+	assert.True(t, hasRetryPolicy(err))
+	assert.True(t, hasRetryPolicy(&responsesStreamIdleTimeoutError{transport: "websocket", timeout: time.Second}))
 }
 
 func TestResponsesWebSocketTransportTimesOutIdleStream(t *testing.T) {

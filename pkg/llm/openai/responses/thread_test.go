@@ -116,6 +116,13 @@ func extractInputItemImageURLs(item openairesponses.ResponseInputItemUnionParam)
 	return urls
 }
 
+// hasRetryPolicy reports whether the retry policy can retry
+// err. Server-directed failures still need Retry-After advice.
+func hasRetryPolicy(err error) bool {
+	policy, _ := classifyResponsesRetry(err)
+	return policy != responsesRetryNever
+}
+
 func TestRequestToolsNativeSearch(t *testing.T) {
 	t.Setenv("OPENAI_API_BASE", "")
 	for _, tt := range []struct {
@@ -659,7 +666,7 @@ func TestIsRetryableResponsesStreamErrorClassifiesSDKStreamErrors(t *testing.T) 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			err := &ssestream.StreamError{Event: ssestream.Event{Data: []byte(tt.payload)}}
-			assert.Equal(t, tt.retryable, isRetryableResponsesStreamError(err))
+			assert.Equal(t, tt.retryable, hasRetryPolicy(err))
 		})
 	}
 }
@@ -877,8 +884,8 @@ func mockCompletedStream(
 
 // Capture the request built by a successful exchange without reading a response.
 func captureExchangeParams(
-	t *testing.T,
 	ctx context.Context,
+	t *testing.T,
 	thread *Thread,
 	opt llmtypes.MessageOpt,
 ) (openairesponses.ResponseNewParams, *llmtypes.StringCollectorHandler) {
@@ -905,7 +912,7 @@ func TestProcessMessageExchangeInjectsPendingSteer(t *testing.T) {
 	thread := newThreadWithUserMessage(config, "conv-test", "hello")
 	thread.SetStorage(base.Storage{Steering: steerStore})
 
-	capturedParams, handler := captureExchangeParams(t, t.Context(), thread, llmtypes.MessageOpt{NoToolUse: true})
+	capturedParams, handler := captureExchangeParams(t.Context(), t, thread, llmtypes.MessageOpt{NoToolUse: true})
 
 	_, history := splitRequestSystemPrompt(t, capturedParams)
 	require.Len(t, history, 2)
@@ -932,7 +939,7 @@ func TestProcessMessageExchangeInjectsPendingSteerWithImages(t *testing.T) {
 	}
 	thread.SetStorage(base.Storage{Steering: steerStore})
 
-	capturedParams, handler := captureExchangeParams(t, t.Context(), thread, llmtypes.MessageOpt{NoToolUse: true})
+	capturedParams, handler := captureExchangeParams(t.Context(), t, thread, llmtypes.MessageOpt{NoToolUse: true})
 
 	_, history := splitRequestSystemPrompt(t, capturedParams)
 	require.Len(t, history, 1)
@@ -956,7 +963,7 @@ func TestProcessMessageExchangeRegistersNativeOpenAISearchToolInRequest(t *testi
 	thread := newThreadWithUserMessage(config, "conv-test", "hello")
 	thread.SetState(tools.NewBasicState(context.Background(), tools.WithLLMConfig(config)))
 
-	capturedParams, _ := captureExchangeParams(t, t.Context(), thread, llmtypes.MessageOpt{})
+	capturedParams, _ := captureExchangeParams(t.Context(), t, thread, llmtypes.MessageOpt{})
 
 	foundWebSearch := false
 	for _, toolDef := range capturedParams.Tools {

@@ -168,10 +168,7 @@ func TestSaveConversationMessageCleanup(t *testing.T) {
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			thread := createTestThread()
-			thread.messages = tt.messages
-			thread.cleanupOrphanedMessages()
-			assert.Equal(t, tt.want, thread.messages)
+			assert.Equal(t, tt.want, cleanedAnthropicMessages(tt.messages))
 		})
 	}
 }
@@ -455,9 +452,7 @@ func TestIsEmptyContentBlock(t *testing.T) {
 }
 
 func TestCleanupPreservesAdaptiveThinkingFinalAnswer(t *testing.T) {
-	thread, err := NewAnthropicThread(llmtypes.Config{Model: anthropic.ModelClaudeOpus5})
-	require.NoError(t, err)
-	thread.messages = []anthropic.MessageParam{
+	messages := []anthropic.MessageParam{
 		anthropic.NewUserMessage(anthropic.NewTextBlock("do the thing")),
 		anthropic.NewAssistantMessage(
 			anthropic.NewThinkingBlock("signature", ""),
@@ -465,10 +460,10 @@ func TestCleanupPreservesAdaptiveThinkingFinalAnswer(t *testing.T) {
 		),
 	}
 
-	thread.cleanupOrphanedMessages()
+	cleaned := cleanedAnthropicMessages(messages)
 
-	require.Len(t, thread.messages, 2)
-	blocks := thread.messages[1].Content
+	require.Len(t, cleaned, 2)
+	blocks := cleaned[1].Content
 	require.Len(t, blocks, 2)
 	require.NotNil(t, blocks[0].OfThinking)
 	require.NotNil(t, blocks[1].OfText)

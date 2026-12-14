@@ -180,10 +180,6 @@ func loadCopilotPlatformDefaultsWithContext(ctx context.Context) (*llmtypes.Cust
 	return copilotdefaults.LoadPlatformDefaults(ctx)
 }
 
-func buildCopilotPlatformDefaults(entries []auth.CopilotModelCatalogEntry) (*llmtypes.CustomModels, llmtypes.CustomPricing) {
-	return copilotdefaults.BuildPlatformDefaults(entries)
-}
-
 // loadOpenAIPlatformDefaults loads the complete OpenAI platform defaults.
 func loadOpenAIPlatformDefaults() (*llmtypes.CustomModels, llmtypes.CustomPricing) {
 	return loadOpenAIPlatformDefaultsForServiceTier("")
@@ -214,10 +210,6 @@ func loadOpenAIPlatformDefaultsForServiceTier(serviceTier llmtypes.OpenAIService
 	}
 
 	return models, pricing
-}
-
-func loadCodexPlatformDefaults() (*llmtypes.CustomModels, llmtypes.CustomPricing) {
-	return loadCodexPlatformDefaultsForServiceTier("")
 }
 
 func loadCodexPlatformDefaultsForServiceTier(serviceTier llmtypes.OpenAIServiceTier) (*llmtypes.CustomModels, llmtypes.CustomPricing) {

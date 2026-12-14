@@ -100,10 +100,6 @@ func cleanedAnthropicMessagesForFork(messages []anthropic.MessageParam) []anthro
 	return cleaned
 }
 
-func (t *Thread) cleanupOrphanedMessages() {
-	t.messages = cleanedAnthropicMessages(t.messages)
-}
-
 func (t *Thread) messageHistory() base.MessageHistory[anthropic.MessageParam] {
 	return base.MessageHistory[anthropic.MessageParam]{
 		Thread:       t.Thread,

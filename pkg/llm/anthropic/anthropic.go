@@ -1065,14 +1065,6 @@ func (t *Thread) anthropicReasoningEffortForModel(model anthropic.Model, configu
 	return anthropicReasoningEffort(configured, isXhighEffortModel(model))
 }
 
-func anthropicReasoningEffortForModel(model anthropic.Model, configured string) (anthropic.OutputConfigEffort, bool) {
-	if !isAdaptiveThinkingModel(model) {
-		return "", false
-	}
-
-	return anthropicReasoningEffort(configured, isXhighEffortModel(model))
-}
-
 func anthropicReasoningEffort(configured string, supportsXhigh bool) (anthropic.OutputConfigEffort, bool) {
 	switch strings.ToLower(strings.TrimSpace(configured)) {
 	case "", "medium":
@@ -1590,13 +1582,4 @@ func (t *Thread) processImageFile(filePath string) (*anthropic.ContentBlockParam
 		Data:      base64Data,
 	})
 	return &block, nil
-}
-
-// getMediaTypeFromExtension returns the Anthropic media type for supported image formats only
-func getMediaTypeFromExtension(ext string) (anthropic.Base64ImageSourceMediaType, error) {
-	mimeType, err := base.ImageMIMETypeFromExtension(ext)
-	if err != nil {
-		return "", err
-	}
-	return mimeTypeToAnthropicMediaType(mimeType)
 }

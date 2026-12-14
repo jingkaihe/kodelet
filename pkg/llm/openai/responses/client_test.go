@@ -497,7 +497,7 @@ func TestProcessMessageExchangeMirrorsCodexPromptCachingRequestShape(t *testing.
 		{Type: "message", Role: "user", Content: "hello 2"},
 	}
 
-	capturedParams, _ := captureExchangeParams(t, t.Context(), thread, llmtypes.MessageOpt{NoToolUse: true})
+	capturedParams, _ := captureExchangeParams(t.Context(), t, thread, llmtypes.MessageOpt{NoToolUse: true})
 
 	systemPrompt, history := splitRequestSystemPrompt(t, capturedParams)
 	assert.Equal(t, "system", systemPrompt)
@@ -716,7 +716,7 @@ func TestProcessMessageExchangeGPT6(t *testing.T) {
 					reasoningEffort: shared.ReasoningEffortMax,
 					isCodex:         platform == "codex",
 				}
-				captured, _ := captureExchangeParams(t, t.Context(), thread, llmtypes.MessageOpt{NoToolUse: true})
+				captured, _ := captureExchangeParams(t.Context(), t, thread, llmtypes.MessageOpt{NoToolUse: true})
 				body := responseParamsBody(t, captured)
 				assert.Equal(t, model, body["model"])
 				assert.Equal(t, map[string]any{"effort": "max", "summary": "auto"}, body["reasoning"])
@@ -746,7 +746,7 @@ func TestProcessMessageExchangeSetsConfiguredServiceTier(t *testing.T) {
 	thread := newThreadWithUserMessage(config, "conv-test", "hello")
 	thread.isCodex = true
 
-	capturedParams, _ := captureExchangeParams(t, t.Context(), thread, llmtypes.MessageOpt{NoToolUse: true})
+	capturedParams, _ := captureExchangeParams(t.Context(), t, thread, llmtypes.MessageOpt{NoToolUse: true})
 	assert.Equal(t, openairesponses.ResponseNewParamsServiceTierPriority, capturedParams.ServiceTier)
 }
 
@@ -779,7 +779,7 @@ func TestProcessMessageExchangeSetsTextVerbosity(t *testing.T) {
 				responseMessageItem(openairesponses.EasyInputMessageRoleUser, "hello"),
 			}
 
-			capturedParams, _ := captureExchangeParams(t, t.Context(), thread, llmtypes.MessageOpt{NoToolUse: true})
+			capturedParams, _ := captureExchangeParams(t.Context(), t, thread, llmtypes.MessageOpt{NoToolUse: true})
 			assert.Equal(t, tt.expected, capturedParams.Text.Verbosity)
 
 			body, err := capturedParams.MarshalJSON()

@@ -41,11 +41,6 @@ func NewThread(config llmtypes.Config) (llmtypes.Thread, error) {
 	return NewOpenAIThread(config)
 }
 
-// shouldUseResponsesAPI determines whether to use the Responses API based on configuration.
-func shouldUseResponsesAPI(config llmtypes.Config) bool {
-	return resolveAPIMode(config) == llmtypes.OpenAIAPIModeResponses
-}
-
 // ExtractResponsesMessages extracts messages from Responses API conversation data.
 // This is a wrapper around the responses package's ExtractMessages function.
 func ExtractResponsesMessages(rawMessages []byte, toolResults map[string]tooltypes.StructuredToolResult) ([]llmtypes.Message, error) {

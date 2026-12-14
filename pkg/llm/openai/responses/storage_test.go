@@ -639,7 +639,7 @@ func TestRemoteCompactionV2PersistsLoadsAndReplaysFollowUp(t *testing.T) {
 
 	restored.AddUserMessage(context.Background(), "follow up")
 	expectedInferenceInput := restored.inputItemsSnapshot()
-	captured, _ := captureExchangeParams(t, t.Context(), restored, llmtypes.MessageOpt{NoToolUse: true})
+	captured, _ := captureExchangeParams(t.Context(), t, restored, llmtypes.MessageOpt{NoToolUse: true})
 	_, capturedHistory := splitRequestSystemPrompt(t, captured)
 	assert.JSONEq(t, string(mustJSON(t, expectedInferenceInput)), string(mustJSON(t, capturedHistory)))
 	require.Len(t, capturedHistory, 3)
@@ -745,7 +745,7 @@ func TestCodexWindowGenerationPersistsAcrossCompactionAndLoad(t *testing.T) {
 
 	restored.AddUserMessage(context.Background(), "follow up")
 	ctx := context.WithValue(t.Context(), codexTurnIDContextKey{}, "turn-after-load")
-	captured, _ := captureExchangeParams(t, ctx, restored, llmtypes.MessageOpt{NoToolUse: true})
+	captured, _ := captureExchangeParams(ctx, t, restored, llmtypes.MessageOpt{NoToolUse: true})
 	clientMetadata := codexClientMetadataFromParams(t, captured)
 	assert.Equal(t, "conv-window:1", clientMetadata[auth.CodexWindowIDHeader])
 	turnMetadata := codexTurnMetadataFromClientMetadata(t, clientMetadata)

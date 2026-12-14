@@ -192,7 +192,7 @@ func TestParseResponsesWebSocketEventErrorSupportsStandardAndWrappedFields(t *te
 			assert.Equal(t, tt.code, eventErr.code)
 			assert.Equal(t, tt.message, eventErr.message)
 			assert.Equal(t, tt.message, eventErr.Error())
-			assert.Equal(t, tt.retryable, isRetryableResponsesStreamError(err))
+			assert.Equal(t, tt.retryable, hasRetryPolicy(err))
 		})
 	}
 }
@@ -649,7 +649,7 @@ func TestResponsesWebSocketTransportReconnectsAfterConnectionLimit(t *testing.T)
 	var eventErr *responsesWebSocketEventError
 	require.ErrorAs(t, first.Err(), &eventErr)
 	assert.Equal(t, "websocket_connection_limit_reached", eventErr.code)
-	assert.True(t, isRetryableResponsesStreamError(first.Err()))
+	assert.True(t, hasRetryPolicy(first.Err()))
 	require.NoError(t, first.Close())
 
 	second, secondGeneration, err := transport.Stream(context.Background(), paramsFactory, nil, nil)

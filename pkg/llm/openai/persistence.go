@@ -17,14 +17,6 @@ import (
 	tooltypes "github.com/jingkaihe/kodelet/pkg/types/tools"
 )
 
-// cleanupOrphanedMessages removes orphaned messages from the end of the message list.
-// This includes:
-// - Empty messages (messages with no content and no tool calls)
-// - Assistant messages containing tool calls that are not followed by tool result messages
-func (t *Thread) cleanupOrphanedMessages() {
-	t.messages = cleanedOpenAIMessages(t.messages)
-}
-
 func cleanedOpenAIMessages(messages []openai.ChatCompletionMessage) []openai.ChatCompletionMessage {
 	cleaned := slices.Clone(messages)
 	for len(cleaned) > 0 {

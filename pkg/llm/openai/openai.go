@@ -44,10 +44,6 @@ func IsOpenAIModel(model string) bool {
 }
 
 func isRetryableError(err error) bool {
-	if err == nil {
-		return false
-	}
-
 	var apiErr *openai.APIError
 	if errors.As(err, &apiErr) {
 		statusCode := apiErr.HTTPStatusCode
@@ -55,15 +51,7 @@ func isRetryableError(err error) bool {
 	}
 
 	var httpErr *openai.RequestError
-	if errors.As(err, &httpErr) {
-		return true
-	}
-
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		return false
-	}
-
-	return false
+	return errors.As(err, &httpErr)
 }
 
 // isReasoningModelDynamic checks if a model supports reasoning using custom configuration
@@ -1261,11 +1249,6 @@ func (t *Thread) processImageFile(filePath string) (*openai.ChatMessagePart, err
 	return part, nil
 }
 
-// getImageMediaType returns the MIME type for supported image formats
-func getImageMediaType(ext string) (string, error) {
-	return base.ImageMIMETypeFromExtension(ext)
-}
-
 func (t *Thread) getExtraHeaders(opt llmtypes.MessageOpt) map[string]string {
 	var headers map[string]string
 
@@ -1333,23 +1316,4 @@ func (t *Thread) buildClientConfig() openai.ClientConfig {
 	}
 
 	return clientConfig
-}
-
-func (t *Thread) getPromptCacheHeaders(opt llmtypes.MessageOpt) map[string]string {
-	headers := t.getExtraHeaders(opt)
-	if len(headers) == 0 {
-		return nil
-	}
-
-	cacheHeaders := make(map[string]string)
-	for key, value := range headers {
-		if strings.EqualFold(key, "x-session-affinity") {
-			cacheHeaders[key] = value
-		}
-	}
-	if len(cacheHeaders) == 0 {
-		return nil
-	}
-
-	return cacheHeaders
 }

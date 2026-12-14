@@ -91,7 +91,7 @@ func TestInvocationAndModelSpans(t *testing.T) {
 	for _, span := range spans {
 		for _, attr := range span.Attributes() {
 			assert.NotEqual(t, attribute.Key("gen_ai.usage.input_tokens"), attr.Key)
-			assert.NotContains(t, attr.Value.Emit(), prompt)
+			assert.NotContains(t, attr.Value.String(), prompt)
 		}
 	}
 }

@@ -3,13 +3,11 @@ package llm
 import (
 	"github.com/jingkaihe/kodelet/pkg/conversations"
 	convtypes "github.com/jingkaihe/kodelet/pkg/types/conversations"
-	tooltypes "github.com/jingkaihe/kodelet/pkg/types/tools"
 )
 
 const (
 	DefaultMaxToolResultCharacters = conversations.DefaultMaxToolResultCharacters
 	DefaultMaxToolResultBytes      = conversations.DefaultMaxToolResultBytes
-	toolResultTruncationMarker     = conversations.ToolResultTruncationMarker
 )
 
 // ConversationMarkdownOptions controls markdown rendering for stored conversations.
@@ -22,12 +20,4 @@ func RenderConversationRecordMarkdown(record convtypes.ConversationRecord, opts 
 		return "", err
 	}
 	return conversations.RenderMarkdown(messages, record.ToolResults, opts), nil
-}
-
-func renderConversationEntriesMarkdown(
-	messages []conversations.StreamableMessage,
-	toolResults map[string]tooltypes.StructuredToolResult,
-	opts ConversationMarkdownOptions,
-) string {
-	return conversations.RenderMarkdown(messages, toolResults, opts)
 }

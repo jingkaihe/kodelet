@@ -1194,13 +1194,6 @@ func (t *Thread) sleepBeforeResponsesRetry(ctx context.Context, delay time.Durat
 // responsesRetrySleepFunc is replaced in tests so retries do not wait in real time.
 var responsesRetrySleepFunc = responsesRetrySleep
 
-// isRetryableResponsesStreamError reports whether the retry policy can retry
-// err. Server-directed failures still need Retry-After advice.
-func isRetryableResponsesStreamError(err error) bool {
-	policy, _ := classifyResponsesRetry(err)
-	return policy != responsesRetryNever
-}
-
 func isPermanentResponsesErrorCode(code string) bool {
 	switch normalizeResponsesErrorCode(code) {
 	case "invalid_prompt", "context_length_exceeded", "insufficient_quota", "usage_not_included", "usage_limit_reached", "cyber_policy":

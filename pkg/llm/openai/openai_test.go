@@ -204,42 +204,6 @@ func TestExtractMessagesWithMultipleToolResults(t *testing.T) {
 
 // Image Processing Tests
 
-func TestGetImageMediaType(t *testing.T) {
-	tests := []struct {
-		ext      string
-		expected string
-		hasError bool
-	}{
-		{".jpg", "image/jpeg", false},
-		{".jpeg", "image/jpeg", false},
-		{".JPG", "image/jpeg", false},
-		{".JPEG", "image/jpeg", false},
-		{".png", "image/png", false},
-		{".PNG", "image/png", false},
-		{".gif", "image/gif", false},
-		{".GIF", "image/gif", false},
-		{".webp", "image/webp", false},
-		{".WEBP", "image/webp", false},
-		{".txt", "", true},
-		{".doc", "", true},
-		{".pdf", "", true},
-		{"", "", true},
-	}
-
-	for _, test := range tests {
-		t.Run(test.ext, func(t *testing.T) {
-			mediaType, err := getImageMediaType(test.ext)
-			if test.hasError {
-				assert.Error(t, err)
-				assert.Empty(t, mediaType)
-			} else {
-				assert.NoError(t, err)
-				assert.Equal(t, test.expected, mediaType)
-			}
-		})
-	}
-}
-
 func testImagePart(url string) openai.ChatMessagePart {
 	return openai.ChatMessagePart{
 		Type:     openai.ChatMessagePartTypeImageURL,
@@ -434,93 +398,6 @@ func TestShouldAutoCompactOpenAI(t *testing.T) {
 	}
 }
 
-func TestCompactContextIntegrationOpenAI(t *testing.T) {
-	// Skip if no API key is available
-	if os.Getenv("OPENAI_API_KEY") == "" {
-		t.Skip("OPENAI_API_KEY not set, skipping integration test")
-	}
-
-	t.Run("real compact context with API call", func(t *testing.T) {
-		thread, err := NewOpenAIThread(llm.Config{
-			Model:     "gpt-4o-mini", // Use faster/cheaper model for testing
-			MaxTokens: 1000,          // Limit tokens for test
-		})
-		require.NoError(t, err)
-
-		// Set up some realistic conversation history
-		thread.AddUserMessage(context.Background(), "Help me understand JavaScript closures", []string{}...)
-		thread.messages = append(thread.messages, openai.ChatCompletionMessage{
-			Role:    openai.ChatMessageRoleAssistant,
-			Content: "Closures are a fundamental concept in JavaScript. A closure is created when a function is defined inside another function and has access to the outer function's variables.",
-		})
-		thread.AddUserMessage(context.Background(), "Can you give me a simple example?", []string{}...)
-		thread.messages = append(thread.messages, openai.ChatCompletionMessage{
-			Role:    openai.ChatMessageRoleAssistant,
-			Content: "Sure! Here's a simple example: function outer() { let x = 10; return function inner() { return x; }; } const closure = outer(); console.log(closure()); // outputs 10",
-		})
-
-		// Add some tool results to verify they get cleared
-		thread.ToolResults = map[string]tooltypes.StructuredToolResult{
-			"tool1": {ToolName: "test_tool", Success: true, Timestamp: time.Now()},
-			"tool2": {ToolName: "another_tool", Success: false, Error: "test error", Timestamp: time.Now()},
-		}
-
-		// Record initial state
-		initialMessageCount := len(thread.messages)
-		initialToolResultCount := len(thread.ToolResults)
-
-		// Verify we have multiple messages and tool results
-		assert.Greater(t, initialMessageCount, 2, "Should have multiple messages for meaningful test")
-		assert.Greater(t, initialToolResultCount, 0, "Should have tool results to verify clearing")
-
-		// Call the real CompactContext method
-		err = thread.CompactContext(context.Background())
-		require.NoError(t, err, "CompactContext should succeed with real API")
-
-		// Verify the compacting worked
-		assert.Equal(t, 1, len(thread.messages), "Should be compacted to single user message")
-		assert.Equal(t, initialToolResultCount, len(thread.ToolResults), "Historical tool results should be preserved")
-
-		// Verify the single remaining message is a user message containing a summary
-		if len(thread.messages) > 0 {
-			assert.Equal(t, openai.ChatMessageRoleUser, thread.messages[0].Role)
-			assert.Greater(t, len(thread.messages[0].Content), 50, "Compact summary should be substantial")
-			assert.Contains(t, thread.messages[0].Content, "JavaScript", "Summary should mention the context discussed")
-		}
-	})
-
-	t.Run("compact context preserves thread functionality", func(t *testing.T) {
-		// Skip if no API key is available
-		if os.Getenv("OPENAI_API_KEY") == "" {
-			t.Skip("OPENAI_API_KEY not set, skipping integration test")
-		}
-
-		thread, err := NewOpenAIThread(llm.Config{
-			Model:     "gpt-4o-mini",
-			MaxTokens: 500,
-		})
-		require.NoError(t, err)
-
-		// Add some conversation history
-		thread.AddUserMessage(context.Background(), "What is the capital of France?", []string{}...)
-		thread.messages = append(thread.messages, openai.ChatCompletionMessage{
-			Role:    openai.ChatMessageRoleAssistant,
-			Content: "The capital of France is Paris.",
-		})
-
-		// Compact the context
-		err = thread.CompactContext(context.Background())
-		require.NoError(t, err)
-
-		// Verify thread is still functional by sending a new message
-		thread.AddUserMessage(context.Background(), "What about Germany?", []string{}...)
-
-		// Should now have 2 messages: the compact summary + new user message
-		assert.Equal(t, 2, len(thread.messages))
-		assert.Equal(t, openai.ChatMessageRoleUser, thread.messages[1].Role)
-	})
-}
-
 func TestIsRetryableError(t *testing.T) {
 	for _, tt := range []struct {
 		status int
@@ -550,29 +427,20 @@ func TestIsRetryableError(t *testing.T) {
 	assert.False(t, isRetryableError(errors.New("some other error")))
 }
 
-func TestGetPromptCacheHeaders(t *testing.T) {
-	configWithManualCache := llm.Config{OpenAI: &llm.OpenAIConfig{ManualCache: true}}
-	thread := &Thread{Thread: base.NewThread(configWithManualCache, "conv-test")}
-
-	headers := thread.getPromptCacheHeaders(llm.MessageOpt{PromptCache: true})
-	require.NotNil(t, headers)
-	assert.Equal(t, "conv-test", headers["x-session-affinity"])
+func TestManualPromptCacheRequiresConversation(t *testing.T) {
+	config := llm.Config{OpenAI: &llm.OpenAIConfig{ManualCache: true}}
+	thread := &Thread{Thread: base.NewThread(config, "conv-test")}
+	opt := llm.MessageOpt{PromptCache: true}
+	assert.Equal(t, "conv-test", thread.getExtraHeaders(opt)["x-session-affinity"])
+	assert.Empty(t, thread.getExtraHeaders(llm.MessageOpt{}))
 
 	thread.SetConversationID("")
-	headersWithoutConversation := thread.getPromptCacheHeaders(llm.MessageOpt{PromptCache: true})
-	assert.Nil(t, headersWithoutConversation)
-
+	assert.Empty(t, thread.getExtraHeaders(opt))
 	thread.SetConversationID("conv-test")
-	noCacheHeaders := thread.getPromptCacheHeaders(llm.MessageOpt{PromptCache: false})
-	assert.Nil(t, noCacheHeaders)
-
 	thread.Config.OpenAI.ManualCache = false
-	headersWithManualCacheDisabled := thread.getPromptCacheHeaders(llm.MessageOpt{PromptCache: true})
-	assert.Nil(t, headersWithManualCacheDisabled)
-
+	assert.Empty(t, thread.getExtraHeaders(opt))
 	thread.Config.OpenAI = nil
-	headersWithoutOpenAIConfig := thread.getPromptCacheHeaders(llm.MessageOpt{PromptCache: true})
-	assert.Nil(t, headersWithoutOpenAIConfig)
+	assert.Empty(t, thread.getExtraHeaders(opt))
 }
 
 func TestChatCompletionTracing(t *testing.T) {
@@ -1679,4 +1547,57 @@ func toolNamesForOpenAITest(tools []tooltypes.Tool) []string {
 		names = append(names, tool.Name())
 	}
 	return names
+}
+
+func TestCompactContextOpenAI(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "test-key")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/v1/chat/completions", r.URL.Path)
+		var req openai.ChatCompletionRequest
+		if !assert.NoError(t, json.NewDecoder(r.Body).Decode(&req)) {
+			return
+		}
+		if assert.Greater(t, len(req.Messages), 2) {
+			assert.Equal(t, "Explain JavaScript closures.", req.Messages[len(req.Messages)-3].Content)
+		}
+		assert.True(t, req.Stream)
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, `data: {"choices":[{"delta":{"role":"assistant","content":"JavaScript closure summary"},"finish_reason":"stop"}]}
+
+data: [DONE]
+
+`)
+	}))
+	defer server.Close()
+	t.Setenv("OPENAI_API_BASE", server.URL+"/v1")
+	assertCompactedConversation(t, "JavaScript closure summary")
+}
+
+func TestCompactContextIntegrationOpenAI(t *testing.T) {
+	if os.Getenv("KODELET_OPENAI_INTEGRATION_TESTS") != "1" || os.Getenv("OPENAI_API_KEY") == "" {
+		t.Skip("set KODELET_OPENAI_INTEGRATION_TESTS=1 with OPENAI_API_KEY to run live Chat Completions tests")
+	}
+	assertCompactedConversation(t, "JavaScript")
+}
+
+func assertCompactedConversation(t *testing.T, want string) {
+	t.Helper()
+	thread, err := NewOpenAIThread(llm.Config{Model: "gpt-4o-mini", MaxTokens: 1000})
+	require.NoError(t, err)
+	thread.messages = []openai.ChatCompletionMessage{
+		{Role: openai.ChatMessageRoleUser, Content: "Explain JavaScript closures."},
+		{Role: openai.ChatMessageRoleAssistant, Content: "Closures let a JavaScript function access variables in its outer scope."},
+	}
+	thread.SetStructuredToolResult("call", tooltypes.StructuredToolResult{ToolName: "bash", Success: true})
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	require.NoError(t, thread.CompactContext(ctx))
+	require.Len(t, thread.messages, 1)
+	assert.Equal(t, openai.ChatMessageRoleUser, thread.messages[0].Role)
+	assert.Contains(t, thread.messages[0].Content, want)
+	assert.Contains(t, thread.GetStructuredToolResults(), "call")
+	thread.AddUserMessage(t.Context(), "Can you give me an example?")
+	require.Len(t, thread.messages, 2)
+	require.Len(t, thread.messages[1].MultiContent, 1)
+	assert.Equal(t, "Can you give me an example?", thread.messages[1].MultiContent[0].Text)
 }

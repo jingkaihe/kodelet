@@ -116,9 +116,8 @@ func TestSaveConversationMessageCleanup(t *testing.T) {
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			thread := &Thread{messages: slices.Concat(tt.keep, tt.drop)}
-			thread.cleanupOrphanedMessages()
-			assert.Equal(t, tt.keep, thread.messages)
+			messages := slices.Concat(tt.keep, tt.drop)
+			assert.Equal(t, tt.keep, cleanedOpenAIMessages(messages))
 		})
 	}
 }

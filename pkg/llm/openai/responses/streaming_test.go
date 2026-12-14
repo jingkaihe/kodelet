@@ -1207,7 +1207,7 @@ func TestUsageMetricsRecordPerResponseIncrements(t *testing.T) {
 			for range 2 {
 				switch mode {
 				case "ordinary":
-					thread.updateUsage(usage, "call-model")
+					thread.updateUsageWithLocalInput(usage, "call-model", "", 0)
 				case "local input":
 					thread.updateUsageWithLocalInput(usage, "call-model", "", 4000)
 				case "compaction":
@@ -1258,20 +1258,20 @@ func TestUpdateUsageAccumulatesCachedTokensLikeCodexTotals(t *testing.T) {
 		},
 	}
 
-	thread.updateUsage(responses.ResponseUsage{
+	thread.updateUsageWithLocalInput(responses.ResponseUsage{
 		InputTokens:  100,
 		OutputTokens: 10,
 		InputTokensDetails: responses.ResponseUsageInputTokensDetails{
 			CachedTokens: 2400,
 		},
-	}, "gpt-4.1")
-	thread.updateUsage(responses.ResponseUsage{
+	}, "gpt-4.1", "", 0)
+	thread.updateUsageWithLocalInput(responses.ResponseUsage{
 		InputTokens:  120,
 		OutputTokens: 20,
 		InputTokensDetails: responses.ResponseUsageInputTokensDetails{
 			CachedTokens: 143900,
 		},
-	}, "gpt-4.1")
+	}, "gpt-4.1", "", 0)
 
 	assert.Equal(t, 220, thread.Usage.InputTokens)
 	assert.Equal(t, 30, thread.Usage.OutputTokens)
@@ -1309,7 +1309,7 @@ func TestUpdateUsageUsesLongContextPricing(t *testing.T) {
 	var usage responses.ResponseUsage
 	require.NoError(t, json.Unmarshal([]byte(usageJSON), &usage))
 
-	thread.updateUsage(usage, "test-model")
+	thread.updateUsageWithLocalInput(usage, "test-model", "", 0)
 
 	assert.Equal(t, 271999, thread.Usage.InputTokens)
 	assert.Equal(t, 1, thread.Usage.CacheReadInputTokens)
@@ -1348,13 +1348,13 @@ func TestUpdateUsageAccountsCacheWriteTokensOnlyWithConfiguredRate(t *testing.T)
 	var usage responses.ResponseUsage
 	require.NoError(t, json.Unmarshal([]byte(usageJSON), &usage))
 
-	thread.updateUsage(responses.ResponseUsage{
+	thread.updateUsageWithLocalInput(responses.ResponseUsage{
 		InputTokens:  usage.InputTokens,
 		OutputTokens: usage.OutputTokens,
 		InputTokensDetails: responses.ResponseUsageInputTokensDetails{
 			CachedTokens: usage.InputTokensDetails.CachedTokens,
 		},
-	}, "test-model")
+	}, "test-model", "", 0)
 
 	assert.Equal(t, 100, thread.Usage.InputTokens)
 	assert.Equal(t, 20, thread.Usage.CacheReadInputTokens)
@@ -1376,7 +1376,7 @@ func TestUpdateUsageAccountsCacheWriteTokensOnlyWithConfiguredRate(t *testing.T)
 		},
 	}
 
-	thread.updateUsage(usage, "test-model")
+	thread.updateUsageWithLocalInput(usage, "test-model", "", 0)
 
 	assert.Equal(t, 70, thread.Usage.InputTokens)
 	assert.Equal(t, 20, thread.Usage.CacheReadInputTokens)
@@ -1588,7 +1588,7 @@ func TestProcessStreamIncompleteResponseRetriesOnlyContentFilter(t *testing.T) {
 			_, err := thread.processStream(context.Background(), stream, handler, "gpt-5.5", llmtypes.MessageOpt{})
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), "response incomplete: "+reason)
-			assert.Equal(t, retryable, isRetryableResponsesStreamError(err))
+			assert.Equal(t, retryable, hasRetryPolicy(err))
 		})
 	}
 }

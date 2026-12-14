@@ -41,41 +41,6 @@ import (
 	tooltypes "github.com/jingkaihe/kodelet/pkg/types/tools"
 )
 
-func TestGetMediaTypeFromExtension(t *testing.T) {
-	tests := []struct {
-		ext      string
-		expected anthropic.Base64ImageSourceMediaType
-		hasError bool
-	}{
-		{".jpg", anthropic.Base64ImageSourceMediaTypeImageJPEG, false},
-		{".jpeg", anthropic.Base64ImageSourceMediaTypeImageJPEG, false},
-		{".JPG", anthropic.Base64ImageSourceMediaTypeImageJPEG, false},
-		{".JPEG", anthropic.Base64ImageSourceMediaTypeImageJPEG, false},
-		{".png", anthropic.Base64ImageSourceMediaTypeImagePNG, false},
-		{".PNG", anthropic.Base64ImageSourceMediaTypeImagePNG, false},
-		{".gif", anthropic.Base64ImageSourceMediaTypeImageGIF, false},
-		{".GIF", anthropic.Base64ImageSourceMediaTypeImageGIF, false},
-		{".webp", anthropic.Base64ImageSourceMediaTypeImageWebP, false},
-		{".WEBP", anthropic.Base64ImageSourceMediaTypeImageWebP, false},
-		{".bmp", "", true},
-		{".svg", "", true},
-		{".txt", "", true},
-		{"", "", true},
-	}
-
-	for _, test := range tests {
-		t.Run(test.ext, func(t *testing.T) {
-			result, err := getMediaTypeFromExtension(test.ext)
-			if test.hasError {
-				assert.Error(t, err)
-			} else {
-				assert.NoError(t, err)
-				assert.Equal(t, test.expected, result)
-			}
-		})
-	}
-}
-
 func TestNewMessageTracing(t *testing.T) {
 	const streamStart = `event: message_start
 data: {"type":"message_start","message":{"id":"msg_trace","type":"message","role":"assistant","model":"actual-model","content":[],"usage":{"input_tokens":10,"output_tokens":0,"cache_creation_input_tokens":3,"cache_read_input_tokens":7}}}
@@ -1730,181 +1695,40 @@ func TestDisabledAdaptiveThinking(t *testing.T) {
 }
 
 func TestAnthropicReasoningEffortForModel(t *testing.T) {
-	tests := []struct {
-		name       string
+	thread := createTestThread()
+	for _, tt := range []struct {
 		model      anthropic.Model
 		configured string
-		expected   anthropic.OutputConfigEffort
-		ok         bool
+		want       anthropic.OutputConfigEffort
 	}{
-		{
-			name:       "adaptive model defaults to medium",
-			model:      anthropic.ModelClaudeOpus4_7,
-			configured: "",
-			expected:   anthropic.OutputConfigEffortMedium,
-			ok:         true,
-		},
-		{
-			name:       "opus 5.5 defaults to medium",
-			model:      anthropic.ModelClaudeOpus5_5,
-			configured: "",
-			expected:   anthropic.OutputConfigEffortMedium,
-			ok:         true,
-		},
-		{
-			name:       "sonnet 5.5 defaults to medium",
-			model:      anthropic.ModelClaudeSonnet5_5,
-			configured: "",
-			expected:   anthropic.OutputConfigEffortMedium,
-			ok:         true,
-		},
-		{
-			name:       "haiku 5.5 defaults to medium",
-			model:      anthropic.ModelClaudeHaiku5_5,
-			configured: "",
-			expected:   anthropic.OutputConfigEffortMedium,
-			ok:         true,
-		},
-		{
-			name:       "none maps to low for anthropic",
-			model:      anthropic.ModelClaudeOpus4_7,
-			configured: "none",
-			expected:   anthropic.OutputConfigEffortLow,
-			ok:         true,
-		},
-		{
-			name:       "minimal maps to low for anthropic",
-			model:      anthropic.ModelClaudeOpus4_7,
-			configured: "minimal",
-			expected:   anthropic.OutputConfigEffortLow,
-			ok:         true,
-		},
-		{
-			name:       "fable 5.1 supports xhigh",
-			model:      anthropic.ModelClaudeFable5_1,
-			configured: "xhigh",
-			expected:   anthropic.OutputConfigEffortXhigh,
-			ok:         true,
-		},
-		{
-			name:       "fable 5 supports xhigh",
-			model:      anthropic.ModelClaudeFable5,
-			configured: "xhigh",
-			expected:   anthropic.OutputConfigEffortXhigh,
-			ok:         true,
-		},
-		{
-			name:       "xhigh is preserved on opus 4.7",
-			model:      anthropic.ModelClaudeOpus4_7,
-			configured: "xhigh",
-			expected:   anthropic.OutputConfigEffortXhigh,
-			ok:         true,
-		},
-		{
-			name:       "xhigh is preserved on opus 4.8",
-			model:      anthropic.ModelClaudeOpus4_8,
-			configured: "xhigh",
-			expected:   anthropic.OutputConfigEffortXhigh,
-			ok:         true,
-		},
-		{
-			name:       "xhigh is preserved on opus 5",
-			model:      anthropic.ModelClaudeOpus5,
-			configured: "xhigh",
-			expected:   anthropic.OutputConfigEffortXhigh,
-			ok:         true,
-		},
-		{
-			name:       "xhigh is preserved on opus 5.5",
-			model:      anthropic.ModelClaudeOpus5_5,
-			configured: "xhigh",
-			expected:   anthropic.OutputConfigEffortXhigh,
-			ok:         true,
-		},
-		{
-			name:       "xhigh is preserved on sonnet 5.5",
-			model:      anthropic.ModelClaudeSonnet5_5,
-			configured: "xhigh",
-			expected:   anthropic.OutputConfigEffortXhigh,
-			ok:         true,
-		},
-		{
-			name:       "xhigh falls back to high on opus 4.6",
-			model:      anthropic.ModelClaudeOpus4_6,
-			configured: "xhigh",
-			expected:   anthropic.OutputConfigEffortHigh,
-			ok:         true,
-		},
-		{
-			name:       "haiku 5.5 supports xhigh",
-			model:      anthropic.ModelClaudeHaiku5_5,
-			configured: "xhigh",
-			expected:   anthropic.OutputConfigEffortXhigh,
-			ok:         true,
-		},
-		{
-			name:       "haiku 5.5 supports max",
-			model:      anthropic.ModelClaudeHaiku5_5,
-			configured: "max",
-			expected:   anthropic.OutputConfigEffortMax,
-			ok:         true,
-		},
-		{
-			name:       "xhigh falls back to high on sonnet 4.6",
-			model:      anthropic.ModelClaudeSonnet4_6,
-			configured: "xhigh",
-			expected:   anthropic.OutputConfigEffortHigh,
-			ok:         true,
-		},
-		{
-			name:       "fable 5 supports max effort",
-			model:      anthropic.ModelClaudeFable5,
-			configured: "max",
-			expected:   anthropic.OutputConfigEffortMax,
-			ok:         true,
-		},
-		{
-			name:       "opus 5.5 supports max effort",
-			model:      anthropic.ModelClaudeOpus5_5,
-			configured: "max",
-			expected:   anthropic.OutputConfigEffortMax,
-			ok:         true,
-		},
-		{
-			name:       "sonnet 5.5 supports max effort",
-			model:      anthropic.ModelClaudeSonnet5_5,
-			configured: "max",
-			expected:   anthropic.OutputConfigEffortMax,
-			ok:         true,
-		},
-		{
-			name:       "max is supported on adaptive models",
-			model:      anthropic.ModelClaudeSonnet4_6,
-			configured: "max",
-			expected:   anthropic.OutputConfigEffortMax,
-			ok:         true,
-		},
-		{
-			name:       "non adaptive models do not get output config",
-			model:      modelClaudeSonnet45,
-			configured: "medium",
-			expected:   "",
-			ok:         false,
-		},
-		{
-			name:       "invalid values are ignored",
-			model:      anthropic.ModelClaudeOpus4_7,
-			configured: "banana",
-			expected:   "",
-			ok:         false,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			effort, ok := anthropicReasoningEffortForModel(tt.model, tt.configured)
-			assert.Equal(t, tt.ok, ok)
-			assert.Equal(t, tt.expected, effort)
+		{anthropic.ModelClaudeOpus4_7, "", anthropic.OutputConfigEffortMedium},
+		{anthropic.ModelClaudeOpus5_5, "", anthropic.OutputConfigEffortMedium},
+		{anthropic.ModelClaudeSonnet5_5, "", anthropic.OutputConfigEffortMedium},
+		{anthropic.ModelClaudeHaiku5_5, "", anthropic.OutputConfigEffortMedium},
+		{anthropic.ModelClaudeOpus4_7, "none", anthropic.OutputConfigEffortLow},
+		{anthropic.ModelClaudeOpus4_7, "minimal", anthropic.OutputConfigEffortLow},
+		{anthropic.ModelClaudeFable5_1, "xhigh", anthropic.OutputConfigEffortXhigh},
+		{anthropic.ModelClaudeFable5, "xhigh", anthropic.OutputConfigEffortXhigh},
+		{anthropic.ModelClaudeOpus4_7, "xhigh", anthropic.OutputConfigEffortXhigh},
+		{anthropic.ModelClaudeOpus4_8, "xhigh", anthropic.OutputConfigEffortXhigh},
+		{anthropic.ModelClaudeOpus5, "xhigh", anthropic.OutputConfigEffortXhigh},
+		{anthropic.ModelClaudeOpus5_5, "xhigh", anthropic.OutputConfigEffortXhigh},
+		{anthropic.ModelClaudeSonnet5_5, "xhigh", anthropic.OutputConfigEffortXhigh},
+		{anthropic.ModelClaudeOpus4_6, "xhigh", anthropic.OutputConfigEffortHigh},
+		{anthropic.ModelClaudeHaiku5_5, "xhigh", anthropic.OutputConfigEffortXhigh},
+		{anthropic.ModelClaudeHaiku5_5, "max", anthropic.OutputConfigEffortMax},
+		{anthropic.ModelClaudeSonnet4_6, "xhigh", anthropic.OutputConfigEffortHigh},
+		{anthropic.ModelClaudeFable5, "max", anthropic.OutputConfigEffortMax},
+		{anthropic.ModelClaudeOpus5_5, "max", anthropic.OutputConfigEffortMax},
+		{anthropic.ModelClaudeSonnet5_5, "max", anthropic.OutputConfigEffortMax},
+		{anthropic.ModelClaudeSonnet4_6, "max", anthropic.OutputConfigEffortMax},
+		{modelClaudeSonnet45, "medium", ""},
+		{anthropic.ModelClaudeOpus4_7, "banana", ""},
+	} {
+		t.Run(tt.model+"/"+tt.configured, func(t *testing.T) {
+			effort, ok := thread.anthropicReasoningEffortForModel(tt.model, tt.configured)
+			assert.Equal(t, tt.want != "", ok)
+			assert.Equal(t, tt.want, effort)
 		})
 	}
 }

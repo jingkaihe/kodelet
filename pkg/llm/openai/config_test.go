@@ -5,7 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jingkaihe/kodelet/pkg/auth"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -114,7 +113,7 @@ func assertModelRates(t *testing.T, pricing llmtypes.CustomPricing, want []model
 }
 
 func TestLoadCodexPlatformDefaults(t *testing.T) {
-	models, pricing := loadCodexPlatformDefaults()
+	models, pricing := loadCustomConfiguration(llmtypes.Config{OpenAI: &llmtypes.OpenAIConfig{Platform: "codex"}})
 
 	require.NotNil(t, models)
 	require.NotNil(t, pricing)
@@ -181,33 +180,6 @@ func TestLoadCodexPlatformDefaultsFastTier(t *testing.T) {
 	})
 	assert.Zero(t, pricing["gpt-5.5"].LongContextThreshold)
 	assert.Equal(t, 0.0000125, pricing["gpt-5.6-sol"].CacheWriteInput)
-}
-
-func TestBuildCopilotPlatformDefaults(t *testing.T) {
-	models, pricing := buildCopilotPlatformDefaults([]auth.CopilotModelCatalogEntry{
-		{
-			ID: "gpt-5.4",
-			Capabilities: auth.CopilotModelCapabilities{
-				Limits:   auth.CopilotModelLimits{MaxContextWindowTokens: 400000},
-				Supports: auth.CopilotModelSupport{ReasoningEffort: []string{"low", "medium", "high"}},
-			},
-		},
-		{
-			ID: "gpt-4.1",
-			Capabilities: auth.CopilotModelCapabilities{
-				Limits: auth.CopilotModelLimits{MaxContextWindowTokens: 1047576},
-			},
-		},
-	})
-
-	require.NotNil(t, models)
-	assert.Equal(t, []string{"gpt-5.4"}, models.Reasoning)
-	assert.Equal(t, []string{"gpt-4.1"}, models.NonReasoning)
-	require.Contains(t, pricing, "gpt-5.4")
-	assert.Equal(t, 0.0, pricing["gpt-5.4"].Input)
-	assert.Equal(t, 400000, pricing["gpt-5.4"].ContextWindow)
-	require.Contains(t, pricing, "gpt-4.1")
-	assert.Equal(t, 1047576, pricing["gpt-4.1"].ContextWindow)
 }
 
 func TestLoadOpenAIPlatformDefaults(t *testing.T) {
