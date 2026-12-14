@@ -5,14 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"reflect"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/anthropics/anthropic-sdk-go/packages/param"
-	"github.com/jingkaihe/kodelet/pkg/conversations"
 	"github.com/jingkaihe/kodelet/pkg/llm/base"
 	"github.com/jingkaihe/kodelet/pkg/tools/renderers"
 	convtypes "github.com/jingkaihe/kodelet/pkg/types/conversations"
@@ -107,62 +104,29 @@ func (t *Thread) cleanupOrphanedMessages() {
 	t.messages = cleanedAnthropicMessages(t.messages)
 }
 
-// SaveConversation saves the current thread to the conversation store
-func (t *Thread) SaveConversation(ctx context.Context) error {
-	t.ConversationMu.Lock()
-	defer t.ConversationMu.Unlock()
+func (t *Thread) messageHistory() base.MessageHistory[anthropic.MessageParam] {
+	return base.MessageHistory[anthropic.MessageParam]{
+		Thread:       t.Thread,
+		Messages:     &t.messages,
+		Clean:        cleanedAnthropicMessages,
+		CleanForFork: cleanedAnthropicMessagesForFork,
+		BuildRecord:  t.buildConversationRecord,
+	}
+}
 
-	if !t.Persisted || t.Store == nil {
-		return nil
-	}
-	changes := t.PendingToolResultChanges() // before the record copies results
-	record, err := t.buildConversationRecord(ctx, cleanedAnthropicMessages(t.messages), true)
-	if err != nil {
-		return err
-	}
-	record.ChangedToolResults = changes.IDs
-	if err := t.Store.Save(ctx, record); err != nil {
-		return err
-	}
-	t.ForgetToolResultChanges(changes)
-	return nil
+// SaveConversation saves a cleaned copy of the current thread.
+func (t *Thread) SaveConversation(ctx context.Context) error {
+	return t.messageHistory().Save(ctx)
 }
 
 // SavePendingUserMessage saves an admission checkpoint without changing live history.
-// The caller must own the thread, just as when calling SendMessage.
 func (t *Thread) SavePendingUserMessage(ctx context.Context, message string, images ...string) error {
-	return t.Thread.SavePendingUserMessage(ctx, t, func(ctx context.Context) (context.Context, func()) {
-		original := t.messages
-		originalMetadata := t.GetMetadata()
-		t.messages = slices.Clone(original)
-		return ctx, func() {
-			t.messages = original
-			t.RestoreMessageMetadata(originalMetadata)
-		}
-	}, message, images...)
+	return t.messageHistory().SavePending(ctx, t, message, images...)
 }
 
 // SnapshotConversationFork captures the safe live fork source without publishing a new ID.
 func (t *Thread) SnapshotConversationFork(ctx context.Context) (convtypes.ConversationRecord, error) {
-	if t.ConversationForkBlocked() {
-		return convtypes.ConversationRecord{}, llm.ErrConversationForkUnavailable
-	}
-	t.ConversationMu.Lock()
-	defer t.ConversationMu.Unlock()
-
-	if !t.Persisted || t.Store == nil {
-		return convtypes.ConversationRecord{}, llm.ErrConversationForkUnavailable
-	}
-	messages := cleanedAnthropicMessagesForFork(t.messages)
-	record, err := t.buildConversationRecord(ctx, messages, false)
-	if err != nil {
-		return convtypes.ConversationRecord{}, err
-	}
-	if !reflect.DeepEqual(messages, t.messages) {
-		// The live breakdown includes content removed from the fork snapshot.
-		record.Usage.ContextBreakdown = nil
-	}
-	return record, nil
+	return t.messageHistory().SnapshotFork(ctx)
 }
 
 // ForkConversation snapshots the live thread into a new persisted conversation.
@@ -180,51 +144,18 @@ func (t *Thread) buildConversationRecord(ctx context.Context, messagesToSave []a
 		return convtypes.ConversationRecord{}, err
 	}
 
-	toolResults := t.GetStructuredToolResults()
-	metadata := t.GetMetadata()
-	metadata = conversations.PreserveStoredConversationName(ctx, t.Store, t.ConversationID, metadata)
-	if explicitName := conversations.ExplicitConversationName(metadata); updateThreadMetadata && explicitName != "" {
-		t.SetMetadataValue(conversations.ConversationNameMetadataKey, explicitName)
-	}
-	fallbackName, err := base.FallbackConversationName(metadata, func() ([]conversations.StreamableMessage, error) {
-		messages, err := StreamMessages(rawMessages, toolResults)
-		return base.ToConversationEntries(messages), errors.Wrap(err, "failed to parse conversation messages for naming")
-	})
-	if err != nil {
-		return convtypes.ConversationRecord{}, err
-	}
-	metadata, name := conversations.EnsureConversationName(metadata, fallbackName)
-	if automaticName := conversations.AutomaticConversationName(metadata); updateThreadMetadata && automaticName != "" {
-		t.SetMetadataValue(conversations.ConversationAutoNameMetadataKey, automaticName)
-	}
-
-	// Create a new conversation record
-	if profile := strings.TrimSpace(t.Config.Profile); profile != "" {
-		metadata["profile"] = profile
-	}
-	metadata["model"] = t.Config.Model
-	snapshotConfig := t.Config
-	if strings.TrimSpace(snapshotConfig.Provider) == "" {
-		snapshotConfig.Provider = "anthropic"
-	}
-	metadata, err = conversations.AddConfigSnapshot(metadata, snapshotConfig)
-	if err != nil {
-		return convtypes.ConversationRecord{}, errors.Wrap(err, "failed to persist conversation config snapshot")
-	}
-
-	return convtypes.ConversationRecord{
-		ID:                t.ConversationID,
-		CWD:               t.Config.WorkingDirectory,
+	record := convtypes.ConversationRecord{
+		Provider:          t.Provider(),
+		ToolResults:       t.GetStructuredToolResults(),
+		Metadata:          t.RecordMetadata(ctx, t.GetMetadata(), updateThreadMetadata),
 		RawMessages:       rawMessages,
 		CompactionHistory: history,
-		Provider:          "anthropic",
-		Usage:             t.GetUsage(),
-		Metadata:          metadata,
-		Summary:           name,
-		CreatedAt:         time.Now(),
-		UpdatedAt:         time.Now(),
-		ToolResults:       toolResults,
-	}, nil
+	}
+	if err := t.NameRecord(&record, updateThreadMetadata, StreamMessages); err != nil {
+		return convtypes.ConversationRecord{}, errors.Wrap(err, "failed to parse conversation messages for naming")
+	}
+	record.Usage = t.GetUsage()
+	return t.FinalizeRecord(record, t.Config)
 }
 
 // loadConversation loads a conversation from the store into the thread.
@@ -251,23 +182,7 @@ func (t *Thread) loadConversation(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := record.CompactionHistory.Validate(record.RawMessages); err != nil {
-		return errors.Wrap(err, "invalid Anthropic compaction history")
-	}
-	messages = cleanedAnthropicMessages(messages)
-	if history := record.CompactionHistory; history != nil && history.ActiveDisplayStart > len(messages) {
-		return errors.Errorf("invalid compaction display boundary %d for %d items after Anthropic cleanup",
-			history.ActiveDisplayStart, len(messages))
-	}
-	t.messages = messages
-	t.SetCompactionHistory(record.CompactionHistory)
-
-	// Restore usage statistics
-	t.Usage = &record.Usage
-	t.SetMetadata(record.Metadata)
-	// Restore structured tool results
-	t.ResetStructuredToolResults(record.ToolResults)
-	return nil
+	return t.messageHistory().Restore(record, messages, "Anthropic")
 }
 
 // DeserializeMessages deserializes a JSON byte array into Anthropic message parameters

@@ -5,9 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"reflect"
 	"strings"
-	"time"
 
 	"github.com/pkg/errors"
 	"google.golang.org/genai"
@@ -98,62 +96,29 @@ func cleanedMessagesForFork(messages []*genai.Content) []*genai.Content {
 	return cleaned
 }
 
-// SavePendingUserMessage saves an admission checkpoint without changing live history.
-// The caller must own the thread, just as when calling SendMessage.
-func (t *Thread) SavePendingUserMessage(ctx context.Context, message string, images ...string) error {
-	return t.Thread.SavePendingUserMessage(ctx, t, func(ctx context.Context) (context.Context, func()) {
-		original := t.messages
-		originalMetadata := t.GetMetadata()
-		t.messages = append([]*genai.Content(nil), original...)
-		return ctx, func() {
-			t.messages = original
-			t.RestoreMessageMetadata(originalMetadata)
-		}
-	}, message, images...)
+func (t *Thread) messageHistory() base.MessageHistory[*genai.Content] {
+	return base.MessageHistory[*genai.Content]{
+		Thread:       t.Thread,
+		Messages:     &t.messages,
+		Clean:        cleanedMessages,
+		CleanForFork: cleanedMessagesForFork,
+		BuildRecord:  t.buildConversationRecord,
+	}
 }
 
-// SaveConversation saves the current thread to the conversation store.
+// SaveConversation saves a cleaned copy of the current thread.
 func (t *Thread) SaveConversation(ctx context.Context) error {
-	t.ConversationMu.Lock()
-	defer t.ConversationMu.Unlock()
+	return t.messageHistory().Save(ctx)
+}
 
-	if !t.Persisted || t.Store == nil {
-		return nil
-	}
-	changes := t.PendingToolResultChanges() // before the record copies results
-	record, err := t.buildConversationRecord(ctx, cleanedMessages(t.messages), true)
-	if err != nil {
-		return err
-	}
-	record.ChangedToolResults = changes.IDs
-	if err := t.Store.Save(ctx, record); err != nil {
-		return err
-	}
-	t.ForgetToolResultChanges(changes)
-	return nil
+// SavePendingUserMessage saves an admission checkpoint without changing live history.
+func (t *Thread) SavePendingUserMessage(ctx context.Context, message string, images ...string) error {
+	return t.messageHistory().SavePending(ctx, t, message, images...)
 }
 
 // SnapshotConversationFork captures the safe live fork source without publishing a new ID.
 func (t *Thread) SnapshotConversationFork(ctx context.Context) (convtypes.ConversationRecord, error) {
-	if t.ConversationForkBlocked() {
-		return convtypes.ConversationRecord{}, llmtypes.ErrConversationForkUnavailable
-	}
-	t.ConversationMu.Lock()
-	defer t.ConversationMu.Unlock()
-
-	if !t.Persisted || t.Store == nil {
-		return convtypes.ConversationRecord{}, llmtypes.ErrConversationForkUnavailable
-	}
-	messages := cleanedMessagesForFork(t.messages)
-	record, err := t.buildConversationRecord(ctx, messages, false)
-	if err != nil {
-		return convtypes.ConversationRecord{}, err
-	}
-	if !reflect.DeepEqual(messages, t.messages) {
-		// The live breakdown includes content removed from the fork snapshot.
-		record.Usage.ContextBreakdown = nil
-	}
-	return record, nil
+	return t.messageHistory().SnapshotFork(ctx)
 }
 
 // ForkConversation snapshots the live thread into a new persisted conversation.
@@ -162,63 +127,26 @@ func (t *Thread) ForkConversation(ctx context.Context) (string, error) {
 }
 
 func (t *Thread) buildConversationRecord(ctx context.Context, messages []*genai.Content, updateThreadMetadata bool) (convtypes.ConversationRecord, error) {
-	toolResults := t.GetStructuredToolResults()
-	metadata := t.GetMetadata()
-	metadata = conversations.PreserveStoredConversationName(ctx, t.Store, t.ConversationID, metadata)
-	if explicitName := conversations.ExplicitConversationName(metadata); updateThreadMetadata && explicitName != "" {
-		t.SetMetadataValue(conversations.ConversationNameMetadataKey, explicitName)
+	record := convtypes.ConversationRecord{
+		Provider:    t.Provider(),
+		ToolResults: t.GetStructuredToolResults(),
+		Metadata:    t.RecordMetadata(ctx, t.GetMetadata(), updateThreadMetadata),
 	}
-	messagesJSON, err := marshalMessages(messages)
+	raw, err := marshalMessages(messages)
 	if err != nil {
 		return convtypes.ConversationRecord{}, errors.Wrap(err, "error marshaling messages")
 	}
-	fallbackName, err := base.FallbackConversationName(metadata, func() ([]conversations.StreamableMessage, error) {
-		entries, err := StreamMessages(messagesJSON, toolResults)
-		if err != nil {
-			return nil, err
-		}
-		return ToConversationEntries(entries), nil
-	})
-	if err != nil {
+	record.RawMessages = raw
+	if err := t.NameRecord(&record, updateThreadMetadata, StreamMessages); err != nil {
 		return convtypes.ConversationRecord{}, err
 	}
-	metadata, name := conversations.EnsureConversationName(metadata, fallbackName)
-	if automaticName := conversations.AutomaticConversationName(metadata); updateThreadMetadata && automaticName != "" {
-		t.SetMetadataValue(conversations.ConversationAutoNameMetadataKey, automaticName)
-	}
-	history := t.GetCompactionHistory()
-	if err := history.Validate(messagesJSON); err != nil {
+	record.CompactionHistory = t.GetCompactionHistory()
+	if err := record.CompactionHistory.Validate(record.RawMessages); err != nil {
 		return convtypes.ConversationRecord{}, err
 	}
-
-	metadata["model"] = t.Config.Model
-	metadata["platform"] = t.platform
-	if profile := strings.TrimSpace(t.Config.Profile); profile != "" {
-		metadata["profile"] = profile
-	}
-	snapshotConfig := t.Config
-	if strings.TrimSpace(snapshotConfig.Provider) == "" {
-		snapshotConfig.Provider = ProviderName
-	}
-	metadata, err = conversations.AddConfigSnapshot(metadata, snapshotConfig)
-	if err != nil {
-		return convtypes.ConversationRecord{}, errors.Wrap(err, "failed to persist conversation config snapshot")
-	}
-
-	now := time.Now()
-	return convtypes.ConversationRecord{
-		ID:                t.ConversationID,
-		CWD:               t.Config.WorkingDirectory,
-		RawMessages:       messagesJSON,
-		CompactionHistory: history,
-		Provider:          ProviderName,
-		Usage:             t.GetUsage(),
-		Metadata:          metadata,
-		Summary:           name,
-		CreatedAt:         now,
-		UpdatedAt:         now,
-		ToolResults:       toolResults,
-	}, nil
+	record.Metadata["platform"] = t.platform
+	record.Usage = t.GetUsage()
+	return t.FinalizeRecord(record, t.Config)
 }
 
 // loadConversation is called by EnablePersistence with ConversationMu held.
@@ -237,21 +165,7 @@ func (t *Thread) loadConversation(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := record.CompactionHistory.Validate(record.RawMessages); err != nil {
-		return errors.Wrap(err, "invalid Gemini compaction history")
-	}
-	messages = cleanedMessages(messages)
-	if history := record.CompactionHistory; history != nil && history.ActiveDisplayStart > len(messages) {
-		return errors.Errorf("invalid compaction display boundary %d for %d items after Gemini cleanup",
-			history.ActiveDisplayStart, len(messages))
-	}
-
-	t.messages = messages
-	t.SetCompactionHistory(record.CompactionHistory)
-	t.Usage = &record.Usage
-	t.SetMetadata(record.Metadata)
-	t.ResetStructuredToolResults(record.ToolResults)
-	return nil
+	return t.messageHistory().Restore(record, messages, "Gemini")
 }
 
 // contextHistory maps contents to the shape the context estimator reads,

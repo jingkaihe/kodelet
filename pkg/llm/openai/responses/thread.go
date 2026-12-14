@@ -15,7 +15,6 @@ import (
 
 	"github.com/avast/retry-go/v4"
 	"github.com/jingkaihe/kodelet/pkg/auth"
-	"github.com/jingkaihe/kodelet/pkg/conversations"
 	"github.com/jingkaihe/kodelet/pkg/llm/base"
 	openaipreset "github.com/jingkaihe/kodelet/pkg/llm/openai/preset/openai"
 	"github.com/jingkaihe/kodelet/pkg/logger"
@@ -1373,14 +1372,6 @@ type responsesHistorySnapshot struct {
 	codexWindowGeneration uint64
 }
 
-func rawMessagesForName(items []StoredInputItem) json.RawMessage {
-	raw, err := json.Marshal(items)
-	if err != nil {
-		return nil
-	}
-	return raw
-}
-
 // SavePendingUserMessage saves an admission checkpoint without changing the live
 // context, including the Responses pre-turn compaction ordering.
 func (t *Thread) SavePendingUserMessage(ctx context.Context, message string, images ...string) error {
@@ -1486,82 +1477,47 @@ func (t *Thread) snapshotConversationState(cleanupLive bool) conversationStateSn
 }
 
 func (t *Thread) buildConversationRecord(ctx context.Context, snapshot conversationStateSnapshot, updateThreadMetadata bool) (convtypes.ConversationRecord, error) {
-	storedItems := snapshot.storedItems
-	toolResults := snapshot.toolResults
-	metadata := snapshot.metadata
-	if toolResults == nil {
-		toolResults = make(map[string]tooltypes.StructuredToolResult)
+	record := convtypes.ConversationRecord{
+		Provider:          t.Provider(),
+		Usage:             snapshot.usage,
+		ToolResults:       snapshot.toolResults,
+		Metadata:          snapshot.metadata,
+		CompactionHistory: snapshot.compactionHistory,
 	}
-	if metadata == nil {
-		metadata = make(map[string]any)
+	if record.ToolResults == nil {
+		record.ToolResults = make(map[string]tooltypes.StructuredToolResult)
 	}
-	metadata = conversations.PreserveStoredConversationName(ctx, t.Store, t.ConversationID, metadata)
-	if explicitName := conversations.ExplicitConversationName(metadata); updateThreadMetadata && explicitName != "" {
-		t.SetMetadataValue(conversations.ConversationNameMetadataKey, explicitName)
+	if record.Metadata == nil {
+		record.Metadata = make(map[string]any)
 	}
-	fallbackName, err := base.FallbackConversationName(metadata, func() ([]conversations.StreamableMessage, error) {
-		messages, err := StreamMessages(rawMessagesForName(storedItems), toolResults)
-		return base.ToConversationEntries(messages), errors.Wrap(err, "failed to parse conversation for naming")
-	})
-	if err != nil {
-		return convtypes.ConversationRecord{}, err
+	record.Metadata = t.RecordMetadata(ctx, record.Metadata, updateThreadMetadata)
+	raw, marshalErr := json.Marshal(snapshot.storedItems)
+	record.RawMessages = raw
+	if err := t.NameRecord(&record, updateThreadMetadata, StreamMessages); err != nil {
+		return convtypes.ConversationRecord{}, errors.Wrap(err, "failed to parse conversation for naming")
 	}
-	metadata, name := conversations.EnsureConversationName(metadata, fallbackName)
-	if automaticName := conversations.AutomaticConversationName(metadata); updateThreadMetadata && automaticName != "" {
-		t.SetMetadataValue(conversations.ConversationAutoNameMetadataKey, automaticName)
+	if marshalErr != nil {
+		return convtypes.ConversationRecord{}, errors.Wrap(marshalErr, "error marshaling input items")
 	}
-
-	// Serialize stored items directly (already built inline during streaming)
-	inputItemsJSON, err := json.Marshal(storedItems)
-	if err != nil {
-		return convtypes.ConversationRecord{}, errors.Wrap(err, "error marshaling input items")
-	}
-	if err := snapshot.compactionHistory.Validate(inputItemsJSON); err != nil {
+	if err := record.CompactionHistory.Validate(record.RawMessages); err != nil {
 		return convtypes.ConversationRecord{}, errors.Wrap(err, "invalid Responses compaction history")
 	}
-
-	// Build the conversation record
-	metadata["model"] = t.Config.Model
-	metadata["api_mode"] = "responses"
-	metadata["platform"] = resolvePlatformName(t.Config)
+	record.Metadata["api_mode"] = "responses"
+	record.Metadata["platform"] = resolvePlatformName(t.Config)
 	if t.isCodex {
-		metadata[convtypes.CodexResponsesWindowGenerationMetadataKey] = snapshot.windowGeneration
+		record.Metadata[convtypes.CodexResponsesWindowGenerationMetadataKey] = snapshot.windowGeneration
 	}
 	if serviceTier := normalizeServiceTier(t.Config); serviceTier != "" {
-		metadata["service_tier"] = string(serviceTier)
-	}
-	if profile := strings.TrimSpace(t.Config.Profile); profile != "" {
-		metadata["profile"] = profile
+		record.Metadata["service_tier"] = string(serviceTier)
 	}
 	snapshotConfig := t.Config
+	var options llmtypes.OpenAIConfig
 	if snapshotConfig.OpenAI != nil {
-		openAIConfig := *snapshotConfig.OpenAI
-		snapshotConfig.OpenAI = &openAIConfig
-	} else {
-		snapshotConfig.OpenAI = &llmtypes.OpenAIConfig{}
+		options = *snapshotConfig.OpenAI
 	}
-	if strings.TrimSpace(snapshotConfig.Provider) == "" {
-		snapshotConfig.Provider = "openai"
-	}
-	snapshotConfig.OpenAI.APIMode = llmtypes.OpenAIAPIModeResponses
-	metadata, err = conversations.AddConfigSnapshot(metadata, snapshotConfig)
-	if err != nil {
-		return convtypes.ConversationRecord{}, errors.Wrap(err, "failed to persist conversation config snapshot")
-	}
-
-	return convtypes.ConversationRecord{
-		ID:                t.ConversationID,
-		CWD:               t.Config.WorkingDirectory,
-		RawMessages:       inputItemsJSON,
-		CompactionHistory: snapshot.compactionHistory,
-		Provider:          "openai",
-		Usage:             snapshot.usage,
-		Metadata:          metadata,
-		Summary:           name,
-		CreatedAt:         time.Now(),
-		UpdatedAt:         time.Now(),
-		ToolResults:       toolResults,
-	}, nil
+	options.APIMode = llmtypes.OpenAIAPIModeResponses
+	snapshotConfig.OpenAI = &options
+	return t.FinalizeRecord(record, snapshotConfig)
 }
 
 // loadConversation loads a conversation from the store.

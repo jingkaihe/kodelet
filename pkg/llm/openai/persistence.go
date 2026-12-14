@@ -4,12 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"reflect"
 	"slices"
 	"strings"
-	"time"
 
-	"github.com/jingkaihe/kodelet/pkg/conversations"
 	"github.com/jingkaihe/kodelet/pkg/llm/base"
 	"github.com/jingkaihe/kodelet/pkg/tools/renderers"
 	"github.com/pkg/errors"
@@ -26,20 +23,6 @@ import (
 // - Assistant messages containing tool calls that are not followed by tool result messages
 func (t *Thread) cleanupOrphanedMessages() {
 	t.messages = cleanedOpenAIMessages(t.messages)
-}
-
-// SavePendingUserMessage saves an admission checkpoint without changing live history.
-// The caller must own the thread, just as when calling SendMessage.
-func (t *Thread) SavePendingUserMessage(ctx context.Context, message string, images ...string) error {
-	return t.Thread.SavePendingUserMessage(ctx, t, func(ctx context.Context) (context.Context, func()) {
-		original := t.messages
-		originalMetadata := t.GetMetadata()
-		t.messages = slices.Clone(original)
-		return ctx, func() {
-			t.messages = original
-			t.RestoreMessageMetadata(originalMetadata)
-		}
-	}, message, images...)
 }
 
 func cleanedOpenAIMessages(messages []openai.ChatCompletionMessage) []openai.ChatCompletionMessage {
@@ -143,48 +126,29 @@ func isImageOnlyOpenAIMultiContent(parts []openai.ChatMessagePart) bool {
 	return hasImage
 }
 
-// SaveConversation saves the current thread to the conversation store
-func (t *Thread) SaveConversation(ctx context.Context) error {
-	t.ConversationMu.Lock()
-	defer t.ConversationMu.Unlock()
+func (t *Thread) messageHistory() base.MessageHistory[openai.ChatCompletionMessage] {
+	return base.MessageHistory[openai.ChatCompletionMessage]{
+		Thread:       t.Thread,
+		Messages:     &t.messages,
+		Clean:        cleanedOpenAIMessages,
+		CleanForFork: cleanedOpenAIMessagesForFork,
+		BuildRecord:  t.buildConversationRecord,
+	}
+}
 
-	if !t.Persisted || t.Store == nil {
-		return nil
-	}
-	changes := t.PendingToolResultChanges() // before the record copies results
-	record, err := t.buildConversationRecord(ctx, cleanedOpenAIMessages(t.messages), true)
-	if err != nil {
-		return err
-	}
-	record.ChangedToolResults = changes.IDs
-	if err := t.Store.Save(ctx, record); err != nil {
-		return err
-	}
-	t.ForgetToolResultChanges(changes)
-	return nil
+// SaveConversation saves a cleaned copy of the current thread.
+func (t *Thread) SaveConversation(ctx context.Context) error {
+	return t.messageHistory().Save(ctx)
+}
+
+// SavePendingUserMessage saves an admission checkpoint without changing live history.
+func (t *Thread) SavePendingUserMessage(ctx context.Context, message string, images ...string) error {
+	return t.messageHistory().SavePending(ctx, t, message, images...)
 }
 
 // SnapshotConversationFork captures the safe live fork source without publishing a new ID.
 func (t *Thread) SnapshotConversationFork(ctx context.Context) (convtypes.ConversationRecord, error) {
-	if t.ConversationForkBlocked() {
-		return convtypes.ConversationRecord{}, llmtypes.ErrConversationForkUnavailable
-	}
-	t.ConversationMu.Lock()
-	defer t.ConversationMu.Unlock()
-
-	if !t.Persisted || t.Store == nil {
-		return convtypes.ConversationRecord{}, llmtypes.ErrConversationForkUnavailable
-	}
-	messages := cleanedOpenAIMessagesForFork(t.messages)
-	record, err := t.buildConversationRecord(ctx, messages, false)
-	if err != nil {
-		return convtypes.ConversationRecord{}, err
-	}
-	if !reflect.DeepEqual(messages, t.messages) {
-		// The live breakdown includes content removed from the fork snapshot.
-		record.Usage.ContextBreakdown = nil
-	}
-	return record, nil
+	return t.messageHistory().SnapshotFork(ctx)
 }
 
 // ForkConversation snapshots the live thread into a new persisted conversation.
@@ -193,85 +157,36 @@ func (t *Thread) ForkConversation(ctx context.Context) (string, error) {
 }
 
 func (t *Thread) buildConversationRecord(ctx context.Context, messagesToSave []openai.ChatCompletionMessage, updateThreadMetadata bool) (convtypes.ConversationRecord, error) {
-	toolResults := t.GetStructuredToolResults()
-	metadata := t.GetMetadata()
-	metadata = conversations.PreserveStoredConversationName(ctx, t.Store, t.ConversationID, metadata)
-	if explicitName := conversations.ExplicitConversationName(metadata); updateThreadMetadata && explicitName != "" {
-		t.SetMetadataValue(conversations.ConversationNameMetadataKey, explicitName)
+	record := convtypes.ConversationRecord{
+		Provider:    t.Provider(),
+		ToolResults: t.GetStructuredToolResults(),
+		Metadata:    t.RecordMetadata(ctx, t.GetMetadata(), updateThreadMetadata),
 	}
-	fallbackName, err := base.FallbackConversationName(metadata, func() ([]conversations.StreamableMessage, error) {
-		return base.ToConversationEntries(streamMessagesForName(messagesToSave, toolResults)), nil
-	})
-	if err != nil {
+	raw, marshalErr := json.Marshal(messagesToSave)
+	record.RawMessages = raw
+	// Chat naming is best-effort; a parsing failure must not block the save.
+	_ = t.NameRecord(&record, updateThreadMetadata, StreamMessages)
+	if marshalErr != nil {
+		return convtypes.ConversationRecord{}, errors.Wrap(marshalErr, "error marshaling messages")
+	}
+	record.CompactionHistory = t.GetCompactionHistory()
+	if err := record.CompactionHistory.Validate(record.RawMessages); err != nil {
 		return convtypes.ConversationRecord{}, err
 	}
-	metadata, name := conversations.EnsureConversationName(metadata, fallbackName)
-	if automaticName := conversations.AutomaticConversationName(metadata); updateThreadMetadata && automaticName != "" {
-		t.SetMetadataValue(conversations.ConversationAutoNameMetadataKey, automaticName)
-	}
-
-	// Serialize the thread state
-	messagesJSON, err := json.Marshal(messagesToSave)
-	if err != nil {
-		return convtypes.ConversationRecord{}, errors.Wrap(err, "error marshaling messages")
-	}
-	history := t.GetCompactionHistory()
-	if err := history.Validate(messagesJSON); err != nil {
-		return convtypes.ConversationRecord{}, err
-	}
-
-	metadata["model"] = t.Config.Model
-	metadata["api_mode"] = "chat_completions"
-	metadata["platform"] = resolvePlatformName(t.Config)
+	record.Metadata["api_mode"] = "chat_completions"
+	record.Metadata["platform"] = resolvePlatformName(t.Config)
 	if serviceTier := normalizeServiceTier(t.Config); serviceTier != "" {
-		metadata["service_tier"] = string(serviceTier)
-	}
-	if profile := strings.TrimSpace(t.Config.Profile); profile != "" {
-		metadata["profile"] = profile
+		record.Metadata["service_tier"] = string(serviceTier)
 	}
 	snapshotConfig := t.Config
+	var options llmtypes.OpenAIConfig
 	if snapshotConfig.OpenAI != nil {
-		openAIConfig := *snapshotConfig.OpenAI
-		snapshotConfig.OpenAI = &openAIConfig
-	} else {
-		snapshotConfig.OpenAI = &llmtypes.OpenAIConfig{}
+		options = *snapshotConfig.OpenAI
 	}
-	if strings.TrimSpace(snapshotConfig.Provider) == "" {
-		snapshotConfig.Provider = "openai"
-	}
-	snapshotConfig.OpenAI.APIMode = llmtypes.OpenAIAPIModeChatCompletions
-	metadata, err = conversations.AddConfigSnapshot(metadata, snapshotConfig)
-	if err != nil {
-		return convtypes.ConversationRecord{}, errors.Wrap(err, "failed to persist conversation config snapshot")
-	}
-
-	return convtypes.ConversationRecord{
-		ID:                t.ConversationID,
-		CWD:               t.Config.WorkingDirectory,
-		RawMessages:       messagesJSON,
-		CompactionHistory: history,
-		Provider:          "openai",
-		Usage:             t.GetUsage(),
-		Metadata:          metadata,
-		Summary:           name,
-		CreatedAt:         time.Now(),
-		UpdatedAt:         time.Now(),
-		ToolResults:       toolResults,
-	}, nil
-}
-
-func streamMessagesForName(messages []openai.ChatCompletionMessage, toolResults map[string]tooltypes.StructuredToolResult) []StreamableMessage {
-	rawMessages, err := json.Marshal(messages)
-	if err != nil {
-		return nil
-	}
-
-	streamable, err := StreamMessages(rawMessages, toolResults)
-	if err != nil {
-		return nil
-	}
-
-	return streamable
+	options.APIMode = llmtypes.OpenAIAPIModeChatCompletions
+	snapshotConfig.OpenAI = &options
+	record.Usage = t.GetUsage()
+	return t.FinalizeRecord(record, snapshotConfig)
 }
 
 // loadConversation loads a conversation from the store.
@@ -301,22 +216,7 @@ func (t *Thread) loadConversation(ctx context.Context) error {
 	if err := json.Unmarshal(record.RawMessages, &messages); err != nil {
 		return errors.Wrap(err, "failed to decode OpenAI Chat Completions messages")
 	}
-	if err := record.CompactionHistory.Validate(record.RawMessages); err != nil {
-		return errors.Wrap(err, "invalid OpenAI Chat Completions compaction history")
-	}
-	messages = cleanedOpenAIMessages(messages)
-	if history := record.CompactionHistory; history != nil && history.ActiveDisplayStart > len(messages) {
-		return errors.Errorf("invalid compaction display boundary %d for %d items after OpenAI Chat Completions cleanup",
-			history.ActiveDisplayStart, len(messages))
-	}
-
-	t.messages = messages
-	t.SetCompactionHistory(record.CompactionHistory)
-	t.Usage = &record.Usage
-	t.SetMetadata(record.Metadata)
-	// Restore structured tool results
-	t.ResetStructuredToolResults(record.ToolResults)
-	return nil
+	return t.messageHistory().Restore(record, messages, "OpenAI Chat Completions")
 }
 
 // StreamableMessage contains parsed message data for streaming
