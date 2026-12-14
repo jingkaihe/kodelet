@@ -17,6 +17,7 @@ import (
 	"github.com/avast/retry-go/v4"
 	"github.com/jingkaihe/kodelet/pkg/auth"
 	"github.com/jingkaihe/kodelet/pkg/llm/base"
+	"github.com/jingkaihe/kodelet/pkg/llm/openai/internal/oaiconfig"
 	openaipreset "github.com/jingkaihe/kodelet/pkg/llm/openai/preset/openai"
 	"github.com/jingkaihe/kodelet/pkg/logger"
 	"github.com/jingkaihe/kodelet/pkg/steer"
@@ -67,15 +68,8 @@ func (t *Thread) isReasoningModelDynamic(model string) bool {
 
 // getPricing returns the pricing information for a model, checking custom pricing first
 func (t *Thread) getPricing(model string) (llmtypes.ModelPricing, bool) {
-	// Check custom pricing first
-	if t.customPricing != nil {
-		if pricing, ok := t.customPricing[model]; ok {
-			return pricing, true
-		}
-	}
-
-	// No custom pricing found, return empty pricing
-	return llmtypes.ModelPricing{}, false
+	pricing, ok := t.customPricing[model]
+	return pricing, ok
 }
 
 // Thread implements the Thread interface using OpenAI's API.
@@ -114,7 +108,7 @@ func isCopilotPlatform(config llmtypes.Config) bool {
 		return strings.EqualFold(strings.TrimSpace(config.Anthropic.Platform), "copilot")
 	}
 
-	return resolvePlatformName(config) == "copilot"
+	return oaiconfig.Platform(config) == "copilot"
 }
 
 // NewOpenAIThread creates a new thread with OpenAI's API
@@ -271,7 +265,7 @@ func (t *Thread) SendMessage(
 	// Create span with OpenAI-specific attributes
 	ctx, span := t.CreateMessageSpan(ctx, tracer, message, opt,
 		attribute.String("reasoning_effort", t.reasoningEffort),
-		attribute.String("platform", resolvePlatformName(t.Config)),
+		attribute.String("platform", oaiconfig.Platform(t.Config)),
 	)
 	defer func() {
 		t.FinalizeMessageSpan(span, stderrors.Join(err, ctx.Err()))
@@ -506,7 +500,7 @@ func (t *Thread) processMessageExchange(
 		MaxTokens: maxTokens,
 	}
 
-	if serviceTier := normalizeServiceTier(t.Config).WireValue(); serviceTier != "" {
+	if serviceTier := oaiconfig.ServiceTier(t.Config).WireValue(); serviceTier != "" {
 		requestParams.ServiceTier = openai.ServiceTier(serviceTier)
 	}
 

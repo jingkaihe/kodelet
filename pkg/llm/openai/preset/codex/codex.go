@@ -2,6 +2,8 @@
 package codex
 
 import (
+	"maps"
+
 	openaipreset "github.com/jingkaihe/kodelet/pkg/llm/openai/preset/openai"
 	"github.com/jingkaihe/kodelet/pkg/types/llm"
 )
@@ -328,19 +330,13 @@ var PriorityPricing = llm.CustomPricing{
 }
 
 func PricingForServiceTier(serviceTier llm.OpenAIServiceTier) llm.CustomPricing {
-	pricing := make(llm.CustomPricing, len(Pricing))
-	for model, modelPricing := range Pricing {
-		pricing[model] = modelPricing
-	}
-
+	pricing := maps.Clone(Pricing)
 	tier, ok := llm.ParseOpenAIServiceTier(string(serviceTier))
 	if !ok || (tier != llm.OpenAIServiceTierFast && tier != llm.OpenAIServiceTierPriority) {
 		return pricing
 	}
 
-	for model, modelPricing := range PriorityPricing {
-		pricing[model] = modelPricing
-	}
+	maps.Copy(pricing, PriorityPricing)
 
 	return pricing
 }

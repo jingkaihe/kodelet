@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/jingkaihe/kodelet/pkg/auth"
+	"github.com/jingkaihe/kodelet/pkg/llm/openai/internal/oaiconfig"
 	llmtypes "github.com/jingkaihe/kodelet/pkg/types/llm"
 	transcriptiontypes "github.com/jingkaihe/kodelet/pkg/types/transcription"
 	"github.com/jingkaihe/kodelet/pkg/version"
@@ -44,7 +45,7 @@ type Transcriber struct {
 // refreshing credentials. It is independent of chat threads and root enablement.
 func NewTranscriber(config llmtypes.Config, model string) (*Transcriber, error) {
 	s := &Transcriber{
-		platform:     resolvePlatformName(config),
+		platform:     oaiconfig.Platform(config),
 		apiKeyEnvVar: GetAPIKeyEnvVar(config),
 		model:        strings.TrimSpace(model),
 	}

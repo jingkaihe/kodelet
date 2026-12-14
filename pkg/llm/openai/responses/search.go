@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jingkaihe/kodelet/pkg/llm/openai/internal/oaiconfig"
 	"github.com/jingkaihe/kodelet/pkg/osutil"
 	llmtypes "github.com/jingkaihe/kodelet/pkg/types/llm"
 	tooltypes "github.com/jingkaihe/kodelet/pkg/types/tools"
@@ -64,8 +65,8 @@ func shouldEnableNativeOpenAISearch(config llmtypes.Config) bool {
 	if config.OpenAI != nil && config.OpenAI.EnableSearch != nil && !*config.OpenAI.EnableSearch {
 		return false
 	}
-	platform := resolvePlatformName(config)
-	return platform == "codex" || (platform == defaultOpenAIPlatform && usesDefaultEndpoint(config, platform))
+	platform := oaiconfig.Platform(config)
+	return platform == "codex" || (platform == "openai" && usesDefaultEndpoint(config, platform))
 }
 
 func buildNativeOpenAISearchTool(allowedDomainsFile string) responses.ToolUnionParam {

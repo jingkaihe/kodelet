@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 
+	"github.com/jingkaihe/kodelet/pkg/llm/openai/internal/oaiconfig"
 	openaipreset "github.com/jingkaihe/kodelet/pkg/llm/openai/preset/openai"
 	"github.com/jingkaihe/kodelet/pkg/llm/openai/responses"
 	"github.com/jingkaihe/kodelet/pkg/logger"
@@ -18,7 +19,7 @@ import (
 // It dispatches between the Chat Completions API and the Responses API
 // based on api_mode.
 func NewThread(config llmtypes.Config) (llmtypes.Thread, error) {
-	if normalizeServiceTier(config) == llmtypes.OpenAIServiceTierFlex {
+	if oaiconfig.ServiceTier(config) == llmtypes.OpenAIServiceTierFlex {
 		return nil, errors.New("openai.service_tier flex is not supported")
 	}
 	if config.Model == "" {
@@ -28,7 +29,7 @@ func NewThread(config llmtypes.Config) (llmtypes.Thread, error) {
 	apiMode := resolveAPIMode(config)
 
 	log.WithField("api_mode", apiMode).
-		WithField("platform", resolvePlatformName(config)).
+		WithField("platform", oaiconfig.Platform(config)).
 		WithField("config_openai_set", config.OpenAI != nil).
 		Debug("OpenAI factory dispatching to API implementation")
 
@@ -55,12 +56,9 @@ func StreamResponsesMessages(rawMessages []byte, toolResults map[string]tooltype
 
 // RecordUsesResponsesMode determines if a conversation should be interpreted using Responses API parsing.
 func RecordUsesResponsesMode(metadata map[string]any, rawMessages []byte) bool {
-	if modeRaw, ok := metadata["api_mode"]; ok {
-		if mode, ok := modeRaw.(string); ok {
-			if parsedMode, parsed := parseAPIMode(mode); parsed {
-				return parsedMode == llmtypes.OpenAIAPIModeResponses
-			}
-		}
+	mode, _ := metadata["api_mode"].(string)
+	if parsed, ok := oaiconfig.ParseAPIMode(mode); ok {
+		return parsed == llmtypes.OpenAIAPIModeResponses
 	}
 
 	var generic []map[string]any

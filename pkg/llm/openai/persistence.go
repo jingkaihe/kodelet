@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/jingkaihe/kodelet/pkg/llm/base"
+	"github.com/jingkaihe/kodelet/pkg/llm/openai/internal/oaiconfig"
 	"github.com/jingkaihe/kodelet/pkg/tools/renderers"
 	"github.com/pkg/errors"
 	"github.com/sashabaranov/go-openai"
@@ -165,18 +166,7 @@ func (t *Thread) buildConversationRecord(ctx context.Context, messagesToSave []o
 	if err := record.CompactionHistory.Validate(record.RawMessages); err != nil {
 		return convtypes.ConversationRecord{}, err
 	}
-	record.Metadata["api_mode"] = "chat_completions"
-	record.Metadata["platform"] = resolvePlatformName(t.Config)
-	if serviceTier := normalizeServiceTier(t.Config); serviceTier != "" {
-		record.Metadata["service_tier"] = string(serviceTier)
-	}
-	snapshotConfig := t.Config
-	var options llmtypes.OpenAIConfig
-	if snapshotConfig.OpenAI != nil {
-		options = *snapshotConfig.OpenAI
-	}
-	options.APIMode = llmtypes.OpenAIAPIModeChatCompletions
-	snapshotConfig.OpenAI = &options
+	snapshotConfig := oaiconfig.Snapshot(t.Config, llmtypes.OpenAIAPIModeChatCompletions, record.Metadata)
 	record.Usage = t.GetUsage()
 	return t.FinalizeRecord(record, snapshotConfig)
 }

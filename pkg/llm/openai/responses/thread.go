@@ -16,6 +16,7 @@ import (
 	"github.com/avast/retry-go/v4"
 	"github.com/jingkaihe/kodelet/pkg/auth"
 	"github.com/jingkaihe/kodelet/pkg/llm/base"
+	"github.com/jingkaihe/kodelet/pkg/llm/openai/internal/oaiconfig"
 	openaipreset "github.com/jingkaihe/kodelet/pkg/llm/openai/preset/openai"
 	"github.com/jingkaihe/kodelet/pkg/logger"
 	"github.com/jingkaihe/kodelet/pkg/steer"
@@ -536,7 +537,7 @@ func (t *Thread) SendMessage(
 	ctx, span := t.CreateMessageSpan(ctx, tracer, message, opt,
 		attribute.String("reasoning_effort", string(t.reasoningEffort)),
 		attribute.String("api", "responses"),
-		attribute.String("platform", resolvePlatformName(t.Config)),
+		attribute.String("platform", oaiconfig.Platform(t.Config)),
 	)
 	defer func() {
 		spanErr := err
@@ -786,7 +787,7 @@ func (t *Thread) processMessageExchange(
 	}
 	applyPromptCacheOptions(&params, t.Config, model)
 
-	if serviceTier := normalizeServiceTier(t.Config).WireValue(); serviceTier != "" {
+	if serviceTier := oaiconfig.ServiceTier(t.Config).WireValue(); serviceTier != "" {
 		params.ServiceTier = responses.ResponseNewParamsServiceTier(serviceTier)
 	}
 
@@ -1495,21 +1496,10 @@ func (t *Thread) buildConversationRecord(ctx context.Context, snapshot conversat
 	if err := record.CompactionHistory.Validate(record.RawMessages); err != nil {
 		return convtypes.ConversationRecord{}, errors.Wrap(err, "invalid Responses compaction history")
 	}
-	record.Metadata["api_mode"] = "responses"
-	record.Metadata["platform"] = resolvePlatformName(t.Config)
 	if t.isCodex {
 		record.Metadata[convtypes.CodexResponsesWindowGenerationMetadataKey] = snapshot.windowGeneration
 	}
-	if serviceTier := normalizeServiceTier(t.Config); serviceTier != "" {
-		record.Metadata["service_tier"] = string(serviceTier)
-	}
-	snapshotConfig := t.Config
-	var options llmtypes.OpenAIConfig
-	if snapshotConfig.OpenAI != nil {
-		options = *snapshotConfig.OpenAI
-	}
-	options.APIMode = llmtypes.OpenAIAPIModeResponses
-	snapshotConfig.OpenAI = &options
+	snapshotConfig := oaiconfig.Snapshot(t.Config, llmtypes.OpenAIAPIModeResponses, record.Metadata)
 	return t.FinalizeRecord(record, snapshotConfig)
 }
 
@@ -1826,17 +1816,7 @@ func webSearchStoredInput(item StoredInputItem) string {
 }
 
 func recordUsesResponsesAPI(metadata map[string]any) bool {
-	if len(metadata) == 0 {
-		return false
-	}
-
-	if modeRaw, ok := metadata["api_mode"]; ok {
-		if mode, ok := modeRaw.(string); ok {
-			if parsedMode, parsed := parseAPIMode(mode); parsed {
-				return parsedMode == llmtypes.OpenAIAPIModeResponses
-			}
-		}
-	}
-
-	return false
+	mode, _ := metadata["api_mode"].(string)
+	parsed, _ := oaiconfig.ParseAPIMode(mode)
+	return parsed == llmtypes.OpenAIAPIModeResponses
 }

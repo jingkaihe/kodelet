@@ -15,6 +15,7 @@ import (
 
 	"github.com/avast/retry-go/v4"
 	"github.com/jingkaihe/kodelet/pkg/llm/base"
+	"github.com/jingkaihe/kodelet/pkg/llm/openai/internal/oaiconfig"
 	"github.com/jingkaihe/kodelet/pkg/logger"
 	"github.com/jingkaihe/kodelet/pkg/sysprompt"
 	llmtypes "github.com/jingkaihe/kodelet/pkg/types/llm"
@@ -250,7 +251,7 @@ func (t *Thread) compactContextRemoteV2(
 	for _, usageRecord := range result.usageRecords {
 		serviceTier := usageRecord.serviceTier
 		if serviceTier == "" {
-			serviceTier = normalizeServiceTier(t.Config)
+			serviceTier = oaiconfig.ServiceTier(t.Config)
 		}
 		t.updateUsageTotals(usageRecord.usage, t.Config.Model, serviceTier)
 	}
@@ -324,7 +325,7 @@ func (t *Thread) buildRemoteCompactionV2Params(
 	}
 	applyPromptCacheOptions(&params, t.Config, t.Config.Model)
 
-	if serviceTier := normalizeServiceTier(t.Config).WireValue(); serviceTier != "" {
+	if serviceTier := oaiconfig.ServiceTier(t.Config).WireValue(); serviceTier != "" {
 		params.ServiceTier = responses.ResponseNewParamsServiceTier(serviceTier)
 	}
 	if t.isReasoningModelDynamic(t.Config.Model) && t.reasoningEffort != "" {
@@ -335,7 +336,7 @@ func (t *Thread) buildRemoteCompactionV2Params(
 	}
 
 	t.applyRequestInstructions(&params, systemPrompt)
-	pricing := t.getPricingForServiceTier(t.Config.Model, normalizeServiceTier(t.Config))
+	pricing := t.getPricingForServiceTier(t.Config.Model, oaiconfig.ServiceTier(t.Config))
 	// When the system prompt is a leading developer message, the input already
 	// counts it and instructions are empty.
 	trimmedInput, rewrittenOutputs := trimRemoteCompactionV2InputToContextWindow(

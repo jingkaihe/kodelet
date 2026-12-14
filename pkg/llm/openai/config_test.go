@@ -183,7 +183,7 @@ func TestLoadCodexPlatformDefaultsFastTier(t *testing.T) {
 }
 
 func TestLoadOpenAIPlatformDefaults(t *testing.T) {
-	models, pricing := loadOpenAIPlatformDefaults()
+	models, pricing := loadCustomConfiguration(llmtypes.Config{})
 
 	require.NotNil(t, models)
 	require.NotNil(t, pricing)
@@ -204,8 +204,10 @@ func TestLoadOpenAIPlatformDefaults(t *testing.T) {
 }
 
 func TestLoadOpenAIPlatformDefaultsUsesConfiguredServiceTierPricing(t *testing.T) {
-	_, standardPricing := loadOpenAIPlatformDefaults()
-	_, priorityPricing := loadOpenAIPlatformDefaultsForServiceTier(llmtypes.OpenAIServiceTierPriority)
+	_, standardPricing := loadCustomConfiguration(llmtypes.Config{})
+	_, priorityPricing := loadCustomConfiguration(llmtypes.Config{
+		OpenAI: &llmtypes.OpenAIConfig{ServiceTier: llmtypes.OpenAIServiceTierPriority},
+	})
 
 	standardGPT6Astra, exists := standardPricing["gpt-6-astra"]
 	require.True(t, exists)
@@ -233,24 +235,6 @@ func TestLoadOpenAIPlatformDefaultsUsesConfiguredServiceTierPricing(t *testing.T
 	assert.Equal(t, 0, priorityGPT56Sol.LongContextThreshold)
 
 	assert.Equal(t, standardPricing["gpt-4.1"], priorityPricing["gpt-4.1"])
-}
-
-func TestPlatformDefaults(t *testing.T) {
-	for _, tt := range []struct {
-		platform string
-		baseURL  string
-	}{
-		{"openai", "https://api.openai.com/v1"},
-		{"codex", "https://chatgpt.com/backend-api/codex"},
-		{"copilot", "https://api.githubcopilot.com"},
-		{"fireworks", ""},
-		{"", ""},
-	} {
-		t.Run(tt.platform, func(t *testing.T) {
-			assert.Equal(t, tt.baseURL, getPlatformBaseURL(tt.platform))
-			assert.Equal(t, "OPENAI_API_KEY", getPlatformAPIKeyEnvVar(tt.platform))
-		})
-	}
 }
 
 func TestGetAPIKeyEnvVar(t *testing.T) {
@@ -302,20 +286,6 @@ func TestResolveAPIMode(t *testing.T) {
 		assert.Equal(t, responses, resolveAPIMode(llmtypes.Config{WeakModel: "gpt-5.6-sol"}))
 		assert.Equal(t, responses, resolveAPIMode(llmtypes.Config{OpenAI: &llmtypes.OpenAIConfig{Platform: "codex"}}))
 	})
-}
-
-func TestNormalizeServiceTier(t *testing.T) {
-	assert.Empty(t, normalizeServiceTier(llmtypes.Config{}))
-	for _, tt := range []struct {
-		input, want llmtypes.OpenAIServiceTier
-	}{
-		{"fast", llmtypes.OpenAIServiceTierFast},
-		{" Flex ", llmtypes.OpenAIServiceTierFlex},
-		{"turbo", ""},
-	} {
-		cfg := llmtypes.Config{OpenAI: &llmtypes.OpenAIConfig{ServiceTier: tt.input}}
-		assert.Equal(t, tt.want, normalizeServiceTier(cfg), "tier %q", tt.input)
-	}
 }
 
 func TestOpenAIReasoningEffortForChatRequest(t *testing.T) {

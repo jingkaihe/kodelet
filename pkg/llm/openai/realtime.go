@@ -16,6 +16,7 @@ import (
 
 	"github.com/gorilla/websocket"
 	"github.com/jingkaihe/kodelet/pkg/auth"
+	"github.com/jingkaihe/kodelet/pkg/llm/openai/internal/oaiconfig"
 	llmtypes "github.com/jingkaihe/kodelet/pkg/types/llm"
 	"github.com/jingkaihe/kodelet/pkg/version"
 	"github.com/pkg/errors"
@@ -46,7 +47,7 @@ type RealtimeProvider struct {
 // NewRealtimeProvider validates connection settings without fetching credentials.
 func NewRealtimeProvider(config llmtypes.Config, model, voice string) (*RealtimeProvider, error) {
 	p := &RealtimeProvider{
-		platform: resolvePlatformName(config), apiKeyEnvVar: GetAPIKeyEnvVar(config),
+		platform: oaiconfig.Platform(config), apiKeyEnvVar: GetAPIKeyEnvVar(config),
 		model: strings.TrimSpace(model), voice: strings.TrimSpace(voice),
 		client:    &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 		dialer:    &websocket.Dialer{Proxy: http.ProxyFromEnvironment, HandshakeTimeout: realtimeSetupTimeout},

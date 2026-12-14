@@ -10,13 +10,11 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 
 	"github.com/jingkaihe/kodelet/pkg/auth"
 	"github.com/jingkaihe/kodelet/pkg/llm/base"
-	"github.com/jingkaihe/kodelet/pkg/llm/openai/copilotdefaults"
-	codexpreset "github.com/jingkaihe/kodelet/pkg/llm/openai/preset/codex"
+	"github.com/jingkaihe/kodelet/pkg/llm/openai/internal/oaiconfig"
 	openaipreset "github.com/jingkaihe/kodelet/pkg/llm/openai/preset/openai"
 	"github.com/jingkaihe/kodelet/pkg/logger"
 	"github.com/jingkaihe/kodelet/pkg/sysprompt"
@@ -88,7 +86,7 @@ func (t *Thread) applyRequestInstructions(params *responses.ResponseNewParams, s
 // usesDeveloperSystemPrompt reports whether the system prompt is sent as the
 // leading developer input message instead of top-level instructions.
 func usesDeveloperSystemPrompt(config llmtypes.Config) bool {
-	platform := resolvePlatformName(config)
+	platform := oaiconfig.Platform(config)
 	return platform == "openai" || platform == "codex"
 }
 
@@ -102,7 +100,7 @@ func developerInputMessage(text string) responses.ResponseInputItemUnionParam {
 }
 
 func applyPromptCacheOptions(params *responses.ResponseNewParams, config llmtypes.Config, model string) {
-	if resolvePlatformName(config) != defaultOpenAIPlatform || !openaipreset.SupportsPromptCacheOptions(model) {
+	if oaiconfig.Platform(config) != "openai" || !openaipreset.SupportsPromptCacheOptions(model) {
 		return
 	}
 
@@ -258,67 +256,6 @@ func (t *Thread) codexResponsesRequestOptions(metadata codexResponsesRequestMeta
 	return opts
 }
 
-const defaultOpenAIPlatform = "openai"
-
-func normalizePlatformName(name string) string {
-	return strings.ToLower(strings.TrimSpace(name))
-}
-
-func resolvePlatformName(config llmtypes.Config) string {
-	if config.OpenAI == nil {
-		return defaultOpenAIPlatform
-	}
-
-	if platform := normalizePlatformName(config.OpenAI.Platform); platform != "" {
-		return platform
-	}
-
-	return defaultOpenAIPlatform
-}
-
-func resolvePlatformForLoading(config llmtypes.Config) string {
-	if config.OpenAI == nil {
-		return defaultOpenAIPlatform
-	}
-
-	if platform := normalizePlatformName(config.OpenAI.Platform); platform != "" {
-		return platform
-	}
-
-	if config.OpenAI.Models == nil && config.OpenAI.Pricing == nil {
-		return defaultOpenAIPlatform
-	}
-
-	return ""
-}
-
-func parseAPIMode(raw string) (llmtypes.OpenAIAPIMode, bool) {
-	normalized := strings.ToLower(strings.TrimSpace(raw))
-	normalized = strings.ReplaceAll(normalized, "-", "_")
-
-	switch normalized {
-	case "chat", "chat_completions", "chatcompletions":
-		return llmtypes.OpenAIAPIModeChatCompletions, true
-	case "responses":
-		return llmtypes.OpenAIAPIModeResponses, true
-	default:
-		return "", false
-	}
-}
-
-func normalizeServiceTier(config llmtypes.Config) llmtypes.OpenAIServiceTier {
-	if config.OpenAI == nil {
-		return ""
-	}
-
-	tier, ok := llmtypes.ParseOpenAIServiceTier(string(config.OpenAI.ServiceTier))
-	if !ok {
-		return ""
-	}
-
-	return tier
-}
-
 func shouldUseResponsesWebSocket(config llmtypes.Config) bool {
 	if config.OpenAI != nil && config.OpenAI.WebSocketMode != nil {
 		return *config.OpenAI.WebSocketMode
@@ -327,84 +264,43 @@ func shouldUseResponsesWebSocket(config llmtypes.Config) bool {
 }
 
 func supportsResponsesWebSocket(config llmtypes.Config) bool {
-	platform := resolvePlatformName(config)
-	return (platform == defaultOpenAIPlatform || platform == "codex") && usesDefaultEndpoint(config, platform)
+	platform := oaiconfig.Platform(config)
+	return (platform == "openai" || platform == "codex") && usesDefaultEndpoint(config, platform)
 }
 
 func usesDefaultEndpoint(config llmtypes.Config, platform string) bool {
-	return strings.EqualFold(strings.TrimRight(getBaseURL(config), "/"), strings.TrimRight(getPlatformBaseURL(platform), "/"))
+	return strings.EqualFold(strings.TrimRight(oaiconfig.BaseURL(config), "/"), strings.TrimRight(oaiconfig.DefaultBaseURL(platform), "/"))
 }
 
 func supportsRemoteCompactionV2(config llmtypes.Config) bool {
-	platform := resolvePlatformName(config)
+	platform := oaiconfig.Platform(config)
 	return platform == "openai" || platform == "codex" || platform == "copilot"
 }
 
-func getPlatformBaseURL(platform string) string {
-	switch normalizePlatformName(platform) {
-	case "codex":
-		return codexpreset.BaseURL
-	case "copilot":
-		return auth.CopilotBaseURL
-	case "openai":
-		return openaipreset.BaseURL
-	default:
-		return ""
-	}
-}
-
-func getAPIKeyEnvVar(config llmtypes.Config) string {
-	if config.OpenAI != nil && config.OpenAI.APIKeyEnvVar != "" {
-		return config.OpenAI.APIKeyEnvVar
-	}
-	return openaipreset.APIKeyEnvVar
-}
-
-func getBaseURL(config llmtypes.Config) string {
-	if baseURL := os.Getenv("OPENAI_API_BASE"); baseURL != "" {
-		return baseURL
-	}
-	if config.OpenAI != nil && config.OpenAI.BaseURL != "" {
-		return config.OpenAI.BaseURL
-	}
-	return getPlatformBaseURL(resolvePlatformName(config))
-}
-
-// loadCustomConfiguration loads custom models and pricing from config.
-// It processes platform defaults first, then applies custom overrides if provided.
+// Unlike Chat Completions, Responses overlays individual model categories.
 func loadCustomConfiguration(config llmtypes.Config) (map[string]string, map[string]llmtypes.ModelPricing) {
-	customModels := make(map[string]string)
-	customPricing := make(map[string]llmtypes.ModelPricing)
-
-	platformName := resolvePlatformForLoading(config)
-	if platformName != "" {
-		platformModels, platformPricing := loadPlatformDefaultsForConfig(platformName, config)
-		for model, category := range platformModels {
-			customModels[model] = category
+	models := make(map[string]string)
+	addModels := func(list *llmtypes.CustomModels) {
+		if list == nil {
+			return
 		}
-		for model, pricing := range platformPricing {
-			customPricing[model] = pricing
+		for _, model := range list.Reasoning {
+			models[model] = "reasoning"
 		}
-	}
-
-	if config.OpenAI != nil {
-		if config.OpenAI.Models != nil {
-			for _, model := range config.OpenAI.Models.Reasoning {
-				customModels[model] = "reasoning"
-			}
-			for _, model := range config.OpenAI.Models.NonReasoning {
-				customModels[model] = "non-reasoning"
-			}
-		}
-
-		if config.OpenAI.Pricing != nil {
-			for k, v := range config.OpenAI.Pricing {
-				customPricing[k] = v
-			}
+		for _, model := range list.NonReasoning {
+			models[model] = "non-reasoning"
 		}
 	}
-
-	return customModels, customPricing
+	defaults, pricing := oaiconfig.Defaults(config)
+	addModels(defaults)
+	if pricing == nil {
+		pricing = make(llmtypes.CustomPricing)
+	}
+	if o := config.OpenAI; o != nil {
+		addModels(o.Models)
+		maps.Copy(pricing, o.Pricing)
+	}
+	return models, pricing
 }
 
 type responsesAuthInfo struct {
@@ -416,11 +312,11 @@ type responsesAuthInfo struct {
 
 // buildClientOptions selects the endpoint and the per-attempt authorizer shared by both transports.
 func buildClientOptions(config llmtypes.Config, log *logrus.Entry) ([]option.RequestOption, responsesAuthInfo, error) {
-	platform := resolvePlatformName(config)
+	platform := oaiconfig.Platform(config)
 	authInfo := responsesAuthInfo{
 		useCodex:   platform == "codex",
 		useCopilot: platform == "copilot",
-		baseURL:    getBaseURL(config),
+		baseURL:    oaiconfig.BaseURL(config),
 	}
 
 	opts := []option.RequestOption{errorLoggingMiddleware(log)}
@@ -446,7 +342,7 @@ func buildClientOptions(config llmtypes.Config, log *logrus.Entry) ([]option.Req
 		log.Debug("using Codex authentication for Responses API")
 		authInfo.authorizer = auth.CodexAuthorizer()
 	default:
-		apiKeyEnvVar := getAPIKeyEnvVar(config)
+		apiKeyEnvVar := oaiconfig.APIKeyEnvVar(config)
 		authorizer, err := auth.OpenAIAPIKeyAuthorizerFromEnv(apiKeyEnvVar)
 		if err != nil {
 			return nil, authInfo, err
@@ -494,53 +390,10 @@ func errorLoggingMiddleware(log *logrus.Entry) option.RequestOption {
 	})
 }
 
-func loadPlatformDefaultsForConfig(platformName string, config llmtypes.Config) (map[string]string, map[string]llmtypes.ModelPricing) {
-	return loadPlatformDefaultsForServiceTier(platformName, normalizeServiceTier(config))
-}
-
-func loadPlatformDefaultsForServiceTier(platformName string, serviceTier llmtypes.OpenAIServiceTier) (map[string]string, map[string]llmtypes.ModelPricing) {
-	switch normalizePlatformName(platformName) {
-	case "openai":
-		return loadPlatformDefaultsFromConfig(openaipreset.Models, openaipreset.PricingForServiceTier(serviceTier))
-	case "codex":
-		return loadPlatformDefaultsFromConfig(codexpreset.Models, codexpreset.PricingForServiceTier(serviceTier))
-	case "copilot":
-		models, pricing, err := copilotdefaults.LoadPlatformDefaults(context.Background())
-		if err == nil {
-			return loadPlatformDefaultsFromConfig(*models, pricing)
-		}
-		return loadPlatformDefaultsFromConfig(openaipreset.Models, openaipreset.Pricing)
-	default:
-		return nil, nil
-	}
-}
-
-// loadPlatformDefaultsFromConfig converts platform model and pricing defaults into the internal format.
-func loadPlatformDefaultsFromConfig(platformModels llmtypes.CustomModels, platformPricing llmtypes.CustomPricing) (map[string]string, map[string]llmtypes.ModelPricing) {
-	models := make(map[string]string)
-	pricing := make(map[string]llmtypes.ModelPricing)
-
-	for _, model := range platformModels.Reasoning {
-		models[model] = "reasoning"
-	}
-	for _, model := range platformModels.NonReasoning {
-		models[model] = "non-reasoning"
-	}
-
-	for model, p := range platformPricing {
-		pricing[model] = p
-	}
-
-	return models, pricing
-}
-
 // getPricing returns the pricing information for a model, checking custom pricing first.
 func (t *Thread) getPricing(model string) llmtypes.ModelPricing {
-	// Check custom pricing first
-	if t.customPricing != nil {
-		if pricing, ok := t.customPricing[model]; ok {
-			return pricing
-		}
+	if pricing, ok := t.customPricing[model]; ok {
+		return pricing
 	}
 
 	// Return default pricing as fallback
@@ -555,7 +408,7 @@ func (t *Thread) getPricing(model string) llmtypes.ModelPricing {
 // getPricingForServiceTier selects built-in pricing using the processing tier
 // reported by the API. Explicit pricing from configuration remains authoritative.
 func (t *Thread) getPricingForServiceTier(model string, serviceTier llmtypes.OpenAIServiceTier) llmtypes.ModelPricing {
-	if t.Config.OpenAI != nil && t.Config.OpenAI.Pricing != nil {
+	if t.Config.OpenAI != nil {
 		if pricing, ok := t.Config.OpenAI.Pricing[model]; ok {
 			return pricing
 		}
@@ -566,24 +419,13 @@ func (t *Thread) getPricingForServiceTier(model string, serviceTier llmtypes.Ope
 		return t.getPricing(model)
 	}
 
-	platformName := resolvePlatformForLoading(t.Config)
-	switch normalizePlatformName(platformName) {
-	case "openai", "codex":
-		_, tierPricing := loadPlatformDefaultsForServiceTier(platformName, tier)
-		if pricing, ok := tierPricing[model]; ok {
-			return pricing
-		}
+	if pricing, ok := oaiconfig.TierPricing(t.Config, tier)[model]; ok {
+		return pricing
 	}
-
 	return t.getPricing(model)
 }
 
 // isReasoningModelDynamic checks if a model supports reasoning using loaded platform defaults/config.
 func (t *Thread) isReasoningModelDynamic(model string) bool {
-	if t.customModels != nil {
-		if category, ok := t.customModels[model]; ok {
-			return category == "reasoning"
-		}
-	}
-	return false
+	return t.customModels[model] == "reasoning"
 }

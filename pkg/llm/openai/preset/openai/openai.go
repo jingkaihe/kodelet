@@ -1,7 +1,11 @@
 // Package openai provides preset configurations for OpenAI models
 package openai
 
-import "github.com/jingkaihe/kodelet/pkg/types/llm"
+import (
+	"maps"
+
+	"github.com/jingkaihe/kodelet/pkg/types/llm"
+)
 
 // Models defines the OpenAI model categorization for reasoning and non-reasoning models
 var Models = llm.CustomModels{
@@ -598,11 +602,7 @@ var FlexPricing = llm.CustomPricing{
 }
 
 func PricingForServiceTier(serviceTier llm.OpenAIServiceTier) llm.CustomPricing {
-	pricing := make(llm.CustomPricing, len(Pricing))
-	for model, modelPricing := range Pricing {
-		pricing[model] = modelPricing
-	}
-
+	pricing := maps.Clone(Pricing)
 	tier, ok := llm.ParseOpenAIServiceTier(string(serviceTier))
 	if !ok {
 		return pricing
@@ -610,13 +610,9 @@ func PricingForServiceTier(serviceTier llm.OpenAIServiceTier) llm.CustomPricing 
 
 	switch tier {
 	case llm.OpenAIServiceTierFast, llm.OpenAIServiceTierPriority:
-		for model, modelPricing := range PriorityPricing {
-			pricing[model] = modelPricing
-		}
+		maps.Copy(pricing, PriorityPricing)
 	case llm.OpenAIServiceTierFlex:
-		for model, modelPricing := range FlexPricing {
-			pricing[model] = modelPricing
-		}
+		maps.Copy(pricing, FlexPricing)
 	}
 
 	return pricing
