@@ -3,7 +3,9 @@ package base
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 
@@ -35,54 +37,61 @@ func (m *mockState) WorkingDirectory() string            { return "" }
 func (m *mockState) LockFile(_ string)                   {}
 func (m *mockState) UnlockFile(_ string)                 {}
 
-func TestNewThread(t *testing.T) {
-	config := llmtypes.Config{
-		Model:     "test-model",
-		MaxTokens: 1000,
-	}
-	conversationID := "test-conv-123"
-
-	bt := NewThread(config, conversationID)
-
-	require.NotNil(t, bt)
-	assert.Equal(t, config, bt.Config)
-	assert.Equal(t, conversationID, bt.ConversationID)
-	assert.False(t, bt.Persisted)
-	assert.NotNil(t, bt.Usage)
-	assert.NotNil(t, bt.Metadata)
-	assert.NotNil(t, bt.ToolResults)
-	assert.NotNil(t, bt.RendererRegistry)
-	assert.Len(t, bt.ToolResults, 0)
-}
-
 func TestInvocationAndModelSpans(t *testing.T) {
+	const prompt = "private prompt"
 	recorder, provider := telemetrytest.NewRecorder(t, false)
-	thread := NewThread(llmtypes.Config{Model: "primary"}, "conversation-1")
+	tracer := provider.Tracer("test")
+	thread := NewThread(llmtypes.Config{Model: "primary", WeakModelMaxTokens: 2048}, "conversation-1")
 	thread.Usage.InputTokens = 1000 // Historical usage must not become model-call usage.
-	ctx, invocation := thread.CreateMessageSpan(t.Context(), provider.Tracer("test"), "private prompt", llmtypes.MessageOpt{})
+	thread.Usage.InputCost = 0.25
+	ctx, invocation := thread.CreateMessageSpan(
+		t.Context(), tracer, prompt, llmtypes.MessageOpt{UseWeakModel: true},
+		attribute.Bool("prompt_cache", true),
+	)
 	modelCtx, model := thread.StartModelSpan(ctx, "openai", "weak-model")
 	assert.Equal(t, model.SpanContext(), trace.SpanFromContext(modelCtx).SpanContext())
 	FinishModelSpan(model, context.Canceled)
-	_, tool := provider.Tracer("test").Start(ctx, "execute_tool test")
+	_, tool := tracer.Start(ctx, "execute_tool test")
 	tool.End()
-	thread.FinalizeMessageSpan(invocation, nil)
+	thread.Usage.OutputTokens = 42
+	thread.Usage.OutputCost = 0.125
+	thread.FinalizeMessageSpan(invocation, nil, attribute.Int("tokens.cache_read", 10))
 
 	spans := recorder.Ended()
 	require.Len(t, spans, 3)
-	assert.Equal(t, "chat weak-model", spans[0].Name())
-	assert.Equal(t, trace.SpanKindClient, spans[0].SpanKind())
-	assert.Equal(t, codes.Error, spans[0].Status().Code)
-	assert.Equal(t, invocation.SpanContext().SpanID(), spans[0].Parent().SpanID())
-	assert.Equal(t, invocation.SpanContext().SpanID(), spans[1].Parent().SpanID())
-	assert.Contains(t, spans[0].Attributes(), attribute.String("gen_ai.request.model", "weak-model"))
-	assert.Contains(t, spans[0].Attributes(), attribute.String("gen_ai.provider.name", "openai"))
-	assert.Contains(t, spans[0].Attributes(), attribute.String("gen_ai.conversation.id", "conversation-1"))
-	assert.Equal(t, "invoke_agent kodelet", spans[2].Name())
-	assert.Contains(t, spans[2].Attributes(), attribute.String("gen_ai.operation.name", "invoke_agent"))
-	assert.Contains(t, spans[2].Attributes(), attribute.String("gen_ai.agent.name", "kodelet"))
+	chat, toolSpan, agent := spans[0], spans[1], spans[2]
+	assert.Equal(t, agent.SpanContext().SpanID(), chat.Parent().SpanID())
+	assert.Equal(t, agent.SpanContext().SpanID(), toolSpan.Parent().SpanID())
+	assert.Equal(t, "chat weak-model", chat.Name())
+	assert.Equal(t, trace.SpanKindClient, chat.SpanKind())
+	assert.Equal(t, codes.Error, chat.Status().Code)
+	assert.Subset(t, chat.Attributes(), []attribute.KeyValue{
+		attribute.String("gen_ai.request.model", "weak-model"),
+		attribute.String("gen_ai.provider.name", "openai"),
+		attribute.String("gen_ai.conversation.id", "conversation-1"),
+	})
+
+	assert.Equal(t, "invoke_agent kodelet", agent.Name())
+	assert.Equal(t, codes.Ok, agent.Status().Code)
+	assert.Subset(t, agent.Attributes(), []attribute.KeyValue{
+		attribute.String("gen_ai.operation.name", "invoke_agent"),
+		attribute.String("gen_ai.agent.name", "kodelet"),
+		attribute.String("model", "primary"),
+		attribute.Bool("use_weak_model", true),
+		attribute.Int("weak_model_max_tokens", 2048),
+		attribute.Int("message_length", len(prompt)),
+		attribute.Bool("prompt_cache", true),
+		attribute.Int("tokens.input", 1000),
+		attribute.Int("tokens.output", 42),
+		attribute.Int("tokens.cache_read", 10),
+		attribute.Float64("cost.total", 0.375),
+	})
+	require.Len(t, agent.Events(), 1)
+	assert.Equal(t, "message_processing_completed", agent.Events()[0].Name)
 	for _, span := range spans {
 		for _, attr := range span.Attributes() {
 			assert.NotEqual(t, attribute.Key("gen_ai.usage.input_tokens"), attr.Key)
+			assert.NotContains(t, attr.Value.Emit(), prompt)
 		}
 	}
 }
@@ -97,7 +106,9 @@ func TestInvocationAndModelErrorsRespectContentPolicy(t *testing.T) {
 			providerErr := errors.New("provider echoed private prompt")
 			FinishModelSpan(model, providerErr)
 			thread.FinalizeMessageSpan(invocation, providerErr)
-			for _, span := range recorder.Ended() {
+			spans := recorder.Ended()
+			require.Len(t, spans, 2)
+			for _, span := range spans {
 				assert.Equal(t, codes.Error, span.Status().Code)
 				events, err := json.Marshal(span.Events())
 				require.NoError(t, err)
@@ -186,70 +197,33 @@ func TestUserMessageSourceSurvivesCompaction(t *testing.T) {
 }
 
 func TestThreadMetadata(t *testing.T) {
-	bt := NewThread(llmtypes.Config{}, "")
-
-	bt.SetMetadataValue("key", "value")
-	metadata := bt.GetMetadata()
-	assert.Equal(t, "value", metadata["key"])
-
+	var thread Thread
+	assert.Equal(t, map[string]any{}, thread.GetMetadata())
+	thread.SetMetadataValue("key", "value")
+	metadata := thread.GetMetadata()
+	require.Equal(t, "value", metadata["key"])
 	metadata["key"] = "changed"
-	assert.Equal(t, "value", bt.GetMetadata()["key"])
+	assert.Equal(t, "value", thread.GetMetadata()["key"])
 
-	bt.SetMetadata(map[string]any{"other": "entry"})
-	assert.Equal(t, map[string]any{"other": "entry"}, bt.GetMetadata())
+	replacement := map[string]any{"other": "entry"}
+	thread.SetMetadata(replacement)
+	clear(replacement)
+	assert.Equal(t, map[string]any{"other": "entry"}, thread.GetMetadata())
+	thread.SetMetadata(nil)
+	assert.Equal(t, map[string]any{}, thread.GetMetadata())
 }
 
-func TestSetState(t *testing.T) {
-	bt := NewThread(llmtypes.Config{}, "")
+func TestReplacingLocalEnvironmentClearsState(t *testing.T) {
+	thread := NewThread(llmtypes.Config{}, "")
+	state := &toolState{}
+	thread.SetState(state)
+	local, ok := thread.GetEnvironment().(agentenv.StateProvider)
+	require.True(t, ok)
+	assert.Same(t, state, local.State())
+	assert.Same(t, state, thread.GetState())
 
-	state := &mockState{}
-	bt.SetState(state)
-
-	assert.Equal(t, state, bt.State)
-}
-
-func TestGetState(t *testing.T) {
-	bt := NewThread(llmtypes.Config{}, "")
-
-	expectedState := &mockState{}
-	bt.State = expectedState
-
-	assert.Equal(t, expectedState, bt.GetState())
-}
-
-func TestGetConfig(t *testing.T) {
-	config := llmtypes.Config{
-		Model:     "claude-3-sonnet",
-		MaxTokens: 4096,
-	}
-	bt := NewThread(config, "")
-
-	assert.Equal(t, config, bt.GetConfig())
-}
-
-func TestGetConversationID(t *testing.T) {
-	conversationID := "conv-abc-123"
-	bt := NewThread(llmtypes.Config{}, conversationID)
-
-	assert.Equal(t, conversationID, bt.GetConversationID())
-}
-
-func TestSetConversationID(t *testing.T) {
-	bt := NewThread(llmtypes.Config{}, "initial-id")
-
-	newID := "new-conversation-id"
-	bt.SetConversationID(newID)
-
-	assert.Equal(t, newID, bt.ConversationID)
-}
-
-func TestIsPersisted(t *testing.T) {
-	bt := NewThread(llmtypes.Config{}, "")
-
-	assert.False(t, bt.IsPersisted())
-
-	bt.Persisted = true
-	assert.True(t, bt.IsPersisted())
+	thread.SetEnvironment(&recordingAgentEnvironment{})
+	assert.Nil(t, thread.GetState())
 }
 
 func TestBlockConversationFork(t *testing.T) {
@@ -261,11 +235,19 @@ func TestBlockConversationFork(t *testing.T) {
 
 	releaseInner()
 	assert.True(t, thread.ConversationForkBlocked())
+	releaseInner()
+	assert.True(t, thread.ConversationForkBlocked(), "releasing twice must not lift the outer block")
 	releaseOuter()
 	assert.False(t, thread.ConversationForkBlocked())
+}
 
-	releaseOuter()
-	assert.False(t, thread.ConversationForkBlocked(), "release must be idempotent")
+type mockConversationStore struct {
+	ConversationStore
+	saveFunc func(context.Context, convtypes.ConversationRecord) error
+}
+
+func (s *mockConversationStore) Save(ctx context.Context, record convtypes.ConversationRecord) error {
+	return s.saveFunc(ctx, record)
 }
 
 func TestForkConversationPersistsExplicitHierarchy(t *testing.T) {
@@ -276,12 +258,15 @@ func TestForkConversationPersistsExplicitHierarchy(t *testing.T) {
 			saved = record
 			return nil
 		}}
-		source := convtypes.NewConversationRecord("parent")
+		source := convtypes.NewConversationRecord(thread.GetConversationID())
 		source.Metadata[convtypes.ParentConversationIDMetadataKey] = "grandparent"
-		id, err := thread.ForkConversation(convtypes.ContextWithConversationForkAsChild(t.Context(), asChild), func(context.Context) (convtypes.ConversationRecord, error) {
+		ctx := convtypes.ContextWithConversationForkAsChild(t.Context(), asChild)
+		id, err := thread.ForkConversation(ctx, func(context.Context) (convtypes.ConversationRecord, error) {
 			return source, nil
 		})
 		require.NoError(t, err)
+		require.NotEmpty(t, id)
+		assert.NotEqual(t, source.ID, id)
 		assert.Equal(t, id, saved.ID)
 		if asChild {
 			assert.Equal(t, source.ID, convtypes.ParentConversationIDFromMetadata(saved.Metadata))
@@ -292,121 +277,63 @@ func TestForkConversationPersistsExplicitHierarchy(t *testing.T) {
 }
 
 func TestForkConversationErrors(t *testing.T) {
-	wantErr := errors.New("persistence failed")
-	for _, snapshotFails := range []bool{true, false} {
-		name := "save error"
-		if snapshotFails {
-			name = "snapshot error"
-		}
-		t.Run(name, func(t *testing.T) {
-			thread := NewThread(llmtypes.Config{}, "parent")
-			saves := 0
-			thread.Store = &mockConversationStore{saveFunc: func(ctx context.Context, record convtypes.ConversationRecord) error {
-				assert.Equal(t, t.Context(), ctx)
-				assert.NotEqual(t, thread.ConversationID, record.ID)
-				saves++
-				return wantErr
-			}}
-			forkID, err := thread.ForkConversation(t.Context(), func(ctx context.Context) (convtypes.ConversationRecord, error) {
-				assert.Equal(t, t.Context(), ctx)
-				if snapshotFails {
-					return convtypes.ConversationRecord{}, wantErr
-				}
-				return convtypes.ConversationRecord{ID: thread.ConversationID}, nil
-			})
-			require.ErrorIs(t, err, wantErr)
-			assert.Empty(t, forkID, "a failed fork must not publish an ID")
-			if snapshotFails {
-				assert.Zero(t, saves)
-				assert.Same(t, wantErr, err)
-			} else {
-				assert.Equal(t, 1, saves)
-			}
-		})
-	}
+	thread := NewThread(llmtypes.Config{}, "parent")
+	saveErr := errors.New("persistence failed")
+	saves := 0
+	thread.Store = &mockConversationStore{saveFunc: func(ctx context.Context, record convtypes.ConversationRecord) error {
+		assert.Equal(t, t.Context(), ctx)
+		assert.NotEqual(t, thread.ConversationID, record.ID)
+		saves++
+		return saveErr
+	}}
+
+	snapshotErr := errors.New("snapshot failed")
+	id, err := thread.ForkConversation(t.Context(), func(context.Context) (convtypes.ConversationRecord, error) {
+		return convtypes.ConversationRecord{}, snapshotErr
+	})
+	assert.Same(t, snapshotErr, err)
+	assert.Empty(t, id)
+	assert.Zero(t, saves)
+
+	id, err = thread.ForkConversation(t.Context(), func(ctx context.Context) (convtypes.ConversationRecord, error) {
+		assert.Equal(t, t.Context(), ctx)
+		return convtypes.ConversationRecord{ID: thread.ConversationID}, nil
+	})
+	require.ErrorIs(t, err, saveErr)
+	assert.Empty(t, id, "a failed fork must not publish an ID")
+	assert.Equal(t, 1, saves)
 }
 
 func TestSavePendingUserMessageUnavailable(t *testing.T) {
-	for _, tt := range []struct {
-		name      string
-		persisted bool
-		store     ConversationStore
-	}{
-		{name: "disabled", store: &mockConversationStore{}},
-		{name: "no store", persisted: true},
+	for name, thread := range map[string]*Thread{
+		"disabled": {Store: &mockConversationStore{}},
+		"no store": {Persisted: true},
 	} {
-		t.Run(tt.name, func(t *testing.T) {
-			thread := NewThread(llmtypes.Config{}, "conversation")
-			thread.Persisted, thread.Store = tt.persisted, tt.store
-			snapshotCalled := false
+		t.Run(name, func(t *testing.T) {
 			err := thread.SavePendingUserMessage(t.Context(), nil, func(ctx context.Context) (context.Context, func()) {
-				snapshotCalled = true
-				return ctx, func() {}
+				t.Fatal("unavailable checkpoints must not mutate provider state")
+				return ctx, nil
 			}, "pending")
 			require.EqualError(t, err, "conversation persistence is unavailable")
-			assert.False(t, snapshotCalled, "unavailable checkpoints must not mutate provider state")
 		})
 	}
 }
 
-func TestGetUsage(t *testing.T) {
-	bt := NewThread(llmtypes.Config{}, "")
-
-	bt.Usage.InputTokens = 100
-	bt.Usage.OutputTokens = 50
-
-	usage := bt.GetUsage()
-	assert.Equal(t, 100, usage.InputTokens)
-	assert.Equal(t, 50, usage.OutputTokens)
-}
-
-func TestGetUsage_NilUsage(t *testing.T) {
-	bt := &Thread{
-		Usage: nil,
-	}
-
-	usage := bt.GetUsage()
-	assert.Equal(t, llmtypes.Usage{}, usage)
-}
-
-func TestGetUsage_ConcurrentAccess(_ *testing.T) {
-	bt := NewThread(llmtypes.Config{}, "")
-
-	var wg sync.WaitGroup
-	const numGoroutines = 100
-
-	for i := 0; i < numGoroutines; i++ {
-		wg.Add(1)
-		go func(val int) {
-			defer wg.Done()
-			bt.Mu.Lock()
-			bt.Usage.InputTokens = val
-			bt.Mu.Unlock()
-
-			_ = bt.GetUsage()
-		}(i)
-	}
-
-	wg.Wait()
-}
-
 func TestAggregateSubagentUsage(t *testing.T) {
-	bt := NewThread(llmtypes.Config{}, "")
-
-	// Set initial values
-	bt.Usage.InputTokens = 100
-	bt.Usage.OutputTokens = 50
-	bt.Usage.CacheCreationInputTokens = 10
-	bt.Usage.CacheReadInputTokens = 5
-	bt.Usage.InputCost = 0.01
-	bt.Usage.OutputCost = 0.005
-	bt.Usage.CacheCreationCost = 0.001
-	bt.Usage.CacheReadCost = 0.0005
-	bt.Usage.CurrentContextWindow = 1000
-	bt.Usage.MaxContextWindow = 200000
-
-	// Subagent usage to aggregate
-	subagentUsage := llmtypes.Usage{
+	thread := NewThread(llmtypes.Config{}, "")
+	thread.Usage = &llmtypes.Usage{
+		InputTokens:              100,
+		OutputTokens:             50,
+		CacheCreationInputTokens: 10,
+		CacheReadInputTokens:     5,
+		InputCost:                0.01,
+		OutputCost:               0.005,
+		CacheCreationCost:        0.001,
+		CacheReadCost:            0.0005,
+		CurrentContextWindow:     1000,
+		MaxContextWindow:         200000,
+	}
+	thread.AggregateSubagentUsage(llmtypes.Usage{
 		InputTokens:              200,
 		OutputTokens:             100,
 		CacheCreationInputTokens: 20,
@@ -415,359 +342,163 @@ func TestAggregateSubagentUsage(t *testing.T) {
 		OutputCost:               0.01,
 		CacheCreationCost:        0.002,
 		CacheReadCost:            0.001,
-		CurrentContextWindow:     500,    // Should NOT be aggregated
-		MaxContextWindow:         100000, // Should NOT be aggregated
-	}
+		CurrentContextWindow:     500,
+		MaxContextWindow:         100000,
+	})
 
-	bt.AggregateSubagentUsage(subagentUsage)
-
-	// Verify token counts are aggregated
-	assert.Equal(t, 300, bt.Usage.InputTokens)
-	assert.Equal(t, 150, bt.Usage.OutputTokens)
-	assert.Equal(t, 30, bt.Usage.CacheCreationInputTokens)
-	assert.Equal(t, 15, bt.Usage.CacheReadInputTokens)
-
-	// Verify costs are aggregated
-	assert.InDelta(t, 0.03, bt.Usage.InputCost, 0.0001)
-	assert.InDelta(t, 0.015, bt.Usage.OutputCost, 0.0001)
-	assert.InDelta(t, 0.003, bt.Usage.CacheCreationCost, 0.0001)
-	assert.InDelta(t, 0.0015, bt.Usage.CacheReadCost, 0.0001)
-
-	// Verify context window is NOT aggregated (stays at original values)
-	assert.Equal(t, 1000, bt.Usage.CurrentContextWindow)
-	assert.Equal(t, 200000, bt.Usage.MaxContextWindow)
+	usage := thread.GetUsage()
+	assert.Equal(t, 300, usage.InputTokens)
+	assert.Equal(t, 150, usage.OutputTokens)
+	assert.Equal(t, 30, usage.CacheCreationInputTokens)
+	assert.Equal(t, 15, usage.CacheReadInputTokens)
+	assert.InDelta(t, 0.03, usage.InputCost, 0.0001)
+	assert.InDelta(t, 0.015, usage.OutputCost, 0.0001)
+	assert.InDelta(t, 0.003, usage.CacheCreationCost, 0.0001)
+	assert.InDelta(t, 0.0015, usage.CacheReadCost, 0.0001)
+	// Subagent usage must not affect the parent's compaction threshold.
+	assert.Equal(t, 1000, usage.CurrentContextWindow)
+	assert.Equal(t, 200000, usage.MaxContextWindow)
 }
 
-func TestAggregateSubagentUsage_NilUsage(t *testing.T) {
-	bt := &Thread{
-		Usage: nil,
-	}
+func TestConcurrentSubagentUsage(t *testing.T) {
+	var thread Thread
+	assert.Equal(t, llmtypes.Usage{}, thread.GetUsage())
 
-	subagentUsage := llmtypes.Usage{
-		InputTokens:  100,
-		OutputTokens: 50,
-	}
-
-	bt.AggregateSubagentUsage(subagentUsage)
-
-	assert.NotNil(t, bt.Usage)
-	assert.Equal(t, 100, bt.Usage.InputTokens)
-	assert.Equal(t, 50, bt.Usage.OutputTokens)
-}
-
-func TestAggregateSubagentUsage_ConcurrentAccess(t *testing.T) {
-	bt := NewThread(llmtypes.Config{}, "")
-
+	const workers = 100
 	var wg sync.WaitGroup
-	const numGoroutines = 100
-
-	for i := 0; i < numGoroutines; i++ {
-		wg.Add(1)
-		go func(val int) {
-			defer wg.Done()
-			bt.AggregateSubagentUsage(llmtypes.Usage{
-				InputTokens:  val,
-				OutputTokens: val * 2,
-			})
-		}(i)
+	for range workers {
+		wg.Go(func() {
+			thread.AggregateSubagentUsage(llmtypes.Usage{InputTokens: 1, OutputTokens: 2})
+			usage := thread.GetUsage()
+			assert.Equal(t, 2*usage.InputTokens, usage.OutputTokens)
+		})
 	}
-
 	wg.Wait()
-	// Just verify no race conditions - exact values depend on goroutine ordering
-	assert.GreaterOrEqual(t, bt.Usage.InputTokens, 0)
-}
-
-func TestSetStructuredToolResult(t *testing.T) {
-	bt := NewThread(llmtypes.Config{}, "")
-
-	result := tooltypes.StructuredToolResult{
-		ToolName: "test-tool",
-		Success:  true,
-	}
-	bt.SetStructuredToolResult("tool-call-1", result)
-
-	assert.Len(t, bt.ToolResults, 1)
-	assert.Equal(t, result, bt.ToolResults["tool-call-1"])
-}
-
-func TestSetStructuredToolResult_NilMap(t *testing.T) {
-	bt := &Thread{
-		ToolResults: nil,
-	}
-
-	result := tooltypes.StructuredToolResult{
-		ToolName: "test-tool",
-		Success:  true,
-	}
-	bt.SetStructuredToolResult("tool-call-1", result)
-
-	require.NotNil(t, bt.ToolResults)
-	assert.Equal(t, result, bt.ToolResults["tool-call-1"])
+	assert.Equal(t, llmtypes.Usage{InputTokens: workers, OutputTokens: 2 * workers}, thread.GetUsage())
 }
 
 func TestSetStructuredToolResultDropsMachineData(t *testing.T) {
-	bt := NewThread(llmtypes.Config{}, "")
-
-	bt.SetStructuredToolResult("tool-call-1", tooltypes.StructuredToolResult{
+	var thread Thread
+	assert.Equal(t, map[string]tooltypes.StructuredToolResult{}, thread.GetStructuredToolResults())
+	thread.SetStructuredToolResult("call", tooltypes.StructuredToolResult{
 		ToolName: "bash",
 		Success:  true,
 		Data:     map[string]any{"output": "duplicated machine output"},
 	})
 
-	stored := bt.GetStructuredToolResults()["tool-call-1"]
+	stored := thread.GetStructuredToolResults()["call"]
 	assert.Nil(t, stored.Data, "machine data is runner-local and never enters conversation history")
 	assert.Equal(t, "bash", stored.ToolName)
 	assert.True(t, stored.Success)
 }
 
-func TestSetStructuredToolResult_MultipleResults(t *testing.T) {
-	bt := NewThread(llmtypes.Config{}, "")
-
-	result1 := tooltypes.StructuredToolResult{ToolName: "tool-1", Success: true}
-	result2 := tooltypes.StructuredToolResult{ToolName: "tool-2", Success: false}
-
-	bt.SetStructuredToolResult("tool-1", result1)
-	bt.SetStructuredToolResult("tool-2", result2)
-
-	assert.Len(t, bt.ToolResults, 2)
-	assert.Equal(t, result1, bt.ToolResults["tool-1"])
-	assert.Equal(t, result2, bt.ToolResults["tool-2"])
-}
-
-func TestGetStructuredToolResults(t *testing.T) {
-	bt := NewThread(llmtypes.Config{}, "")
-
-	result := tooltypes.StructuredToolResult{
-		ToolName: "test-tool",
-		Success:  true,
-	}
-	bt.ToolResults["tool-call-1"] = result
-
-	results := bt.GetStructuredToolResults()
-
-	assert.Len(t, results, 1)
-	assert.Equal(t, result, results["tool-call-1"])
-}
-
-func TestGetStructuredToolResults_NilMap(t *testing.T) {
-	bt := &Thread{
-		ToolResults: nil,
-	}
-
-	results := bt.GetStructuredToolResults()
-
-	require.NotNil(t, results)
-	assert.Len(t, results, 0)
-}
-
-func TestGetStructuredToolResults_ReturnsCopy(t *testing.T) {
-	bt := NewThread(llmtypes.Config{}, "")
-
-	result := tooltypes.StructuredToolResult{ToolName: "original-tool", Success: true}
-	bt.ToolResults["tool-1"] = result
-
-	results := bt.GetStructuredToolResults()
-	results["tool-1"] = tooltypes.StructuredToolResult{ToolName: "modified-tool", Success: false}
-
-	assert.Equal(t, "original-tool", bt.ToolResults["tool-1"].ToolName)
-}
-
-func TestSetStructuredToolResults(t *testing.T) {
-	bt := NewThread(llmtypes.Config{}, "")
-
+func TestStructuredToolResultSnapshots(t *testing.T) {
+	thread := NewThread(llmtypes.Config{}, "")
 	results := map[string]tooltypes.StructuredToolResult{
-		"tool-1": {ToolName: "tool-1", Success: true},
-		"tool-2": {ToolName: "tool-2", Success: false},
+		"first":  {ToolName: "bash", Success: true},
+		"second": {ToolName: "read", Error: "missing"},
 	}
+	thread.SetStructuredToolResults(results)
+	snapshot := thread.GetStructuredToolResults()
+	assert.Equal(t, results, snapshot)
+	delete(results, "first")
+	delete(snapshot, "second")
+	assert.Len(t, thread.GetStructuredToolResults(), 2, "neither caller owns the thread's map")
 
-	bt.SetStructuredToolResults(results)
-
-	assert.Len(t, bt.ToolResults, 2)
-	assert.Equal(t, "tool-1", bt.ToolResults["tool-1"].ToolName)
-	assert.Equal(t, "tool-2", bt.ToolResults["tool-2"].ToolName)
+	thread.SetStructuredToolResults(nil)
+	assert.Equal(t, map[string]tooltypes.StructuredToolResult{}, thread.ToolResults)
 }
 
-func TestSetStructuredToolResults_NilInput(t *testing.T) {
-	bt := NewThread(llmtypes.Config{}, "")
+func TestToolResultChangeTracking(t *testing.T) {
+	thread := NewThread(llmtypes.Config{}, "conv")
+	thread.ResetStructuredToolResults(map[string]tooltypes.StructuredToolResult{"stored": {ToolName: "bash"}})
+	assert.Empty(t, thread.PendingToolResultChanges().IDs, "loaded results are already stored")
 
-	bt.ToolResults["existing"] = tooltypes.StructuredToolResult{ToolName: "existing"}
+	thread.SetStructuredToolResult("first", tooltypes.StructuredToolResult{ToolName: "bash", Success: true})
+	thread.SetStructuredToolResult("second", tooltypes.StructuredToolResult{ToolName: "read"})
+	changes := thread.PendingToolResultChanges()
+	assert.Equal(t, map[string]struct{}{"first": {}, "second": {}}, changes.IDs)
 
-	bt.SetStructuredToolResults(nil)
+	// Only unchanged results can be forgotten when an in-flight save completes.
+	updated := tooltypes.StructuredToolResult{ToolName: "bash", Error: "failed"}
+	thread.SetStructuredToolResult("first", updated)
+	thread.SetStructuredToolResult("later", tooltypes.StructuredToolResult{ToolName: "bash"})
+	thread.ForgetToolResultChanges(changes)
+	assert.Equal(t, map[string]struct{}{"first": {}, "later": {}}, thread.PendingToolResultChanges().IDs)
+	assert.Equal(t, updated, thread.GetStructuredToolResults()["first"])
 
-	require.NotNil(t, bt.ToolResults)
-	assert.Len(t, bt.ToolResults, 0)
+	thread.SetStructuredToolResults(map[string]tooltypes.StructuredToolResult{"restored": {ToolName: "bash"}})
+	assert.Contains(t, thread.PendingToolResultChanges().IDs, "restored")
 }
 
-func TestSetStructuredToolResults_MakesCopy(t *testing.T) {
-	bt := NewThread(llmtypes.Config{}, "")
-
-	results := map[string]tooltypes.StructuredToolResult{
-		"tool-1": {ToolName: "original-tool", Success: true},
-	}
-
-	bt.SetStructuredToolResults(results)
-
-	results["tool-1"] = tooltypes.StructuredToolResult{ToolName: "modified-tool", Success: false}
-
-	assert.Equal(t, "original-tool", bt.ToolResults["tool-1"].ToolName)
-}
-
-func TestStructuredToolResults_ConcurrentAccess(_ *testing.T) {
-	bt := NewThread(llmtypes.Config{}, "")
-
+func TestConcurrentStructuredToolResults(t *testing.T) {
+	thread := NewThread(llmtypes.Config{}, "")
+	const workers = 100
 	var wg sync.WaitGroup
-	const numGoroutines = 100
-
-	for i := 0; i < numGoroutines; i++ {
-		wg.Add(2)
-		go func(val int) {
-			defer wg.Done()
-			toolID := "tool-" + string(rune('a'+val%26))
-			bt.SetStructuredToolResult(toolID, tooltypes.StructuredToolResult{
-				ToolName: toolID,
-				Success:  true,
-			})
-		}(i)
-
-		go func() {
-			defer wg.Done()
-			_ = bt.GetStructuredToolResults()
-		}()
+	for i := range workers {
+		wg.Go(func() {
+			id := strconv.Itoa(i)
+			thread.SetStructuredToolResult(id, tooltypes.StructuredToolResult{ToolName: id})
+			assert.Equal(t, id, thread.GetStructuredToolResults()[id].ToolName)
+		})
 	}
-
 	wg.Wait()
+	assert.Len(t, thread.GetStructuredToolResults(), workers)
 }
 
 func TestShouldAutoCompact(t *testing.T) {
-	tests := []struct {
-		name                 string
-		compactRatio         float64
-		currentContextWindow int
-		maxContextWindow     int
-		expected             bool
+	var empty Thread
+	assert.False(t, empty.ShouldAutoCompact(0.8))
+
+	for _, tt := range []struct {
+		name           string
+		current, limit int
+		ratio          float64
+		want           bool
 	}{
-		{
-			name:                 "should return true when utilization exceeds ratio",
-			compactRatio:         0.8,
-			currentContextWindow: 90000,
-			maxContextWindow:     100000,
-			expected:             true,
-		},
-		{
-			name:                 "should return true when utilization equals ratio exactly",
-			compactRatio:         0.8,
-			currentContextWindow: 80000,
-			maxContextWindow:     100000,
-			expected:             true,
-		},
-		{
-			name:                 "should return false when utilization is below ratio",
-			compactRatio:         0.8,
-			currentContextWindow: 70000,
-			maxContextWindow:     100000,
-			expected:             false,
-		},
-		{
-			name:                 "should return false when ratio is zero",
-			compactRatio:         0.0,
-			currentContextWindow: 90000,
-			maxContextWindow:     100000,
-			expected:             false,
-		},
-		{
-			name:                 "should return false when ratio is negative",
-			compactRatio:         -0.5,
-			currentContextWindow: 90000,
-			maxContextWindow:     100000,
-			expected:             false,
-		},
-		{
-			name:                 "should return false when ratio exceeds 1.0",
-			compactRatio:         1.5,
-			currentContextWindow: 90000,
-			maxContextWindow:     100000,
-			expected:             false,
-		},
-		{
-			name:                 "should return true when ratio is exactly 1.0 and fully utilized",
-			compactRatio:         1.0,
-			currentContextWindow: 100000,
-			maxContextWindow:     100000,
-			expected:             true,
-		},
-		{
-			name:                 "should return false when MaxContextWindow is zero",
-			compactRatio:         0.8,
-			currentContextWindow: 90000,
-			maxContextWindow:     0,
-			expected:             false,
-		},
-		{
-			name:                 "should return false when CurrentContextWindow is zero",
-			compactRatio:         0.8,
-			currentContextWindow: 0,
-			maxContextWindow:     100000,
-			expected:             false,
-		},
-		{
-			name:                 "should return true with small ratio and some usage",
-			compactRatio:         0.1,
-			currentContextWindow: 15000,
-			maxContextWindow:     100000,
-			expected:             true,
-		},
-	}
-
-	for _, tt := range tests {
+		{"below threshold", 79, 100, 0.8, false},
+		{"at threshold", 160000, 200000, 0.8, true},
+		{"above threshold", 81, 100, 0.8, true},
+		{"empty window", 0, 100, 0.8, false},
+		{"unknown limit", 90, 0, 0.8, false},
+		{"small window", 1, 2, 0.5, true},
+		{"negative ratio", 90, 100, -0.5, false},
+		{"zero ratio", 90, 100, 0, false},
+		{"near zero", 100, 100000, 0.0001, true},
+		{"near one", 99990, 100000, 0.9999, true},
+		{"full window", 100, 100, 1, true},
+		{"ratio above one", 150, 100, 1.5, false},
+	} {
 		t.Run(tt.name, func(t *testing.T) {
-			bt := NewThread(llmtypes.Config{}, "")
-			bt.Usage.CurrentContextWindow = tt.currentContextWindow
-			bt.Usage.MaxContextWindow = tt.maxContextWindow
-
-			result := bt.ShouldAutoCompact(tt.compactRatio)
-			assert.Equal(t, tt.expected, result)
+			thread := NewThread(llmtypes.Config{}, "")
+			thread.Usage.CurrentContextWindow = tt.current
+			thread.Usage.MaxContextWindow = tt.limit
+			assert.Equal(t, tt.want, thread.ShouldAutoCompact(tt.ratio))
 		})
 	}
 }
 
-func TestShouldAutoCompact_NilUsage(t *testing.T) {
-	bt := &Thread{
-		Usage: nil,
+func TestTryAutoCompact(t *testing.T) {
+	thread := NewThread(llmtypes.Config{}, "")
+	thread.Usage.MaxContextWindow = 100
+	calls := 0
+	var compactErr error
+	compact := func(ctx context.Context) error {
+		assert.Equal(t, t.Context(), ctx)
+		calls++
+		return compactErr
 	}
 
-	result := bt.ShouldAutoCompact(0.8)
-	assert.False(t, result)
-}
+	thread.TryAutoCompact(t.Context(), 0.8, compact)
+	assert.Zero(t, calls)
+	thread.Usage.CurrentContextWindow = 90
+	thread.TryAutoCompact(t.Context(), 0.8, nil)
+	thread.TryAutoCompact(t.Context(), 0.8, compact)
+	assert.Equal(t, 1, calls)
 
-func TestTryAutoCompact(t *testing.T) {
-	bt := NewThread(llmtypes.Config{}, "")
-	bt.Usage.CurrentContextWindow = 90
-	bt.Usage.MaxContextWindow = 100
-
-	called := 0
-	bt.TryAutoCompact(context.Background(), 0.8, func(ctx context.Context) error {
-		assert.NotNil(t, ctx)
-		called++
-		return nil
-	})
-	assert.Equal(t, 1, called)
-
-	bt.TryAutoCompact(context.Background(), 0.8, nil)
-	assert.Equal(t, 1, called)
-
-	bt.Usage.CurrentContextWindow = 10
-	bt.TryAutoCompact(context.Background(), 0.8, func(context.Context) error {
-		called++
-		return nil
-	})
-	assert.Equal(t, 1, called)
-
-	bt.Usage.CurrentContextWindow = 90
-	bt.TryAutoCompact(context.Background(), 0.8, func(context.Context) error {
-		called++
-		return errors.New("compact failed")
-	})
-	assert.Equal(t, 2, called)
+	compactErr = errors.New("compact failed")
+	thread.TryAutoCompact(t.Context(), 0.8, compact)
+	assert.Equal(t, 2, calls)
 }
 
 func TestCompactRatioOrDefault(t *testing.T) {
@@ -781,452 +512,113 @@ func TestCompactRatioOrDefault(t *testing.T) {
 	assert.Equal(t, llmtypes.DefaultCompactRatio, bt.CompactRatioOrDefault(0))
 }
 
-func TestShouldAutoCompact_ConcurrentAccess(_ *testing.T) {
-	bt := NewThread(llmtypes.Config{}, "")
-	bt.Usage.CurrentContextWindow = 90000
-	bt.Usage.MaxContextWindow = 100000
+func TestConcurrentContextWindowSnapshots(t *testing.T) {
+	recorder, provider := telemetrytest.NewRecorder(t, false)
+	tracer := provider.Tracer("test")
+	thread := NewThread(llmtypes.Config{}, "conv")
+	thread.Usage.CurrentContextWindow = 1
+	thread.Usage.MaxContextWindow = 2
 
+	const workers = 50
 	var wg sync.WaitGroup
-	const numGoroutines = 100
-
-	for i := 0; i < numGoroutines; i++ {
-		wg.Add(2)
-		go func(val int) {
-			defer wg.Done()
-			bt.Mu.Lock()
-			bt.Usage.CurrentContextWindow = val * 1000
-			bt.Mu.Unlock()
-		}(i)
-
-		go func() {
-			defer wg.Done()
-			_ = bt.ShouldAutoCompact(0.8)
-		}()
+	for i := range workers {
+		wg.Go(func() {
+			thread.Mu.Lock()
+			thread.Usage.CurrentContextWindow = i + 1
+			thread.Usage.MaxContextWindow = 2 * (i + 1)
+			thread.Mu.Unlock()
+		})
+		wg.Go(func() {
+			assert.True(t, thread.ShouldAutoCompact(0.5))
+			_, span := thread.CreateMessageSpan(t.Context(), tracer, "test", llmtypes.MessageOpt{})
+			thread.FinalizeMessageSpan(span, nil)
+		})
 	}
-
 	wg.Wait()
-}
 
-func TestCreateMessageSpan(t *testing.T) {
-	config := llmtypes.Config{
-		Model:              "claude-sonnet-4-6",
-		MaxTokens:          4096,
-		WeakModelMaxTokens: 2048,
-	}
-	bt := NewThread(config, "test-conv-123")
-	bt.Persisted = true
-
-	tracer := noop.NewTracerProvider().Tracer("test")
-	ctx := context.Background()
-	opt := llmtypes.MessageOpt{
-		UseWeakModel: true,
-	}
-	message := "test message content"
-
-	newCtx, span := bt.CreateMessageSpan(ctx, tracer, message, opt)
-
-	require.NotNil(t, newCtx)
-	require.NotNil(t, span)
-	span.End()
-}
-
-func TestCreateMessageSpan_WithExtraAttributes(t *testing.T) {
-	config := llmtypes.Config{
-		Model:                "claude-sonnet-4-6",
-		MaxTokens:            4096,
-		ThinkingBudgetTokens: 1000,
-	}
-	bt := NewThread(config, "test-conv-456")
-
-	tracer := noop.NewTracerProvider().Tracer("test")
-	ctx := context.Background()
-	opt := llmtypes.MessageOpt{
-		PromptCache: true,
-	}
-
-	extraAttrs := []attribute.KeyValue{
-		attribute.Int("thinking_budget_tokens", config.ThinkingBudgetTokens),
-		attribute.Bool("prompt_cache", opt.PromptCache),
-	}
-
-	newCtx, span := bt.CreateMessageSpan(ctx, tracer, "test", opt, extraAttrs...)
-
-	require.NotNil(t, newCtx)
-	require.NotNil(t, span)
-	span.End()
-}
-
-func TestCreateMessageSpan_EmptyMessage(t *testing.T) {
-	bt := NewThread(llmtypes.Config{Model: "test"}, "")
-	tracer := noop.NewTracerProvider().Tracer("test")
-	ctx := context.Background()
-
-	newCtx, span := bt.CreateMessageSpan(ctx, tracer, "", llmtypes.MessageOpt{})
-
-	require.NotNil(t, newCtx)
-	require.NotNil(t, span)
-	span.End()
-}
-
-func TestFinalizeMessageSpan_Success(_ *testing.T) {
-	bt := NewThread(llmtypes.Config{}, "")
-	bt.Usage.InputTokens = 100
-	bt.Usage.OutputTokens = 50
-	bt.Usage.InputCost = 0.01
-	bt.Usage.OutputCost = 0.005
-	bt.Usage.CurrentContextWindow = 1000
-	bt.Usage.MaxContextWindow = 200000
-
-	tracer := noop.NewTracerProvider().Tracer("test")
-	_, span := tracer.Start(context.Background(), "test-span")
-
-	bt.FinalizeMessageSpan(span, nil)
-}
-
-func TestFinalizeMessageSpan_WithError(_ *testing.T) {
-	bt := NewThread(llmtypes.Config{}, "")
-	bt.Usage.InputTokens = 50
-	bt.Usage.OutputTokens = 0
-
-	tracer := noop.NewTracerProvider().Tracer("test")
-	_, span := tracer.Start(context.Background(), "test-span")
-
-	testErr := errors.New("API rate limit exceeded")
-	bt.FinalizeMessageSpan(span, testErr)
-}
-
-func TestFinalizeMessageSpan_WithExtraAttributes(_ *testing.T) {
-	bt := NewThread(llmtypes.Config{}, "")
-	bt.Usage.InputTokens = 100
-	bt.Usage.OutputTokens = 50
-	bt.Usage.CacheCreationInputTokens = 500
-	bt.Usage.CacheReadInputTokens = 200
-
-	tracer := noop.NewTracerProvider().Tracer("test")
-	_, span := tracer.Start(context.Background(), "test-span")
-
-	extraAttrs := []attribute.KeyValue{
-		attribute.Int("tokens.cache_creation", bt.Usage.CacheCreationInputTokens),
-		attribute.Int("tokens.cache_read", bt.Usage.CacheReadInputTokens),
-	}
-
-	bt.FinalizeMessageSpan(span, nil, extraAttrs...)
-}
-
-func TestFinalizeMessageSpan_NilUsage(_ *testing.T) {
-	bt := &Thread{
-		Usage: nil,
-	}
-
-	tracer := noop.NewTracerProvider().Tracer("test")
-	_, span := tracer.Start(context.Background(), "test-span")
-
-	bt.FinalizeMessageSpan(span, nil)
-}
-
-func TestCreateAndFinalizeMessageSpan_Integration(t *testing.T) {
-	config := llmtypes.Config{
-		Model:     "gpt-4.1",
-		MaxTokens: 8192,
-	}
-	bt := NewThread(config, "integration-conv-123")
-	bt.Persisted = true
-
-	bt.Usage.InputTokens = 500
-	bt.Usage.OutputTokens = 200
-	bt.Usage.CurrentContextWindow = 700
-	bt.Usage.MaxContextWindow = 128000
-	bt.Usage.InputCost = 0.05
-	bt.Usage.OutputCost = 0.02
-
-	tracer := noop.NewTracerProvider().Tracer("test")
-	ctx := context.Background()
-	opt := llmtypes.MessageOpt{
-		UseWeakModel: false,
-	}
-
-	ctx, span := bt.CreateMessageSpan(ctx, tracer, "Hello, world!", opt)
-	require.NotNil(t, ctx)
-	require.NotNil(t, span)
-
-	bt.FinalizeMessageSpan(span, nil)
-}
-
-func TestTracingMethods_ConcurrentAccess(_ *testing.T) {
-	bt := NewThread(llmtypes.Config{Model: "test-model"}, "conv-123")
-	bt.Usage.InputTokens = 100
-	bt.Usage.OutputTokens = 50
-	bt.Usage.MaxContextWindow = 100000
-
-	tracer := noop.NewTracerProvider().Tracer("test")
-
-	var wg sync.WaitGroup
-	const numGoroutines = 50
-
-	for i := 0; i < numGoroutines; i++ {
-		wg.Add(2)
-
-		go func(val int) {
-			defer wg.Done()
-			bt.Mu.Lock()
-			bt.Usage.InputTokens = val * 10
-			bt.Usage.OutputTokens = val * 5
-			bt.Mu.Unlock()
-		}(i)
-
-		go func() {
-			defer wg.Done()
-			ctx, span := bt.CreateMessageSpan(
-				context.Background(),
-				tracer,
-				"concurrent test message",
-				llmtypes.MessageOpt{},
-			)
-			require.NotNil(&testing.T{}, ctx)
-			bt.FinalizeMessageSpan(span, nil)
-		}()
-	}
-
-	wg.Wait()
-}
-
-func TestTracingMethods_VariableReuseAcrossSpans(t *testing.T) {
-	bt := NewThread(llmtypes.Config{Model: "test-model", MaxTokens: 4096}, "conv-reuse")
-	tracer := noop.NewTracerProvider().Tracer("test")
-
-	for i := 0; i < 5; i++ {
-		bt.Usage.InputTokens = i * 100
-		bt.Usage.OutputTokens = i * 50
-
-		ctx, span := bt.CreateMessageSpan(
-			context.Background(),
-			tracer,
-			"message "+string(rune('A'+i)),
-			llmtypes.MessageOpt{},
-		)
-		assert.NotNil(t, ctx)
-		bt.FinalizeMessageSpan(span, nil)
+	spans := recorder.Ended()
+	require.Len(t, spans, workers)
+	for _, span := range spans {
+		attrs := attribute.NewSet(slices.Clone(span.Attributes())...)
+		current, _ := attrs.Value("context_window.current")
+		limit, _ := attrs.Value("context_window.max")
+		assert.Positive(t, current.AsInt64())
+		assert.Equal(t, 2*current.AsInt64(), limit.AsInt64())
 	}
 }
 
-func TestCreateMessageSpan_VerifySpanInterface(t *testing.T) {
-	bt := NewThread(llmtypes.Config{Model: "test"}, "conv-123")
-	tracer := noop.NewTracerProvider().Tracer("test")
-	ctx := context.Background()
-
-	newCtx, span := bt.CreateMessageSpan(ctx, tracer, "test", llmtypes.MessageOpt{})
-
-	require.NotNil(t, newCtx)
-	require.NotNil(t, span)
-	assert.NotEqual(t, ctx, newCtx, "CreateMessageSpan should return a new context with span")
-
-	span.End()
-}
-
-// mockConversationStore is a minimal mock implementation for testing EnablePersistence
-type mockConversationStore struct {
-	saveFunc   func(ctx context.Context, record convtypes.ConversationRecord) error
-	loadFunc   func(ctx context.Context, id string) (convtypes.ConversationRecord, error)
-	deleteFunc func(ctx context.Context, id string) error
-	queryFunc  func(ctx context.Context, options convtypes.QueryOptions) (convtypes.QueryResult, error)
-	closeFunc  func() error
-}
-
-func (m *mockConversationStore) Save(ctx context.Context, record convtypes.ConversationRecord) error {
-	if m.saveFunc != nil {
-		return m.saveFunc(ctx, record)
-	}
-	return nil
-}
-
-func (m *mockConversationStore) Load(ctx context.Context, id string) (convtypes.ConversationRecord, error) {
-	if m.loadFunc != nil {
-		return m.loadFunc(ctx, id)
-	}
-	return convtypes.ConversationRecord{}, nil
-}
-
-func (m *mockConversationStore) Delete(ctx context.Context, id string) error {
-	if m.deleteFunc != nil {
-		return m.deleteFunc(ctx, id)
-	}
-	return nil
-}
-
-func (m *mockConversationStore) Query(ctx context.Context, options convtypes.QueryOptions) (convtypes.QueryResult, error) {
-	if m.queryFunc != nil {
-		return m.queryFunc(ctx, options)
-	}
-	return convtypes.QueryResult{}, nil
-}
-
-func (m *mockConversationStore) Close() error {
-	if m.closeFunc != nil {
-		return m.closeFunc()
-	}
-	return nil
-}
-
-func TestEnablePersistence_DisablePersistence(t *testing.T) {
-	bt := NewThread(llmtypes.Config{}, "conv-123")
-	bt.Persisted = true // Start with persistence enabled
-
-	require.NoError(t, bt.EnablePersistence(context.Background(), false))
-
-	assert.False(t, bt.Persisted)
-}
-
-func TestPrepareUtilityModeDisablesPersistenceAndExtensions(t *testing.T) {
-	bt := NewThread(llmtypes.Config{Extensions: "enabled"}, "conv-123")
-	bt.Persisted = true
-	bt.Store = &mockConversationStore{}
-
-	bt.PrepareUtilityMode(context.Background())
-
-	assert.False(t, bt.Persisted)
-	assert.Nil(t, bt.Config.Extensions)
-	assert.NotNil(t, bt.Store)
-	assert.IsType(t, &agentenv.UtilityEnvironment{}, bt.GetEnvironment())
-}
-
-func TestPrepareUtilityModeDoesNotOwnParentEnvironment(t *testing.T) {
+func TestPrepareUtilityModeIsolatesParentResources(t *testing.T) {
 	parent := &recordingAgentEnvironment{open: true, state: &mockState{}}
-	bt := NewThread(llmtypes.Config{Extensions: "parent extension"}, "helper")
-	bt.SetEnvironment(parent)
-	bt.SetEnvironmentState(parent.state)
+	thread := NewThread(llmtypes.Config{Model: "primary", Extensions: "parent extension"}, "helper")
+	thread.SetEnvironment(parent)
+	thread.SetEnvironmentState(parent.state)
+	store := &mockConversationStore{}
+	thread.SetStorage(Storage{Conversations: store})
+	require.NoError(t, thread.EnablePersistence(t.Context(), true))
+	require.True(t, thread.IsPersisted())
+	require.NotNil(t, thread.GetConfig().Extensions)
 
-	bt.PrepareUtilityMode(t.Context())
-	assert.Nil(t, bt.GetState())
+	thread.PrepareUtilityMode(t.Context())
+	assert.False(t, thread.IsPersisted())
+	assert.Same(t, store, thread.Store)
+	assert.Equal(t, "primary", thread.GetConfig().Model)
+	assert.Nil(t, thread.GetConfig().Extensions)
+	assert.Nil(t, thread.GetState())
 	assert.True(t, parent.IsOpen())
 	assert.NotNil(t, parent.State())
-	assert.NotSame(t, parent, bt.GetEnvironment())
-	manifest, err := bt.GetEnvironment().Open(t.Context(), agentenv.RunSpec{})
+
+	helper := thread.GetEnvironment()
+	require.IsType(t, &agentenv.UtilityEnvironment{}, helper)
+	manifest, err := helper.Open(t.Context(), agentenv.RunSpec{})
 	require.NoError(t, err)
 	assert.Empty(t, manifest)
-	require.NoError(t, bt.GetEnvironment().Close(t.Context()))
+	require.NoError(t, helper.Close(t.Context()))
 	assert.True(t, parent.IsOpen(), "helper cleanup must not close the parent lease")
 }
 
-func TestEnablePersistence_WithExistingStore(t *testing.T) {
-	bt := NewThread(llmtypes.Config{}, "conv-123")
-	mockStore := &mockConversationStore{}
-	bt.Store = mockStore
-
-	loadCalled := false
-	bt.LoadConversation = func(_ context.Context) error {
-		loadCalled = true
+func TestEnablePersistenceReloadsCurrentConversation(t *testing.T) {
+	thread := NewThread(llmtypes.Config{}, "first")
+	store := &mockConversationStore{}
+	thread.SetStorage(Storage{Conversations: store})
+	var loaded []string
+	thread.LoadConversation = func(ctx context.Context) error {
+		assert.Equal(t, t.Context(), ctx)
+		loaded = append(loaded, thread.GetConversationID())
 		return nil
 	}
 
-	require.NoError(t, bt.EnablePersistence(context.Background(), true))
+	assert.False(t, thread.IsPersisted())
+	require.NoError(t, thread.EnablePersistence(t.Context(), true))
+	assert.True(t, thread.IsPersisted())
+	thread.SetConversationID("second")
+	require.NoError(t, thread.EnablePersistence(t.Context(), true))
+	assert.True(t, thread.IsPersisted())
+	assert.Equal(t, []string{"first", "second"}, loaded)
 
-	assert.True(t, bt.Persisted)
-	assert.True(t, loadCalled, "LoadConversation callback should be called")
-	assert.Equal(t, mockStore, bt.Store, "Store should remain the same")
+	require.NoError(t, thread.EnablePersistence(t.Context(), false))
+	assert.False(t, thread.IsPersisted())
+	assert.Len(t, loaded, 2, "disabling must not load the conversation")
+	assert.Same(t, store, thread.Store)
 }
 
-func TestEnablePersistence_WithExistingStore_NoCallback(t *testing.T) {
-	bt := NewThread(llmtypes.Config{}, "conv-123")
-	mockStore := &mockConversationStore{}
-	bt.Store = mockStore
-	bt.LoadConversation = nil // Explicitly no callback
-
-	require.NoError(t, bt.EnablePersistence(context.Background(), true))
-
-	assert.True(t, bt.Persisted)
-	assert.Equal(t, mockStore, bt.Store)
-}
-
-func TestEnablePersistence_DisableDoesNotCallLoadConversation(t *testing.T) {
-	bt := NewThread(llmtypes.Config{}, "conv-123")
-	mockStore := &mockConversationStore{}
-	bt.Store = mockStore
-
-	loadCalled := false
-	bt.LoadConversation = func(_ context.Context) error {
-		loadCalled = true
+func TestConcurrentEnablePersistence(t *testing.T) {
+	thread := NewThread(llmtypes.Config{}, "conv")
+	thread.Store = &mockConversationStore{}
+	loads := 0
+	thread.LoadConversation = func(context.Context) error {
+		loads++
 		return nil
 	}
 
-	require.NoError(t, bt.EnablePersistence(context.Background(), false))
-
-	assert.False(t, bt.Persisted)
-	assert.False(t, loadCalled, "LoadConversation callback should NOT be called when disabling")
-}
-
-func TestEnablePersistence_MultipleEnableCallsDoNotReinitializeStore(t *testing.T) {
-	bt := NewThread(llmtypes.Config{}, "conv-123")
-	mockStore := &mockConversationStore{}
-	bt.Store = mockStore
-
-	loadCallCount := 0
-	bt.LoadConversation = func(_ context.Context) error {
-		loadCallCount++
-		return nil
-	}
-
-	require.NoError(t, bt.EnablePersistence(context.Background(), true))
-	require.NoError(t, bt.EnablePersistence(context.Background(), true))
-
-	assert.Equal(t, 2, loadCallCount, "LoadConversation should be called each time persistence is enabled")
-	assert.Same(t, mockStore, bt.Store, "Store should not be reinitialized")
-}
-
-// contextKey is a custom type for context keys to avoid using basic types
-type contextKey string
-
-func TestEnablePersistence_LoadConversationCallback(t *testing.T) {
-	bt := NewThread(llmtypes.Config{}, "test-conv-id")
-	mockStore := &mockConversationStore{}
-	bt.Store = mockStore
-
-	var receivedCtx context.Context
-	bt.LoadConversation = func(ctx context.Context) error {
-		receivedCtx = ctx
-		return nil
-	}
-
-	testCtx := context.WithValue(context.Background(), contextKey("test-key"), "test-value")
-	require.NoError(t, bt.EnablePersistence(testCtx, true))
-
-	assert.Equal(t, testCtx, receivedCtx, "LoadConversation should receive the correct context")
-}
-
-func TestEnablePersistence_EnableThenDisable(t *testing.T) {
-	bt := NewThread(llmtypes.Config{}, "conv-123")
-	mockStore := &mockConversationStore{}
-	bt.Store = mockStore
-	bt.LoadConversation = func(_ context.Context) error { return nil }
-
-	require.NoError(t, bt.EnablePersistence(context.Background(), true))
-	assert.True(t, bt.Persisted)
-
-	require.NoError(t, bt.EnablePersistence(context.Background(), false))
-	assert.False(t, bt.Persisted)
-
-	// Store should still be present even after disabling
-	assert.NotNil(t, bt.Store)
-}
-
-func TestEnablePersistence_ConcurrentAccess(t *testing.T) {
-	bt := NewThread(llmtypes.Config{}, "conv-123")
-	mockStore := &mockConversationStore{}
-	bt.Store = mockStore
-	bt.LoadConversation = func(_ context.Context) error { return nil }
-
+	const workers = 50
 	var wg sync.WaitGroup
-	const numGoroutines = 50
-
-	for i := 0; i < numGoroutines; i++ {
-		wg.Add(1)
-		go func(enable bool) {
-			defer wg.Done()
-			assert.NoError(t, bt.EnablePersistence(context.Background(), enable))
-		}(i%2 == 0)
+	for i := range workers {
+		wg.Go(func() {
+			assert.NoError(t, thread.EnablePersistence(t.Context(), i%2 == 0))
+		})
 	}
-
 	wg.Wait()
-	// Just verify no panic occurs during concurrent access
+	assert.Equal(t, workers/2, loads)
 }
 
 func TestEnablePersistence_LoadErrorsFailClosed(t *testing.T) {
@@ -1256,264 +648,11 @@ func TestEnablePersistence_LoadErrorsFailClosed(t *testing.T) {
 	assert.True(t, bt.IsPersisted(), "a successful retry can enable persistence")
 }
 
-// === Additional Comprehensive Tests ===
-
-// TestConstants verifies that image processing constants have the correct values
-func TestConstants(t *testing.T) {
-	assert.Equal(t, 5*1024*1024, MaxImageFileSize, "MaxImageFileSize should be 5MB")
-	assert.Equal(t, 10, MaxImageCount, "MaxImageCount should be 10")
-}
-
-// TestSetState_Sequential verifies SetState/GetState work correctly in sequence
-func TestSetState_Sequential(t *testing.T) {
-	bt := NewThread(llmtypes.Config{}, "")
-
-	// Create mock states and set them sequentially
-	state1 := &mockState{}
-	state2 := &mockState{}
-
-	bt.SetState(state1)
-	assert.Same(t, state1, bt.GetState())
-
-	bt.SetState(state2)
-	assert.Same(t, state2, bt.GetState())
-
-	bt.SetState(nil)
-	assert.Nil(t, bt.GetState())
-}
-
-// TestGetSetConversationID_Sequential verifies conversation ID methods work correctly in sequence
-func TestGetSetConversationID_Sequential(t *testing.T) {
-	bt := NewThread(llmtypes.Config{}, "initial-conv")
-
-	// Verify initial value
-	assert.Equal(t, "initial-conv", bt.GetConversationID())
-
-	// Update and verify
-	bt.SetConversationID("conv-a")
-	assert.Equal(t, "conv-a", bt.GetConversationID())
-
-	bt.SetConversationID("conv-b")
-	assert.Equal(t, "conv-b", bt.GetConversationID())
-
-	// Empty string should work
-	bt.SetConversationID("")
-	assert.Equal(t, "", bt.GetConversationID())
-}
-
-// TestIsPersisted_Sequential verifies persistence flag works correctly in sequence
-func TestIsPersisted_Sequential(t *testing.T) {
-	bt := NewThread(llmtypes.Config{}, "conv-123")
-
-	// Default should be false
-	assert.False(t, bt.IsPersisted())
-
-	// Set to true
-	bt.Persisted = true
-	assert.True(t, bt.IsPersisted())
-
-	// Set back to false
-	bt.Persisted = false
-	assert.False(t, bt.IsPersisted())
-}
-
-// TestNewThread_InitializesAllFields verifies all fields are properly initialized
-func TestNewThread_InitializesAllFields(t *testing.T) {
-	config := llmtypes.Config{
-		Model:                "claude-sonnet-4-6",
-		MaxTokens:            8192,
-		WeakModelMaxTokens:   2048,
-		ThinkingBudgetTokens: 1000,
-	}
-	conversationID := "conv-comprehensive-test"
-
-	bt := NewThread(config, conversationID)
-
-	// Verify all fields are properly initialized
-	require.NotNil(t, bt)
-	assert.Equal(t, config, bt.Config)
-	assert.Equal(t, conversationID, bt.ConversationID)
-	assert.False(t, bt.Persisted, "Persisted should be false by default")
-	assert.NotNil(t, bt.Usage, "Usage should be initialized")
-	assert.Equal(t, 0, bt.Usage.InputTokens, "Usage InputTokens should be 0")
-	assert.Equal(t, 0, bt.Usage.OutputTokens, "Usage OutputTokens should be 0")
-	assert.NotNil(t, bt.ToolResults, "ToolResults should be initialized")
-	assert.Len(t, bt.ToolResults, 0, "ToolResults should be empty")
-	assert.Nil(t, bt.State, "State should be nil by default")
-	assert.Nil(t, bt.Store, "Store should be nil by default")
-	assert.Nil(t, bt.LoadConversation, "LoadConversation should be nil by default")
-}
-
-// TestGetConfig_ReturnsDeepCopy verifies GetConfig returns the actual config (not a copy)
-func TestGetConfig_ReturnsSameValue(t *testing.T) {
-	config := llmtypes.Config{
-		Model:     "gpt-4.1",
-		MaxTokens: 4096,
-	}
-	bt := NewThread(config, "")
-
-	retrieved := bt.GetConfig()
-
-	assert.Equal(t, config.Model, retrieved.Model)
-	assert.Equal(t, config.MaxTokens, retrieved.MaxTokens)
-}
-
-// TestAllMethods_WithNilThread verifies methods handle nil gracefully (by panicking expectedly)
-func TestGetState_ReturnsNilWhenNotSet(t *testing.T) {
-	bt := NewThread(llmtypes.Config{}, "")
-
-	// State should be nil when not explicitly set
-	assert.Nil(t, bt.GetState())
-}
-
-// TestUsageAccumulation verifies usage can be accumulated correctly
-func TestUsageAccumulation(t *testing.T) {
-	bt := NewThread(llmtypes.Config{}, "")
-
-	// Simulate token accumulation
-	bt.Mu.Lock()
-	bt.Usage.InputTokens = 100
-	bt.Usage.OutputTokens = 50
-	bt.Usage.CurrentContextWindow = 150
-	bt.Usage.MaxContextWindow = 200000
-	bt.Usage.InputCost = 0.01
-	bt.Usage.OutputCost = 0.005
-	bt.Mu.Unlock()
-
-	usage := bt.GetUsage()
-
-	assert.Equal(t, 100, usage.InputTokens)
-	assert.Equal(t, 50, usage.OutputTokens)
-	assert.Equal(t, 150, usage.CurrentContextWindow)
-	assert.Equal(t, 200000, usage.MaxContextWindow)
-	assert.InDelta(t, 0.01, usage.InputCost, 0.0001)
-	assert.InDelta(t, 0.005, usage.OutputCost, 0.0001)
-}
-
-// TestStructuredToolResults_OverwriteExisting verifies overwriting results works correctly
-func TestStructuredToolResults_OverwriteExisting(t *testing.T) {
-	bt := NewThread(llmtypes.Config{}, "")
-
-	result1 := tooltypes.StructuredToolResult{ToolName: "tool-v1", Success: true}
-	result2 := tooltypes.StructuredToolResult{ToolName: "tool-v2", Success: false}
-
-	bt.SetStructuredToolResult("tool-1", result1)
-	assert.Equal(t, "tool-v1", bt.ToolResults["tool-1"].ToolName)
-
-	// Overwrite with new result
-	bt.SetStructuredToolResult("tool-1", result2)
-	assert.Equal(t, "tool-v2", bt.ToolResults["tool-1"].ToolName)
-	assert.False(t, bt.ToolResults["tool-1"].Success)
-}
-
-// TestShouldAutoCompact_BoundaryConditions tests edge cases around ratio boundaries
-func TestShouldAutoCompact_BoundaryConditions(t *testing.T) {
-	tests := []struct {
-		name                 string
-		compactRatio         float64
-		currentContextWindow int
-		maxContextWindow     int
-		expected             bool
-	}{
-		{
-			name:                 "ratio just above 0 with sufficient usage",
-			compactRatio:         0.0001,
-			currentContextWindow: 100,
-			maxContextWindow:     100000,
-			expected:             true, // 100/100000 = 0.001 >= 0.0001
-		},
-		{
-			name:                 "ratio at 0.9999",
-			compactRatio:         0.9999,
-			currentContextWindow: 99990,
-			maxContextWindow:     100000,
-			expected:             true, // 0.9999 >= 0.9999
-		},
-		{
-			name:                 "very small context window",
-			compactRatio:         0.5,
-			currentContextWindow: 1,
-			maxContextWindow:     2,
-			expected:             true, // 0.5 >= 0.5
-		},
-		{
-			name:                 "large context window values",
-			compactRatio:         0.8,
-			currentContextWindow: 160000,
-			maxContextWindow:     200000,
-			expected:             true, // 0.8 >= 0.8
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			bt := NewThread(llmtypes.Config{}, "")
-			bt.Usage.CurrentContextWindow = tt.currentContextWindow
-			bt.Usage.MaxContextWindow = tt.maxContextWindow
-
-			result := bt.ShouldAutoCompact(tt.compactRatio)
-			assert.Equal(t, tt.expected, result)
-		})
-	}
-}
-
-// TestCreateMessageSpan_AllCommonAttributes verifies all expected attributes are set
-func TestCreateMessageSpan_AllCommonAttributes(t *testing.T) {
-	config := llmtypes.Config{
-		Model:              "claude-sonnet-4-6",
-		MaxTokens:          8192,
-		WeakModelMaxTokens: 2048,
-	}
-	bt := NewThread(config, "attr-test-conv")
-	bt.Persisted = true
-
-	tracer := noop.NewTracerProvider().Tracer("test")
-	ctx := context.Background()
-	opt := llmtypes.MessageOpt{
-		UseWeakModel: true,
-	}
-	message := "test message for attribute verification"
-
-	newCtx, span := bt.CreateMessageSpan(ctx, tracer, message, opt)
-
-	require.NotNil(t, newCtx)
-	require.NotNil(t, span)
-	// Span is created with noop tracer, so we can only verify it doesn't panic
-	span.End()
-}
-
-// TestFinalizeMessageSpan_ZeroUsage verifies finalization works with zero usage values
-func TestFinalizeMessageSpan_ZeroUsage(_ *testing.T) {
-	bt := NewThread(llmtypes.Config{}, "")
-	// Usage is initialized but all values are zero
-
-	tracer := noop.NewTracerProvider().Tracer("test")
-	_, span := tracer.Start(context.Background(), "test-span")
-
-	// Should not panic with zero values
-	bt.FinalizeMessageSpan(span, nil)
-}
-
 func TestEstimateContextWindowFromMessage(t *testing.T) {
-	bt := NewThread(llmtypes.Config{}, "")
-	bt.Usage.CurrentContextWindow = 50000
-
-	// Message with about 800 characters = roughly 200 tokens (above the 100 minimum)
-	message := "This is a test message that should help estimate the context window size after compaction. " +
-		"It contains several sentences and should provide a rough estimate based on character count. " +
-		"The estimation uses approximately 4 characters per token as a heuristic. " +
-		"This message should update the current context window value to a smaller estimated size. " +
-		"We add more text to ensure the message exceeds 400 characters so the result is above 100 tokens. " +
-		"This additional text brings the total character count well above the threshold for the minimum. " +
-		"Now we have enough content to properly test the token estimation logic without hitting the minimum. " +
-		"The final character count should be around 800 characters which gives us about 200 tokens."
-
-	bt.EstimateContextWindowFromMessage(message)
-
-	// Should be len/4, and since we're above 100, no minimum applies
-	expectedTokens := max(len(message)/4, 100)
-	assert.Equal(t, expectedTokens, bt.Usage.CurrentContextWindow)
-	assert.Greater(t, bt.Usage.CurrentContextWindow, 100, "Should be above minimum with this message length")
+	thread := NewThread(llmtypes.Config{}, "")
+	thread.Usage.CurrentContextWindow = 50000
+	thread.EstimateContextWindowFromMessage(strings.Repeat("x", 803))
+	assert.Equal(t, 200, thread.GetUsage().CurrentContextWindow)
 }
 
 type compactionPublisherThread struct {
@@ -1574,57 +713,22 @@ func TestPublishCompactionIsIndependentOfPersistenceFailureAndCancellation(t *te
 }
 
 func TestFinalizeSwapContextLocked(t *testing.T) {
-	bt := NewThread(llmtypes.Config{}, "")
-	bt.ToolResults["tool-call-1"] = tooltypes.StructuredToolResult{ToolName: "test-tool"}
+	thread := NewThread(llmtypes.Config{}, "")
+	thread.SetState(&mockState{})
+	thread.ToolResults["call"] = tooltypes.StructuredToolResult{ToolName: "bash"}
+	thread.Usage.CurrentContextWindow = 50000
 
-	bt.SetState(&mockState{})
+	thread.Mu.Lock()
+	thread.FinalizeSwapContextLocked("short summary")
+	thread.Mu.Unlock()
+	assert.Equal(t, 100, thread.GetUsage().CurrentContextWindow, "short summaries use the minimum estimate")
+	assert.Contains(t, thread.GetStructuredToolResults(), "call")
 
-	bt.Mu.Lock()
-	bt.FinalizeSwapContextLocked("A compact summary of earlier conversation content.")
-	bt.Mu.Unlock()
-
-	assert.Contains(t, bt.ToolResults, "tool-call-1")
-	assert.NotNil(t, bt.ToolResults)
-	assert.GreaterOrEqual(t, bt.GetUsage().CurrentContextWindow, 100)
-}
-
-func TestResetContextStateLockedHandlesNilState(t *testing.T) {
-	bt := NewThread(llmtypes.Config{}, "")
-	bt.ToolResults["tool-call-1"] = tooltypes.StructuredToolResult{ToolName: "test-tool"}
-
-	bt.Mu.Lock()
-	bt.ResetContextStateLocked()
-	bt.Mu.Unlock()
-
-	assert.Contains(t, bt.ToolResults, "tool-call-1")
-	assert.NotNil(t, bt.ToolResults)
-}
-
-func TestEstimateContextWindowFromMessageNilUsage(t *testing.T) {
-	bt := NewThread(llmtypes.Config{}, "")
-	bt.Usage = nil
-
-	require.NotPanics(t, func() {
-		bt.EstimateContextWindowFromMessage("ignored")
-	})
-	assert.Nil(t, bt.Usage)
-}
-
-func TestToolResultChangeTracking(t *testing.T) {
-	thread := NewThread(llmtypes.Config{}, "conv")
-	thread.ResetStructuredToolResults(map[string]tooltypes.StructuredToolResult{"stored": {ToolName: "bash"}})
-	assert.Empty(t, thread.PendingToolResultChanges().IDs, "loaded results are already stored")
-
-	thread.SetStructuredToolResult("new", tooltypes.StructuredToolResult{ToolName: "bash"})
-	changes := thread.PendingToolResultChanges()
-	assert.Equal(t, map[string]struct{}{"new": {}}, changes.IDs)
-
-	// Changes made after capture survive the save that captured them.
-	thread.SetStructuredToolResult("new", tooltypes.StructuredToolResult{ToolName: "bash", Error: "again"})
-	thread.SetStructuredToolResult("later", tooltypes.StructuredToolResult{ToolName: "bash"})
-	thread.ForgetToolResultChanges(changes)
-	assert.Equal(t, map[string]struct{}{"new": {}, "later": {}}, thread.PendingToolResultChanges().IDs)
-
-	thread.SetStructuredToolResults(map[string]tooltypes.StructuredToolResult{"restored": {ToolName: "bash"}})
-	assert.Contains(t, thread.PendingToolResultChanges().IDs, "restored")
+	thread.SetState(nil)
+	thread.Usage = nil
+	thread.Mu.Lock()
+	thread.FinalizeSwapContextLocked("ignored")
+	thread.Mu.Unlock()
+	assert.Nil(t, thread.Usage)
+	assert.Contains(t, thread.GetStructuredToolResults(), "call")
 }

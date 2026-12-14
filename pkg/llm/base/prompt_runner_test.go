@@ -8,32 +8,19 @@ import (
 
 	"github.com/jingkaihe/kodelet/pkg/conversations"
 	llmtypes "github.com/jingkaihe/kodelet/pkg/types/llm"
-	tooltypes "github.com/jingkaihe/kodelet/pkg/types/tools"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 type promptRunnerThread struct {
-	config         llmtypes.Config
-	conversationID string
-	state          tooltypes.State
-	metadata       map[string]any
-	sentPrompt     string
-	sentOpt        llmtypes.MessageOpt
-	sendErr        error
-	prepareCalled  bool
-	seedCalled     bool
-	persisted      bool
-	usage          llmtypes.Usage
+	threadStub
+	sentPrompt    string
+	sentOpt       llmtypes.MessageOpt
+	sendErr       error
+	prepareCalled bool
+	seedCalled    bool
 }
 
-func newPromptRunnerThread() *promptRunnerThread {
-	return &promptRunnerThread{metadata: make(map[string]any), conversationID: "conv-test"}
-}
-
-func (t *promptRunnerThread) SetState(state tooltypes.State)                    { t.state = state }
-func (t *promptRunnerThread) GetState() tooltypes.State                         { return t.state }
-func (t *promptRunnerThread) AddUserMessage(context.Context, string, ...string) {}
 func (t *promptRunnerThread) SendMessage(_ context.Context, prompt string, handler llmtypes.MessageHandler, opt llmtypes.MessageOpt) (string, error) {
 	t.sentPrompt = prompt
 	t.sentOpt = opt
@@ -43,30 +30,13 @@ func (t *promptRunnerThread) SendMessage(_ context.Context, prompt string, handl
 	handler.HandleText("collected output")
 	return "ignored final output", nil
 }
-func (t *promptRunnerThread) GetUsage() llmtypes.Usage  { return t.usage }
-func (t *promptRunnerThread) GetConversationID() string { return t.conversationID }
 
-func (t *promptRunnerThread) SetConversationID(id string)            { t.conversationID = id }
-func (t *promptRunnerThread) SaveConversation(context.Context) error { return nil }
-func (t *promptRunnerThread) IsPersisted() bool                      { return t.persisted }
-func (t *promptRunnerThread) EnablePersistence(context.Context, bool) error {
-	return nil
+func (t *promptRunnerThread) PrepareUtilityMode(context.Context) {
+	t.prepareCalled = true
 }
-func (t *promptRunnerThread) Provider() string                         { return "test" }
-func (t *promptRunnerThread) GetMessages() ([]llmtypes.Message, error) { return nil, nil }
-func (t *promptRunnerThread) GetConfig() llmtypes.Config               { return t.config }
-func (t *promptRunnerThread) AggregateSubagentUsage(llmtypes.Usage)    {}
-func (t *promptRunnerThread) SetMetadataValue(key string, value any)   { t.metadata[key] = value }
-func (t *promptRunnerThread) GetMetadata() map[string]any              { return t.metadata }
-func (t *promptRunnerThread) PrepareUtilityMode(context.Context)       { t.prepareCalled = true }
-
-var (
-	_ llmtypes.Thread = (*promptRunnerThread)(nil)
-	_ UtilityThread   = (*promptRunnerThread)(nil)
-)
 
 func TestRunPreparedPrompt(t *testing.T) {
-	thread := newPromptRunnerThread()
+	thread := &promptRunnerThread{}
 	output, err := RunPreparedPrompt(
 		context.Background(),
 		func() (llmtypes.Thread, error) { return thread, nil },
@@ -97,7 +67,7 @@ func TestRunPreparedPromptTypedErrors(t *testing.T) {
 	)
 	assert.ErrorIs(t, err, wantErr)
 
-	thread := newPromptRunnerThread()
+	thread := &promptRunnerThread{}
 	wantErr = errors.New("prepare failed")
 	_, err = RunPreparedPromptTyped(
 		context.Background(),
@@ -108,7 +78,7 @@ func TestRunPreparedPromptTypedErrors(t *testing.T) {
 	)
 	assert.ErrorIs(t, err, wantErr)
 
-	thread = newPromptRunnerThread()
+	thread = &promptRunnerThread{}
 	thread.sendErr = errors.New("send failed")
 	_, err = RunPreparedPromptTyped(
 		context.Background(),
@@ -131,7 +101,7 @@ func TestUtilityPromptOptions(t *testing.T) {
 }
 
 func TestRunUtilityPromptSeedsAndPreparesThread(t *testing.T) {
-	thread := newPromptRunnerThread()
+	thread := &promptRunnerThread{}
 	output, err := RunUtilityPrompt(
 		context.Background(),
 		func() (*promptRunnerThread, error) { return thread, nil },
@@ -152,7 +122,7 @@ func TestRunUtilityPromptSeedsAndPreparesThread(t *testing.T) {
 	assert.True(t, thread.sentOpt.NoToolUse)
 	assert.Equal(t, llmtypes.InitiatorAgent, thread.sentOpt.Initiator)
 
-	thread = newPromptRunnerThread()
+	thread = &promptRunnerThread{}
 	output, err = RunUtilityPrompt(
 		context.Background(),
 		func() (*promptRunnerThread, error) { return thread, nil },
