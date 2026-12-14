@@ -42,15 +42,22 @@ func requireAnthropicIntegration(t *testing.T) {
 }
 
 func TestExtensionMessageDisplayHistory(t *testing.T) {
-	for _, provider := range []string{"anthropic", "openai", "openai-responses"} {
+	for _, provider := range []string{"anthropic", "google", "openai", "openai-responses"} {
 		for _, state := range []string{"snapshot", "saved", "compacted"} {
 			t.Run(provider+"/"+state, func(t *testing.T) {
 				item := func(text string) json.RawMessage {
-					content := any(text)
-					if provider == "anthropic" {
-						content = []map[string]string{{"type": "text", "text": text}}
+					message := map[string]any{"role": "user"}
+					switch provider {
+					case "anthropic":
+						message["content"] = []map[string]string{{"type": "text", "text": text}}
+					case "google":
+						message["parts"] = []map[string]string{{"text": text}}
+					case "openai":
+						message["content"] = text
+					case "openai-responses":
+						message["type"], message["content"] = "message", text
 					}
-					encoded, err := json.Marshal(map[string]any{"type": "message", "role": "user", "content": content})
+					encoded, err := json.Marshal(message)
 					require.NoError(t, err)
 					return encoded
 				}

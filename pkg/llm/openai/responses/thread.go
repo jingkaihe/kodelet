@@ -1373,22 +1373,6 @@ type responsesHistorySnapshot struct {
 	codexWindowGeneration uint64
 }
 
-func conversationsFromResponses(msgs []StreamableMessage) []conversations.StreamableMessage {
-	result := make([]conversations.StreamableMessage, len(msgs))
-	for i, msg := range msgs {
-		result[i] = conversations.StreamableMessage{
-			Kind:       msg.Kind,
-			Role:       msg.Role,
-			Content:    msg.Content,
-			RawItem:    msg.RawItem,
-			ToolName:   msg.ToolName,
-			ToolCallID: msg.ToolCallID,
-			Input:      msg.Input,
-		}
-	}
-	return result
-}
-
 func rawMessagesForName(items []StoredInputItem) json.RawMessage {
 	raw, err := json.Marshal(items)
 	if err != nil {
@@ -1517,7 +1501,7 @@ func (t *Thread) buildConversationRecord(ctx context.Context, snapshot conversat
 	}
 	fallbackName, err := base.FallbackConversationName(metadata, func() ([]conversations.StreamableMessage, error) {
 		messages, err := StreamMessages(rawMessagesForName(storedItems), toolResults)
-		return conversationsFromResponses(messages), errors.Wrap(err, "failed to parse conversation for naming")
+		return base.ToConversationEntries(messages), errors.Wrap(err, "failed to parse conversation for naming")
 	})
 	if err != nil {
 		return convtypes.ConversationRecord{}, err
@@ -1687,16 +1671,7 @@ func (t *Thread) cleanupOrphanedItemsLocked() bool {
 }
 
 // StreamableMessage contains parsed message data for streaming.
-type StreamableMessage struct {
-	Kind       string // "text", "tool-use", "tool-result", "thinking"
-	Role       string // "user", "assistant", "system"
-	Content    string // Text content
-	RawItem    json.RawMessage
-	ToolName   string // For tool use/result
-	ToolCallID string // For matching tool results
-	Input      string // For tool use (JSON string)
-	ToolOutput string // Display output retained alongside structured results
-}
+type StreamableMessage = base.StreamableMessage
 
 const compactedHistoryNotice = "Context compacted"
 
@@ -1772,23 +1747,9 @@ func StreamMessages(rawMessages json.RawMessage, toolResults map[string]tooltype
 			})
 
 		case "function_call_output":
-			resultStr := item.Output
-			toolName := ""
-			if structuredResult, ok := toolResults[item.CallID]; ok {
-				toolName = structuredResult.ToolName
-				if jsonData, err := structuredResult.MarshalJSON(); err == nil {
-					resultStr = string(jsonData)
-				}
-			}
-			streamable = append(streamable, StreamableMessage{
-				Kind:       "tool-result",
-				Role:       "assistant",
-				ToolName:   toolName,
-				ToolCallID: item.CallID,
-				Content:    resultStr,
-				ToolOutput: item.Output,
-				RawItem:    item.RawOutput,
-			})
+			result := base.ToolResultMessage(item.CallID, "", item.Output, toolResults)
+			result.RawItem = item.RawOutput
+			streamable = append(streamable, result)
 
 		case "web_search_call":
 			streamable = append(streamable, StreamableMessage{
@@ -1799,20 +1760,9 @@ func StreamMessages(rawMessages json.RawMessage, toolResults map[string]tooltype
 				Input:      webSearchStoredInput(item),
 			})
 
-			resultStr := item.Content
-			if structuredResult, ok := toolResults[item.CallID]; ok {
-				if jsonData, err := structuredResult.MarshalJSON(); err == nil {
-					resultStr = string(jsonData)
-				}
-			}
-			streamable = append(streamable, StreamableMessage{
-				Kind:       "tool-result",
-				Role:       "assistant",
-				ToolName:   openAISearchToolName,
-				ToolCallID: item.CallID,
-				Content:    resultStr,
-				ToolOutput: item.Content,
-			})
+			result := base.ToolResultMessage(item.CallID, "", item.Content, toolResults)
+			result.ToolName = openAISearchToolName
+			streamable = append(streamable, result)
 		}
 	}
 

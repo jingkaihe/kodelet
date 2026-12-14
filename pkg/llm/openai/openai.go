@@ -16,7 +16,6 @@ import (
 
 	"github.com/avast/retry-go/v4"
 	"github.com/jingkaihe/kodelet/pkg/auth"
-	"github.com/jingkaihe/kodelet/pkg/conversations"
 	"github.com/jingkaihe/kodelet/pkg/llm/base"
 	openaipreset "github.com/jingkaihe/kodelet/pkg/llm/openai/preset/openai"
 	"github.com/jingkaihe/kodelet/pkg/logger"
@@ -1165,21 +1164,6 @@ func (t *Thread) CompactContext(ctx context.Context) error {
 		return nil
 	}
 	return base.CompactContextWithSummary(ctx, t.runUtilityPrompt, t.SwapContext)
-}
-
-func conversationsFromOpenAI(msgs []StreamableMessage) []conversations.StreamableMessage {
-	result := make([]conversations.StreamableMessage, len(msgs))
-	for i, msg := range msgs {
-		result[i] = conversations.StreamableMessage{
-			Kind:       msg.Kind,
-			Role:       msg.Role,
-			Content:    msg.Content,
-			ToolName:   msg.ToolName,
-			ToolCallID: msg.ToolCallID,
-			Input:      msg.Input,
-		}
-	}
-	return result
 }
 
 // GetMessages returns the current messages in the thread

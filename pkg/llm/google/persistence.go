@@ -289,33 +289,11 @@ func contextHistory(messages []*genai.Content) []map[string]any {
 }
 
 // StreamableMessage contains parsed message data for streaming.
-type StreamableMessage struct {
-	Kind       string // "text", "tool-use", "tool-result", "thinking"
-	Role       string // "user", "assistant"
-	Content    string
-	RawItem    json.RawMessage
-	ToolName   string
-	ToolCallID string
-	Input      string
-	ToolOutput string
-}
+type StreamableMessage = base.StreamableMessage
 
 // ToConversationEntries converts parsed messages to provider-neutral entries.
 func ToConversationEntries(messages []StreamableMessage) []conversations.StreamableMessage {
-	entries := make([]conversations.StreamableMessage, len(messages))
-	for i, message := range messages {
-		entries[i] = conversations.StreamableMessage{
-			Kind:       message.Kind,
-			Role:       message.Role,
-			Content:    message.Content,
-			RawItem:    message.RawItem,
-			ToolName:   message.ToolName,
-			ToolCallID: message.ToolCallID,
-			Input:      message.Input,
-			ToolOutput: message.ToolOutput,
-		}
-	}
-	return entries
+	return base.ToConversationEntries(messages)
 }
 
 // StreamMessages parses raw messages into normalized persisted conversation entries.
@@ -375,23 +353,7 @@ func userEntries(content *genai.Content, toolResults map[string]tooltypes.Struct
 		case part == nil:
 		case part.FunctionResponse != nil:
 			response := part.FunctionResponse
-			output := functionResponseText(response)
-			result := output
-			toolName := response.Name
-			if structured, ok := toolResults[response.ID]; ok {
-				toolName = structured.ToolName
-				if data, err := structured.MarshalJSON(); err == nil {
-					result = string(data)
-				}
-			}
-			entries = append(entries, StreamableMessage{
-				Kind:       "tool-result",
-				Role:       "assistant",
-				ToolName:   toolName,
-				ToolCallID: response.ID,
-				Content:    result,
-				ToolOutput: output,
-			})
+			entries = append(entries, base.ToolResultMessage(response.ID, response.Name, functionResponseText(response), toolResults))
 		case part.InlineData != nil:
 			hasImage = true
 			rawContent = append(rawContent, map[string]any{

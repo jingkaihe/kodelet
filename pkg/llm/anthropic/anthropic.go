@@ -18,7 +18,6 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/jingkaihe/kodelet/pkg/auth"
-	"github.com/jingkaihe/kodelet/pkg/conversations"
 	"github.com/jingkaihe/kodelet/pkg/llm/base"
 	"github.com/jingkaihe/kodelet/pkg/logger"
 	"github.com/jingkaihe/kodelet/pkg/steer"
@@ -1480,21 +1479,6 @@ func (t *Thread) runUtilityPrompt(ctx context.Context, prompt string, useWeakMod
 		prompt,
 		useWeakModel,
 	)
-}
-
-func conversationsFromAnthropic(msgs []StreamableMessage) []conversations.StreamableMessage {
-	result := make([]conversations.StreamableMessage, len(msgs))
-	for i, msg := range msgs {
-		result[i] = conversations.StreamableMessage{
-			Kind:       msg.Kind,
-			Role:       msg.Role,
-			Content:    msg.Content,
-			ToolName:   msg.ToolName,
-			ToolCallID: msg.ToolCallID,
-			Input:      msg.Input,
-		}
-	}
-	return result
 }
 
 // SwapContext replaces the conversation history with a summary message.

@@ -200,7 +200,7 @@ func (t *Thread) buildConversationRecord(ctx context.Context, messagesToSave []o
 		t.SetMetadataValue(conversations.ConversationNameMetadataKey, explicitName)
 	}
 	fallbackName, err := base.FallbackConversationName(metadata, func() ([]conversations.StreamableMessage, error) {
-		return conversationsFromOpenAI(streamMessagesForName(messagesToSave, toolResults)), nil
+		return base.ToConversationEntries(streamMessagesForName(messagesToSave, toolResults)), nil
 	})
 	if err != nil {
 		return convtypes.ConversationRecord{}, err
@@ -320,16 +320,7 @@ func (t *Thread) loadConversation(ctx context.Context) error {
 }
 
 // StreamableMessage contains parsed message data for streaming
-type StreamableMessage struct {
-	Kind       string // "text", "tool-use", "tool-result", "thinking"
-	Role       string // "user", "assistant", "system"
-	Content    string // Text content
-	RawItem    json.RawMessage
-	ToolName   string // For tool use/result
-	ToolCallID string // For matching tool results
-	Input      string // For tool use (JSON string)
-	ToolOutput string // Display output retained alongside structured results
-}
+type StreamableMessage = base.StreamableMessage
 
 // StreamMessages parses raw messages into normalized persisted conversation entries.
 func StreamMessages(rawMessages json.RawMessage, toolResults map[string]tooltypes.StructuredToolResult) ([]StreamableMessage, error) {
@@ -347,23 +338,9 @@ func StreamMessages(rawMessages json.RawMessage, toolResults map[string]tooltype
 		}
 
 		if msg.Role == openai.ChatMessageRoleTool {
-			result := msg.Content
-			toolName := ""
-			if structuredResult, ok := toolResults[msg.ToolCallID]; ok {
-				toolName = structuredResult.ToolName
-				if jsonData, err := structuredResult.MarshalJSON(); err == nil {
-					result = string(jsonData)
-				}
-			}
-			streamable = append(streamable, StreamableMessage{
-				Kind:       "tool-result",
-				Role:       "assistant", // Tool results are shown as assistant messages
-				ToolName:   toolName,
-				ToolCallID: msg.ToolCallID,
-				Content:    result,
-				ToolOutput: msg.Content,
-				RawItem:    mustMarshalOpenAIMultiContent(msg.Role, msg.MultiContent),
-			})
+			result := base.ToolResultMessage(msg.ToolCallID, "", msg.Content, toolResults)
+			result.RawItem = mustMarshalOpenAIMultiContent(msg.Role, msg.MultiContent)
+			streamable = append(streamable, result)
 			continue
 		}
 

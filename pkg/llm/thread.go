@@ -15,11 +15,9 @@ import (
 	"github.com/jingkaihe/kodelet/pkg/llm/base"
 	"github.com/jingkaihe/kodelet/pkg/llm/google"
 	"github.com/jingkaihe/kodelet/pkg/llm/openai"
-	"github.com/jingkaihe/kodelet/pkg/llm/openai/responses"
 	"github.com/jingkaihe/kodelet/pkg/logger"
 	convtypes "github.com/jingkaihe/kodelet/pkg/types/conversations"
 	llmtypes "github.com/jingkaihe/kodelet/pkg/types/llm"
-	tooltypes "github.com/jingkaihe/kodelet/pkg/types/tools"
 )
 
 var defaultModelAliases = map[string]string{
@@ -127,205 +125,117 @@ func CloseThread(thread llmtypes.Thread) error {
 	return closer.Close()
 }
 
-func extractDisplayMessages(provider string, rawMessages []byte, metadata map[string]any, toolResults map[string]tooltypes.StructuredToolResult, userOrdinal *int) ([]llmtypes.Message, error) {
-	if strings.EqualFold(provider, "openai") && openai.RecordUsesResponsesMode(metadata, rawMessages) {
-		provider = "openai-responses"
-	}
-	return conversations.ProjectHistorySegment(rawMessages, metadata, userOrdinal,
-		func(raw json.RawMessage) ([]llmtypes.Message, error) {
-			return extractMessages(provider, raw, metadata, toolResults)
-		}, func(message *llmtypes.Message, source conversations.UserMessageProvenance) {
-			if message.Role == "user" && source.ExtensionID != "" {
-				message.Role = "extension"
-				message.Content = "Extension: " + source.ExtensionID + "\n\n" + message.Content
-			}
-		})
-}
-
-func extractMessages(provider string, rawMessages []byte, metadata map[string]any, toolResults map[string]tooltypes.StructuredToolResult) ([]llmtypes.Message, error) {
-	var messages []llmtypes.Message
-	var err error
-	provider = strings.TrimSpace(strings.ToLower(provider))
-
-	switch provider {
-	case "anthropic":
-		messages, err = anthropic.ExtractMessages(rawMessages, toolResults)
-	case google.ProviderName:
-		messages, err = google.ExtractMessages(rawMessages, toolResults)
-	case "openai", "openai-responses":
-		if provider == "openai-responses" || openai.RecordUsesResponsesMode(metadata, rawMessages) {
-			messages, err = openai.ExtractResponsesMessages(rawMessages, toolResults)
-		} else {
-			messages, err = openai.ExtractMessages(rawMessages, toolResults)
-		}
-	default:
-		return nil, errors.Errorf("unsupported provider: %s", provider)
-	}
-	if err != nil {
-		return nil, err
-	}
-	return conversations.ApplyDisplayToLLMMessages(messages, metadata), nil
-}
-
 // ExtractConversationRecordEntries projects full display history without changing active model input.
 func ExtractConversationRecordEntries(record convtypes.ConversationRecord) ([]conversations.StreamableMessage, error) {
-	var entries []conversations.StreamableMessage
-	userOrdinal := 0
-	if history := record.CompactionHistory; history != nil {
-		for _, segment := range history.Segments {
-			messages, err := extractDisplayEntries(record.Provider, segment.RawMessages, record.Metadata, record.ToolResults, &userOrdinal)
-			if err != nil {
-				return nil, err
-			}
-			entries = append(entries, messages...)
-			marker := segment.Marker
-			entries = append(entries, conversations.StreamableMessage{
-				Kind: "context-compacted", Role: "assistant", Compaction: &marker,
-			})
+	convert := func(provider string, raw json.RawMessage) ([]conversations.StreamableMessage, error) {
+		var messages []base.StreamableMessage
+		var err error
+		switch provider {
+		case "anthropic":
+			messages, err = anthropic.StreamMessages(raw, record.ToolResults)
+		case google.ProviderName:
+			messages, err = google.StreamMessages(raw, record.ToolResults)
+		case "openai":
+			messages, err = openai.StreamMessages(raw, record.ToolResults)
+		case "openai-responses":
+			messages, err = openai.StreamResponsesMessages(raw, record.ToolResults)
+		default:
+			return nil, errors.Errorf("unsupported provider: %s", provider)
+		}
+		if err != nil {
+			return nil, err
+		}
+		return conversations.ApplyDisplayToStreamableMessages(base.ToConversationEntries(messages), record.Metadata), nil
+	}
+	attribute := func(message *conversations.StreamableMessage, source conversations.UserMessageProvenance) {
+		if message.Role == "user" {
+			message.ExtensionID = source.ExtensionID
 		}
 	}
-	visible, err := record.CompactionHistory.VisibleMessages(record.RawMessages)
-	if err != nil {
-		return nil, err
-	}
-	messages, err := extractDisplayEntries(record.Provider, visible, record.Metadata, record.ToolResults, &userOrdinal)
-	if err != nil {
-		return nil, err
-	}
-	return append(entries, messages...), nil
+	return projectHistory(record, convert, attribute, func(marker llmtypes.CompactionMarker) conversations.StreamableMessage {
+		return conversations.StreamableMessage{Kind: "context-compacted", Role: "assistant", Compaction: &marker}
+	})
 }
 
 // ExtractConversationRecordMessages provides the complete transcript for text and JSON exports.
 func ExtractConversationRecordMessages(record convtypes.ConversationRecord) ([]llmtypes.Message, error) {
-	var messages []llmtypes.Message
+	convert := func(provider string, raw json.RawMessage) ([]llmtypes.Message, error) {
+		var messages []llmtypes.Message
+		var err error
+		switch provider {
+		case "anthropic":
+			messages, err = anthropic.ExtractMessages(raw, record.ToolResults)
+		case google.ProviderName:
+			messages, err = google.ExtractMessages(raw, record.ToolResults)
+		case "openai":
+			messages, err = openai.ExtractMessages(raw, record.ToolResults)
+		case "openai-responses":
+			messages, err = openai.ExtractResponsesMessages(raw, record.ToolResults)
+		default:
+			return nil, errors.Errorf("unsupported provider: %s", provider)
+		}
+		if err != nil {
+			return nil, err
+		}
+		return conversations.ApplyDisplayToLLMMessages(messages, record.Metadata), nil
+	}
+	attribute := func(message *llmtypes.Message, source conversations.UserMessageProvenance) {
+		if message.Role == "user" && source.ExtensionID != "" {
+			message.Role = "extension"
+			message.Content = "Extension: " + source.ExtensionID + "\n\n" + message.Content
+		}
+	}
+	return projectHistory(record, convert, attribute, func(marker llmtypes.CompactionMarker) llmtypes.Message {
+		content := "Context compacted"
+		if marker.Summary != "" {
+			content += "\n\n" + marker.Summary
+		}
+		return llmtypes.Message{Role: "assistant", Content: content}
+	})
+}
+
+// projectHistory keeps user ordinals and compaction boundaries identical across
+// exports, even when the provider renders a raw item as several messages.
+func projectHistory[T any](
+	record convtypes.ConversationRecord,
+	convert func(string, json.RawMessage) ([]T, error),
+	attribute func(*T, conversations.UserMessageProvenance),
+	marker func(llmtypes.CompactionMarker) T,
+) ([]T, error) {
 	userOrdinal := 0
+	project := func(raw json.RawMessage) ([]T, error) {
+		// Detect legacy Responses records before attribution splits the segment
+		// into batches whose first item may not identify the API on its own.
+		provider := displayProvider(record.Provider, record.Metadata, raw)
+		return conversations.ProjectHistorySegment(raw, record.Metadata, &userOrdinal, func(batch json.RawMessage) ([]T, error) {
+			return convert(displayProvider(provider, record.Metadata, batch), batch)
+		}, attribute)
+	}
+	var messages []T
 	if history := record.CompactionHistory; history != nil {
 		for _, segment := range history.Segments {
-			entries, err := extractDisplayMessages(record.Provider, segment.RawMessages, record.Metadata, record.ToolResults, &userOrdinal)
+			archived, err := project(segment.RawMessages)
 			if err != nil {
 				return nil, err
 			}
-			messages = append(messages, entries...)
-			content := "Context compacted"
-			if segment.Marker.Summary != "" {
-				content += "\n\n" + segment.Marker.Summary
-			}
-			messages = append(messages, llmtypes.Message{Role: "assistant", Content: content})
+			messages = append(messages, archived...)
+			messages = append(messages, marker(segment.Marker))
 		}
 	}
 	visible, err := record.CompactionHistory.VisibleMessages(record.RawMessages)
 	if err != nil {
 		return nil, err
 	}
-	entries, err := extractDisplayMessages(record.Provider, visible, record.Metadata, record.ToolResults, &userOrdinal)
+	tail, err := project(visible)
 	if err != nil {
 		return nil, err
 	}
-	return append(messages, entries...), nil
+	return append(messages, tail...), nil
 }
 
-func extractDisplayEntries(provider string, rawMessages []byte, metadata map[string]any, toolResults map[string]tooltypes.StructuredToolResult, userOrdinal *int) ([]conversations.StreamableMessage, error) {
-	if strings.EqualFold(provider, "openai") && openai.RecordUsesResponsesMode(metadata, rawMessages) {
-		provider = "openai-responses"
+func displayProvider(provider string, metadata map[string]any, raw json.RawMessage) string {
+	if strings.EqualFold(provider, "openai") && openai.RecordUsesResponsesMode(metadata, raw) {
+		return "openai-responses"
 	}
-	return conversations.ProjectHistorySegment(rawMessages, metadata, userOrdinal,
-		func(raw json.RawMessage) ([]conversations.StreamableMessage, error) {
-			return extractConversationEntries(provider, raw, metadata, toolResults)
-		}, func(message *conversations.StreamableMessage, source conversations.UserMessageProvenance) {
-			if message.Role == "user" {
-				message.ExtensionID = source.ExtensionID
-			}
-		})
-}
-
-func extractConversationEntries(provider string, rawMessages []byte, metadata map[string]any, toolResults map[string]tooltypes.StructuredToolResult) ([]conversations.StreamableMessage, error) {
-	var messages []conversations.StreamableMessage
-	var err error
-	provider = strings.TrimSpace(strings.ToLower(provider))
-
-	switch provider {
-	case "anthropic":
-		msgs, err := anthropic.StreamMessages(rawMessages, toolResults)
-		if err != nil {
-			return nil, err
-		}
-		messages = convertAnthropicStreamableMessages(msgs)
-	case google.ProviderName:
-		msgs, err := google.StreamMessages(rawMessages, toolResults)
-		if err != nil {
-			return nil, err
-		}
-		messages = google.ToConversationEntries(msgs)
-	case "openai", "openai-responses":
-		if provider == "openai-responses" || openai.RecordUsesResponsesMode(metadata, rawMessages) {
-			msgs, err := openai.StreamResponsesMessages(rawMessages, toolResults)
-			if err != nil {
-				return nil, err
-			}
-			messages = convertResponsesStreamableMessages(msgs)
-		} else {
-			msgs, err := openai.StreamMessages(rawMessages, toolResults)
-			if err != nil {
-				return nil, err
-			}
-			messages = convertOpenAIStreamableMessages(msgs)
-		}
-	default:
-		return nil, errors.Errorf("unsupported provider: %s", provider)
-	}
-	if err != nil {
-		return nil, err
-	}
-	return conversations.ApplyDisplayToStreamableMessages(messages, metadata), nil
-}
-
-func convertAnthropicStreamableMessages(msgs []anthropic.StreamableMessage) []conversations.StreamableMessage {
-	result := make([]conversations.StreamableMessage, len(msgs))
-	for i, msg := range msgs {
-		result[i] = conversations.StreamableMessage{
-			Kind:       msg.Kind,
-			Role:       msg.Role,
-			Content:    msg.Content,
-			RawItem:    msg.RawItem,
-			ToolName:   msg.ToolName,
-			ToolCallID: msg.ToolCallID,
-			Input:      msg.Input,
-			ToolOutput: msg.ToolOutput,
-		}
-	}
-	return result
-}
-
-func convertOpenAIStreamableMessages(msgs []openai.StreamableMessage) []conversations.StreamableMessage {
-	result := make([]conversations.StreamableMessage, len(msgs))
-	for i, msg := range msgs {
-		result[i] = conversations.StreamableMessage{
-			Kind:       msg.Kind,
-			Role:       msg.Role,
-			Content:    msg.Content,
-			RawItem:    msg.RawItem,
-			ToolName:   msg.ToolName,
-			ToolCallID: msg.ToolCallID,
-			Input:      msg.Input,
-			ToolOutput: msg.ToolOutput,
-		}
-	}
-	return result
-}
-
-func convertResponsesStreamableMessages(msgs []responses.StreamableMessage) []conversations.StreamableMessage {
-	result := make([]conversations.StreamableMessage, len(msgs))
-	for i, msg := range msgs {
-		result[i] = conversations.StreamableMessage{
-			Kind:       msg.Kind,
-			Role:       msg.Role,
-			Content:    msg.Content,
-			RawItem:    msg.RawItem,
-			ToolName:   msg.ToolName,
-			ToolCallID: msg.ToolCallID,
-			Input:      msg.Input,
-			ToolOutput: msg.ToolOutput,
-		}
-	}
-	return result
+	return strings.TrimSpace(strings.ToLower(provider))
 }

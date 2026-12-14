@@ -188,7 +188,7 @@ func (t *Thread) buildConversationRecord(ctx context.Context, messagesToSave []a
 	}
 	fallbackName, err := base.FallbackConversationName(metadata, func() ([]conversations.StreamableMessage, error) {
 		messages, err := StreamMessages(rawMessages, toolResults)
-		return conversationsFromAnthropic(messages), errors.Wrap(err, "failed to parse conversation messages for naming")
+		return base.ToConversationEntries(messages), errors.Wrap(err, "failed to parse conversation messages for naming")
 	})
 	if err != nil {
 		return convtypes.ConversationRecord{}, err
@@ -312,16 +312,7 @@ func DeserializeMessages(b []byte) ([]anthropic.MessageParam, error) {
 }
 
 // StreamableMessage contains parsed message data for streaming
-type StreamableMessage struct {
-	Kind       string // "text", "tool-use", "tool-result", "thinking"
-	Role       string // "user", "assistant", "system"
-	Content    string // Text content
-	RawItem    json.RawMessage
-	ToolName   string // For tool use/result
-	ToolCallID string // For matching tool results
-	Input      string // For tool use (JSON string)
-	ToolOutput string // Display output retained alongside structured results
-}
+type StreamableMessage = base.StreamableMessage
 
 // StreamMessages parses raw messages into normalized persisted conversation entries.
 func StreamMessages(rawMessages json.RawMessage, toolResults map[string]tooltypes.StructuredToolResult) ([]StreamableMessage, error) {
@@ -371,24 +362,9 @@ func StreamMessages(rawMessages json.RawMessage, toolResults map[string]tooltype
 						output.WriteString(textBlock.Text)
 					}
 				}
-				result := output.String()
-				toolName := ""
-
-				if structuredResult, ok := toolResults[toolResultBlock.ToolUseID]; ok {
-					toolName = structuredResult.ToolName
-					if jsonData, err := structuredResult.MarshalJSON(); err == nil {
-						result = string(jsonData)
-					}
-				}
-
-				streamable = append(streamable, StreamableMessage{
-					Kind:       "tool-result",
-					Role:       string(msg.Role),
-					ToolName:   toolName,
-					ToolCallID: toolResultBlock.ToolUseID,
-					Content:    result,
-					ToolOutput: output.String(),
-				})
+				result := base.ToolResultMessage(toolResultBlock.ToolUseID, "", output.String(), toolResults)
+				result.Role = string(msg.Role)
+				streamable = append(streamable, result)
 			}
 
 			if thinkingBlock := contentBlock.OfThinking; thinkingBlock != nil && thinkingBlock.Thinking != "" {
