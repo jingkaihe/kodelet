@@ -1631,7 +1631,7 @@ func TestFableAndMythos52MessageParams(t *testing.T) {
 								useSubscription: subscription,
 							}
 							opt := llmtypes.MessageOpt{UseWeakModel: weak, NoToolUse: true}
-							selectedModel, maxTokens := thread.getModelAndTokens(opt)
+							selectedModel, maxTokens := thread.ModelAndTokens(opt)
 							params, err := thread.messageParams(selectedModel, maxTokens, "system", opt)
 							if effort == "none" {
 								require.ErrorContains(t, err, model+" does not support disabling adaptive thinking")

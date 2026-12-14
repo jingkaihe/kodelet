@@ -20,7 +20,6 @@ import (
 	openaipreset "github.com/jingkaihe/kodelet/pkg/llm/openai/preset/openai"
 	"github.com/jingkaihe/kodelet/pkg/logger"
 	"github.com/jingkaihe/kodelet/pkg/steer"
-	"github.com/jingkaihe/kodelet/pkg/sysprompt"
 	"github.com/jingkaihe/kodelet/pkg/telemetry"
 	"github.com/jingkaihe/kodelet/pkg/tools/renderers"
 	convtypes "github.com/jingkaihe/kodelet/pkg/types/conversations"
@@ -546,24 +545,11 @@ func (t *Thread) SendMessage(
 		}
 		t.FinalizeMessageSpan(span, spanErr)
 	}()
-	if _, err = base.OpenEnvironment(ctx, t); err != nil {
-		return "", errors.Wrap(err, "failed to open agent environment")
+	run, err := base.OpenRun(ctx, t, handler, opt)
+	if err != nil {
+		return "", err
 	}
-	var finishReason llmtypes.AgentRunReason
-	var stoppedErr error
-	defer func() {
-		runErr := err
-		if runErr == nil {
-			runErr = stoppedErr
-		}
-		if runErr == nil {
-			runErr = ctx.Err()
-		}
-		outcome := llmtypes.NewAgentRunOutcome(runErr, finishReason)
-		if closeErr := base.CloseEnvironmentWithOutcome(context.WithoutCancel(ctx), t, outcome); err == nil && closeErr != nil {
-			err = errors.Wrap(closeErr, "failed to close agent environment")
-		}
-	}()
+	defer func() { err = run.Close(ctx, err) }()
 
 	if opt.NoSaveConversation {
 		snapshot := t.snapshotNoSaveState()
@@ -577,149 +563,59 @@ func (t *Thread) SendMessage(
 	}
 
 	// Determine which model to use
-	model := t.Config.Model
-	maxTokens := t.Config.MaxTokens
-	if opt.UseWeakModel && t.Config.WeakModel != "" {
-		model = t.Config.WeakModel
-		if t.Config.WeakModelMaxTokens > 0 {
-			maxTokens = t.Config.WeakModelMaxTokens
-		}
-	}
-
-	turnCount := 0
+	model, maxTokens := t.ModelAndTokens(opt)
 	incomingUserAppended := false
-	maxTurns := max(opt.MaxTurns, 0)
-	if err := base.DispatchAgentStart(ctx, t); err != nil {
-		return "", errors.Wrap(err, "failed to dispatch agent start")
-	}
-
-OUTER:
-	for {
-		select {
-		case <-ctx.Done():
-			logger.G(ctx).Info("stopping kodelet.llm.openai.responses")
-			break OUTER
-		default:
-			if err := base.HandlePendingEnvironmentReload(ctx, t, handler, opt.NoSaveConversation); err != nil {
-				return "", err
-			}
-			// Check turn limit
-			if maxTurns > 0 && turnCount >= maxTurns {
-				finishReason = llmtypes.AgentRunReasonTurnLimit
-				logger.G(ctx).WithField("turn_count", turnCount).
-					WithField("max_turns", maxTurns).
-					Warn("reached maximum turn limit, stopping interaction")
-				break OUTER
-			}
-
-			if err := base.DispatchTurnStart(ctx, t, turnCount+1); err != nil {
-				return "", errors.Wrap(err, "failed to dispatch turn start")
-			}
-
-			// Regenerate the system prompt from the current environment snapshot.
-			contexts := base.EnvironmentContexts(t)
-
-			systemPrompt, err := base.ProcessSystemPrompt(ctx, t, sysprompt.SystemPrompt(model, t.Config, contexts))
-			if err != nil {
-				return "", errors.Wrap(err, "failed to process agent initialization")
-			}
-
-			// Pre-turn compaction intentionally excludes the incoming user item. The
-			// item is appended exactly once after any context replacement, matching
-			// Codex's current pre-turn request ordering.
-			autoCompactionMetadata := remoteCompactionV2AutoMetadata
-			if incomingUserAppended {
-				autoCompactionMetadata = remoteCompactionV2MidTurnAutoMetadata
-			}
-			previousMarkerID := t.CompactionMarkerID()
-			beforeCurrentUser := !incomingUserAppended
-			t.TryAutoCompact(ctx, t.CompactRatioOrDefault(opt.CompactRatio), func(ctx context.Context) error {
-				return t.compactContext(ctx, systemPrompt, autoCompactionMetadata)
-			})
-			if t.isCodex && userTurn && (beforeCurrentUser || previousMarkerID != t.CompactionMarkerID()) {
-				t.recordPersistentContext(ctx)
-			}
-			if !incomingUserAppended {
-				t.AddUserMessage(llmtypes.WithUserMessageSource(ctx, opt.UserMessageSource), message, opt.Images...)
-				incomingUserAppended = true
-			}
-			if !opt.NoSaveConversation {
-				// Preserve admitted input when checkpointing a pre-turn compaction;
-				// publishing before AddUserMessage would overwrite that checkpoint.
-				t.PublishCompaction(ctx, t, handler, previousMarkerID, beforeCurrentUser)
-			}
-
-			exchangeOpt := opt.WithTurnInitiator(turnCount)
-
-			logger.G(ctx).WithField("model", model).Debug("starting message exchange")
-			processExchange := t.processMessageExchangeFunc
-			if processExchange == nil {
-				processExchange = t.processMessageExchange
-			}
-			exchangeOutput, toolsUsed, responseCompleted, err := processExchange(ctx, handler, model, maxTokens, systemPrompt, exchangeOpt)
-			if err != nil {
-				if errors.Is(err, context.Canceled) {
-					stoppedErr = err
-					logger.G(ctx).Info("Request cancelled, stopping kodelet.llm.openai.responses")
-					break OUTER
-				}
-				if t.Persisted && t.Store != nil && !opt.NoSaveConversation {
-					// The turn deadline stops inference and tools, not the final checkpoint.
-					t.SaveConversation(context.WithoutCancel(ctx))
-				}
-				return "", err
-			}
-
-			if !responseCompleted {
-				return "", errors.New("response stream ended without response.completed event")
-			}
-
-			turnCount++
-			finalOutput = exchangeOutput
-
-			canContinue := maxTurns == 0 || turnCount < maxTurns
-			continued, err := base.TriggerTurnEnd(ctx, t, handler, finalOutput, turnCount, canContinue)
-			if err != nil {
-				if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-					stoppedErr = err
-					break OUTER
-				}
-				return "", errors.Wrap(err, "failed to dispatch turn end")
-			}
-			if continued {
-				if !opt.NoSaveConversation {
-					if err := t.SaveConversation(context.WithoutCancel(ctx)); err != nil {
-						return "", errors.Wrap(err, "failed to checkpoint extension follow-ups")
-					}
-				}
-				continue OUTER
-			}
-
-			// If no tools were used, check for queued continuations before stopping
-			if !toolsUsed {
-				continued, err := base.HandleAgentStopFollowUps(ctx, t, handler, canContinue)
-				if err != nil {
-					if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-						stoppedErr = err
-						break OUTER
-					}
-					return "", errors.Wrap(err, "failed to dispatch agent end")
-				}
-				if continued {
-					if !opt.NoSaveConversation {
-						if err := t.SaveConversation(context.WithoutCancel(ctx)); err != nil {
-							return "", errors.Wrap(err, "failed to checkpoint extension follow-ups")
-						}
-					}
-					continue OUTER
-				}
-				if canContinue && t.HasPendingSteer(ctx) {
-					continue OUTER
-				}
-
-				break OUTER
-			}
+	finalOutput, err = run.Turns(ctx, model, func(systemPrompt string, exchangeOpt llmtypes.MessageOpt) (string, bool, error) {
+		// Pre-turn compaction intentionally excludes the incoming user item. The
+		// item is appended exactly once after any context replacement, matching
+		// Codex's current pre-turn request ordering.
+		autoCompactionMetadata := remoteCompactionV2AutoMetadata
+		if incomingUserAppended {
+			autoCompactionMetadata = remoteCompactionV2MidTurnAutoMetadata
 		}
+		previousMarkerID := t.CompactionMarkerID()
+		beforeCurrentUser := !incomingUserAppended
+		t.TryAutoCompact(ctx, t.CompactRatioOrDefault(opt.CompactRatio), func(ctx context.Context) error {
+			return t.compactContext(ctx, systemPrompt, autoCompactionMetadata)
+		})
+		if t.isCodex && userTurn && (beforeCurrentUser || previousMarkerID != t.CompactionMarkerID()) {
+			t.recordPersistentContext(ctx)
+		}
+		if !incomingUserAppended {
+			t.AddUserMessage(llmtypes.WithUserMessageSource(ctx, opt.UserMessageSource), message, opt.Images...)
+			incomingUserAppended = true
+		}
+		if !opt.NoSaveConversation {
+			// Preserve admitted input when checkpointing a pre-turn compaction;
+			// publishing before AddUserMessage would overwrite that checkpoint.
+			t.PublishCompaction(ctx, t, handler, previousMarkerID, beforeCurrentUser)
+		}
+
+		logger.G(ctx).WithField("model", model).Debug("starting message exchange")
+		processExchange := t.processMessageExchangeFunc
+		if processExchange == nil {
+			processExchange = t.processMessageExchange
+		}
+		exchangeOutput, toolsUsed, responseCompleted, err := processExchange(ctx, handler, model, maxTokens, systemPrompt, exchangeOpt)
+		if err != nil {
+			if errors.Is(err, context.Canceled) {
+				logger.G(ctx).Info("Request cancelled, stopping kodelet.llm.openai.responses")
+				return "", false, err
+			}
+			if t.Persisted && t.Store != nil && !opt.NoSaveConversation {
+				// The turn deadline stops inference and tools, not the final checkpoint.
+				t.SaveConversation(context.WithoutCancel(ctx))
+			}
+			return "", false, err
+		}
+
+		if !responseCompleted {
+			return "", false, errors.New("response stream ended without response.completed event")
+		}
+		return exchangeOutput, toolsUsed, nil
+	})
+	if err != nil {
+		return "", err
 	}
 
 	// A cancelled pre-turn hook can leave input only in the durable admission

@@ -21,7 +21,6 @@ import (
 	openaipreset "github.com/jingkaihe/kodelet/pkg/llm/openai/preset/openai"
 	"github.com/jingkaihe/kodelet/pkg/logger"
 	"github.com/jingkaihe/kodelet/pkg/steer"
-	"github.com/jingkaihe/kodelet/pkg/sysprompt"
 	"github.com/jingkaihe/kodelet/pkg/telemetry"
 	"github.com/jingkaihe/kodelet/pkg/tools"
 	convtypes "github.com/jingkaihe/kodelet/pkg/types/conversations"
@@ -270,24 +269,11 @@ func (t *Thread) SendMessage(
 	defer func() {
 		t.FinalizeMessageSpan(span, stderrors.Join(err, ctx.Err()))
 	}()
-	if _, err = base.OpenEnvironment(ctx, t); err != nil {
-		return "", errors.Wrap(err, "failed to open agent environment")
+	run, err := base.OpenRun(ctx, t, handler, opt)
+	if err != nil {
+		return "", err
 	}
-	var finishReason llmtypes.AgentRunReason
-	var stoppedErr error
-	defer func() {
-		runErr := err
-		if runErr == nil {
-			runErr = stoppedErr
-		}
-		if runErr == nil {
-			runErr = ctx.Err()
-		}
-		outcome := llmtypes.NewAgentRunOutcome(runErr, finishReason)
-		if closeErr := base.CloseEnvironmentWithOutcome(context.WithoutCancel(ctx), t, outcome); err == nil && closeErr != nil {
-			err = errors.Wrap(closeErr, "failed to close agent environment")
-		}
-	}()
+	defer func() { err = run.Close(ctx, err) }()
 
 	var originalMessages []openai.ChatCompletionMessage
 	if opt.NoSaveConversation {
@@ -311,27 +297,14 @@ func (t *Thread) SendMessage(
 		return "", err
 	}
 
-	if len(opt.Images) > 0 {
-		t.AddUserMessage(llmtypes.WithUserMessageSource(ctx, opt.UserMessageSource), message, opt.Images...)
-	} else {
-		t.AddUserMessage(llmtypes.WithUserMessageSource(ctx, opt.UserMessageSource), message)
-	}
-
-	// Determine which model to use
-	model := t.Config.Model
-	maxTokens := t.Config.MaxTokens
-	if opt.UseWeakModel && t.Config.WeakModel != "" {
-		model = t.Config.WeakModel
-		if t.Config.WeakModelMaxTokens > 0 {
-			maxTokens = t.Config.WeakModelMaxTokens
-		}
-	}
+	t.AddUserMessage(llmtypes.WithUserMessageSource(ctx, opt.UserMessageSource), message, opt.Images...)
+	model, maxTokens := t.ModelAndTokens(opt)
 
 	// Add initial system message if it doesn't exist
 	if len(t.messages) == 0 || t.messages[0].Role != openai.ChatMessageRoleSystem {
 		systemMessage := openai.ChatCompletionMessage{
 			Role:    openai.ChatMessageRoleSystem,
-			Content: "", // Will be set in OUTER loop
+			Content: "", // Filled before each exchange.
 		}
 
 		// Insert system message at the beginning
@@ -343,124 +316,33 @@ func (t *Thread) SendMessage(
 		t.Mu.Unlock()
 	}
 
-	turnCount := 0
-	maxTurns := max(opt.MaxTurns, 0)
-	if err := base.DispatchAgentStart(ctx, t); err != nil {
-		return "", errors.Wrap(err, "failed to dispatch agent start")
-	}
+	finalOutput, err = run.Turns(ctx, model, func(systemPrompt string, exchangeOpt llmtypes.MessageOpt) (string, bool, error) {
+		// Update system message content
+		if len(t.messages) > 0 && t.messages[0].Role == openai.ChatMessageRoleSystem {
+			t.messages[0].Content = systemPrompt
+		}
 
-OUTER:
-	for {
-		select {
-		case <-ctx.Done():
-			logger.G(ctx).Info("stopping kodelet.llm.openai")
-			break OUTER
-		default:
-			if err := base.HandlePendingEnvironmentReload(ctx, t, handler, opt.NoSaveConversation); err != nil {
-				return "", err
-			}
-			// Check turn limit (0 means no limit)
-			logger.G(ctx).WithField("turn_count", turnCount).WithField("max_turns", maxTurns).Debug("checking turn limit")
+		// Check if auto-compact should be triggered before each exchange
+		previousMarkerID := t.CompactionMarkerID()
+		t.TryAutoCompact(ctx, t.CompactRatioOrDefault(opt.CompactRatio), t.CompactContext)
+		if !opt.NoSaveConversation {
+			t.PublishCompaction(ctx, t, handler, previousMarkerID, false)
+		}
 
-			if maxTurns > 0 && turnCount >= maxTurns {
-				finishReason = llmtypes.AgentRunReasonTurnLimit
-				logger.G(ctx).
-					WithField("turn_count", turnCount).
-					WithField("max_turns", maxTurns).
-					Warn("reached maximum turn limit, stopping interaction")
-				break OUTER
-			}
-
-			if err := base.DispatchTurnStart(ctx, t, turnCount+1); err != nil {
-				return "", errors.Wrap(err, "failed to dispatch turn start")
-			}
-
-			// Regenerate the system prompt from the current environment snapshot.
-			contexts := base.EnvironmentContexts(t)
-			systemPrompt, err := base.ProcessSystemPrompt(ctx, t, sysprompt.SystemPrompt(model, t.Config, contexts))
-			if err != nil {
-				return "", errors.Wrap(err, "failed to process agent initialization")
-			}
-
-			// Update system message content
-			if len(t.messages) > 0 && t.messages[0].Role == openai.ChatMessageRoleSystem {
-				t.messages[0].Content = systemPrompt
-			}
-
-			// Check if auto-compact should be triggered before each exchange
-			previousMarkerID := t.CompactionMarkerID()
-			t.TryAutoCompact(ctx, t.CompactRatioOrDefault(opt.CompactRatio), t.CompactContext)
-			if !opt.NoSaveConversation {
-				t.PublishCompaction(ctx, t, handler, previousMarkerID, false)
-			}
-
-			exchangeOpt := opt.WithTurnInitiator(turnCount)
-
-			var exchangeOutput string
-			exchangeOutput, toolsUsed, err := t.processMessageExchange(ctx, handler, model, maxTokens, exchangeOpt)
-			if err != nil {
-				if errors.Is(err, context.Canceled) {
-					stoppedErr = err
-					logger.G(ctx).Info("Request to OpenAI cancelled, stopping kodelet.llm.openai")
-					// Remove the last tool message from the messages if it exists
-					if len(t.messages) > 0 && isToolResultMessage(t.messages[len(t.messages)-1]) {
-						t.messages = t.messages[:len(t.messages)-1]
-						t.SetContextBreakdown(nil)
-					}
-					break OUTER
-				}
-				return "", err
-			}
-
-			// Increment turn count after each exchange
-			turnCount++
-
-			// Update finalOutput with the most recent output
-			finalOutput = exchangeOutput
-
-			canContinue := maxTurns == 0 || turnCount < maxTurns
-			continued, err := base.TriggerTurnEnd(ctx, t, handler, finalOutput, turnCount, canContinue)
-			if err != nil {
-				if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-					stoppedErr = err
-					break OUTER
-				}
-				return "", errors.Wrap(err, "failed to dispatch turn end")
-			}
-			if continued {
-				if !opt.NoSaveConversation {
-					if err := t.SaveConversation(context.WithoutCancel(ctx)); err != nil {
-						return "", errors.Wrap(err, "failed to checkpoint extension follow-ups")
-					}
-				}
-				continue OUTER
-			}
-
-			// If no tools were used, check for queued continuations before stopping
-			if !toolsUsed {
-				continued, err := base.HandleAgentStopFollowUps(ctx, t, handler, canContinue)
-				if err != nil {
-					if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-						stoppedErr = err
-						break OUTER
-					}
-					return "", errors.Wrap(err, "failed to dispatch agent end")
-				}
-				if continued {
-					if !opt.NoSaveConversation {
-						if err := t.SaveConversation(context.WithoutCancel(ctx)); err != nil {
-							return "", errors.Wrap(err, "failed to checkpoint extension follow-ups")
-						}
-					}
-					continue OUTER
-				}
-				if canContinue && t.HasPendingSteer(ctx) {
-					continue OUTER
-				}
-
-				break OUTER
+		exchangeOutput, toolsUsed, err := t.processMessageExchange(ctx, handler, model, maxTokens, exchangeOpt)
+		if errors.Is(err, context.Canceled) {
+			logger.G(ctx).Info("Request to OpenAI cancelled, stopping kodelet.llm.openai")
+			// Remove the last tool message from the messages if it exists
+			if len(t.messages) > 0 && isToolResultMessage(t.messages[len(t.messages)-1]) {
+				t.messages = t.messages[:len(t.messages)-1]
+				t.SetContextBreakdown(nil)
 			}
 		}
+
+		return exchangeOutput, toolsUsed, err
+	})
+	if err != nil {
+		return "", err
 	}
 
 	if opt.NoSaveConversation {
