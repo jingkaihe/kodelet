@@ -3,10 +3,8 @@ package openai
 import (
 	"context"
 	"encoding/json"
-	"os"
 	"slices"
 	"testing"
-	"time"
 
 	conversationmeta "github.com/jingkaihe/kodelet/pkg/conversations"
 	"github.com/jingkaihe/kodelet/pkg/llm/base"
@@ -20,13 +18,6 @@ import (
 
 	llmtypes "github.com/jingkaihe/kodelet/pkg/types/llm"
 )
-
-// skipIfNoOpenAIAPIKeyPersistence skips the test if OPENAI_API_KEY is not set
-func skipIfNoOpenAIAPIKeyPersistence(t *testing.T) {
-	if os.Getenv("OPENAI_API_KEY") == "" {
-		t.Skip("OPENAI_API_KEY environment variable not set")
-	}
-}
 
 // MockConversationStore is a test implementation of the ConversationStore interface
 type MockConversationStore struct {
@@ -87,504 +78,125 @@ func TestLoadConversationRejectsBoundaryRemovedByCleanup(t *testing.T) {
 	assert.Nil(t, thread.CompactionHistory)
 }
 
-func TestSaveConversationMessageCleanup(t *testing.T) {
-	tests := []struct {
-		name             string
-		initialMessages  []openai.ChatCompletionMessage
-		expectedMessages []openai.ChatCompletionMessage
-		description      string
-	}{
-		{
-			name:             "empty messages list",
-			initialMessages:  []openai.ChatCompletionMessage{},
-			expectedMessages: []openai.ChatCompletionMessage{},
-			description:      "should handle empty message list without error",
-		},
-		{
-			name: "remove single empty message at end",
-			initialMessages: []openai.ChatCompletionMessage{
-				{
-					Role:    openai.ChatMessageRoleUser,
-					Content: "Hello",
-				},
-				{
-					Role:    openai.ChatMessageRoleAssistant,
-					Content: "", // empty content, no tool calls
-				},
-			},
-			expectedMessages: []openai.ChatCompletionMessage{
-				{
-					Role:    openai.ChatMessageRoleUser,
-					Content: "Hello",
-				},
-			},
-			description: "should remove empty message at the end",
-		},
-		{
-			name: "remove multiple empty messages at end",
-			initialMessages: []openai.ChatCompletionMessage{
-				{
-					Role:    openai.ChatMessageRoleUser,
-					Content: "Hello",
-				},
-				{
-					Role:    openai.ChatMessageRoleAssistant,
-					Content: "", // empty content
-				},
-				{
-					Role:    openai.ChatMessageRoleUser,
-					Content: "", // empty content
-				},
-			},
-			expectedMessages: []openai.ChatCompletionMessage{
-				{
-					Role:    openai.ChatMessageRoleUser,
-					Content: "Hello",
-				},
-			},
-			description: "should remove multiple empty messages at the end",
-		},
-		{
-			name: "remove orphaned tool call message at end",
-			initialMessages: []openai.ChatCompletionMessage{
-				{
-					Role:    openai.ChatMessageRoleUser,
-					Content: "Hello",
-				},
-				{
-					Role: openai.ChatMessageRoleAssistant,
-					ToolCalls: []openai.ToolCall{
-						{
-							ID:   "call_123",
-							Type: openai.ToolTypeFunction,
-							Function: openai.FunctionCall{
-								Name:      "test_tool",
-								Arguments: `{"command": "test"}`,
-							},
-						},
-					},
-				},
-			},
-			expectedMessages: []openai.ChatCompletionMessage{
-				{
-					Role:    openai.ChatMessageRoleUser,
-					Content: "Hello",
-				},
-			},
-			description: "should remove orphaned tool call message at the end",
-		},
-		{
-			name: "remove orphaned tool call message with content at end",
-			initialMessages: []openai.ChatCompletionMessage{
-				{
-					Role:    openai.ChatMessageRoleUser,
-					Content: "Hello",
-				},
-				{
-					Role:    openai.ChatMessageRoleAssistant,
-					Content: "I'll help you with that.",
-					ToolCalls: []openai.ToolCall{
-						{
-							ID:   "call_123",
-							Type: openai.ToolTypeFunction,
-							Function: openai.FunctionCall{
-								Name:      "test_tool",
-								Arguments: `{"command": "test"}`,
-							},
-						},
-					},
-				},
-			},
-			expectedMessages: []openai.ChatCompletionMessage{
-				{
-					Role:    openai.ChatMessageRoleUser,
-					Content: "Hello",
-				},
-			},
-			description: "should remove orphaned tool call message with content at the end",
-		},
-		{
-			name: "preserve image-only multimodal message at end",
-			initialMessages: []openai.ChatCompletionMessage{
-				{
-					Role:    openai.ChatMessageRoleUser,
-					Content: "Analyze this image",
-				},
-				{
-					Role: openai.ChatMessageRoleUser,
-					MultiContent: []openai.ChatMessagePart{
-						{
-							Type: openai.ChatMessagePartTypeImageURL,
-							ImageURL: &openai.ChatMessageImageURL{
-								URL: "data:image/png;base64,aGVsbG8=",
-							},
-						},
-					},
-				},
-			},
-			expectedMessages: []openai.ChatCompletionMessage{
-				{
-					Role:    openai.ChatMessageRoleUser,
-					Content: "Analyze this image",
-				},
-				{
-					Role: openai.ChatMessageRoleUser,
-					MultiContent: []openai.ChatMessagePart{
-						{
-							Type: openai.ChatMessagePartTypeImageURL,
-							ImageURL: &openai.ChatMessageImageURL{
-								URL: "data:image/png;base64,aGVsbG8=",
-							},
-						},
-					},
-				},
-			},
-			description: "should preserve image-only multimodal messages needed for follow-up context",
-		},
-		{
-			name: "remove synthetic image-only follow-up after tool results",
-			initialMessages: []openai.ChatCompletionMessage{
-				{
-					Role:    openai.ChatMessageRoleUser,
-					Content: "Inspect these files and image",
-				},
-				{
-					Role: openai.ChatMessageRoleAssistant,
-					ToolCalls: []openai.ToolCall{
-						{
-							ID:   "call_view_image",
-							Type: openai.ToolTypeFunction,
-							Function: openai.FunctionCall{
-								Name:      "view_image",
-								Arguments: `{"path":"/tmp/test.png"}`,
-							},
-						},
-						{
-							ID:   "call_read_file",
-							Type: openai.ToolTypeFunction,
-							Function: openai.FunctionCall{
-								Name:      "read_file",
-								Arguments: `{"path":"README.md"}`,
-							},
-						},
-					},
-				},
-				{
-					Role:       openai.ChatMessageRoleTool,
-					Content:    "view image result",
-					ToolCallID: "call_view_image",
-				},
-				{
-					Role:       openai.ChatMessageRoleTool,
-					Content:    "file contents",
-					ToolCallID: "call_read_file",
-				},
-				{
-					Role: openai.ChatMessageRoleUser,
-					MultiContent: []openai.ChatMessagePart{
-						{
-							Type: openai.ChatMessagePartTypeImageURL,
-							ImageURL: &openai.ChatMessageImageURL{
-								URL: "data:image/png;base64,aGVsbG8=",
-							},
-						},
-					},
-				},
-			},
-			expectedMessages: []openai.ChatCompletionMessage{
-				{
-					Role:    openai.ChatMessageRoleUser,
-					Content: "Inspect these files and image",
-				},
-				{
-					Role: openai.ChatMessageRoleAssistant,
-					ToolCalls: []openai.ToolCall{
-						{
-							ID:   "call_view_image",
-							Type: openai.ToolTypeFunction,
-							Function: openai.FunctionCall{
-								Name:      "view_image",
-								Arguments: `{"path":"/tmp/test.png"}`,
-							},
-						},
-						{
-							ID:   "call_read_file",
-							Type: openai.ToolTypeFunction,
-							Function: openai.FunctionCall{
-								Name:      "read_file",
-								Arguments: `{"path":"README.md"}`,
-							},
-						},
-					},
-				},
-				{
-					Role:       openai.ChatMessageRoleTool,
-					Content:    "view image result",
-					ToolCallID: "call_view_image",
-				},
-				{
-					Role:       openai.ChatMessageRoleTool,
-					Content:    "file contents",
-					ToolCallID: "call_read_file",
-				},
-			},
-			description: "should drop the internal image-only follow-up while preserving contiguous tool results",
-		},
-		{
-			name: "preserve valid tool call followed by tool result",
-			initialMessages: []openai.ChatCompletionMessage{
-				{
-					Role:    openai.ChatMessageRoleUser,
-					Content: "Hello",
-				},
-				{
-					Role: openai.ChatMessageRoleAssistant,
-					ToolCalls: []openai.ToolCall{
-						{
-							ID:   "call_123",
-							Type: openai.ToolTypeFunction,
-							Function: openai.FunctionCall{
-								Name:      "test_tool",
-								Arguments: `{"command": "test"}`,
-							},
-						},
-					},
-				},
-				{
-					Role:       openai.ChatMessageRoleTool,
-					Content:    "tool result",
-					ToolCallID: "call_123",
-				},
-				{
-					Role:    openai.ChatMessageRoleAssistant,
-					Content: "The result is: tool result",
-				},
-			},
-			expectedMessages: []openai.ChatCompletionMessage{
-				{
-					Role:    openai.ChatMessageRoleUser,
-					Content: "Hello",
-				},
-				{
-					Role: openai.ChatMessageRoleAssistant,
-					ToolCalls: []openai.ToolCall{
-						{
-							ID:   "call_123",
-							Type: openai.ToolTypeFunction,
-							Function: openai.FunctionCall{
-								Name:      "test_tool",
-								Arguments: `{"command": "test"}`,
-							},
-						},
-					},
-				},
-				{
-					Role:       openai.ChatMessageRoleTool,
-					Content:    "tool result",
-					ToolCallID: "call_123",
-				},
-				{
-					Role:    openai.ChatMessageRoleAssistant,
-					Content: "The result is: tool result",
-				},
-			},
-			description: "should preserve valid tool call when followed by tool result and final assistant message",
-		},
-		{
-			name: "complex cleanup scenario",
-			initialMessages: []openai.ChatCompletionMessage{
-				{
-					Role:    openai.ChatMessageRoleUser,
-					Content: "Hello",
-				},
-				{
-					Role:    openai.ChatMessageRoleAssistant,
-					Content: "Valid response",
-				},
-				{
-					Role: openai.ChatMessageRoleAssistant,
-					ToolCalls: []openai.ToolCall{
-						{
-							ID:   "call_orphaned",
-							Type: openai.ToolTypeFunction,
-							Function: openai.FunctionCall{
-								Name:      "test_tool",
-								Arguments: `{"command": "orphaned"}`,
-							},
-						},
-					},
-				},
-				{
-					Role:    openai.ChatMessageRoleUser,
-					Content: "", // empty
-				},
-				{
-					Role:    openai.ChatMessageRoleAssistant,
-					Content: "", // empty
-				},
-			},
-			expectedMessages: []openai.ChatCompletionMessage{
-				{
-					Role:    openai.ChatMessageRoleUser,
-					Content: "Hello",
-				},
-				{
-					Role:    openai.ChatMessageRoleAssistant,
-					Content: "Valid response",
-				},
-			},
-			description: "should remove multiple types of invalid messages from the end",
-		},
-		{
-			name: "preserve valid messages only",
-			initialMessages: []openai.ChatCompletionMessage{
-				{
-					Role:    openai.ChatMessageRoleUser,
-					Content: "Hello",
-				},
-				{
-					Role:    openai.ChatMessageRoleAssistant,
-					Content: "Hi there!",
-				},
-			},
-			expectedMessages: []openai.ChatCompletionMessage{
-				{
-					Role:    openai.ChatMessageRoleUser,
-					Content: "Hello",
-				},
-				{
-					Role:    openai.ChatMessageRoleAssistant,
-					Content: "Hi there!",
-				},
-			},
-			description: "should preserve all valid messages without modification",
-		},
+func testToolCall(id, name, arguments string) openai.ToolCall {
+	return openai.ToolCall{
+		ID:       id,
+		Type:     openai.ToolTypeFunction,
+		Function: openai.FunctionCall{Name: name, Arguments: arguments},
 	}
+}
 
-	for _, tt := range tests {
+func TestSaveConversationMessageCleanup(t *testing.T) {
+	user := openai.ChatCompletionMessage{Role: openai.ChatMessageRoleUser, Content: "Inspect the files"}
+	answer := openai.ChatCompletionMessage{Role: openai.ChatMessageRoleAssistant, Content: "Done"}
+	emptyUser := openai.ChatCompletionMessage{Role: openai.ChatMessageRoleUser}
+	emptyAssistant := openai.ChatCompletionMessage{Role: openai.ChatMessageRoleAssistant}
+	image := testImageMessage()
+	view := testToolCall("call_view", "view_image", `{"path":"test.png"}`)
+	read := testToolCall("call_read", "read_file", `{"path":"README.md"}`)
+	call := openai.ChatCompletionMessage{
+		Role:      openai.ChatMessageRoleAssistant,
+		ToolCalls: []openai.ToolCall{view},
+	}
+	callWithText := call
+	callWithText.Content = "I'll inspect the image."
+	both := openai.ChatCompletionMessage{
+		Role:      openai.ChatMessageRoleAssistant,
+		ToolCalls: []openai.ToolCall{view, read},
+	}
+	viewResult := openai.ChatCompletionMessage{Role: openai.ChatMessageRoleTool, ToolCallID: view.ID, Content: "image"}
+	readResult := openai.ChatCompletionMessage{Role: openai.ChatMessageRoleTool, ToolCallID: read.ID, Content: "file"}
+
+	for _, tt := range []struct {
+		name       string
+		keep, drop []openai.ChatCompletionMessage
+	}{
+		{name: "empty history"},
+		{
+			name: "empty assistant",
+			keep: []openai.ChatCompletionMessage{user},
+			drop: []openai.ChatCompletionMessage{emptyAssistant},
+		},
+		{
+			name: "multiple empty messages",
+			keep: []openai.ChatCompletionMessage{user},
+			drop: []openai.ChatCompletionMessage{emptyAssistant, emptyUser},
+		},
+		{
+			name: "orphaned tool call",
+			keep: []openai.ChatCompletionMessage{user},
+			drop: []openai.ChatCompletionMessage{call},
+		},
+		{
+			name: "orphaned tool call with text",
+			keep: []openai.ChatCompletionMessage{user},
+			drop: []openai.ChatCompletionMessage{callWithText},
+		},
+		{
+			name: "user image",
+			keep: []openai.ChatCompletionMessage{user, image},
+		},
+		{
+			name: "synthetic image following contiguous results",
+			keep: []openai.ChatCompletionMessage{user, both, viewResult, readResult},
+			drop: []openai.ChatCompletionMessage{image},
+		},
+		{
+			name: "completed tool exchange",
+			keep: []openai.ChatCompletionMessage{user, call, viewResult, answer},
+		},
+		{
+			name: "empty messages after orphaned call",
+			keep: []openai.ChatCompletionMessage{user, answer},
+			drop: []openai.ChatCompletionMessage{call, emptyUser, emptyAssistant},
+		},
+		{
+			name: "completed text exchange",
+			keep: []openai.ChatCompletionMessage{user, answer},
+		},
+	} {
 		t.Run(tt.name, func(t *testing.T) {
-			skipIfNoOpenAIAPIKeyPersistence(t)
-
-			// Create a thread without persistence to avoid store issues
-			thread, err := NewOpenAIThread(llmtypes.Config{
-				Model: "gpt-4.1",
-			})
-			require.NoError(t, err)
-
-			// Set up state
-			state := tools.NewBasicState(context.TODO())
-			thread.SetState(state)
-
-			// Set the initial messages
-			thread.messages = tt.initialMessages
-
-			// Test the cleanup logic directly by calling the extracted function
+			thread := &Thread{messages: slices.Concat(tt.keep, tt.drop)}
 			thread.cleanupOrphanedMessages()
-
-			// Verify the messages were cleaned up correctly
-			assert.Equal(t, len(tt.expectedMessages), len(thread.messages),
-				"Message count mismatch for test: %s", tt.description)
-
-			for i, expectedMsg := range tt.expectedMessages {
-				if i >= len(thread.messages) {
-					assert.Fail(t, "Expected message %d missing in test: %s", i, tt.description)
-					continue
-				}
-
-				actualMsg := thread.messages[i]
-				assert.Equal(t, expectedMsg.Role, actualMsg.Role,
-					"Role mismatch at message %d for test: %s", i, tt.description)
-				assert.Equal(t, expectedMsg.Content, actualMsg.Content,
-					"Content mismatch at message %d for test: %s", i, tt.description)
-
-				// Compare tool calls if they exist
-				assert.Equal(t, len(expectedMsg.ToolCalls), len(actualMsg.ToolCalls),
-					"Tool calls count mismatch at message %d for test: %s", i, tt.description)
-
-				for j, expectedToolCall := range expectedMsg.ToolCalls {
-					if j >= len(actualMsg.ToolCalls) {
-						assert.Fail(t, "Expected tool call %d missing at message %d for test: %s",
-							j, i, tt.description)
-						continue
-					}
-
-					actualToolCall := actualMsg.ToolCalls[j]
-					assert.Equal(t, expectedToolCall.ID, actualToolCall.ID,
-						"Tool call ID mismatch at message %d, tool call %d for test: %s", i, j, tt.description)
-					assert.Equal(t, expectedToolCall.Function.Name, actualToolCall.Function.Name,
-						"Tool call name mismatch at message %d, tool call %d for test: %s", i, j, tt.description)
-				}
-
-				// Compare tool call ID if this is a tool result message
-				if expectedMsg.Role == openai.ChatMessageRoleTool {
-					assert.Equal(t, expectedMsg.ToolCallID, actualMsg.ToolCallID,
-						"Tool call ID mismatch at message %d for test: %s", i, tt.description)
-				}
-			}
+			assert.Equal(t, tt.keep, thread.messages)
 		})
 	}
 }
 
-func TestSaveConversation_CleansCopyWithoutMutatingLiveMessages(t *testing.T) {
-	t.Setenv("OPENAI_API_KEY", "test-key")
-
-	thread, err := NewOpenAIThread(llmtypes.Config{
-		Model: "gpt-4.1",
-	})
-	require.NoError(t, err)
-
+func newPersistedTestThread(id string) (*Thread, *MockConversationStore) {
+	thread := &Thread{Thread: base.NewThread(llmtypes.Config{Model: "gpt-4.1"}, id)}
 	store := &MockConversationStore{}
 	thread.Store = store
 	thread.Persisted = true
-	thread.ConversationID = "conv-followup-cleanup"
-	thread.SetState(tools.NewBasicState(context.Background()))
-	thread.messages = []openai.ChatCompletionMessage{
-		{
-			Role:    openai.ChatMessageRoleUser,
-			Content: "Inspect this image",
-		},
+	return thread, store
+}
+
+func imageToolHistory() []openai.ChatCompletionMessage {
+	return []openai.ChatCompletionMessage{
+		{Role: openai.ChatMessageRoleUser, Content: "Inspect this image"},
 		{
 			Role: openai.ChatMessageRoleAssistant,
 			ToolCalls: []openai.ToolCall{
-				{
-					ID:   "call_view_image",
-					Type: openai.ToolTypeFunction,
-					Function: openai.FunctionCall{
-						Name:      "view_image",
-						Arguments: `{"path":"/tmp/test.png"}`,
-					},
-				},
+				testToolCall("call_view_image", "view_image", `{"path":"/tmp/test.png"}`),
 			},
 		},
-		{
-			Role:       openai.ChatMessageRoleTool,
-			Content:    "view image result",
-			ToolCallID: "call_view_image",
-		},
-		{
-			Role: openai.ChatMessageRoleUser,
-			MultiContent: []openai.ChatMessagePart{
-				{
-					Type: openai.ChatMessagePartTypeImageURL,
-					ImageURL: &openai.ChatMessageImageURL{
-						URL: "data:image/png;base64,aGVsbG8=",
-					},
-				},
-			},
-		},
+		{Role: openai.ChatMessageRoleTool, ToolCallID: "call_view_image", Content: "view image result"},
+		testImageMessage(),
 	}
+}
 
-	err = thread.SaveConversation(context.Background())
-	require.NoError(t, err)
+func TestSaveConversation_CleansCopyWithoutMutatingLiveMessages(t *testing.T) {
+	thread, store := newPersistedTestThread("conv-followup-cleanup")
+	thread.messages = imageToolHistory()
+
+	require.NoError(t, thread.SaveConversation(t.Context()))
 	require.Len(t, store.SavedRecords, 1)
+	want := imageToolHistory()
+	assert.Equal(t, want, thread.messages, "live requests still need the image follow-up")
 
-	assert.Len(t, thread.messages, 4, "live thread state should keep the synthetic follow-up for the next in-memory request")
-
-	var savedMessages []openai.ChatCompletionMessage
-	err = json.Unmarshal(store.SavedRecords[0].RawMessages, &savedMessages)
-	require.NoError(t, err)
-	require.Len(t, savedMessages, 3)
-	assert.Equal(t, openai.ChatMessageRoleTool, savedMessages[len(savedMessages)-1].Role)
+	var saved []openai.ChatCompletionMessage
+	require.NoError(t, json.Unmarshal(store.SavedRecords[0].RawMessages, &saved))
+	assert.Equal(t, want[:3], saved)
 }
 
 func TestSavePendingUserMessageRestoresLiveHistory(t *testing.T) {
@@ -597,9 +209,8 @@ func TestSavePendingUserMessageRestoresLiveHistory(t *testing.T) {
 		{name: "cancelled", saveErr: context.Canceled},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			thread := &Thread{Thread: base.NewThread(llmtypes.Config{Model: "gpt-4.1"}, "checkpoint")}
-			store := &MockConversationStore{SaveErr: tt.saveErr}
-			thread.Store, thread.Persisted = store, true
+			thread, store := newPersistedTestThread("checkpoint")
+			store.SaveErr = tt.saveErr
 			backing := []openai.ChatCompletionMessage{
 				{Role: openai.ChatMessageRoleUser, Content: "previous"},
 				{Role: openai.ChatMessageRoleAssistant, Content: "outside live history"},
@@ -633,14 +244,7 @@ func TestSavePendingUserMessageRestoresLiveHistory(t *testing.T) {
 }
 
 func TestForkConversationSnapshotsLiveContextWithoutMutatingParent(t *testing.T) {
-	t.Setenv("OPENAI_API_KEY", "test-key")
-
-	thread, err := NewOpenAIThread(llmtypes.Config{Model: "gpt-4.1"})
-	require.NoError(t, err)
-	store := &MockConversationStore{}
-	thread.Store = store
-	thread.Persisted = true
-	thread.ConversationID = "parent-conversation"
+	thread, store := newPersistedTestThread("parent-conversation")
 	thread.Config.OpenAI = &llmtypes.OpenAIConfig{}
 	thread.Usage.InputTokens = 10
 	thread.Usage.OutputTokens = 5
@@ -652,32 +256,28 @@ func TestForkConversationSnapshotsLiveContextWithoutMutatingParent(t *testing.T)
 		{
 			Role:    openai.ChatMessageRoleAssistant,
 			Content: "I will inspect the implementation.",
-			ToolCalls: []openai.ToolCall{{
-				ID:   "call-subagent",
-				Type: openai.ToolTypeFunction,
-				Function: openai.FunctionCall{
-					Name:      "subagent",
-					Arguments: `{"task":"inspect"}`,
-				},
-			}},
+			ToolCalls: []openai.ToolCall{
+				testToolCall("call-subagent", "subagent", `{"task":"inspect"}`),
+			},
 		},
 	}
 
 	originalMessages, err := json.Marshal(thread.messages)
 	require.NoError(t, err)
 	originalMetadata, originalUsage := thread.GetMetadata(), thread.GetUsage()
-	snapshot, err := thread.SnapshotConversationFork(context.Background())
+	snapshot, err := thread.SnapshotConversationFork(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, thread.ConversationID, snapshot.ID)
 	assert.Empty(t, store.SavedRecords, "capturing a child seed must not publish a temporary conversation")
 	assert.NotContains(t, string(snapshot.RawMessages), "call-subagent")
 	assert.Nil(t, snapshot.Usage.ContextBreakdown, "pending calls removed from the snapshot invalidate the live breakdown")
-	forkedID, err := thread.ForkConversation(context.Background())
 
+	forkedID, err := thread.ForkConversation(t.Context())
 	require.NoError(t, err)
 	require.Len(t, store.SavedRecords, 1)
+	fork := store.SavedRecords[0]
 	assert.NotEqual(t, thread.ConversationID, forkedID)
-	assert.Equal(t, forkedID, store.SavedRecords[0].ID)
+	assert.Equal(t, forkedID, fork.ID)
 	assert.Len(t, thread.messages, 2)
 	liveMessages, err := json.Marshal(thread.messages)
 	require.NoError(t, err)
@@ -686,18 +286,18 @@ func TestForkConversationSnapshotsLiveContextWithoutMutatingParent(t *testing.T)
 	assert.Equal(t, originalUsage, thread.GetUsage())
 	assert.Equal(t, "parent-conversation", thread.ConversationID)
 	var savedMessages []openai.ChatCompletionMessage
-	require.NoError(t, json.Unmarshal(store.SavedRecords[0].RawMessages, &savedMessages))
+	require.NoError(t, json.Unmarshal(fork.RawMessages, &savedMessages))
 	require.Len(t, savedMessages, 2)
 	assert.Equal(t, "implement context inheritance", savedMessages[0].Content)
 	assert.Equal(t, "I will inspect the implementation.", savedMessages[1].Content)
 	assert.Empty(t, savedMessages[1].ToolCalls)
 	assert.Equal(t, llmtypes.OpenAIAPIMode(""), thread.Config.OpenAI.APIMode)
-	assert.Zero(t, store.SavedRecords[0].Usage.InputTokens)
-	assert.Zero(t, store.SavedRecords[0].Usage.OutputTokens)
-	assert.Equal(t, 123, store.SavedRecords[0].Usage.CurrentContextWindow)
-	assert.Equal(t, 456, store.SavedRecords[0].Usage.MaxContextWindow)
-	assert.Nil(t, store.SavedRecords[0].Usage.ContextBreakdown)
-	forkMetadata, ok := store.SavedRecords[0].Metadata[conversations.ConversationForkMetadataKey].(map[string]any)
+	assert.Zero(t, fork.Usage.InputTokens)
+	assert.Zero(t, fork.Usage.OutputTokens)
+	assert.Equal(t, 123, fork.Usage.CurrentContextWindow)
+	assert.Equal(t, 456, fork.Usage.MaxContextWindow)
+	assert.Nil(t, fork.Usage.ContextBreakdown)
+	forkMetadata, ok := fork.Metadata[conversations.ConversationForkMetadataKey].(map[string]any)
 	require.True(t, ok)
 	assert.Equal(t, thread.ConversationID, forkMetadata["source_conversation_id"])
 	assert.Equal(t, thread.ConversationID, forkMetadata["root_conversation_id"])
@@ -707,12 +307,7 @@ func TestForkConversationSnapshotsLiveContextWithoutMutatingParent(t *testing.T)
 }
 
 func TestSnapshotConversationForkPreservesUnchangedContextBreakdown(t *testing.T) {
-	t.Setenv("OPENAI_API_KEY", "test-key")
-	thread, err := NewOpenAIThread(llmtypes.Config{Model: "gpt-4.1"})
-	require.NoError(t, err)
-	thread.Store = &MockConversationStore{}
-	thread.Persisted = true
-	thread.ConversationID = "parent-conversation"
+	thread, _ := newPersistedTestThread("parent-conversation")
 	thread.messages = []openai.ChatCompletionMessage{
 		{Role: openai.ChatMessageRoleUser, Content: "hello"},
 		{Role: openai.ChatMessageRoleAssistant, Content: "hi"},
@@ -732,14 +327,9 @@ func TestCompactionHistoryAndResultsSurviveSaveLoadAndFork(t *testing.T) {
 		{Role: openai.ChatMessageRoleUser, Content: "original question"},
 		{
 			Role: openai.ChatMessageRoleAssistant,
-			ToolCalls: []openai.ToolCall{{
-				ID:   "historic-tool",
-				Type: openai.ToolTypeFunction,
-				Function: openai.FunctionCall{
-					Name:      "bash",
-					Arguments: `{"command":"pwd"}`,
-				},
-			}},
+			ToolCalls: []openai.ToolCall{
+				testToolCall("historic-tool", "bash", `{"command":"pwd"}`),
+			},
 		},
 		{Role: openai.ChatMessageRoleTool, ToolCallID: "historic-tool", Content: "/workspace"},
 		{Role: openai.ChatMessageRoleAssistant, Content: "original answer"},
@@ -814,45 +404,18 @@ func TestCompactionHistoryAndResultsSurviveSaveLoadAndFork(t *testing.T) {
 }
 
 func TestCleanedOpenAIMessagesForForkDropsAssistantWithoutReplayableContent(t *testing.T) {
-	tests := []struct {
-		name      string
-		assistant openai.ChatCompletionMessage
-	}{
-		{
-			name: "reasoning only",
-			assistant: openai.ChatCompletionMessage{
-				Role:             openai.ChatMessageRoleAssistant,
-				ReasoningContent: "I should delegate this.",
-			},
-		},
-		{
-			name: "refusal only",
-			assistant: openai.ChatCompletionMessage{
-				Role:    openai.ChatMessageRoleAssistant,
-				Refusal: "I cannot complete that directly.",
-			},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			tt.assistant.ToolCalls = []openai.ToolCall{{
-				ID:   "call-subagent",
-				Type: openai.ToolTypeFunction,
-				Function: openai.FunctionCall{
-					Name:      "subagent",
-					Arguments: `{"task":"inspect"}`,
-				},
-			}}
-			messages := []openai.ChatCompletionMessage{
-				{Role: openai.ChatMessageRoleUser, Content: "inspect this"},
-				tt.assistant,
+	user := openai.ChatCompletionMessage{Role: openai.ChatMessageRoleUser, Content: "inspect this"}
+	for name, assistant := range map[string]openai.ChatCompletionMessage{
+		"reasoning only": {ReasoningContent: "I should delegate this."},
+		"refusal only":   {Refusal: "I cannot complete that directly."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assistant.Role = openai.ChatMessageRoleAssistant
+			assistant.ToolCalls = []openai.ToolCall{
+				testToolCall("call-subagent", "subagent", `{"task":"inspect"}`),
 			}
-
-			cleaned := cleanedOpenAIMessagesForFork(messages)
-
-			require.Len(t, cleaned, 1)
-			assert.Equal(t, openai.ChatMessageRoleUser, cleaned[0].Role)
+			cleaned := cleanedOpenAIMessagesForFork([]openai.ChatCompletionMessage{user, assistant})
+			assert.Equal(t, []openai.ChatCompletionMessage{user}, cleaned)
 		})
 	}
 }
@@ -876,11 +439,10 @@ func TestSaveConversationMetadataIncludesPlatformAndAPIMode(t *testing.T) {
 	thread.SetState(tools.NewBasicState(context.Background()))
 	thread.messages = []openai.ChatCompletionMessage{{Role: openai.ChatMessageRoleUser, Content: "hello"}}
 
-	err = thread.SaveConversation(context.Background())
-	require.NoError(t, err)
-	require.NotEmpty(t, store.SavedRecords)
+	require.NoError(t, thread.SaveConversation(t.Context()))
+	require.Len(t, store.SavedRecords, 1)
 
-	metadata := store.SavedRecords[len(store.SavedRecords)-1].Metadata
+	metadata := store.SavedRecords[0].Metadata
 	assert.Equal(t, "fireworks", metadata["platform"])
 	assert.Equal(t, "chat_completions", metadata["api_mode"])
 	assert.Equal(t, "priority", metadata["service_tier"])
@@ -896,36 +458,26 @@ func TestSaveConversationMetadataIncludesPlatformAndAPIMode(t *testing.T) {
 }
 
 func TestSaveConversationPreservesProviderNeutralMetadata(t *testing.T) {
-	thread := &Thread{
-		Thread: base.NewThread(llmtypes.Config{Model: "gpt-4.1", OpenAI: &llmtypes.OpenAIConfig{Platform: "openai"}}, "conv-metadata"),
-	}
-	store := &MockConversationStore{}
-	thread.Store = store
-	thread.Persisted = true
-	thread.SetState(tools.NewBasicState(context.Background()))
+	thread, store := newPersistedTestThread("conv-metadata")
+	thread.Config.OpenAI = &llmtypes.OpenAIConfig{Platform: "openai"}
 	metadata := conversationmeta.AddSlashCommandDisplay(nil, "expanded recipe prompt", "/init focus", "init")
 	for key, value := range metadata {
 		thread.SetMetadataValue(key, value)
 	}
 	thread.messages = []openai.ChatCompletionMessage{{Role: openai.ChatMessageRoleUser, Content: "expanded recipe prompt"}}
 
-	err := thread.SaveConversation(context.Background())
-	require.NoError(t, err)
-	require.NotEmpty(t, store.SavedRecords)
+	require.NoError(t, thread.SaveConversation(t.Context()))
+	require.Len(t, store.SavedRecords, 1)
 
-	savedMetadata := store.SavedRecords[len(store.SavedRecords)-1].Metadata
-	assert.Contains(t, savedMetadata, conversationmeta.MessageDisplayMetadataKey)
-	assert.Equal(t, "chat_completions", savedMetadata["api_mode"])
-	assert.Equal(t, "/init focus", store.SavedRecords[len(store.SavedRecords)-1].Summary)
+	saved := store.SavedRecords[0]
+	assert.Contains(t, saved.Metadata, conversationmeta.MessageDisplayMetadataKey)
+	assert.Equal(t, "chat_completions", saved.Metadata["api_mode"])
+	assert.Equal(t, "/init focus", saved.Summary)
 }
 
 func TestSaveConversationKeepsInitialNameAndPreservesExplicitRenames(t *testing.T) {
-	thread := &Thread{
-		Thread: base.NewThread(llmtypes.Config{Model: "gpt-4.1", OpenAI: &llmtypes.OpenAIConfig{Platform: "openai"}}, "conv-name"),
-	}
-	store := &MockConversationStore{}
-	thread.Store = store
-	thread.Persisted = true
+	thread, store := newPersistedTestThread("conv-name")
+	thread.Config.OpenAI = &llmtypes.OpenAIConfig{Platform: "openai"}
 	thread.messages = []openai.ChatCompletionMessage{{Role: openai.ChatMessageRoleUser, Content: "first user request"}}
 
 	require.NoError(t, thread.SaveConversation(context.Background()))
@@ -963,349 +515,115 @@ func TestSaveConversationKeepsInitialNameAndPreservesExplicitRenames(t *testing.
 	assert.Equal(t, "newer external rename", store.SavedRecords[4].Summary)
 }
 
-func TestLoadConversation_CleansOrphanedTrailingToolCall(t *testing.T) {
-	t.Setenv("OPENAI_API_KEY", "test-key")
+func TestLoadConversationCleansTrailingMessages(t *testing.T) {
+	history := imageToolHistory()
+	for _, tt := range []struct {
+		name         string
+		stored, want []openai.ChatCompletionMessage
+	}{
+		{"orphaned tool call", history[:2], history[:1]},
+		{"synthetic image follow-up", history, history[:3]},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			thread, store := newPersistedTestThread("conv-test")
+			raw, err := json.Marshal(tt.stored)
+			require.NoError(t, err)
+			store.LoadedRecord = &conversations.ConversationRecord{
+				ID:          thread.ConversationID,
+				Provider:    "openai",
+				RawMessages: raw,
+			}
 
-	thread, err := NewOpenAIThread(llmtypes.Config{
-		Model: "gpt-4.1",
-	})
-	require.NoError(t, err)
-
-	thread.SetState(tools.NewBasicState(context.Background()))
-
-	rawMessages, err := json.Marshal([]openai.ChatCompletionMessage{
-		{
-			Role:    openai.ChatMessageRoleUser,
-			Content: "List files",
-		},
-		{
-			Role: openai.ChatMessageRoleAssistant,
-			ToolCalls: []openai.ToolCall{
-				{
-					ID:   "call_1",
-					Type: openai.ToolTypeFunction,
-					Function: openai.FunctionCall{
-						Name:      "bash",
-						Arguments: `{"command":"ls"}`,
-					},
-				},
-			},
-		},
-	})
-	require.NoError(t, err)
-
-	record := conversations.ConversationRecord{
-		ID:          "conv-test",
-		Provider:    "openai",
-		RawMessages: rawMessages,
+			thread.ConversationMu.Lock()
+			defer thread.ConversationMu.Unlock()
+			require.NoError(t, thread.loadConversation(t.Context()))
+			assert.Equal(t, tt.want, thread.messages)
+		})
 	}
-
-	thread.Store = &MockConversationStore{LoadedRecord: &record}
-	thread.Persisted = true
-	thread.ConversationID = record.ID
-
-	thread.ConversationMu.Lock()
-	require.NoError(t, thread.loadConversation(context.Background()))
-	thread.ConversationMu.Unlock()
-
-	require.Len(t, thread.messages, 1)
-	assert.Equal(t, openai.ChatMessageRoleUser, thread.messages[0].Role)
-	assert.Equal(t, "List files", thread.messages[0].Content)
 }
 
-func TestLoadConversation_CleansTrailingInternalImageFollowup(t *testing.T) {
-	t.Setenv("OPENAI_API_KEY", "test-key")
-
-	thread, err := NewOpenAIThread(llmtypes.Config{
-		Model: "gpt-4.1",
-	})
+func TestStreamMessagesTextAndReasoning(t *testing.T) {
+	raw := json.RawMessage(`[
+		{"role":"system", "content":"Internal instructions"},
+		{"role":"user", "content":"Hello"},
+		{"role":"assistant", "content":"Hi there!"},
+		{"role":"user", "content":"Think step by step."},
+		{"role":"assistant", "reasoning_content":"\nfirst reason", "content":"Final answer"}
+	]`)
+	messages, err := StreamMessages(raw, nil)
 	require.NoError(t, err)
-
-	thread.SetState(tools.NewBasicState(context.Background()))
-
-	rawMessages, err := json.Marshal([]openai.ChatCompletionMessage{
-		{
-			Role:    openai.ChatMessageRoleUser,
-			Content: "Inspect this image",
-		},
-		{
-			Role: openai.ChatMessageRoleAssistant,
-			ToolCalls: []openai.ToolCall{
-				{
-					ID:   "call_view_image",
-					Type: openai.ToolTypeFunction,
-					Function: openai.FunctionCall{
-						Name:      "view_image",
-						Arguments: `{"path":"/tmp/test.png"}`,
-					},
-				},
-			},
-		},
-		{
-			Role:       openai.ChatMessageRoleTool,
-			Content:    "view image result",
-			ToolCallID: "call_view_image",
-		},
-		{
-			Role: openai.ChatMessageRoleUser,
-			MultiContent: []openai.ChatMessagePart{
-				{
-					Type: openai.ChatMessagePartTypeImageURL,
-					ImageURL: &openai.ChatMessageImageURL{
-						URL: "data:image/png;base64,aGVsbG8=",
-					},
-				},
-			},
-		},
-	})
-	require.NoError(t, err)
-
-	record := conversations.ConversationRecord{
-		ID:          "conv-image-followup",
-		Provider:    "openai",
-		RawMessages: rawMessages,
-	}
-
-	thread.Store = &MockConversationStore{LoadedRecord: &record}
-	thread.Persisted = true
-	thread.ConversationID = record.ID
-
-	thread.ConversationMu.Lock()
-	require.NoError(t, thread.loadConversation(context.Background()))
-	thread.ConversationMu.Unlock()
-
-	require.Len(t, thread.messages, 3)
-	assert.Equal(t, openai.ChatMessageRoleTool, thread.messages[2].Role)
-	assert.Equal(t, "call_view_image", thread.messages[2].ToolCallID)
+	assert.Equal(t, []StreamableMessage{
+		{Kind: "text", Role: "user", Content: "Hello"},
+		{Kind: "text", Role: "assistant", Content: "Hi there!"},
+		{Kind: "text", Role: "user", Content: "Think step by step."},
+		{Kind: "thinking", Role: "assistant", Content: "first reason"},
+		{Kind: "text", Role: "assistant", Content: "Final answer"},
+	}, messages)
 }
 
-func TestStreamMessages_SimpleTextMessage(t *testing.T) {
-	messages := []openai.ChatCompletionMessage{
-		{
-			Role:    openai.ChatMessageRoleUser,
-			Content: "Hello, how are you?",
-		},
+func TestStreamMessagesToolExchange(t *testing.T) {
+	const output = "file1.txt\nfile2.txt\n"
+	raw, err := json.Marshal([]openai.ChatCompletionMessage{
+		{Role: openai.ChatMessageRoleUser, Content: "List the files"},
 		{
 			Role:    openai.ChatMessageRoleAssistant,
-			Content: "I'm doing well, thank you!",
+			Content: "I'll inspect the directory.",
+			ToolCalls: []openai.ToolCall{
+				testToolCall("call-123", "bash", `{"command": "ls -la", "timeout": 10}`),
+			},
 		},
-	}
-
-	rawMessages, err := json.Marshal(messages)
+		{Role: openai.ChatMessageRoleTool, ToolCallID: "call-123", Content: output},
+	})
 	require.NoError(t, err)
-
-	toolResults := make(map[string]tooltypes.StructuredToolResult)
-
-	streamableMessages, err := StreamMessages(rawMessages, toolResults)
-
-	require.NoError(t, err)
-	assert.Equal(t, 2, len(streamableMessages))
-
-	assert.Equal(t, "text", streamableMessages[0].Kind)
-	assert.Equal(t, "user", streamableMessages[0].Role)
-	assert.Equal(t, "Hello, how are you?", streamableMessages[0].Content)
-
-	assert.Equal(t, "text", streamableMessages[1].Kind)
-	assert.Equal(t, "assistant", streamableMessages[1].Role)
-	assert.Equal(t, "I'm doing well, thank you!", streamableMessages[1].Content)
-}
-
-func TestStreamMessages_ToolUseMessage(t *testing.T) {
-	toolCall := openai.ToolCall{
-		ID:   "call-123",
-		Type: openai.ToolTypeFunction,
-		Function: openai.FunctionCall{
-			Name:      "bash",
-			Arguments: `{"command": "ls -la", "timeout": 10}`,
-		},
-	}
-
-	messages := []openai.ChatCompletionMessage{
-		{
-			Role:    openai.ChatMessageRoleUser,
-			Content: "List the files in the current directory",
-		},
-		{
-			Role:      openai.ChatMessageRoleAssistant,
-			Content:   "I'll inspect the directory.",
-			ToolCalls: []openai.ToolCall{toolCall},
-		},
-	}
-
-	rawMessages, err := json.Marshal(messages)
-	require.NoError(t, err)
-
-	toolResults := make(map[string]tooltypes.StructuredToolResult)
-
-	streamableMessages, err := StreamMessages(rawMessages, toolResults)
-
-	require.NoError(t, err)
-	require.Len(t, streamableMessages, 3)
-
-	assert.Equal(t, "text", streamableMessages[0].Kind)
-	assert.Equal(t, "user", streamableMessages[0].Role)
-	assert.Equal(t, "List the files in the current directory", streamableMessages[0].Content)
-
-	assert.Equal(t, "text", streamableMessages[1].Kind)
-	assert.Equal(t, "assistant", streamableMessages[1].Role)
-	assert.Equal(t, "I'll inspect the directory.", streamableMessages[1].Content)
-
-	assert.Equal(t, "tool-use", streamableMessages[2].Kind)
-	assert.Equal(t, "assistant", streamableMessages[2].Role)
-	assert.Equal(t, "bash", streamableMessages[2].ToolName)
-	assert.Equal(t, "call-123", streamableMessages[2].ToolCallID)
-	assert.JSONEq(t, `{"command":"ls -la","timeout":10}`, streamableMessages[2].Input)
-}
-
-func TestStreamMessages_ToolResultMessage(t *testing.T) {
-	messages := []openai.ChatCompletionMessage{
-		{
-			Role:       openai.ChatMessageRoleTool,
-			Content:    "file1.txt\nfile2.txt\n",
-			ToolCallID: "call-123",
-		},
-	}
-
-	rawMessages, err := json.Marshal(messages)
-	require.NoError(t, err)
-
-	// Mock structured tool result
-	toolResults := map[string]tooltypes.StructuredToolResult{
+	results := map[string]tooltypes.StructuredToolResult{
 		"call-123": {
 			ToolName: "bash",
 			Success:  true,
-			Metadata: tooltypes.BashMetadata{
-				Command:       "ls -la",
-				ExitCode:      0,
-				Output:        "file1.txt\nfile2.txt\n",
-				ExecutionTime: 100 * time.Millisecond,
-			},
+			Metadata: tooltypes.BashMetadata{Command: "ls -la", Output: output},
 		},
 	}
 
-	streamableMessages, err := StreamMessages(rawMessages, toolResults)
-
+	messages, err := StreamMessages(raw, results)
 	require.NoError(t, err)
-	assert.Equal(t, 1, len(streamableMessages))
+	require.Len(t, messages, 4)
+	assert.Equal(t, []StreamableMessage{
+		{Kind: "text", Role: "user", Content: "List the files"},
+		{Kind: "text", Role: "assistant", Content: "I'll inspect the directory."},
+	}, messages[:2])
+	call, result := messages[2], messages[3]
+	assert.Equal(t, "tool-use", call.Kind)
+	assert.Equal(t, "assistant", call.Role)
+	assert.Equal(t, "bash", call.ToolName)
+	assert.Equal(t, "call-123", call.ToolCallID)
+	assert.JSONEq(t, `{"command":"ls -la","timeout":10}`, call.Input)
 
-	assert.Equal(t, "tool-result", streamableMessages[0].Kind)
-	assert.Equal(t, "assistant", streamableMessages[0].Role) // Tool results show as assistant
-	assert.Equal(t, "bash", streamableMessages[0].ToolName)
-	assert.Equal(t, "call-123", streamableMessages[0].ToolCallID)
-	assert.Contains(t, streamableMessages[0].Content, "file1.txt")
-}
-
-func TestStreamMessages_WithReasoningContent(t *testing.T) {
-	messages := []openai.ChatCompletionMessage{
-		{
-			Role:    openai.ChatMessageRoleUser,
-			Content: "Think step by step.",
-		},
-		{
-			Role:             openai.ChatMessageRoleAssistant,
-			ReasoningContent: "\nfirst reason about the problem",
-			Content:          "Final answer",
-		},
-	}
-
-	rawMessages, err := json.Marshal(messages)
-	require.NoError(t, err)
-
-	streamableMessages, err := StreamMessages(rawMessages, map[string]tooltypes.StructuredToolResult{})
-	require.NoError(t, err)
-	require.Len(t, streamableMessages, 3)
-
-	assert.Equal(t, "text", streamableMessages[0].Kind)
-	assert.Equal(t, "user", streamableMessages[0].Role)
-	assert.Equal(t, "Think step by step.", streamableMessages[0].Content)
-
-	assert.Equal(t, "thinking", streamableMessages[1].Kind)
-	assert.Equal(t, "assistant", streamableMessages[1].Role)
-	assert.Equal(t, "first reason about the problem", streamableMessages[1].Content)
-
-	assert.Equal(t, "text", streamableMessages[2].Kind)
-	assert.Equal(t, "assistant", streamableMessages[2].Role)
-	assert.Equal(t, "Final answer", streamableMessages[2].Content)
+	assert.Equal(t, "tool-result", result.Kind)
+	assert.Equal(t, "assistant", result.Role)
+	assert.Equal(t, call.ToolName, result.ToolName)
+	assert.Equal(t, call.ToolCallID, result.ToolCallID)
+	assert.Equal(t, output, result.ToolOutput)
+	assert.Contains(t, result.Content, "file1.txt")
+	assert.True(t, json.Valid([]byte(result.Content)), "structured results should be JSON")
 }
 
 func TestStreamMessages_ImageOnlyMultiContentMessage(t *testing.T) {
-	messages := []openai.ChatCompletionMessage{
-		{
-			Role: openai.ChatMessageRoleUser,
-			MultiContent: []openai.ChatMessagePart{
-				{
-					Type: openai.ChatMessagePartTypeImageURL,
-					ImageURL: &openai.ChatMessageImageURL{
-						URL: "data:image/png;base64,aGVsbG8=",
-					},
-				},
-			},
-		},
-	}
-
-	rawMessages, err := json.Marshal(messages)
+	raw, err := json.Marshal([]openai.ChatCompletionMessage{testImageMessage()})
 	require.NoError(t, err)
-
-	streamableMessages, err := StreamMessages(rawMessages, map[string]tooltypes.StructuredToolResult{})
+	messages, err := StreamMessages(raw, nil)
 	require.NoError(t, err)
-	require.Len(t, streamableMessages, 1)
-
-	assert.Equal(t, "text", streamableMessages[0].Kind)
-	assert.Equal(t, "user", streamableMessages[0].Role)
-	assert.Empty(t, streamableMessages[0].Content)
-	assert.Contains(t, string(streamableMessages[0].RawItem), `"input_image"`)
+	require.Len(t, messages, 1)
+	assert.Equal(t, "text", messages[0].Kind)
+	assert.Equal(t, "user", messages[0].Role)
+	assert.Empty(t, messages[0].Content)
+	assert.JSONEq(t, `{
+		"role": "user",
+		"content": [{"type":"input_image", "image_url":"data:image/png;base64,aGVsbG8="}]
+	}`, string(messages[0].RawItem))
 }
 
-func TestStreamMessages_EdgeCases(t *testing.T) {
-	tests := []struct {
-		name           string
-		messages       []openai.ChatCompletionMessage
-		rawMessages    json.RawMessage
-		expectedError  string
-		expectedLength int
-	}{
-		{
-			name: "system message skipped",
-			messages: []openai.ChatCompletionMessage{
-				{Role: openai.ChatMessageRoleSystem, Content: "You are a helpful assistant"},
-				{Role: openai.ChatMessageRoleUser, Content: "Hello"},
-				{Role: openai.ChatMessageRoleAssistant, Content: "Hi there!"},
-			},
-			expectedLength: 2, // System message should be skipped
-		},
-		{
-			name:          "invalid JSON",
-			rawMessages:   json.RawMessage(`{"invalid": json}`),
-			expectedError: "error unmarshaling messages",
-		},
-	}
-
-	toolResults := make(map[string]tooltypes.StructuredToolResult)
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			var rawMessages json.RawMessage
-			var err error
-
-			if tt.rawMessages != nil {
-				rawMessages = tt.rawMessages
-			} else {
-				rawMessages, err = json.Marshal(tt.messages)
-				require.NoError(t, err)
-			}
-
-			streamableMessages, err := StreamMessages(rawMessages, toolResults)
-
-			if tt.expectedError != "" {
-				require.Error(t, err)
-				assert.Contains(t, err.Error(), tt.expectedError)
-				assert.Nil(t, streamableMessages)
-			} else {
-				require.NoError(t, err)
-				assert.Equal(t, tt.expectedLength, len(streamableMessages))
-			}
-		})
-	}
+func TestStreamMessagesInvalidJSON(t *testing.T) {
+	_, err := StreamMessages(json.RawMessage(`{"invalid": json}`), nil)
+	require.ErrorContains(t, err, "error unmarshaling messages")
 }
 
 func TestSaveConversationTracksChangedToolResults(t *testing.T) {

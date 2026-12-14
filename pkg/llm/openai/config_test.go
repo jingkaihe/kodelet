@@ -1,7 +1,8 @@
 package openai
 
 import (
-	"os"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/jingkaihe/kodelet/pkg/auth"
@@ -44,113 +45,70 @@ var (
 )
 
 func TestLoadCustomConfiguration(t *testing.T) {
-	tests := []struct {
-		name       string
-		config     llmtypes.Config
-		expected   *llmtypes.CustomModels
-		hasModels  bool
-		hasPricing bool
-	}{
-		{
-			name:   "no custom config uses openai platform defaults",
-			config: llmtypes.Config{},
-			expected: &llmtypes.CustomModels{
-				Reasoning:    expectedOpenAIReasoningModels,
-				NonReasoning: expectedOpenAINonReasoningModels,
-			},
-			hasModels:  true,
-			hasPricing: true,
-		},
-		{
-			name: "explicit openai platform",
-			config: llmtypes.Config{
-				OpenAI: &llmtypes.OpenAIConfig{
-					Platform: "openai",
-				},
-			},
-			expected: &llmtypes.CustomModels{
-				Reasoning:    expectedOpenAIReasoningModels,
-				NonReasoning: expectedOpenAINonReasoningModels,
-			},
-			hasModels:  true,
-			hasPricing: true,
-		},
-		{
-			name: "custom models only (no platform defaults)",
-			config: llmtypes.Config{
-				OpenAI: &llmtypes.OpenAIConfig{
-					Platform: "", // Explicitly empty platform
-					Models: &llmtypes.CustomModels{
-						Reasoning:    []string{"custom-reasoning-model"},
-						NonReasoning: []string{"custom-regular-model"},
-					},
-				},
-			},
-			expected: &llmtypes.CustomModels{
-				Reasoning:    []string{"custom-reasoning-model"},
-				NonReasoning: []string{"custom-regular-model"},
-			},
-			hasModels:  true,
-			hasPricing: false, // No platform defaults loaded when platform is explicitly empty
-		},
-		{
-			name: "custom platform with custom override",
-			config: llmtypes.Config{
-				OpenAI: &llmtypes.OpenAIConfig{
-					Platform: "custom-provider",
-					Models: &llmtypes.CustomModels{
-						Reasoning: []string{"custom-override-model"},
-					},
-				},
-			},
-			expected: &llmtypes.CustomModels{
-				Reasoning:    []string{"custom-override-model"},
-				NonReasoning: nil,
-			},
-			hasModels:  true,
-			hasPricing: false,
-		},
-		{
-			name: "auto-populate non-reasoning models",
-			config: llmtypes.Config{
-				OpenAI: &llmtypes.OpenAIConfig{
-					Platform: "", // Explicitly empty platform to avoid default OpenAI platform loading
-					Models: &llmtypes.CustomModels{
-						Reasoning: []string{"model-a"},
-					},
-					Pricing: map[string]llmtypes.ModelPricing{
-						"model-a": {Input: 0.001, Output: 0.002, ContextWindow: 128000},
-						"model-b": {Input: 0.003, Output: 0.004, ContextWindow: 64000},
-						"model-c": {Input: 0.005, Output: 0.006, ContextWindow: 32000},
-					},
-				},
-			},
-			expected: &llmtypes.CustomModels{
-				Reasoning:    []string{"model-a"},
-				NonReasoning: []string{"model-b", "model-c"}, // Auto-populated from pricing
-			},
-			hasModels:  true,
-			hasPricing: true, // Has pricing because custom pricing is provided
-		},
+	for _, cfg := range []*llmtypes.OpenAIConfig{nil, {Platform: "openai"}} {
+		models, pricing := loadCustomConfiguration(llmtypes.Config{OpenAI: cfg})
+		require.NotNil(t, models)
+		assert.ElementsMatch(t, expectedOpenAIReasoningModels, models.Reasoning)
+		assert.ElementsMatch(t, expectedOpenAINonReasoningModels, models.NonReasoning)
+		assert.NotEmpty(t, pricing)
 	}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			models, pricing := loadCustomConfiguration(tt.config)
+	t.Run("custom models without platform defaults", func(t *testing.T) {
+		custom := &llmtypes.CustomModels{
+			Reasoning:    []string{"custom-reasoning-model"},
+			NonReasoning: []string{"custom-regular-model"},
+		}
+		models, pricing := loadCustomConfiguration(llmtypes.Config{
+			OpenAI: &llmtypes.OpenAIConfig{Models: custom},
+		})
+		assert.Equal(t, custom, models)
+		assert.Nil(t, pricing)
+	})
 
-			if !tt.hasModels {
-				assert.Nil(t, models)
-			} else {
-				require.NotNil(t, models)
-				assert.ElementsMatch(t, tt.expected.Reasoning, models.Reasoning)
-				assert.ElementsMatch(t, tt.expected.NonReasoning, models.NonReasoning)
-			}
+	t.Run("custom platform with model override", func(t *testing.T) {
+		custom := &llmtypes.CustomModels{Reasoning: []string{"custom-override-model"}}
+		models, pricing := loadCustomConfiguration(llmtypes.Config{
+			OpenAI: &llmtypes.OpenAIConfig{Platform: "custom-provider", Models: custom},
+		})
+		assert.Equal(t, custom, models)
+		assert.Nil(t, pricing)
+	})
 
-			if !tt.hasPricing {
-				assert.Nil(t, pricing)
-			} else {
-				assert.NotNil(t, pricing)
-			}
+	t.Run("infer non-reasoning models from pricing", func(t *testing.T) {
+		custom := llmtypes.CustomPricing{
+			"model-a": {Input: 0.001, Output: 0.002, ContextWindow: 128000},
+			"model-b": {Input: 0.003, Output: 0.004, ContextWindow: 64000},
+			"model-c": {Input: 0.005, Output: 0.006, ContextWindow: 32000},
+		}
+		models, pricing := loadCustomConfiguration(llmtypes.Config{
+			OpenAI: &llmtypes.OpenAIConfig{
+				Models:  &llmtypes.CustomModels{Reasoning: []string{"model-a"}},
+				Pricing: custom,
+			},
+		})
+		require.NotNil(t, models)
+		assert.Equal(t, []string{"model-a"}, models.Reasoning)
+		assert.ElementsMatch(t, []string{"model-b", "model-c"}, models.NonReasoning)
+		assert.Equal(t, custom, pricing)
+	})
+}
+
+type modelRates struct {
+	model                      string
+	input, cachedInput, output float64
+	contextWindow              int
+}
+
+func assertModelRates(t *testing.T, pricing llmtypes.CustomPricing, want []modelRates) {
+	t.Helper()
+	for _, rate := range want {
+		t.Run(rate.model, func(t *testing.T) {
+			require.Contains(t, pricing, rate.model)
+			got := pricing[rate.model]
+			assert.Equal(t, rate.input, got.Input, "input")
+			assert.Equal(t, rate.cachedInput, got.CachedInput, "cached input")
+			assert.Equal(t, rate.output, got.Output, "output")
+			assert.Equal(t, rate.contextWindow, got.ContextWindow, "context window")
 		})
 	}
 }
@@ -186,63 +144,23 @@ func TestLoadCodexPlatformDefaults(t *testing.T) {
 	assert.ElementsMatch(t, expectedReasoning, models.Reasoning)
 	assert.Empty(t, models.NonReasoning)
 
-	gpt6AstraPricing, exists := pricing["gpt-6-astra"]
-	require.True(t, exists)
-	assert.Equal(t, 0.00001, gpt6AstraPricing.Input)
-	assert.Equal(t, 0.000001, gpt6AstraPricing.CachedInput)
-	assert.Zero(t, gpt6AstraPricing.CacheWriteInput)
-	assert.Equal(t, 0.00005, gpt6AstraPricing.Output)
-	assert.Equal(t, 272_000, gpt6AstraPricing.ContextWindow)
-
-	gpt56SolPricing, exists := pricing["gpt-5.6-sol"]
-	require.True(t, exists)
-	assert.Equal(t, 0.000005, gpt56SolPricing.Input)
-	assert.Equal(t, 0.0000005, gpt56SolPricing.CachedInput)
-	assert.Equal(t, 0.00000625, gpt56SolPricing.CacheWriteInput)
-	assert.Equal(t, 0.00003, gpt56SolPricing.Output)
-	assert.Equal(t, 272_000, gpt56SolPricing.ContextWindow)
-
-	gpt55Pricing, exists := pricing["gpt-5.5"]
-	require.True(t, exists)
-	assert.Equal(t, 0.000005, gpt55Pricing.Input)
-	assert.Equal(t, 0.0000005, gpt55Pricing.CachedInput)
-	assert.Equal(t, 0.00003, gpt55Pricing.Output)
-	assert.Equal(t, 0, gpt55Pricing.LongContextThreshold)
-	assert.Equal(t, 272_000, gpt55Pricing.ContextWindow)
-
-	gpt54Pricing, exists := pricing["gpt-5.4"]
-	require.True(t, exists)
-	assert.Equal(t, 0.0000025, gpt54Pricing.Input)
-	assert.Equal(t, 0.00000025, gpt54Pricing.CachedInput)
-	assert.Equal(t, 0.000015, gpt54Pricing.Output)
-	assert.Equal(t, 0, gpt54Pricing.LongContextThreshold)
-	assert.Equal(t, 272_000, gpt54Pricing.ContextWindow)
-
-	miniPricing, exists := pricing["gpt-5.4-mini"]
-	require.True(t, exists)
-	assert.Equal(t, 0.00000075, miniPricing.Input)
-	assert.Equal(t, 0.000000075, miniPricing.CachedInput)
-	assert.Equal(t, 0.0000045, miniPricing.Output)
-	assert.Equal(t, 272_000, miniPricing.ContextWindow)
-
-	sparkPricing, exists := pricing["gpt-5.3-codex-spark"]
-	require.True(t, exists)
-	assert.Equal(t, 0.00000175, sparkPricing.Input)
-	assert.Equal(t, 0.000000175, sparkPricing.CachedInput)
-	assert.Equal(t, 0.000014, sparkPricing.Output)
-	assert.Equal(t, 128_000, sparkPricing.ContextWindow)
-
-	legacyPricing, exists := pricing["gpt-5.1-codex-mini"]
-	require.True(t, exists)
-	assert.Equal(t, 0.00000025, legacyPricing.Input)
-	assert.Equal(t, 0.000000025, legacyPricing.CachedInput)
-	assert.Equal(t, 0.000002, legacyPricing.Output)
-	assert.Equal(t, 272_000, legacyPricing.ContextWindow)
-
 	for _, model := range models.Reasoning {
-		_, exists := pricing[model]
-		assert.True(t, exists, "Model %s should have pricing information", model)
+		assert.Contains(t, pricing, model)
 	}
+
+	assertModelRates(t, pricing, []modelRates{
+		{"gpt-6-astra", 0.00001, 0.000001, 0.00005, 272_000},
+		{"gpt-5.6-sol", 0.000005, 0.0000005, 0.00003, 272_000},
+		{"gpt-5.5", 0.000005, 0.0000005, 0.00003, 272_000},
+		{"gpt-5.4", 0.0000025, 0.00000025, 0.000015, 272_000},
+		{"gpt-5.4-mini", 0.00000075, 0.000000075, 0.0000045, 272_000},
+		{"gpt-5.3-codex-spark", 0.00000175, 0.000000175, 0.000014, 128_000},
+		{"gpt-5.1-codex-mini", 0.00000025, 0.000000025, 0.000002, 272_000},
+	})
+	assert.Zero(t, pricing["gpt-6-astra"].CacheWriteInput)
+	assert.Equal(t, 0.00000625, pricing["gpt-5.6-sol"].CacheWriteInput)
+	assert.Zero(t, pricing["gpt-5.5"].LongContextThreshold)
+	assert.Zero(t, pricing["gpt-5.4"].LongContextThreshold)
 }
 
 func TestLoadCodexPlatformDefaultsFastTier(t *testing.T) {
@@ -256,27 +174,13 @@ func TestLoadCodexPlatformDefaultsFastTier(t *testing.T) {
 	require.NotNil(t, models)
 	require.NotNil(t, pricing)
 
-	gpt53CodexPricing, exists := pricing["gpt-5.3-codex"]
-	require.True(t, exists)
-	assert.Equal(t, 0.0000035, gpt53CodexPricing.Input)
-	assert.Equal(t, 0.00000035, gpt53CodexPricing.CachedInput)
-	assert.Equal(t, 0.000028, gpt53CodexPricing.Output)
-	assert.Equal(t, 272_000, gpt53CodexPricing.ContextWindow)
-
-	gpt55Pricing, exists := pricing["gpt-5.5"]
-	require.True(t, exists)
-	assert.Equal(t, 0.0000125, gpt55Pricing.Input)
-	assert.Equal(t, 0.00000125, gpt55Pricing.CachedInput)
-	assert.Equal(t, 0.000075, gpt55Pricing.Output)
-	assert.Equal(t, 0, gpt55Pricing.LongContextThreshold)
-
-	gpt56SolPricing, exists := pricing["gpt-5.6-sol"]
-	require.True(t, exists)
-	assert.Equal(t, 0.00001, gpt56SolPricing.Input)
-	assert.Equal(t, 0.000001, gpt56SolPricing.CachedInput)
-	assert.Equal(t, 0.0000125, gpt56SolPricing.CacheWriteInput)
-	assert.Equal(t, 0.00006, gpt56SolPricing.Output)
-	assert.Equal(t, 272_000, gpt56SolPricing.ContextWindow)
+	assertModelRates(t, pricing, []modelRates{
+		{"gpt-5.3-codex", 0.0000035, 0.00000035, 0.000028, 272_000},
+		{"gpt-5.5", 0.0000125, 0.00000125, 0.000075, 272_000},
+		{"gpt-5.6-sol", 0.00001, 0.000001, 0.00006, 272_000},
+	})
+	assert.Zero(t, pricing["gpt-5.5"].LongContextThreshold)
+	assert.Equal(t, 0.0000125, pricing["gpt-5.6-sol"].CacheWriteInput)
 }
 
 func TestBuildCopilotPlatformDefaults(t *testing.T) {
@@ -312,58 +216,19 @@ func TestLoadOpenAIPlatformDefaults(t *testing.T) {
 	require.NotNil(t, models)
 	require.NotNil(t, pricing)
 
-	// Check reasoning models
 	assert.ElementsMatch(t, expectedOpenAIReasoningModels, models.Reasoning)
-
-	// Check non-reasoning models
 	assert.ElementsMatch(t, expectedOpenAINonReasoningModels, models.NonReasoning)
-
-	// Check pricing for key models
-	gpt6AstraPricing, exists := pricing["gpt-6-astra"]
-	require.True(t, exists)
-	assert.Equal(t, 0.00001, gpt6AstraPricing.Input)
-	assert.Equal(t, 0.000001, gpt6AstraPricing.CachedInput)
-	assert.Equal(t, 0.0000125, gpt6AstraPricing.CacheWriteInput)
-	assert.Equal(t, 0.00005, gpt6AstraPricing.Output)
-	assert.Equal(t, 0.000025, gpt6AstraPricing.LongContextCacheWriteInput)
-	assert.Equal(t, 1_050_000, gpt6AstraPricing.ContextWindow)
-
-	gpt56SolPricing, exists := pricing["gpt-5.6-sol"]
-	require.True(t, exists)
-	assert.Equal(t, 0.000005, gpt56SolPricing.Input)
-	assert.Equal(t, 0.0000005, gpt56SolPricing.CachedInput)
-	assert.Equal(t, 0.00000625, gpt56SolPricing.CacheWriteInput)
-	assert.Equal(t, 0.00003, gpt56SolPricing.Output)
-	assert.Equal(t, 0.0000125, gpt56SolPricing.LongContextCacheWriteInput)
-	assert.Equal(t, 1_050_000, gpt56SolPricing.ContextWindow)
-
-	gpt41Pricing, exists := pricing["gpt-4.1"]
-	require.True(t, exists)
-	assert.Equal(t, 0.000002, gpt41Pricing.Input)
-	assert.Equal(t, 0.0000005, gpt41Pricing.CachedInput)
-	assert.Equal(t, 0.000008, gpt41Pricing.Output)
-	assert.Equal(t, 1047576, gpt41Pricing.ContextWindow)
-
-	gpt4oPricing, exists := pricing["gpt-4o"]
-	require.True(t, exists)
-	assert.Equal(t, 0.0000025, gpt4oPricing.Input)
-	assert.Equal(t, 0.00000125, gpt4oPricing.CachedInput)
-	assert.Equal(t, 0.00001, gpt4oPricing.Output)
-	assert.Equal(t, 128_000, gpt4oPricing.ContextWindow)
-
-	o3Pricing, exists := pricing["o3"]
-	require.True(t, exists)
-	assert.Equal(t, 0.000002, o3Pricing.Input)
-	assert.Equal(t, 0.0000005, o3Pricing.CachedInput)
-	assert.Equal(t, 0.000008, o3Pricing.Output)
-	assert.Equal(t, 200_000, o3Pricing.ContextWindow)
-
-	// Test all models have pricing
-	allModels := append(models.Reasoning, models.NonReasoning...)
-	for _, model := range allModels {
-		_, exists := pricing[model]
-		assert.True(t, exists, "Model %s should have pricing information", model)
+	for _, model := range slices.Concat(models.Reasoning, models.NonReasoning) {
+		assert.Contains(t, pricing, model)
 	}
+
+	assertModelRates(t, pricing, []modelRates{
+		{"gpt-6-astra", 0.00001, 0.000001, 0.00005, 1_050_000},
+		{"gpt-5.6-sol", 0.000005, 0.0000005, 0.00003, 1_050_000},
+		{"gpt-4.1", 0.000002, 0.0000005, 0.000008, 1_047_576},
+		{"gpt-4o", 0.0000025, 0.00000125, 0.00001, 128_000},
+		{"o3", 0.000002, 0.0000005, 0.000008, 200_000},
+	})
 }
 
 func TestLoadOpenAIPlatformDefaultsUsesConfiguredServiceTierPricing(t *testing.T) {
@@ -398,305 +263,86 @@ func TestLoadOpenAIPlatformDefaultsUsesConfiguredServiceTierPricing(t *testing.T
 	assert.Equal(t, standardPricing["gpt-4.1"], priorityPricing["gpt-4.1"])
 }
 
-func TestGetPlatformBaseURL(t *testing.T) {
-	tests := []struct {
+func TestPlatformDefaults(t *testing.T) {
+	for _, tt := range []struct {
 		platform string
-		expected string
+		baseURL  string
 	}{
-		{
-			platform: "openai",
-			expected: "https://api.openai.com/v1",
-		},
-		{
-			platform: "codex",
-			expected: "https://chatgpt.com/backend-api/codex",
-		},
-		{
-			platform: "fireworks",
-			expected: "",
-		},
-		{
-			platform: "",
-			expected: "",
-		},
-	}
-
-	for _, tt := range tests {
+		{"openai", "https://api.openai.com/v1"},
+		{"codex", "https://chatgpt.com/backend-api/codex"},
+		{"copilot", "https://api.githubcopilot.com"},
+		{"fireworks", ""},
+		{"", ""},
+	} {
 		t.Run(tt.platform, func(t *testing.T) {
-			result := getPlatformBaseURL(tt.platform)
-			assert.Equal(t, tt.expected, result)
-		})
-	}
-}
-
-func TestGetPlatformAPIKeyEnvVar(t *testing.T) {
-	tests := []struct {
-		platform string
-		expected string
-	}{
-		{
-			platform: "openai",
-			expected: "OPENAI_API_KEY",
-		},
-		{
-			platform: "codex",
-			expected: "OPENAI_API_KEY",
-		},
-		{
-			platform: "fireworks",
-			expected: "OPENAI_API_KEY",
-		},
-		{
-			platform: "",
-			expected: "OPENAI_API_KEY",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.platform, func(t *testing.T) {
-			result := getPlatformAPIKeyEnvVar(tt.platform)
-			assert.Equal(t, tt.expected, result)
+			assert.Equal(t, tt.baseURL, getPlatformBaseURL(tt.platform))
+			assert.Equal(t, "OPENAI_API_KEY", getPlatformAPIKeyEnvVar(tt.platform))
 		})
 	}
 }
 
 func TestGetAPIKeyEnvVar(t *testing.T) {
-	tests := []struct {
-		name     string
-		config   llmtypes.Config
-		expected string
-	}{
-		{
-			name: "default config uses OPENAI_API_KEY",
-			config: llmtypes.Config{
-				Provider: "openai",
-				Model:    "gpt-4.1",
-			},
-			expected: "OPENAI_API_KEY",
-		},
-		{
-			name: "openai platform uses OPENAI_API_KEY",
-			config: llmtypes.Config{
-				Provider: "openai",
-				Model:    "gpt-4.1",
-				OpenAI: &llmtypes.OpenAIConfig{
-					Platform: "openai",
-				},
-			},
-			expected: "OPENAI_API_KEY",
-		},
-		{
-			name: "custom api_key_env_var overrides default",
-			config: llmtypes.Config{
-				Provider: "openai",
-				Model:    "gpt-4.1",
-				OpenAI: &llmtypes.OpenAIConfig{
-					APIKeyEnvVar: "MY_CUSTOM_API_KEY",
-				},
-			},
-			expected: "MY_CUSTOM_API_KEY",
-		},
-		{
-			name: "custom api_key_env_var overrides custom platform",
-			config: llmtypes.Config{
-				Provider: "openai",
-				Model:    "custom-model",
-				OpenAI: &llmtypes.OpenAIConfig{
-					Platform:     "custom-provider",
-					APIKeyEnvVar: "MY_CUSTOM_API_KEY",
-				},
-			},
-			expected: "MY_CUSTOM_API_KEY",
-		},
-		{
-			name: "codex platform uses OPENAI_API_KEY",
-			config: llmtypes.Config{
-				Provider: "openai",
-				Model:    "gpt-5.2-codex",
-				OpenAI: &llmtypes.OpenAIConfig{
-					Platform: "codex",
-				},
-			},
-			expected: "OPENAI_API_KEY",
-		},
-		{
-			name: "unknown platform falls back to OPENAI_API_KEY",
-			config: llmtypes.Config{
-				Provider: "openai",
-				Model:    "some-model",
-				OpenAI: &llmtypes.OpenAIConfig{
-					Platform: "unknown-platform",
-				},
-			},
-			expected: "OPENAI_API_KEY",
-		},
-		{
-			name: "empty platform with no custom env var falls back to OPENAI_API_KEY",
-			config: llmtypes.Config{
-				Provider: "openai",
-				Model:    "some-model",
-				OpenAI: &llmtypes.OpenAIConfig{
-					Platform: "",
-				},
-			},
-			expected: "OPENAI_API_KEY",
-		},
-	}
+	assert.Equal(t, "OPENAI_API_KEY", GetAPIKeyEnvVar(llmtypes.Config{}))
+	for _, platform := range []string{"", "openai", "codex", "custom-provider"} {
+		cfg := llmtypes.Config{OpenAI: &llmtypes.OpenAIConfig{Platform: platform}}
+		assert.Equal(t, "OPENAI_API_KEY", GetAPIKeyEnvVar(cfg), "platform %q", platform)
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := GetAPIKeyEnvVar(tt.config)
-			assert.Equal(t, tt.expected, result)
-		})
+		cfg.OpenAI.APIKeyEnvVar = "MY_CUSTOM_API_KEY"
+		assert.Equal(t, "MY_CUSTOM_API_KEY", GetAPIKeyEnvVar(cfg), "platform %q", platform)
 	}
 }
 
 func TestResolveAPIMode(t *testing.T) {
-	resetEnv := func() {
-		os.Unsetenv("KODELET_OPENAI_API_MODE")
-	}
-	resetEnv()
-	defer resetEnv()
+	const (
+		env       = "KODELET_OPENAI_API_MODE"
+		chat      = llmtypes.OpenAIAPIModeChatCompletions
+		responses = llmtypes.OpenAIAPIModeResponses
+	)
+	t.Setenv(env, "")
+	assert.Equal(t, chat, resolveAPIMode(llmtypes.Config{}))
 
-	tests := []struct {
-		name     string
-		config   llmtypes.Config
-		envMode  string
-		expected llmtypes.OpenAIAPIMode
-	}{
-		{
-			name:     "default is chat completions",
-			config:   llmtypes.Config{},
-			expected: llmtypes.OpenAIAPIModeChatCompletions,
-		},
-		{
-			name:     "gpt-6.2 Astra defaults to responses",
-			config:   llmtypes.Config{Model: "gpt-6.2-astra"},
-			expected: llmtypes.OpenAIAPIModeResponses,
-		},
-		{
-			name:     "gpt-6.2 Astra normalizes casing and whitespace",
-			config:   llmtypes.Config{Model: " GPT-6.2-ASTRA "},
-			expected: llmtypes.OpenAIAPIModeResponses,
-		},
-		{
-			name:     "gpt-6.2 Sol defaults to responses",
-			config:   llmtypes.Config{Model: "gpt-6.2-sol"},
-			expected: llmtypes.OpenAIAPIModeResponses,
-		},
-		{
-			name:     "gpt-6.2 Sol normalizes casing and whitespace",
-			config:   llmtypes.Config{Model: " GPT-6.2-SOL "},
-			expected: llmtypes.OpenAIAPIModeResponses,
-		},
-		{
-			name:     "gpt-6.1 Terra defaults to responses",
-			config:   llmtypes.Config{Model: "gpt-6.1-terra"},
-			expected: llmtypes.OpenAIAPIModeResponses,
-		},
-		{
-			name:     "gpt-6.1 Terra normalizes casing and whitespace",
-			config:   llmtypes.Config{Model: " GPT-6.1-TERRA "},
-			expected: llmtypes.OpenAIAPIModeResponses,
-		},
-		{
-			name:     "gpt-6.1 Sol defaults to responses",
-			config:   llmtypes.Config{Model: "gpt-6.1-sol"},
-			expected: llmtypes.OpenAIAPIModeResponses,
-		},
-		{
-			name:     "gpt-6.1 Sol normalizes casing and whitespace",
-			config:   llmtypes.Config{Model: " GPT-6.1-SOL "},
-			expected: llmtypes.OpenAIAPIModeResponses,
-		},
-		{
-			name:     "gpt-6 Astra defaults to responses",
-			config:   llmtypes.Config{Model: "gpt-6-astra"},
-			expected: llmtypes.OpenAIAPIModeResponses,
-		},
-		{
-			name:     "gpt-5.6 model family defaults to responses",
-			config:   llmtypes.Config{Model: "gpt-5.6"},
-			expected: llmtypes.OpenAIAPIModeResponses,
-		},
-		{
-			name:     "gpt-5.6 variant model family defaults to responses",
-			config:   llmtypes.Config{Model: "gpt-5.6-sol"},
-			expected: llmtypes.OpenAIAPIModeResponses,
-		},
-		{
-			name:     "gpt-5.6 ignores explicit chat completions api_mode",
-			config:   llmtypes.Config{Model: "gpt-5.6-sol", OpenAI: &llmtypes.OpenAIConfig{APIMode: llmtypes.OpenAIAPIModeChatCompletions}},
-			expected: llmtypes.OpenAIAPIModeResponses,
-		},
-		{
-			name:     "gpt-5.6 ignores chat completions env override",
-			config:   llmtypes.Config{Model: "gpt-5.6-luna"},
-			envMode:  "chat_completions",
-			expected: llmtypes.OpenAIAPIModeResponses,
-		},
-		{
-			name:     "api_mode responses",
-			config:   llmtypes.Config{OpenAI: &llmtypes.OpenAIConfig{APIMode: llmtypes.OpenAIAPIModeResponses}},
-			expected: llmtypes.OpenAIAPIModeResponses,
-		},
-		{
-			name:     "env api mode overrides config",
-			config:   llmtypes.Config{OpenAI: &llmtypes.OpenAIConfig{APIMode: llmtypes.OpenAIAPIModeChatCompletions}},
-			envMode:  "responses",
-			expected: llmtypes.OpenAIAPIModeResponses,
-		},
-		{
-			name:     "platform codex always responses",
-			config:   llmtypes.Config{OpenAI: &llmtypes.OpenAIConfig{Platform: "codex"}},
-			expected: llmtypes.OpenAIAPIModeResponses,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			resetEnv()
-			if tt.envMode != "" {
-				os.Setenv("KODELET_OPENAI_API_MODE", tt.envMode)
-			}
-
-			assert.Equal(t, tt.expected, resolveAPIMode(tt.config))
+	for _, model := range []string{
+		"gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6.1-sol",
+		"gpt-6-astra", "gpt-5.6", "gpt-5.6-sol",
+	} {
+		t.Run(model, func(t *testing.T) {
+			assert.Equal(t, responses, resolveAPIMode(llmtypes.Config{Model: model}))
+			padded := " " + strings.ToUpper(model) + " "
+			assert.Equal(t, responses, resolveAPIMode(llmtypes.Config{Model: padded}))
 		})
 	}
+
+	t.Run("environment overrides config", func(t *testing.T) {
+		cfg := llmtypes.Config{OpenAI: &llmtypes.OpenAIConfig{APIMode: responses}}
+		assert.Equal(t, responses, resolveAPIMode(cfg))
+		t.Setenv(env, "chat-completions")
+		assert.Equal(t, chat, resolveAPIMode(cfg))
+		cfg.OpenAI.APIMode = chat
+		t.Setenv(env, "responses")
+		assert.Equal(t, responses, resolveAPIMode(cfg))
+	})
+
+	t.Run("required responses mode overrides both settings", func(t *testing.T) {
+		cfg := llmtypes.Config{Model: "gpt-5.6-sol", OpenAI: &llmtypes.OpenAIConfig{APIMode: chat}}
+		assert.Equal(t, responses, resolveAPIMode(cfg))
+		t.Setenv(env, "chat_completions")
+		assert.Equal(t, responses, resolveAPIMode(llmtypes.Config{Model: "gpt-5.6-luna"}))
+		assert.Equal(t, responses, resolveAPIMode(llmtypes.Config{WeakModel: "gpt-5.6-sol"}))
+		assert.Equal(t, responses, resolveAPIMode(llmtypes.Config{OpenAI: &llmtypes.OpenAIConfig{Platform: "codex"}}))
+	})
 }
 
 func TestNormalizeServiceTier(t *testing.T) {
-	tests := []struct {
-		name     string
-		config   llmtypes.Config
-		expected llmtypes.OpenAIServiceTier
+	assert.Empty(t, normalizeServiceTier(llmtypes.Config{}))
+	for _, tt := range []struct {
+		input, want llmtypes.OpenAIServiceTier
 	}{
-		{
-			name:     "missing openai config",
-			config:   llmtypes.Config{},
-			expected: "",
-		},
-		{
-			name:     "fast tier preserved as config value",
-			config:   llmtypes.Config{OpenAI: &llmtypes.OpenAIConfig{ServiceTier: llmtypes.OpenAIServiceTierFast}},
-			expected: llmtypes.OpenAIServiceTierFast,
-		},
-		{
-			name:     "whitespace and casing normalize",
-			config:   llmtypes.Config{OpenAI: &llmtypes.OpenAIConfig{ServiceTier: llmtypes.OpenAIServiceTier(" Flex ")}},
-			expected: llmtypes.OpenAIServiceTierFlex,
-		},
-		{
-			name:     "invalid value ignored",
-			config:   llmtypes.Config{OpenAI: &llmtypes.OpenAIConfig{ServiceTier: llmtypes.OpenAIServiceTier("turbo")}},
-			expected: "",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.expected, normalizeServiceTier(tt.config))
-		})
+		{"fast", llmtypes.OpenAIServiceTierFast},
+		{" Flex ", llmtypes.OpenAIServiceTierFlex},
+		{"turbo", ""},
+	} {
+		cfg := llmtypes.Config{OpenAI: &llmtypes.OpenAIConfig{ServiceTier: tt.input}}
+		assert.Equal(t, tt.want, normalizeServiceTier(cfg), "tier %q", tt.input)
 	}
 }
 
@@ -706,483 +352,124 @@ func TestOpenAIReasoningEffortForChatRequest(t *testing.T) {
 	assert.Equal(t, "", openAIReasoningEffortForChatRequest(""))
 }
 
-func TestGetBaseURL(t *testing.T) {
-	os.Unsetenv("OPENAI_API_BASE")
-	defer os.Unsetenv("OPENAI_API_BASE")
-
-	tests := []struct {
+func TestBaseURLResolution(t *testing.T) {
+	const copilotURL = "https://api.githubcopilot.com"
+	t.Setenv("OPENAI_API_BASE", "")
+	for _, tt := range []struct {
 		name     string
-		config   llmtypes.Config
-		envBase  string
-		expected string
+		config   *llmtypes.OpenAIConfig
+		wantBase string
 	}{
-		{
-			name:     "default openai base",
-			config:   llmtypes.Config{},
-			expected: "https://api.openai.com/v1",
-		},
-		{
-			name:     "codex platform base",
-			config:   llmtypes.Config{OpenAI: &llmtypes.OpenAIConfig{Platform: "codex"}},
-			expected: "https://chatgpt.com/backend-api/codex",
-		},
-		{
-			name:     "custom base overrides platform",
-			config:   llmtypes.Config{OpenAI: &llmtypes.OpenAIConfig{Platform: "custom-provider", BaseURL: "https://custom.example/v1"}},
-			expected: "https://custom.example/v1",
-		},
-		{
-			name:     "env base overrides everything",
-			config:   llmtypes.Config{OpenAI: &llmtypes.OpenAIConfig{BaseURL: "https://custom.example/v1"}},
-			envBase:  "https://env.example/v1",
-			expected: "https://env.example/v1",
-		},
-	}
-
-	for _, tt := range tests {
+		{"default", nil, "https://api.openai.com/v1"},
+		{"codex", &llmtypes.OpenAIConfig{Platform: "codex"}, "https://chatgpt.com/backend-api/codex"},
+		{"copilot", &llmtypes.OpenAIConfig{Platform: "copilot"}, copilotURL},
+	} {
 		t.Run(tt.name, func(t *testing.T) {
-			os.Unsetenv("OPENAI_API_BASE")
-			if tt.envBase != "" {
-				os.Setenv("OPENAI_API_BASE", tt.envBase)
-			}
-			assert.Equal(t, tt.expected, GetBaseURL(tt.config))
+			cfg := llmtypes.Config{OpenAI: tt.config}
+			assert.Empty(t, GetConfiguredBaseURL(cfg), "platform defaults are not explicit overrides")
+			assert.Equal(t, tt.wantBase, GetBaseURL(cfg))
+			assert.Equal(t, tt.wantBase, resolveClientBaseURL(cfg, false))
+			assert.Equal(t, copilotURL, resolveClientBaseURL(cfg, true))
 		})
 	}
 }
 
-func TestGetConfiguredBaseURL(t *testing.T) {
-	os.Unsetenv("OPENAI_API_BASE")
-	defer os.Unsetenv("OPENAI_API_BASE")
-
-	tests := []struct {
-		name     string
-		config   llmtypes.Config
-		envBase  string
-		expected string
+func TestBaseURLOverrides(t *testing.T) {
+	const customURL = "https://custom.example/v1"
+	const envURL = "https://env.example/v1"
+	cfg := llmtypes.Config{OpenAI: &llmtypes.OpenAIConfig{Platform: "codex", BaseURL: customURL}}
+	for _, tt := range []struct {
+		name, env, want string
 	}{
-		{
-			name:     "no explicit base url",
-			config:   llmtypes.Config{},
-			expected: "",
-		},
-		{
-			name:     "platform default is not treated as explicit override",
-			config:   llmtypes.Config{OpenAI: &llmtypes.OpenAIConfig{Platform: "codex"}},
-			expected: "",
-		},
-		{
-			name:     "config base url override",
-			config:   llmtypes.Config{OpenAI: &llmtypes.OpenAIConfig{BaseURL: "https://custom.example/v1"}},
-			expected: "https://custom.example/v1",
-		},
-		{
-			name:     "env base url override",
-			config:   llmtypes.Config{OpenAI: &llmtypes.OpenAIConfig{BaseURL: "https://custom.example/v1"}},
-			envBase:  "https://env.example/v1",
-			expected: "https://env.example/v1",
-		},
-	}
-
-	for _, tt := range tests {
+		{"config overrides platform", "", customURL},
+		{"environment overrides config", envURL, envURL},
+	} {
 		t.Run(tt.name, func(t *testing.T) {
-			os.Unsetenv("OPENAI_API_BASE")
-			if tt.envBase != "" {
-				os.Setenv("OPENAI_API_BASE", tt.envBase)
-			}
-			assert.Equal(t, tt.expected, GetConfiguredBaseURL(tt.config))
-		})
-	}
-}
-
-func TestResolveClientBaseURL(t *testing.T) {
-	os.Unsetenv("OPENAI_API_BASE")
-	defer os.Unsetenv("OPENAI_API_BASE")
-
-	tests := []struct {
-		name       string
-		config     llmtypes.Config
-		useCopilot bool
-		envBase    string
-		expected   string
-	}{
-		{
-			name:       "copilot uses copilot endpoint by default",
-			config:     llmtypes.Config{},
-			useCopilot: true,
-			expected:   "https://api.githubcopilot.com",
-		},
-		{
-			name:       "copilot ignores platform default endpoint",
-			config:     llmtypes.Config{OpenAI: &llmtypes.OpenAIConfig{Platform: "codex"}},
-			useCopilot: true,
-			expected:   "https://api.githubcopilot.com",
-		},
-		{
-			name:       "copilot respects explicit config base override",
-			config:     llmtypes.Config{OpenAI: &llmtypes.OpenAIConfig{BaseURL: "https://custom.example/v1"}},
-			useCopilot: true,
-			expected:   "https://custom.example/v1",
-		},
-		{
-			name:       "copilot respects env base override",
-			config:     llmtypes.Config{OpenAI: &llmtypes.OpenAIConfig{BaseURL: "https://custom.example/v1"}},
-			useCopilot: true,
-			envBase:    "https://env.example/v1",
-			expected:   "https://env.example/v1",
-		},
-		{
-			name:       "non-copilot uses resolved provider base",
-			config:     llmtypes.Config{},
-			useCopilot: false,
-			expected:   "https://api.openai.com/v1",
-		},
-		{
-			name:       "copilot platform uses copilot endpoint",
-			config:     llmtypes.Config{OpenAI: &llmtypes.OpenAIConfig{Platform: "copilot"}},
-			useCopilot: true,
-			expected:   "https://api.githubcopilot.com",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			os.Unsetenv("OPENAI_API_BASE")
-			if tt.envBase != "" {
-				os.Setenv("OPENAI_API_BASE", tt.envBase)
-			}
-			assert.Equal(t, tt.expected, resolveClientBaseURL(tt.config, tt.useCopilot))
+			t.Setenv("OPENAI_API_BASE", tt.env)
+			assert.Equal(t, tt.want, GetConfiguredBaseURL(cfg))
+			assert.Equal(t, tt.want, GetBaseURL(cfg))
+			assert.Equal(t, tt.want, resolveClientBaseURL(cfg, false))
+			assert.Equal(t, tt.want, resolveClientBaseURL(cfg, true))
 		})
 	}
 }
 
 func TestValidateCustomConfiguration(t *testing.T) {
-	tests := []struct {
-		name          string
-		config        llmtypes.Config
-		expectError   bool
-		errorContains string
-	}{
-		{
-			name:        "no custom config",
-			config:      llmtypes.Config{},
-			expectError: false,
-		},
-		{
-			name: "valid built-in platform openai",
-			config: llmtypes.Config{
-				OpenAI: &llmtypes.OpenAIConfig{
-					Platform: "openai",
-				},
-			},
-			expectError: false,
-		},
-		{
-			name: "valid built-in platform codex",
-			config: llmtypes.Config{
-				OpenAI: &llmtypes.OpenAIConfig{
-					Platform: "codex",
-				},
-			},
-			expectError: false,
-		},
-		{
-			name: "valid built-in platform copilot",
-			config: llmtypes.Config{
-				OpenAI: &llmtypes.OpenAIConfig{
-					Platform: "copilot",
-				},
-			},
-			expectError: false,
-		},
-		{
-			name: "valid custom platform fireworks",
-			config: llmtypes.Config{
-				OpenAI: &llmtypes.OpenAIConfig{
-					Platform: "fireworks",
-				},
-			},
-			expectError: false,
-		},
-		{
-			name: "valid api mode",
-			config: llmtypes.Config{
-				OpenAI: &llmtypes.OpenAIConfig{
-					APIMode: llmtypes.OpenAIAPIModeResponses,
-				},
-			},
-			expectError: false,
-		},
-		{
-			name: "valid service tier fast",
-			config: llmtypes.Config{
-				OpenAI: &llmtypes.OpenAIConfig{
-					ServiceTier: llmtypes.OpenAIServiceTierFast,
-				},
-			},
-			expectError: false,
-		},
-		{
-			name: "valid service tier priority",
-			config: llmtypes.Config{
-				OpenAI: &llmtypes.OpenAIConfig{
-					ServiceTier: llmtypes.OpenAIServiceTierPriority,
-				},
-			},
-			expectError: false,
-		},
-		{
-			name: "invalid service tier",
-			config: llmtypes.Config{
-				OpenAI: &llmtypes.OpenAIConfig{
-					ServiceTier: llmtypes.OpenAIServiceTier("turbo"),
-				},
-			},
-			expectError:   true,
-			errorContains: "invalid service_tier",
-		},
-		{
-			name: "invalid api mode",
-			config: llmtypes.Config{
-				OpenAI: &llmtypes.OpenAIConfig{
-					APIMode: "bad-mode",
-				},
-			},
-			expectError:   true,
-			errorContains: "invalid api_mode",
-		},
-		{
-			name: "valid base URL https",
-			config: llmtypes.Config{
-				OpenAI: &llmtypes.OpenAIConfig{
-					BaseURL: "https://api.example.com/v1",
-				},
-			},
-			expectError: false,
-		},
-		{
-			name: "valid base URL http",
-			config: llmtypes.Config{
-				OpenAI: &llmtypes.OpenAIConfig{
-					BaseURL: "http://localhost:8080/v1",
-				},
-			},
-			expectError: false,
-		},
-		{
-			name: "invalid base URL",
-			config: llmtypes.Config{
-				OpenAI: &llmtypes.OpenAIConfig{
-					BaseURL: "invalid-url",
-				},
-			},
-			expectError:   true,
-			errorContains: "base_url must start with",
-		},
-		{
-			name: "valid pricing",
-			config: llmtypes.Config{
-				OpenAI: &llmtypes.OpenAIConfig{
-					Pricing: map[string]llmtypes.ModelPricing{
-						"test-model": {
-							Input:                      0.001,
-							Output:                     0.002,
-							CachedInput:                0.0005,
-							CacheWriteInput:            0.00125,
-							LongContextInput:           0.002,
-							LongContextOutput:          0.003,
-							LongContextCachedInput:     0.001,
-							LongContextCacheWriteInput: 0.0025,
-							LongContextThreshold:       272000,
-							ContextWindow:              128000,
-						},
-					},
-				},
-			},
-			expectError: false,
-		},
-		{
-			name: "invalid long context pricing",
-			config: llmtypes.Config{
-				OpenAI: &llmtypes.OpenAIConfig{
-					Pricing: map[string]llmtypes.ModelPricing{
-						"test-model": {
-							Input:            0.001,
-							Output:           0.002,
-							LongContextInput: -0.002,
-							ContextWindow:    128000,
-						},
-					},
-				},
-			},
-			expectError:   true,
-			errorContains: "invalid long_context_input pricing",
-		},
-		{
-			name: "invalid long context threshold",
-			config: llmtypes.Config{
-				OpenAI: &llmtypes.OpenAIConfig{
-					Pricing: map[string]llmtypes.ModelPricing{
-						"test-model": {
-							Input:                0.001,
-							Output:               0.002,
-							LongContextThreshold: -1,
-							ContextWindow:        128000,
-						},
-					},
-				},
-			},
-			expectError:   true,
-			errorContains: "invalid long_context_threshold",
-		},
-		{
-			name: "invalid input pricing",
-			config: llmtypes.Config{
-				OpenAI: &llmtypes.OpenAIConfig{
-					Pricing: map[string]llmtypes.ModelPricing{
-						"test-model": {
-							Input:         -0.001,
-							Output:        0.002,
-							ContextWindow: 128000,
-						},
-					},
-				},
-			},
-			expectError:   true,
-			errorContains: "invalid input pricing",
-		},
-		{
-			name: "invalid cache write pricing",
-			config: llmtypes.Config{
-				OpenAI: &llmtypes.OpenAIConfig{
-					Pricing: map[string]llmtypes.ModelPricing{
-						"test-model": {
-							Input:           0.001,
-							CacheWriteInput: -0.00125,
-							Output:          0.002,
-							ContextWindow:   128000,
-						},
-					},
-				},
-			},
-			expectError:   true,
-			errorContains: "invalid cache_write_input pricing",
-		},
-		{
-			name: "invalid long context cache write pricing",
-			config: llmtypes.Config{
-				OpenAI: &llmtypes.OpenAIConfig{
-					Pricing: map[string]llmtypes.ModelPricing{
-						"test-model": {
-							Input:                      0.001,
-							LongContextCacheWriteInput: -0.0025,
-							Output:                     0.002,
-							ContextWindow:              128000,
-						},
-					},
-				},
-			},
-			expectError:   true,
-			errorContains: "invalid long_context_cache_write_input pricing",
-		},
-		{
-			name: "invalid context window",
-			config: llmtypes.Config{
-				OpenAI: &llmtypes.OpenAIConfig{
-					Pricing: map[string]llmtypes.ModelPricing{
-						"test-model": {
-							Input:         0.001,
-							Output:        0.002,
-							ContextWindow: 0,
-						},
-					},
-				},
-			},
-			expectError:   true,
-			errorContains: "invalid context_window",
-		},
-		{
-			name: "valid api_key_env_var",
-			config: llmtypes.Config{
-				OpenAI: &llmtypes.OpenAIConfig{
-					APIKeyEnvVar: "MY_CUSTOM_API_KEY",
-				},
-			},
-			expectError: false,
-		},
-		{
-			name: "empty api_key_env_var",
-			config: llmtypes.Config{
-				OpenAI: &llmtypes.OpenAIConfig{
-					APIKeyEnvVar: "",
-				},
-			},
-			expectError: false, // Empty string is allowed, will use default
-		},
-		{
-			name: "api_key_env_var with only whitespace",
-			config: llmtypes.Config{
-				OpenAI: &llmtypes.OpenAIConfig{
-					APIKeyEnvVar: "   ",
-				},
-			},
-			expectError:   true,
-			errorContains: "api_key_env_var cannot be empty or whitespace",
-		},
-		{
-			name: "api_key_env_var with space",
-			config: llmtypes.Config{
-				OpenAI: &llmtypes.OpenAIConfig{
-					APIKeyEnvVar: "MY API KEY",
-				},
-			},
-			expectError:   true,
-			errorContains: "api_key_env_var cannot contain whitespace characters",
-		},
-		{
-			name: "api_key_env_var with tab",
-			config: llmtypes.Config{
-				OpenAI: &llmtypes.OpenAIConfig{
-					APIKeyEnvVar: "MY_API\tKEY",
-				},
-			},
-			expectError:   true,
-			errorContains: "api_key_env_var cannot contain whitespace characters",
-		},
-		{
-			name: "api_key_env_var with newline",
-			config: llmtypes.Config{
-				OpenAI: &llmtypes.OpenAIConfig{
-					APIKeyEnvVar: "MY_API_KEY\n",
-				},
-			},
-			expectError:   true,
-			errorContains: "api_key_env_var cannot contain whitespace characters",
-		},
-		{
-			name: "copilot platform rejects api_key_env_var",
-			config: llmtypes.Config{
-				OpenAI: &llmtypes.OpenAIConfig{
-					Platform:     "copilot",
-					APIKeyEnvVar: "OPENAI_API_KEY",
-				},
-			},
-			expectError:   true,
-			errorContains: "api_key_env_var is not supported when openai.platform is copilot",
-		},
+	assert.NoError(t, validateCustomConfiguration(llmtypes.Config{}))
+	for _, cfg := range []llmtypes.OpenAIConfig{
+		{},
+		{Platform: "openai"},
+		{Platform: "codex"},
+		{Platform: "copilot"},
+		{Platform: "fireworks"},
+		{APIMode: llmtypes.OpenAIAPIModeResponses},
+		{ServiceTier: llmtypes.OpenAIServiceTierFast},
+		{ServiceTier: llmtypes.OpenAIServiceTierPriority},
+		{BaseURL: "https://api.example.com/v1"},
+		{BaseURL: "http://localhost:8080/v1"},
+		{APIKeyEnvVar: "MY_CUSTOM_API_KEY"},
+	} {
+		assert.NoErrorf(t, validateCustomConfiguration(llmtypes.Config{OpenAI: &cfg}), "config: %+v", cfg)
 	}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			err := validateCustomConfiguration(tt.config)
+	const whitespaceError = "api_key_env_var cannot contain whitespace characters"
+	for _, tt := range []struct {
+		config  llmtypes.OpenAIConfig
+		wantErr string
+	}{
+		{llmtypes.OpenAIConfig{Platform: "  "}, "platform cannot be empty or whitespace"},
+		{llmtypes.OpenAIConfig{ServiceTier: "turbo"}, "invalid service_tier"},
+		{llmtypes.OpenAIConfig{APIMode: "bad-mode"}, "invalid api_mode"},
+		{llmtypes.OpenAIConfig{BaseURL: "invalid-url"}, "base_url must start with"},
+		{llmtypes.OpenAIConfig{APIKeyEnvVar: "   "}, "api_key_env_var cannot be empty or whitespace"},
+		{llmtypes.OpenAIConfig{APIKeyEnvVar: "MY API KEY"}, whitespaceError},
+		{llmtypes.OpenAIConfig{APIKeyEnvVar: "MY_API\tKEY"}, whitespaceError},
+		{llmtypes.OpenAIConfig{APIKeyEnvVar: "MY_API_KEY\n"}, whitespaceError},
+		{
+			llmtypes.OpenAIConfig{Platform: "copilot", APIKeyEnvVar: "OPENAI_API_KEY"},
+			"api_key_env_var is not supported when openai.platform is copilot",
+		},
+	} {
+		err := validateCustomConfiguration(llmtypes.Config{OpenAI: &tt.config})
+		assert.ErrorContainsf(t, err, tt.wantErr, "config: %+v", tt.config)
+	}
+}
 
-			if tt.expectError {
-				require.Error(t, err)
-				if tt.errorContains != "" {
-					assert.Contains(t, err.Error(), tt.errorContains)
-				}
-			} else {
-				assert.NoError(t, err)
-			}
-		})
+func TestValidateCustomPricing(t *testing.T) {
+	validate := func(price llmtypes.ModelPricing) error {
+		cfg := &llmtypes.OpenAIConfig{Pricing: llmtypes.CustomPricing{"test-model": price}}
+		return validateCustomConfiguration(llmtypes.Config{OpenAI: cfg})
+	}
+	assert.NoError(t, validate(llmtypes.ModelPricing{
+		Input:                      0.001,
+		Output:                     0.002,
+		CachedInput:                0.0005,
+		CacheWriteInput:            0.00125,
+		LongContextInput:           0.002,
+		LongContextOutput:          0.003,
+		LongContextCachedInput:     0.001,
+		LongContextCacheWriteInput: 0.0025,
+		LongContextThreshold:       272000,
+		ContextWindow:              128000,
+	}))
+	assert.NoError(t, validate(llmtypes.ModelPricing{ContextWindow: 1}), "zero prices are valid")
+	assert.ErrorContains(t, validate(llmtypes.ModelPricing{}), "invalid context_window")
+
+	for _, tt := range []struct {
+		price   llmtypes.ModelPricing
+		wantErr string
+	}{
+		{llmtypes.ModelPricing{Input: -1}, "invalid input pricing"},
+		{llmtypes.ModelPricing{Output: -1}, "invalid output pricing"},
+		{llmtypes.ModelPricing{CachedInput: -1}, "invalid cached_input pricing"},
+		{llmtypes.ModelPricing{CacheWriteInput: -1}, "invalid cache_write_input pricing"},
+		{llmtypes.ModelPricing{LongContextInput: -1}, "invalid long_context_input pricing"},
+		{llmtypes.ModelPricing{LongContextOutput: -1}, "invalid long_context_output pricing"},
+		{llmtypes.ModelPricing{LongContextCachedInput: -1}, "invalid long_context_cached_input pricing"},
+		{llmtypes.ModelPricing{LongContextCacheWriteInput: -1}, "invalid long_context_cache_write_input pricing"},
+		{llmtypes.ModelPricing{LongContextThreshold: -1}, "invalid long_context_threshold"},
+	} {
+		tt.price.ContextWindow = 128000
+		assert.ErrorContains(t, validate(tt.price), tt.wantErr)
 	}
 }

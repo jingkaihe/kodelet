@@ -55,19 +55,15 @@ func TestChatCompletionsRejectsPersistentReasoning(t *testing.T) {
 }
 
 func TestNewOpenAIThread(t *testing.T) {
-	skipIfNoOpenAIAPIKey(t)
-
-	// Test with default values
-	config := llm.Config{}
-	thread, err := NewOpenAIThread(config)
+	t.Setenv("OPENAI_API_KEY", "test-key")
+	thread, err := NewOpenAIThread(llm.Config{})
 	require.NoError(t, err)
 
 	assert.Equal(t, "gpt-5.5", thread.Config.Model)
 	assert.Equal(t, 8192, thread.Config.MaxTokens)
 	assert.Equal(t, "medium", thread.reasoningEffort)
 
-	// Test with custom values
-	config = llm.Config{
+	config := llm.Config{
 		Model:           "gpt-4o",
 		MaxTokens:       4096,
 		ReasoningEffort: "high",
@@ -87,87 +83,49 @@ func TestOpenAIModelHelpersUsePresetModels(t *testing.T) {
 }
 
 func TestExtractMessages(t *testing.T) {
-	// Simple test case with a few messages
-	messagesJSON := `[
+	raw := []byte(`[
 		{"role": "system", "content": "You are a helpful AI assistant."},
 		{"role": "user", "content": "Hello!"},
-		{"role": "assistant", "content": "Hi there! How can I help you today?"},
-		{"role": "user", "content": "Can you help me with a project?"},
-		{"role": "assistant", "content": "Of course! What kind of project are you working on?"}
-	]`
-
-	messages, err := ExtractMessages([]byte(messagesJSON), nil)
-	assert.NoError(t, err)
-	assert.Len(t, messages, 4) // System message should be filtered out
-
-	// Check first user message
-	assert.Equal(t, "user", messages[0].Role)
-	assert.Equal(t, "Hello!", messages[0].Content)
-
-	// Check first assistant message
-	assert.Equal(t, "assistant", messages[1].Role)
-	assert.Equal(t, "Hi there! How can I help you today?", messages[1].Content)
-
-	// Test with tool calls
-	messagesWithToolsJSON := `[
-		{"role": "system", "content": "You are a helpful AI assistant."},
-		{"role": "user", "content": "What time is it?"},
-		{"role": "assistant", "content": "", "tool_calls": [{"id": "call_123", "function": {"name": "get_time", "arguments": "{}"}}]},
-		{"role": "tool", "content": "10:30 AM", "tool_call_id": "call_123"},
-		{"role": "assistant", "content": "The current time is 10:30 AM."}
-	]`
-
-	messages, err = ExtractMessages([]byte(messagesWithToolsJSON), nil)
-	assert.NoError(t, err)
-	assert.Len(t, messages, 4) // System message should be filtered out, tool message processed
-
-	// Check that tool calls are properly serialized
-	toolCallMessage := messages[1]
-	assert.Equal(t, "assistant", toolCallMessage.Role)
-	assert.Contains(t, toolCallMessage.Content, "get_time") // The content should contain the serialized tool call
+		{"role": "assistant", "content": "Hi there!"},
+		{"role": "user", "content": "Think step by step."},
+		{"role": "assistant", "reasoning_content": "\nstep 1", "content": "done"}
+	]`)
+	messages, err := ExtractMessages(raw, nil)
+	require.NoError(t, err)
+	assert.Equal(t, []llm.Message{
+		{Role: "user", Content: "Hello!"},
+		{Role: "assistant", Content: "Hi there!"},
+		{Role: "user", Content: "Think step by step."},
+		{Role: "assistant", Content: "💭 Thinking: step 1"},
+		{Role: "assistant", Content: "done"},
+	}, messages)
 }
 
-func TestExtractMessagesWithReasoningContent(t *testing.T) {
-	messagesJSON := `[
-		{"role": "system", "content": "You are a helpful AI assistant."},
-		{"role": "user", "content": "hello"},
-		{"role": "assistant", "reasoning_content": "\nstep 1", "content": "done"}
-	]`
-
-	messages, err := ExtractMessages([]byte(messagesJSON), nil)
-	assert.NoError(t, err)
-	require.Len(t, messages, 3)
-
-	assert.Equal(t, "user", messages[0].Role)
-	assert.Equal(t, "hello", messages[0].Content)
+func TestExtractMessagesWithPlainToolResult(t *testing.T) {
+	raw := []byte(`[
+		{"role": "user", "content": "What time is it?"},
+		{"role": "assistant", "tool_calls": [
+			{"id": "call_123", "function": {"name": "get_time", "arguments": "{}"}}
+		]},
+		{"role": "tool", "content": "10:30 AM", "tool_call_id": "call_123"},
+		{"role": "assistant", "content": "The current time is 10:30 AM."}
+	]`)
+	messages, err := ExtractMessages(raw, nil)
+	require.NoError(t, err)
+	require.Len(t, messages, 4)
 	assert.Equal(t, "assistant", messages[1].Role)
-	assert.Equal(t, "💭 Thinking: step 1", messages[1].Content)
+	assert.Contains(t, messages[1].Content, "get_time")
 	assert.Equal(t, "assistant", messages[2].Role)
-	assert.Equal(t, "done", messages[2].Content)
+	assert.Contains(t, messages[2].Content, "10:30 AM")
+	assert.Equal(t, "The current time is 10:30 AM.", messages[3].Content)
 }
 
 func TestExtractMessagesWithImageOnlyMultiContent(t *testing.T) {
-	rawMessages, err := json.Marshal([]openai.ChatCompletionMessage{
-		{
-			Role: openai.ChatMessageRoleUser,
-			MultiContent: []openai.ChatMessagePart{
-				{
-					Type: openai.ChatMessagePartTypeImageURL,
-					ImageURL: &openai.ChatMessageImageURL{
-						URL:    "data:image/png;base64,aGVsbG8=",
-						Detail: openai.ImageURLDetailAuto,
-					},
-				},
-			},
-		},
-	})
+	raw, err := json.Marshal([]openai.ChatCompletionMessage{testImageMessage()})
 	require.NoError(t, err)
-
-	messages, err := ExtractMessages(rawMessages, nil)
+	messages, err := ExtractMessages(raw, nil)
 	require.NoError(t, err)
-	require.Len(t, messages, 1)
-	assert.Equal(t, "user", messages[0].Role)
-	assert.Equal(t, "Inline image input (image/png).", messages[0].Content)
+	assert.Equal(t, []llm.Message{{Role: "user", Content: "Inline image input (image/png)."}}, messages)
 }
 
 func TestOpenAIChatToolResultMessages_AppendsFollowupAfterAllToolResults(t *testing.T) {
@@ -220,8 +178,7 @@ func TestOpenAIChatUndeliveredImageNotes(t *testing.T) {
 }
 
 func TestExtractMessagesWithMultipleToolResults(t *testing.T) {
-	// Test with multiple tool calls and results
-	messagesWithMultipleToolsJSON := `[
+	raw := []byte(`[
 		{"role": "system", "content": "You are a helpful AI assistant."},
 		{"role": "user", "content": "Get weather and time"},
 		{"role": "assistant", "content": "", "tool_calls": [
@@ -231,46 +188,25 @@ func TestExtractMessagesWithMultipleToolResults(t *testing.T) {
 		{"role": "tool", "content": "Current time: 10:30 AM", "tool_call_id": "call_time"},
 		{"role": "tool", "content": "Weather: 72°F, sunny", "tool_call_id": "call_weather"},
 		{"role": "assistant", "content": "Here's the info you requested."}
-	]`
+	]`)
 
 	toolResults := map[string]tooltypes.StructuredToolResult{
-		"call_time": {
-			ToolName:  "get_time",
-			Success:   true,
-			Timestamp: time.Now(),
-			Metadata:  nil,
-		},
-		"call_weather": {
-			ToolName:  "get_weather",
-			Success:   true,
-			Timestamp: time.Now(),
-			Metadata:  nil,
-		},
+		"call_time":    {ToolName: "get_time", Success: true},
+		"call_weather": {ToolName: "get_weather", Success: true},
 	}
 
-	messages, err := ExtractMessages([]byte(messagesWithMultipleToolsJSON), toolResults)
-	assert.NoError(t, err)
-	assert.Len(t, messages, 6) // user + 2 tool calls + 2 tool results + assistant final
-
-	// Check first tool call
-	firstToolCall := messages[1]
-	assert.Equal(t, "assistant", firstToolCall.Role)
-	assert.Contains(t, firstToolCall.Content, "get_time")
-
-	// Check second tool call
-	secondToolCall := messages[2]
-	assert.Equal(t, "assistant", secondToolCall.Role)
-	assert.Contains(t, secondToolCall.Content, "get_weather")
-
-	// Check first tool result uses CLI rendering
-	firstToolResult := messages[3]
-	assert.Equal(t, "assistant", firstToolResult.Role)
-	assert.Contains(t, firstToolResult.Content, "get_time")
-
-	// Check second tool result uses CLI rendering
-	secondToolResult := messages[4]
-	assert.Equal(t, "assistant", secondToolResult.Role)
-	assert.Contains(t, secondToolResult.Content, "get_weather")
+	messages, err := ExtractMessages(raw, toolResults)
+	require.NoError(t, err)
+	require.Len(t, messages, 6)
+	assert.Equal(t, "Get weather and time", messages[0].Content)
+	for i, name := range []string{"get_time", "get_weather"} {
+		call, result := messages[1+i], messages[3+i]
+		assert.Equal(t, "assistant", call.Role)
+		assert.Contains(t, call.Content, name)
+		assert.Equal(t, "assistant", result.Role)
+		assert.Contains(t, result.Content, name, "structured results use CLI rendering")
+	}
+	assert.Equal(t, "Here's the info you requested.", messages[5].Content)
 }
 
 // Image Processing Tests
@@ -311,440 +247,131 @@ func TestGetImageMediaType(t *testing.T) {
 	}
 }
 
-func TestProcessImageURL(t *testing.T) {
-	skipIfNoOpenAIAPIKey(t)
-
-	thread, err := NewOpenAIThread(llm.Config{})
-	require.NoError(t, err)
-
-	tests := []struct {
-		name        string
-		url         string
-		expectError bool
-		errorMsg    string
-	}{
-		{
-			name:        "Valid HTTPS URL",
-			url:         "https://example.com/image.jpg",
-			expectError: false,
-		},
-		{
-			name:        "Valid HTTPS URL with query params",
-			url:         "https://cdn.example.com/images/photo.png?size=large",
-			expectError: false,
-		},
-		{
-			name:        "Invalid HTTP URL",
-			url:         "http://example.com/image.jpg",
-			expectError: true,
-			errorMsg:    "only HTTPS URLs are supported for security",
-		},
-		{
-			name:        "Invalid FTP URL",
-			url:         "ftp://example.com/image.jpg",
-			expectError: true,
-			errorMsg:    "only HTTPS URLs are supported for security",
-		},
-		{
-			name:        "Malformed URL",
-			url:         "not-a-url",
-			expectError: true,
-			errorMsg:    "only HTTPS URLs are supported for security",
-		},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			part, err := thread.processImageURL(test.url)
-
-			if test.expectError {
-				assert.Error(t, err)
-				assert.Nil(t, part)
-				if test.errorMsg != "" {
-					assert.Contains(t, err.Error(), test.errorMsg)
-				}
-			} else {
-				assert.NoError(t, err)
-				assert.NotNil(t, part)
-				assert.Equal(t, openai.ChatMessagePartTypeImageURL, part.Type)
-				assert.NotNil(t, part.ImageURL)
-				assert.Equal(t, test.url, part.ImageURL.URL)
-				assert.Equal(t, openai.ImageURLDetailAuto, part.ImageURL.Detail)
-			}
-		})
+func testImagePart(url string) openai.ChatMessagePart {
+	return openai.ChatMessagePart{
+		Type:     openai.ChatMessagePartTypeImageURL,
+		ImageURL: &openai.ChatMessageImageURL{URL: url, Detail: openai.ImageURLDetailAuto},
 	}
 }
 
-func TestProcessImageDataURL(t *testing.T) {
-	skipIfNoOpenAIAPIKey(t)
-
-	thread, err := NewOpenAIThread(llm.Config{})
-	require.NoError(t, err)
-
-	// A minimal valid 1x1 PNG image encoded in base64
-	validPNGBase64 := "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
-
-	tests := []struct {
-		name        string
-		dataURL     string
-		expectError bool
-		errorMsg    string
-	}{
-		{
-			name:        "Valid PNG data URL",
-			dataURL:     "data:image/png;base64," + validPNGBase64,
-			expectError: false,
-		},
-		{
-			name:        "Valid JPEG data URL",
-			dataURL:     "data:image/jpeg;base64," + validPNGBase64,
-			expectError: false,
-		},
-		{
-			name:        "Valid GIF data URL",
-			dataURL:     "data:image/gif;base64," + validPNGBase64,
-			expectError: false,
-		},
-		{
-			name:        "Valid WebP data URL",
-			dataURL:     "data:image/webp;base64," + validPNGBase64,
-			expectError: false,
-		},
-		{
-			name:        "Missing data: prefix",
-			dataURL:     "image/png;base64," + validPNGBase64,
-			expectError: true,
-			errorMsg:    "invalid data URL",
-		},
-		{
-			name:        "Empty data URL",
-			dataURL:     "",
-			expectError: true,
-			errorMsg:    "invalid data URL",
-		},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			part, err := thread.processImageDataURL(test.dataURL)
-
-			if test.expectError {
-				assert.Error(t, err)
-				assert.Nil(t, part)
-				if test.errorMsg != "" {
-					assert.Contains(t, err.Error(), test.errorMsg)
-				}
-			} else {
-				assert.NoError(t, err)
-				assert.NotNil(t, part)
-				assert.Equal(t, openai.ChatMessagePartTypeImageURL, part.Type)
-				assert.NotNil(t, part.ImageURL)
-				assert.Equal(t, test.dataURL, part.ImageURL.URL)
-				assert.Equal(t, openai.ImageURLDetailAuto, part.ImageURL.Detail)
-			}
-		})
-	}
-}
-
-func TestProcessImage_DataURLRouting(t *testing.T) {
-	skipIfNoOpenAIAPIKey(t)
-
-	thread, err := NewOpenAIThread(llm.Config{})
-	require.NoError(t, err)
-
-	validPNGBase64 := "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
-
-	tests := []struct {
-		name        string
-		imagePath   string
-		expectError bool
-	}{
-		{
-			name:        "Data URL is routed correctly",
-			imagePath:   "data:image/png;base64," + validPNGBase64,
-			expectError: false,
-		},
-		{
-			name:        "HTTPS URL is routed correctly",
-			imagePath:   "https://example.com/image.jpg",
-			expectError: false,
-		},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			part, err := thread.processImage(test.imagePath)
-
-			if test.expectError {
-				assert.Error(t, err)
-				assert.Nil(t, part)
-			} else {
-				assert.NoError(t, err)
-				assert.NotNil(t, part)
-				assert.Equal(t, openai.ChatMessagePartTypeImageURL, part.Type)
-			}
-		})
-	}
-}
-
-func TestProcessImageFile(t *testing.T) {
-	skipIfNoOpenAIAPIKey(t)
-
-	thread, err := NewOpenAIThread(llm.Config{})
-	require.NoError(t, err)
-
-	// Create temporary test directory
-	tempDir := t.TempDir()
-
-	// Create test files
-	smallImagePath := filepath.Join(tempDir, "small.jpg")
-	largeImagePath := filepath.Join(tempDir, "large.jpg")
-	unsupportedPath := filepath.Join(tempDir, "document.txt")
-
-	// Create a small valid JPEG-like file (just some bytes for testing)
-	smallImageData := []byte("fake-jpeg-data-for-testing")
-	err = os.WriteFile(smallImagePath, smallImageData, 0o644)
-	require.NoError(t, err)
-
-	// Create a large file (exceeding base.MaxImageFileSize)
-	largeImageData := make([]byte, base.MaxImageFileSize+1)
-	err = os.WriteFile(largeImagePath, largeImageData, 0o644)
-	require.NoError(t, err)
-
-	// Create an unsupported file
-	textData := []byte("This is not an image")
-	err = os.WriteFile(unsupportedPath, textData, 0o644)
-	require.NoError(t, err)
-
-	tests := []struct {
-		name        string
-		filePath    string
-		expectError bool
-		errorMsg    string
-	}{
-		{
-			name:        "Valid small image file",
-			filePath:    smallImagePath,
-			expectError: false,
-		},
-		{
-			name:        "File too large",
-			filePath:    largeImagePath,
-			expectError: true,
-			errorMsg:    "image file too large",
-		},
-		{
-			name:        "Unsupported file format",
-			filePath:    unsupportedPath,
-			expectError: true,
-			errorMsg:    "unsupported image format",
-		},
-		{
-			name:        "Non-existent file",
-			filePath:    filepath.Join(tempDir, "nonexistent.jpg"),
-			expectError: true,
-			errorMsg:    "image file not found",
-		},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			part, err := thread.processImageFile(test.filePath)
-
-			if test.expectError {
-				assert.Error(t, err)
-				assert.Nil(t, part)
-				if test.errorMsg != "" {
-					assert.Contains(t, err.Error(), test.errorMsg)
-				}
-			} else {
-				assert.NoError(t, err)
-				assert.NotNil(t, part)
-				assert.Equal(t, openai.ChatMessagePartTypeImageURL, part.Type)
-				assert.NotNil(t, part.ImageURL)
-				assert.Contains(t, part.ImageURL.URL, "data:image/jpeg;base64,")
-				assert.Equal(t, openai.ImageURLDetailAuto, part.ImageURL.Detail)
-			}
-		})
+func testImageMessage() openai.ChatCompletionMessage {
+	return openai.ChatCompletionMessage{
+		Role:         openai.ChatMessageRoleUser,
+		MultiContent: []openai.ChatMessagePart{testImagePart("data:image/png;base64,aGVsbG8=")},
 	}
 }
 
 func TestProcessImage(t *testing.T) {
-	skipIfNoOpenAIAPIKey(t)
+	thread := &Thread{}
+	dir := t.TempDir()
+	png := filepath.Join(dir, "test.png")
+	jpeg := filepath.Join(dir, "test.jpg")
+	require.NoError(t, os.WriteFile(png, []byte("hello"), 0o600))
+	require.NoError(t, os.WriteFile(jpeg, []byte("hello"), 0o600))
 
-	thread, err := NewOpenAIThread(llm.Config{})
-	require.NoError(t, err)
-
-	// Create temporary test file
-	tempDir := t.TempDir()
-	testImagePath := filepath.Join(tempDir, "test.png")
-	imageData := []byte("fake-png-data-for-testing")
-	err = os.WriteFile(testImagePath, imageData, 0o644)
-	require.NoError(t, err)
-
-	tests := []struct {
-		name        string
-		imagePath   string
-		expectError bool
-		errorMsg    string
+	const remote = "https://example.com/image.jpg"
+	const query = "https://cdn.example.com/images/photo.png?size=large"
+	for _, tt := range []struct {
+		name, input, wantURL string
 	}{
-		{
-			name:        "HTTPS URL",
-			imagePath:   "https://example.com/image.jpg",
-			expectError: false,
-		},
-		{
-			name:        "File URL",
-			imagePath:   "file://" + testImagePath,
-			expectError: false,
-		},
-		{
-			name:        "Local file path",
-			imagePath:   testImagePath,
-			expectError: false,
-		},
-		{
-			name:        "HTTP URL (should fail)",
-			imagePath:   "http://example.com/image.jpg",
-			expectError: true,
-			errorMsg:    "only HTTPS URLs are supported for security",
-		},
-		{
-			name:        "Non-existent local file",
-			imagePath:   filepath.Join(tempDir, "nonexistent.jpg"),
-			expectError: true,
-			errorMsg:    "image file not found",
-		},
+		{"HTTPS", remote, remote},
+		{"HTTPS with query", query, query},
+		{"local path", png, "data:image/png;base64,aGVsbG8="},
+		{"file URL", "file://" + png, "data:image/png;base64,aGVsbG8="},
+		{"JPEG", jpeg, "data:image/jpeg;base64,aGVsbG8="},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			part, err := thread.processImage(tt.input)
+			require.NoError(t, err)
+			require.NotNil(t, part)
+			assert.Equal(t, testImagePart(tt.wantURL), *part)
+		})
 	}
 
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			part, err := thread.processImage(test.imagePath)
-
-			if test.expectError {
-				assert.Error(t, err)
-				assert.Nil(t, part)
-				if test.errorMsg != "" {
-					assert.Contains(t, err.Error(), test.errorMsg)
-				}
-			} else {
-				assert.NoError(t, err)
-				assert.NotNil(t, part)
-				assert.Equal(t, openai.ChatMessagePartTypeImageURL, part.Type)
-				assert.NotNil(t, part.ImageURL)
-			}
+	for _, format := range []string{"png", "jpeg", "gif", "webp"} {
+		t.Run("inline "+format, func(t *testing.T) {
+			url := "data:image/" + format + ";base64,aGVsbG8="
+			part, err := thread.processImage(url)
+			require.NoError(t, err)
+			require.NotNil(t, part)
+			assert.Equal(t, testImagePart(url), *part)
 		})
 	}
 }
 
-func TestAddUserMessageWithImages(t *testing.T) {
-	skipIfNoOpenAIAPIKey(t)
+func TestProcessImageErrors(t *testing.T) {
+	thread := &Thread{}
+	dir := t.TempDir()
+	large := filepath.Join(dir, "large.jpg")
+	unsupported := filepath.Join(dir, "document.txt")
+	require.NoError(t, os.WriteFile(large, nil, 0o600))
+	require.NoError(t, os.Truncate(large, base.MaxImageFileSize+1))
+	require.NoError(t, os.WriteFile(unsupported, []byte("not an image"), 0o600))
 
-	thread, err := NewOpenAIThread(llm.Config{})
-	require.NoError(t, err)
-
-	// Create temporary test files
-	tempDir := t.TempDir()
-	validImagePath := filepath.Join(tempDir, "valid.jpg")
-	invalidImagePath := filepath.Join(tempDir, "invalid.txt")
-
-	// Create a valid image file
-	imageData := []byte("fake-jpeg-data-for-testing")
-	err = os.WriteFile(validImagePath, imageData, 0o644)
-	require.NoError(t, err)
-
-	// Create an invalid file
-	textData := []byte("This is not an image")
-	err = os.WriteFile(invalidImagePath, textData, 0o644)
-	require.NoError(t, err)
-
-	tests := []struct {
-		name              string
-		message           string
-		imagePaths        []string
-		expectedPartCount int
-		expectedLastType  openai.ChatMessagePartType
-		expectedLastText  string
+	const insecure = "only HTTPS URLs are supported for security"
+	for _, tt := range []struct {
+		input, wantErr string
 	}{
-		{
-			name:              "Text only message",
-			message:           "Hello, world!",
-			imagePaths:        []string{},
-			expectedPartCount: 1,
-			expectedLastType:  openai.ChatMessagePartTypeText,
-			expectedLastText:  "Hello, world!",
-		},
-		{
-			name:              "Text with valid image",
-			message:           "Analyze this image",
-			imagePaths:        []string{validImagePath},
-			expectedPartCount: 2,
-			expectedLastType:  openai.ChatMessagePartTypeText,
-			expectedLastText:  "Analyze this image",
-		},
-		{
-			name:              "Text with HTTPS URL",
-			message:           "Look at this",
-			imagePaths:        []string{"https://example.com/image.jpg"},
-			expectedPartCount: 2,
-			expectedLastType:  openai.ChatMessagePartTypeText,
-			expectedLastText:  "Look at this",
-		},
-		{
-			name:              "Text with multiple valid images",
-			message:           "Compare these",
-			imagePaths:        []string{validImagePath, "https://example.com/image.jpg"},
-			expectedPartCount: 3,
-			expectedLastType:  openai.ChatMessagePartTypeText,
-			expectedLastText:  "Compare these",
-		},
-		{
-			name:              "Text with invalid image (should only have text)",
-			message:           "This should work",
-			imagePaths:        []string{invalidImagePath},
-			expectedPartCount: 1, // Invalid image should be skipped
-			expectedLastType:  openai.ChatMessagePartTypeText,
-			expectedLastText:  "This should work",
-		},
-		{
-			name:              "Text with mix of valid and invalid images",
-			message:           "Mixed content",
-			imagePaths:        []string{invalidImagePath, validImagePath, "https://example.com/image.jpg"},
-			expectedPartCount: 3, // Text + 2 valid images (invalid one skipped)
-			expectedLastType:  openai.ChatMessagePartTypeText,
-			expectedLastText:  "Mixed content",
-		},
+		{"http://example.com/image.jpg", insecure},
+		{large, "image file too large"},
+		{unsupported, "unsupported image format"},
+		{filepath.Join(dir, "missing.png"), "image file not found"},
+	} {
+		part, err := thread.processImage(tt.input)
+		assert.ErrorContains(t, err, tt.wantErr, tt.input)
+		assert.Nil(t, part)
 	}
 
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			initialMessageCount := len(thread.messages)
+	// Exercise each validator directly for inputs the router wouldn't send to it.
+	for _, url := range []string{"http://example.com/image.jpg", "ftp://example.com/image.jpg", "not-a-url"} {
+		part, err := thread.processImageURL(url)
+		assert.ErrorContains(t, err, insecure, url)
+		assert.Nil(t, part)
+	}
+	for _, url := range []string{"image/png;base64,aGVsbG8=", ""} {
+		part, err := thread.processImageDataURL(url)
+		assert.ErrorContains(t, err, "invalid data URL", url)
+		assert.Nil(t, part)
+	}
+}
 
-			thread.AddUserMessage(context.Background(), test.message, test.imagePaths...)
+func TestAddUserMessageWithImages(t *testing.T) {
+	dir := t.TempDir()
+	valid := filepath.Join(dir, "valid.jpg")
+	invalid := filepath.Join(dir, "invalid.txt")
+	require.NoError(t, os.WriteFile(valid, []byte("hello"), 0o600))
+	require.NoError(t, os.WriteFile(invalid, []byte("not an image"), 0o600))
+	const remote = "https://example.com/image.jpg"
+	const local = "data:image/jpeg;base64,aGVsbG8="
+	many := make([]string, base.MaxImageCount+1)
+	for i := range many {
+		many[i] = fmt.Sprintf("https://example.com/image%d.jpg", i)
+	}
 
-			// Check that a message was added
-			assert.Equal(t, initialMessageCount+1, len(thread.messages))
-
-			// Get the last message (the one we just added)
-			lastMessage := thread.messages[len(thread.messages)-1]
-
-			// Check message properties
-			assert.Equal(t, openai.ChatMessageRoleUser, lastMessage.Role)
-			assert.Len(t, lastMessage.MultiContent, test.expectedPartCount)
-
-			// Check last part (should always be text)
-			if len(lastMessage.MultiContent) > 0 {
-				lastPart := lastMessage.MultiContent[len(lastMessage.MultiContent)-1]
-				assert.Equal(t, test.expectedLastType, lastPart.Type)
-				assert.Equal(t, test.expectedLastText, lastPart.Text)
+	for _, tt := range []struct {
+		name            string
+		paths, wantURLs []string
+	}{
+		{"text only", nil, nil},
+		{"local", []string{valid}, []string{local}},
+		{"remote", []string{remote}, []string{remote}},
+		{"multiple", []string{valid, remote}, []string{local, remote}},
+		{"invalid skipped", []string{invalid}, nil},
+		{"mixed", []string{invalid, valid, remote}, []string{local, remote}},
+		{"limit", many, many[:base.MaxImageCount]},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			thread := createTestThread()
+			thread.AddUserMessage(t.Context(), "Describe this", tt.paths...)
+			require.Len(t, thread.messages, 1)
+			msg := thread.messages[0]
+			assert.Equal(t, openai.ChatMessageRoleUser, msg.Role)
+			require.Len(t, msg.MultiContent, len(tt.wantURLs)+1)
+			for i, url := range tt.wantURLs {
+				assert.Equal(t, testImagePart(url), msg.MultiContent[i])
 			}
-
-			// Check that preceding parts are images if expected
-			for i := 0; i < len(lastMessage.MultiContent)-1; i++ {
-				part := lastMessage.MultiContent[i]
-				assert.Equal(t, openai.ChatMessagePartTypeImageURL, part.Type)
-				assert.NotNil(t, part.ImageURL)
-			}
+			text := openai.ChatMessagePart{Type: openai.ChatMessagePartTypeText, Text: "Describe this"}
+			assert.Equal(t, text, msg.MultiContent[len(tt.wantURLs)])
 		})
 	}
 }
@@ -758,42 +385,6 @@ func TestAddAssistantMessage(t *testing.T) {
 	require.Len(t, thread.messages, 1)
 	assert.Equal(t, openai.ChatMessageRoleAssistant, thread.messages[0].Role)
 	assert.Equal(t, "Direct response", thread.messages[0].Content)
-}
-
-func TestAddUserMessageWithTooManyImages(t *testing.T) {
-	skipIfNoOpenAIAPIKey(t)
-
-	thread, err := NewOpenAIThread(llm.Config{})
-	require.NoError(t, err)
-
-	// Create more image paths than the maximum allowed
-	imagePaths := make([]string, base.MaxImageCount+5)
-	for i := 0; i < len(imagePaths); i++ {
-		imagePaths[i] = "https://example.com/image" + string(rune('0'+i)) + ".jpg"
-	}
-
-	initialMessageCount := len(thread.messages)
-	thread.AddUserMessage(context.Background(), "Too many images", imagePaths...)
-
-	// Check that a message was added
-	assert.Equal(t, initialMessageCount+1, len(thread.messages))
-
-	// Get the last message
-	lastMessage := thread.messages[len(thread.messages)-1]
-
-	// Should have text + base.MaxImageCount images
-	expectedPartCount := 1 + base.MaxImageCount
-	assert.Equal(t, expectedPartCount, len(lastMessage.MultiContent))
-
-	// Last part should be text
-	lastPartIndex := len(lastMessage.MultiContent) - 1
-	assert.Equal(t, openai.ChatMessagePartTypeText, lastMessage.MultiContent[lastPartIndex].Type)
-	assert.Equal(t, "Too many images", lastMessage.MultiContent[lastPartIndex].Text)
-
-	// Preceding parts should be images
-	for i := 0; i < len(lastMessage.MultiContent)-1; i++ {
-		assert.Equal(t, openai.ChatMessagePartTypeImageURL, lastMessage.MultiContent[i].Type)
-	}
 }
 
 func TestProcessPendingSteerWithImages(t *testing.T) {
@@ -825,91 +416,27 @@ func TestProcessPendingSteerWithImages(t *testing.T) {
 	assert.False(t, hasPending)
 }
 
-func TestConstants(t *testing.T) {
-	// Test that constants are set to expected values (now in base package)
-	assert.Equal(t, 5*1024*1024, base.MaxImageFileSize)
-	assert.Equal(t, 10, base.MaxImageCount)
-}
-
 func TestShouldAutoCompactOpenAI(t *testing.T) {
-	tests := []struct {
-		name                 string
-		compactRatio         float64
-		currentContextWindow int
-		maxContextWindow     int
-		expectedResult       bool
+	for _, tt := range []struct {
+		name         string
+		ratio        float64
+		current, max int
+		want         bool
 	}{
-		{
-			name:                 "should compact when ratio exceeded",
-			compactRatio:         0.8,
-			currentContextWindow: 80,
-			maxContextWindow:     100,
-			expectedResult:       true,
-		},
-		{
-			name:                 "should not compact when ratio not exceeded",
-			compactRatio:         0.8,
-			currentContextWindow: 70,
-			maxContextWindow:     100,
-			expectedResult:       false,
-		},
-		{
-			name:                 "should not compact when ratio is zero",
-			compactRatio:         0.0,
-			currentContextWindow: 90,
-			maxContextWindow:     100,
-			expectedResult:       false,
-		},
-		{
-			name:                 "should not compact when ratio is negative",
-			compactRatio:         -0.5,
-			currentContextWindow: 90,
-			maxContextWindow:     100,
-			expectedResult:       false,
-		},
-		{
-			name:                 "should not compact when ratio is greater than 1",
-			compactRatio:         1.5,
-			currentContextWindow: 90,
-			maxContextWindow:     100,
-			expectedResult:       false,
-		},
-		{
-			name:                 "should not compact when max context window is zero",
-			compactRatio:         0.8,
-			currentContextWindow: 80,
-			maxContextWindow:     0,
-			expectedResult:       false,
-		},
-		{
-			name:                 "should compact when ratio is exactly at threshold",
-			compactRatio:         0.8,
-			currentContextWindow: 80,
-			maxContextWindow:     100,
-			expectedResult:       true,
-		},
-		{
-			name:                 "should compact when ratio is 1.0 and context is full",
-			compactRatio:         1.0,
-			currentContextWindow: 100,
-			maxContextWindow:     100,
-			expectedResult:       true,
-		},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			skipIfNoOpenAIAPIKey(t)
-
-			thread, err := NewOpenAIThread(llm.Config{})
-			require.NoError(t, err)
-
-			// Mock the usage stats
-			thread.Usage.CurrentContextWindow = test.currentContextWindow
-			thread.Usage.MaxContextWindow = test.maxContextWindow
-
-			result := thread.ShouldAutoCompact(test.compactRatio)
-			assert.Equal(t, test.expectedResult, result)
+		{"below threshold", 0.8, 79, 100, false},
+		{"at threshold", 0.8, 80, 100, true},
+		{"above threshold", 0.8, 81, 100, true},
+		{"disabled", 0, 90, 100, false},
+		{"negative ratio", -0.5, 90, 100, false},
+		{"ratio above one", 1.5, 90, 100, false},
+		{"unknown window", 0.8, 80, 0, false},
+		{"full window", 1, 100, 100, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			thread := createTestThread()
+			thread.Usage.CurrentContextWindow = tt.current
+			thread.Usage.MaxContextWindow = tt.max
+			assert.Equal(t, tt.want, thread.ShouldAutoCompact(tt.ratio))
 		})
 	}
 }
@@ -1002,121 +529,32 @@ func TestCompactContextIntegrationOpenAI(t *testing.T) {
 }
 
 func TestIsRetryableError(t *testing.T) {
-	tests := []struct {
-		name     string
-		err      error
-		expected bool
+	for _, tt := range []struct {
+		status int
+		retry  bool
 	}{
-		{
-			name:     "nil error should not be retryable",
-			err:      nil,
-			expected: false,
-		},
-		{
-			name: "4xx API error should be retryable",
-			err: &openai.APIError{
-				HTTPStatusCode: 400,
-				Message:        "Bad Request",
-			},
-			expected: true,
-		},
-		{
-			name: "5xx API error should be retryable",
-			err: &openai.APIError{
-				HTTPStatusCode: 500,
-				Message:        "Internal Server Error",
-			},
-			expected: true,
-		},
-		{
-			name: "429 rate limit should be retryable",
-			err: &openai.APIError{
-				HTTPStatusCode: 429,
-				Message:        "Rate limit exceeded",
-			},
-			expected: true,
-		},
-		{
-			name: "3xx API error should not be retryable",
-			err: &openai.APIError{
-				HTTPStatusCode: 301,
-				Message:        "Moved Permanently",
-			},
-			expected: false,
-		},
-		{
-			name: "2xx API error should not be retryable",
-			err: &openai.APIError{
-				HTTPStatusCode: 200,
-				Message:        "OK",
-			},
-			expected: false,
-		},
-		{
-			name:     "request error should be retryable",
-			err:      &openai.RequestError{Err: errors.New("connection failed")},
-			expected: true,
-		},
-		{
-			name:     "context canceled should not be retryable",
-			err:      context.Canceled,
-			expected: false,
-		},
-		{
-			name:     "context deadline exceeded should not be retryable",
-			err:      context.DeadlineExceeded,
-			expected: false,
-		},
-		{
-			name:     "generic error should not be retryable",
-			err:      errors.New("some other error"),
-			expected: false,
-		},
+		{200, false},
+		{301, false},
+		{399, false},
+		{400, true},
+		{404, true},
+		{429, true},
+		{499, true},
+		{500, true},
+		{599, true},
+		{600, false},
+	} {
+		err := &openai.APIError{HTTPStatusCode: tt.status}
+		assert.Equal(t, tt.retry, isRetryableError(err), "HTTP %d", tt.status)
 	}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := isRetryableError(tt.err)
-			assert.Equal(t, tt.expected, result)
-		})
-	}
-}
-
-func TestIsRetryableError_EdgeCases(t *testing.T) {
-	t.Run("API error at boundary values", func(t *testing.T) {
-		// Test edge cases for status code boundaries
-		tests := []struct {
-			statusCode int
-			expected   bool
-		}{
-			{399, false}, // Just below 4xx
-			{400, true},  // Start of 4xx
-			{404, true},  // Common 4xx
-			{499, true},  // End of 4xx
-			{500, true},  // Start of 5xx
-			{599, true},  // End of 5xx
-			{600, false}, // Just above 5xx
-		}
-
-		for _, tt := range tests {
-			err := &openai.APIError{
-				HTTPStatusCode: tt.statusCode,
-				Message:        "Test error",
-			}
-			result := isRetryableError(err)
-			assert.Equal(t, tt.expected, result, "Status code %d should return %v", tt.statusCode, tt.expected)
-		}
-	})
-
-	t.Run("wrapped context errors", func(t *testing.T) {
-		// Test wrapped context errors
-		wrappedCanceled := errors.New("operation failed: context canceled")
-		assert.False(t, isRetryableError(wrappedCanceled), "Wrapped context errors should not be retryable based on error content")
-
-		// But context errors should be detected properly when unwrapped
-		assert.False(t, isRetryableError(context.Canceled))
-		assert.False(t, isRetryableError(context.DeadlineExceeded))
-	})
+	requestErr := &openai.RequestError{Err: errors.New("connection failed")}
+	assert.True(t, isRetryableError(requestErr))
+	assert.False(t, isRetryableError(nil))
+	assert.False(t, isRetryableError(context.Canceled))
+	assert.False(t, isRetryableError(context.DeadlineExceeded))
+	assert.False(t, isRetryableError(errors.New("operation failed: context canceled")))
+	assert.False(t, isRetryableError(errors.New("some other error")))
 }
 
 func TestGetPromptCacheHeaders(t *testing.T) {
@@ -1403,7 +841,12 @@ func TestOpenAIThreadDeterministicHelperBranches(t *testing.T) {
 	thread.messages = []openai.ChatCompletionMessage{
 		{Role: openai.ChatMessageRoleSystem, Content: "system"},
 		{Role: openai.ChatMessageRoleUser, Content: "hello"},
-		{Role: openai.ChatMessageRoleAssistant, ToolCalls: []openai.ToolCall{{ID: "call-1", Type: openai.ToolTypeFunction, Function: openai.FunctionCall{Name: "bash", Arguments: `{"command":"pwd"}`}}}},
+		{
+			Role: openai.ChatMessageRoleAssistant,
+			ToolCalls: []openai.ToolCall{
+				testToolCall("call-1", "bash", `{"command":"pwd"}`),
+			},
+		},
 		{Role: openai.ChatMessageRoleTool, ToolCallID: "call-1", Content: "ok"},
 	}
 	messages, err := thread.GetMessages()
@@ -1425,32 +868,7 @@ func TestOpenAIThreadDeterministicHelperBranches(t *testing.T) {
 	assert.Nil(t, followup)
 }
 
-func TestOpenAIProcessImageAndClientHelpers(t *testing.T) {
-	thread := &Thread{}
-
-	urlPart, err := thread.processImageURL("https://example.com/image.png")
-	require.NoError(t, err)
-	require.NotNil(t, urlPart.ImageURL)
-	assert.Equal(t, "https://example.com/image.png", urlPart.ImageURL.URL)
-	assert.Equal(t, openai.ChatMessagePartTypeImageURL, urlPart.Type)
-
-	_, err = thread.processImageURL("http://example.com/insecure.png")
-	require.Error(t, err)
-
-	dataPart, err := thread.processImageDataURL("data:image/png;base64,aGVsbG8=")
-	require.NoError(t, err)
-	assert.Equal(t, "data:image/png;base64,aGVsbG8=", dataPart.ImageURL.URL)
-
-	tmpDir := t.TempDir()
-	imagePath := filepath.Join(tmpDir, "pixel.png")
-	require.NoError(t, os.WriteFile(imagePath, []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}, 0o644))
-	filePart, err := thread.processImageFile(imagePath)
-	require.NoError(t, err)
-	require.NotNil(t, filePart.ImageURL)
-	assert.True(t, strings.HasPrefix(filePart.ImageURL.URL, "data:image/png;base64,"))
-	_, err = thread.processImageFile(filepath.Join(tmpDir, "missing.png"))
-	require.Error(t, err)
-
+func TestOpenAIClientHelpers(t *testing.T) {
 	injecting := &headerInjectingHTTPClient{
 		base: roundTripHTTPDoer(func(req *http.Request) (*http.Response, error) {
 			assert.Equal(t, "original", req.Header.Get("X-Original"))
@@ -1468,7 +886,7 @@ func TestOpenAIProcessImageAndClientHelpers(t *testing.T) {
 
 	t.Setenv("OPENAI_API_KEY", "test-key")
 	cfg := llm.Config{OpenAI: &llm.OpenAIConfig{BaseURL: "https://openai.example/v1"}}
-	thread = &Thread{Thread: base.NewThread(cfg, "conv-helper")}
+	thread := &Thread{Thread: base.NewThread(cfg, "conv-helper")}
 	clientConfig := thread.buildClientConfig()
 	assert.Equal(t, "https://openai.example/v1", clientConfig.BaseURL)
 	require.NotNil(t, clientConfig.HTTPClient)
