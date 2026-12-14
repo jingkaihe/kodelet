@@ -4,6 +4,8 @@
 
 Internal cleanup of `kodelet chat` and the Web UI, with no behavior changes. The TUI drops its unused local execution code, including the deprecated `tui.Config.Remote` field.
 
+Anthropic, Google Gemini, and OpenAI (Chat Completions and Responses) now share one agent loop and common code for saving conversations and exporting transcripts. No configuration changes or conversation migrations are required.
+
 ## 0.9.1
 
 Added [persistent reasoning](docs/MANUAL.md#persistent-reasoning) for `gpt-6.3-astra` on Codex: the model keeps working on a task and checking its results for up to 24 hours per message. Select `persistent` with `Ctrl+Y`, in the Web UI effort picker, or with `--reasoning-effort persistent`.
