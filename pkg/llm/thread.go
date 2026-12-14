@@ -6,6 +6,7 @@ package llm
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"strings"
 
 	"github.com/jingkaihe/kodelet/pkg/conversations"
@@ -26,13 +27,8 @@ var defaultModelAliases = map[string]string{
 }
 
 func withDefaultModelAliases(aliases map[string]string) map[string]string {
-	merged := make(map[string]string, len(defaultModelAliases)+len(aliases))
-	for alias, model := range defaultModelAliases {
-		merged[alias] = model
-	}
-	for alias, model := range aliases {
-		merged[alias] = model
-	}
+	merged := maps.Clone(defaultModelAliases)
+	maps.Copy(merged, aliases)
 	return merged
 }
 

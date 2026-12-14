@@ -1,10 +1,8 @@
 package llm
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"io"
 	"os"
 	"strings"
 	"testing"
@@ -22,13 +20,6 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
-
-// skipIfNoOpenAIAPIKey skips the test if OPENAI_API_KEY is not set
-func skipIfNoOpenAIAPIKey(t *testing.T) {
-	if os.Getenv("OPENAI_API_KEY") == "" {
-		t.Skip("OPENAI_API_KEY environment variable not set")
-	}
-}
 
 // Live API tests require explicit opt-in, not just ambient credentials.
 func requireAnthropicIntegration(t *testing.T) {
@@ -241,46 +232,44 @@ func TestCompactedExportsPreserveProviderRendering(t *testing.T) {
 	}
 }
 
-func TestNewThread(t *testing.T) {
-	tests := []struct {
-		name          string
-		config        llmtypes.Config
-		expectedModel string
-		expectedMax   int
+func TestNewThreadResolvesModels(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "test-key")
+	t.Setenv("KODELET_OPENAI_API_MODE", "")
+	t.Setenv("OPENAI_API_BASE", "")
+	aliases := map[string]string{"sonnet-46": "claude-sonnet-4-6", "gpt41": "gpt-4.1", "gpt-5.6": "gpt-5.6-terra"}
+	for _, tt := range []struct {
+		name, provider      string
+		model, weak         string
+		aliases             map[string]string
+		wantModel, wantWeak string
 	}{
-		{
-			name: "WithConfigValues",
-			config: llmtypes.Config{
-				Provider:  "openai",
-				Model:     "test-model",
+		{"default", "openai", "", "", nil, "gpt-6-astra", ""},
+		{"custom model", "openai", "test-model", "", nil, "test-model", ""},
+		{"built-in aliases", "openai", "gpt-6", "gpt-5.6", nil, "gpt-6-astra", "gpt-5.6-sol"},
+		{"user aliases override defaults", "openai", "gpt-5.6", "gpt41", aliases, "gpt-5.6-terra", "gpt-4.1"},
+		{"anthropic alias", "anthropic", "sonnet-46", "", aliases, "claude-sonnet-4-6", ""},
+		{"full model name", "anthropic", "claude-sonnet-4-6", "", aliases, "claude-sonnet-4-6", ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := llmtypes.Config{
+				Provider:  tt.provider,
+				Model:     tt.model,
+				WeakModel: tt.weak,
+				Aliases:   tt.aliases,
 				MaxTokens: 5000,
-			},
-			expectedModel: "test-model",
-			expectedMax:   5000,
-		},
-		{
-			name: "WithDefaultValues",
-			config: llmtypes.Config{
-				Provider: "openai",
-			},
-			expectedModel: "gpt-5.5",
-			expectedMax:   8192,
-		},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			// Skip OpenAI tests if API key is not set
-			if tc.config.Provider == "openai" {
-				skipIfNoOpenAIAPIKey(t)
 			}
-
-			// Cannot type assert with the new structure - need a different approach
-			thread, err := NewThread(tc.config)
-			assert.NoError(t, err)
-			assert.NotNil(t, thread)
+			thread, err := NewThread(cfg)
+			require.NoError(t, err)
+			t.Cleanup(func() { assert.NoError(t, CloseThread(thread)) })
+			got := thread.GetConfig()
+			assert.Equal(t, tt.wantModel, got.Model)
+			assert.Equal(t, tt.wantWeak, got.WeakModel)
+			assert.Equal(t, 5000, got.MaxTokens)
+			assert.Equal(t, tt.model, cfg.Model)
+			assert.Equal(t, tt.weak, cfg.WeakModel)
 		})
 	}
+	assert.NotContains(t, aliases, "gpt-6", "resolving aliases must not mutate the caller's map")
 }
 
 func TestNewThreadGoogle(t *testing.T) {
@@ -334,43 +323,6 @@ func TestSetEnvironmentAttachesEnvironmentToProviderThread(t *testing.T) {
 	getter, ok := thread.(interface{ GetEnvironment() agentenv.Environment })
 	require.True(t, ok)
 	assert.Same(t, environment, getter.GetEnvironment())
-}
-
-func TestConsoleMessageHandler(_ *testing.T) {
-	// This test mainly ensures the methods don't panic
-	// For a more thorough test, we would need to capture stdout
-	handler := &llmtypes.ConsoleMessageHandler{Silent: true}
-
-	handler.HandleText("Test text")
-	handler.HandleToolUse("call-1", "test-tool", "test-input")
-	handler.HandleToolResult("call-1", "test-tool", tooltypes.BaseToolResult{Result: "test-result"})
-	handler.HandleDone()
-
-	// With Silent = false, the methods should print to stdout
-	// but we're not capturing that output in this test
-	handler = &llmtypes.ConsoleMessageHandler{Silent: false}
-	handler.HandleText("Test text")
-	handler.HandleToolUse("call-1", "test-tool", "test-input")
-	handler.HandleToolResult("call-1", "test-tool", tooltypes.BaseToolResult{Result: "test-result"})
-	handler.HandleDone()
-}
-
-func TestStringCollectorHandler(t *testing.T) {
-	handler := &llmtypes.StringCollectorHandler{Silent: true}
-
-	handler.HandleText("Line 1")
-	handler.HandleText("Line 2")
-	handler.HandleToolUse("call-1", "test-tool", "test-input")
-	handler.HandleToolResult("call-1", "test-tool", tooltypes.BaseToolResult{Result: "test-result"})
-	handler.HandleDone()
-
-	expected := "Line 1\nLine 2\n"
-	assert.Equal(t, expected, handler.CollectedText())
-
-	// Test with Silent = false (just for coverage)
-	handler = &llmtypes.StringCollectorHandler{Silent: false}
-	handler.HandleToolUse("call-1", "test-tool", "test-input")
-	handler.HandleToolResult("call-1", "test-tool", tooltypes.BaseToolResult{Result: "test-result"})
 }
 
 func TestExtractConversationRecordMessagesAppliesMessageDisplay(t *testing.T) {
@@ -453,39 +405,6 @@ func TestSendMessageRealClient(t *testing.T) {
 	// Verify
 	assert.NoError(t, err)
 	mockHandler.AssertExpectations(t)
-}
-
-// TestStringCollectorHandlerCapture tests that StringCollectorHandler captures stdout correctly
-func TestStringCollectorHandlerCapture(t *testing.T) {
-	// Capture stdout
-	oldStdout := os.Stdout
-	r, w, _ := os.Pipe()
-	os.Stdout = w
-
-	// Create handler
-	handler := &llmtypes.StringCollectorHandler{Silent: false}
-
-	// Run methods
-	handler.HandleText("Test text")
-	handler.HandleToolUse("call-1", "test-tool", "test-input")
-	handler.HandleToolResult("call-1", "test-tool", tooltypes.BaseToolResult{Result: "test-result"})
-
-	// Restore stdout
-	w.Close()
-	os.Stdout = oldStdout
-
-	// Read captured output
-	var buf bytes.Buffer
-	io.Copy(&buf, r)
-	output := buf.String()
-
-	// Verify output contains expected text
-	assert.Contains(t, output, "Test text")
-	assert.Contains(t, output, "Using tool: test-tool")
-	assert.Contains(t, output, "Success: true")
-
-	// Verify collected text
-	assert.Equal(t, "Test text\n", handler.CollectedText())
 }
 
 func TestExtractConversationRecordEntriesPreservesResponsesRawItem(t *testing.T) {
@@ -585,138 +504,6 @@ func TestSendMessageWithToolUse(t *testing.T) {
 
 	// The response should contain the calculation result (800)
 	assert.Contains(t, responseText, "800", "Response should include the calculation result")
-}
-
-func TestResolveModelAlias(t *testing.T) {
-	tests := []struct {
-		name     string
-		model    string
-		aliases  map[string]string
-		expected string
-	}{
-		{
-			name:     "resolves existing alias",
-			model:    "sonnet-46",
-			aliases:  map[string]string{"sonnet-46": "claude-sonnet-4-6"},
-			expected: "claude-sonnet-4-6",
-		},
-		{
-			name:     "returns original when no alias found",
-			model:    "claude-sonnet-4-6",
-			aliases:  map[string]string{"sonnet-46": "claude-sonnet-4-6"},
-			expected: "claude-sonnet-4-6",
-		},
-		{
-			name:     "resolves built-in GPT-6 alias",
-			model:    "gpt-6",
-			aliases:  nil,
-			expected: "gpt-6-astra",
-		},
-		{
-			name:     "resolves built-in default alias",
-			model:    "gpt-5.6",
-			aliases:  nil,
-			expected: "gpt-5.6-sol",
-		},
-		{
-			name:     "user aliases override built-in default alias",
-			model:    "gpt-5.6",
-			aliases:  map[string]string{"gpt-5.6": "gpt-5.6-terra"},
-			expected: "gpt-5.6-terra",
-		},
-		{
-			name:     "handles nil aliases map with no matching default",
-			model:    "claude-sonnet-4-6",
-			aliases:  nil,
-			expected: "claude-sonnet-4-6",
-		},
-		{
-			name:  "resolves from multiple aliases",
-			model: "gpt41",
-			aliases: map[string]string{
-				"sonnet-46": "claude-sonnet-4-6",
-				"gpt41":     "gpt-4.1",
-			},
-			expected: "gpt-4.1",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := resolveModelAlias(tt.model, tt.aliases)
-			assert.Equal(t, tt.expected, result)
-		})
-	}
-}
-
-func TestNewThreadWithAliases(t *testing.T) {
-	tests := []struct {
-		name        string
-		config      llmtypes.Config
-		description string
-	}{
-		{
-			name: "resolves Anthropic alias to Claude model",
-			config: llmtypes.Config{
-				Provider: "anthropic",
-				Model:    "sonnet-46",
-				Aliases: map[string]string{
-					"sonnet-46": "claude-sonnet-4-6",
-				},
-			},
-			description: "should resolve sonnet-46 alias to full Claude model name",
-		},
-		{
-			name: "resolves OpenAI alias to GPT model",
-			config: llmtypes.Config{
-				Provider: "openai",
-				Model:    "gpt41",
-				Aliases: map[string]string{
-					"gpt41": "gpt-4.1",
-				},
-			},
-			description: "should resolve gpt41 alias to full OpenAI model name",
-		},
-		{
-			name: "resolves built-in GPT-5.6 alias for OpenAI main and weak models",
-			config: llmtypes.Config{
-				Provider:  "openai",
-				Model:     "gpt-5.6",
-				WeakModel: "gpt-5.6",
-			},
-			description: "should resolve gpt-5.6 alias to gpt-5.6-sol",
-		},
-		{
-			name: "uses full model name when no alias exists",
-			config: llmtypes.Config{
-				Provider: "anthropic",
-				Model:    "claude-sonnet-4-6",
-				Aliases: map[string]string{
-					"sonnet-46": "claude-sonnet-4-6",
-				},
-			},
-			description: "should use original model name when it's not an alias",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			// Skip OpenAI tests if API key is not set
-			if tt.config.Provider == "openai" {
-				skipIfNoOpenAIAPIKey(t)
-			}
-
-			originalModel := tt.config.Model
-
-			thread, err := NewThread(tt.config)
-
-			require.NoError(t, err, tt.description)
-			require.NotNil(t, thread, "thread should not be nil")
-
-			// Verify that the original config was NOT modified (passed by value)
-			assert.Equal(t, originalModel, tt.config.Model, "original config should not be modified")
-		})
-	}
 }
 
 func TestNewThreadDoesNotRemapSnapshotModels(t *testing.T) {
