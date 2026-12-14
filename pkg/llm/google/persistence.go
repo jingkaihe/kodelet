@@ -137,7 +137,7 @@ func (t *Thread) buildConversationRecord(ctx context.Context, messages []*genai.
 		return convtypes.ConversationRecord{}, errors.Wrap(err, "error marshaling messages")
 	}
 	record.RawMessages = raw
-	if err := t.NameRecord(&record, updateThreadMetadata, StreamMessages); err != nil {
+	if err := base.NameRecord(t.Thread, &record, updateThreadMetadata, StreamMessages); err != nil {
 		return convtypes.ConversationRecord{}, err
 	}
 	record.CompactionHistory = t.GetCompactionHistory()
@@ -146,7 +146,10 @@ func (t *Thread) buildConversationRecord(ctx context.Context, messages []*genai.
 	}
 	record.Metadata["platform"] = t.platform
 	record.Usage = t.GetUsage()
-	return t.FinalizeRecord(record, t.Config)
+	record, err = t.FinalizeRecord(record, t.Config)
+	// Google snapshots use one timestamp for both fields.
+	record.UpdatedAt = record.CreatedAt
+	return record, err
 }
 
 // loadConversation is called by EnablePersistence with ConversationMu held.
@@ -203,7 +206,7 @@ func contextHistory(messages []*genai.Content) []map[string]any {
 }
 
 // StreamableMessage contains parsed message data for streaming.
-type StreamableMessage = base.StreamableMessage
+type StreamableMessage base.StreamableMessage
 
 // ToConversationEntries converts parsed messages to provider-neutral entries.
 func ToConversationEntries(messages []StreamableMessage) []conversations.StreamableMessage {

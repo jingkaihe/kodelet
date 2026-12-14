@@ -9,7 +9,8 @@ import (
 
 // StreamableMessage is a parsed provider item, before the host adds display
 // identities, extension attribution and compaction markers.
-type StreamableMessage struct {
+// Use an unnamed shape so each provider retains its own public Go type.
+type StreamableMessage = struct {
 	Kind       string
 	Role       string
 	Content    string
@@ -41,9 +42,10 @@ func ToolResultMessage(callID, name, output string, results map[string]tooltypes
 }
 
 // ToConversationEntries converts parsed provider messages to display entries.
-func ToConversationEntries(messages []StreamableMessage) []conversations.StreamableMessage {
+func ToConversationEntries[M ~StreamableMessage](messages []M) []conversations.StreamableMessage {
 	entries := make([]conversations.StreamableMessage, len(messages))
-	for i, message := range messages {
+	for i, item := range messages {
+		message := StreamableMessage(item)
 		entries[i] = conversations.StreamableMessage{
 			Kind:       message.Kind,
 			Role:       message.Role,

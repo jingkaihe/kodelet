@@ -66,6 +66,13 @@ func TestProviderPersistence(t *testing.T) {
 			}
 			original.SetStructuredToolResult("stored", stored)
 			require.NoError(t, original.SaveConversation(t.Context()))
+			require.Len(t, store.SavedRecords, 1)
+			first := store.SavedRecords[0]
+			assert.False(t, first.CreatedAt.IsZero())
+			assert.False(t, first.UpdatedAt.Before(first.CreatedAt))
+			if name == "gemini" {
+				assert.Equal(t, first.CreatedAt, first.UpdatedAt)
+			}
 
 			resumed := newThread(t, store)
 			assert.Equal(t, stored, resumed.GetStructuredToolResults()["stored"])

@@ -147,7 +147,7 @@ func (t *Thread) buildConversationRecord(ctx context.Context, messagesToSave []a
 		RawMessages:       rawMessages,
 		CompactionHistory: history,
 	}
-	if err := t.NameRecord(&record, updateThreadMetadata, StreamMessages); err != nil {
+	if err := base.NameRecord(t.Thread, &record, updateThreadMetadata, StreamMessages); err != nil {
 		return convtypes.ConversationRecord{}, errors.Wrap(err, "failed to parse conversation messages for naming")
 	}
 	record.Usage = t.GetUsage()
@@ -223,7 +223,7 @@ func DeserializeMessages(b []byte) ([]anthropic.MessageParam, error) {
 }
 
 // StreamableMessage contains parsed message data for streaming
-type StreamableMessage = base.StreamableMessage
+type StreamableMessage base.StreamableMessage
 
 // StreamMessages parses raw messages into normalized persisted conversation entries.
 func StreamMessages(rawMessages json.RawMessage, toolResults map[string]tooltypes.StructuredToolResult) ([]StreamableMessage, error) {

@@ -1487,7 +1487,7 @@ func (t *Thread) buildConversationRecord(ctx context.Context, snapshot conversat
 	record.Metadata = t.RecordMetadata(ctx, record.Metadata, updateThreadMetadata)
 	raw, marshalErr := json.Marshal(snapshot.storedItems)
 	record.RawMessages = raw
-	if err := t.NameRecord(&record, updateThreadMetadata, StreamMessages); err != nil {
+	if err := base.NameRecord(t.Thread, &record, updateThreadMetadata, StreamMessages); err != nil {
 		return convtypes.ConversationRecord{}, errors.Wrap(err, "failed to parse conversation for naming")
 	}
 	if marshalErr != nil {
@@ -1610,7 +1610,7 @@ func (t *Thread) cleanupOrphanedItemsLocked() bool {
 }
 
 // StreamableMessage contains parsed message data for streaming.
-type StreamableMessage = base.StreamableMessage
+type StreamableMessage base.StreamableMessage
 
 const compactedHistoryNotice = "Context compacted"
 

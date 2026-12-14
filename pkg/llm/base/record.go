@@ -24,10 +24,11 @@ func (t *Thread) RecordMetadata(ctx context.Context, metadata map[string]any, up
 }
 
 // NameRecord parses history only for conversations without an existing name.
-func (t *Thread) NameRecord(
+func NameRecord[M ~StreamableMessage](
+	t *Thread,
 	record *convtypes.ConversationRecord,
 	updateThread bool,
-	parse func(json.RawMessage, map[string]tooltypes.StructuredToolResult) ([]StreamableMessage, error),
+	parse func(json.RawMessage, map[string]tooltypes.StructuredToolResult) ([]M, error),
 ) error {
 	fallback, err := FallbackConversationName(record.Metadata, func() ([]conversations.StreamableMessage, error) {
 		messages, err := parse(record.RawMessages, record.ToolResults)
@@ -60,6 +61,6 @@ func (t *Thread) FinalizeRecord(record convtypes.ConversationRecord, config llmt
 	record.CWD = config.WorkingDirectory
 	record.Metadata = metadata
 	record.CreatedAt = time.Now()
-	record.UpdatedAt = record.CreatedAt
+	record.UpdatedAt = time.Now()
 	return record, nil
 }

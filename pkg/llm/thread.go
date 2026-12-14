@@ -125,27 +125,34 @@ func CloseThread(thread llmtypes.Thread) error {
 	return closer.Close()
 }
 
+func streamEntries[M ~base.StreamableMessage](messages []M, err error) ([]conversations.StreamableMessage, error) {
+	if err != nil {
+		return nil, err
+	}
+	return base.ToConversationEntries(messages), nil
+}
+
 // ExtractConversationRecordEntries projects full display history without changing active model input.
 func ExtractConversationRecordEntries(record convtypes.ConversationRecord) ([]conversations.StreamableMessage, error) {
 	convert := func(provider string, raw json.RawMessage) ([]conversations.StreamableMessage, error) {
-		var messages []base.StreamableMessage
+		var messages []conversations.StreamableMessage
 		var err error
 		switch provider {
 		case "anthropic":
-			messages, err = anthropic.StreamMessages(raw, record.ToolResults)
+			messages, err = streamEntries(anthropic.StreamMessages(raw, record.ToolResults))
 		case google.ProviderName:
-			messages, err = google.StreamMessages(raw, record.ToolResults)
+			messages, err = streamEntries(google.StreamMessages(raw, record.ToolResults))
 		case "openai":
-			messages, err = openai.StreamMessages(raw, record.ToolResults)
+			messages, err = streamEntries(openai.StreamMessages(raw, record.ToolResults))
 		case "openai-responses":
-			messages, err = openai.StreamResponsesMessages(raw, record.ToolResults)
+			messages, err = streamEntries(openai.StreamResponsesMessages(raw, record.ToolResults))
 		default:
 			return nil, errors.Errorf("unsupported provider: %s", provider)
 		}
 		if err != nil {
 			return nil, err
 		}
-		return conversations.ApplyDisplayToStreamableMessages(base.ToConversationEntries(messages), record.Metadata), nil
+		return conversations.ApplyDisplayToStreamableMessages(messages, record.Metadata), nil
 	}
 	attribute := func(message *conversations.StreamableMessage, source conversations.UserMessageProvenance) {
 		if message.Role == "user" {

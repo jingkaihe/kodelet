@@ -158,7 +158,7 @@ func (t *Thread) buildConversationRecord(ctx context.Context, messagesToSave []o
 	raw, marshalErr := json.Marshal(messagesToSave)
 	record.RawMessages = raw
 	// Chat naming is best-effort; a parsing failure must not block the save.
-	_ = t.NameRecord(&record, updateThreadMetadata, StreamMessages)
+	_ = base.NameRecord(t.Thread, &record, updateThreadMetadata, StreamMessages)
 	if marshalErr != nil {
 		return convtypes.ConversationRecord{}, errors.Wrap(marshalErr, "error marshaling messages")
 	}
@@ -202,7 +202,7 @@ func (t *Thread) loadConversation(ctx context.Context) error {
 }
 
 // StreamableMessage contains parsed message data for streaming
-type StreamableMessage = base.StreamableMessage
+type StreamableMessage base.StreamableMessage
 
 // StreamMessages parses raw messages into normalized persisted conversation entries.
 func StreamMessages(rawMessages json.RawMessage, toolResults map[string]tooltypes.StructuredToolResult) ([]StreamableMessage, error) {
