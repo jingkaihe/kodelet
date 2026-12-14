@@ -2,6 +2,7 @@ package anthropic
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -162,98 +163,29 @@ data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"outpu
 	}
 }
 
-func TestGetConfiguredBaseURL(t *testing.T) {
+func TestClientBaseURL(t *testing.T) {
 	t.Setenv("ANTHROPIC_BASE_URL", "")
+	config := llmtypes.Config{}
+	assert.Empty(t, GetConfiguredBaseURL(config))
+	assert.Empty(t, resolveClientBaseURL(config, false))
+	assert.Equal(t, "https://api.githubcopilot.com", resolveClientBaseURL(config, true))
 
-	tests := []struct {
-		name     string
-		config   llmtypes.Config
-		envBase  string
-		expected string
-	}{
-		{
-			name:     "no explicit base url",
-			config:   llmtypes.Config{},
-			expected: "",
-		},
-		{
-			name: "config base url override",
-			config: llmtypes.Config{Anthropic: &llmtypes.AnthropicConfig{
-				BaseURL: "https://custom.example",
-			}},
-			expected: "https://custom.example",
-		},
-		{
-			name: "env base url override",
-			config: llmtypes.Config{Anthropic: &llmtypes.AnthropicConfig{
-				BaseURL: "https://custom.example",
-			}},
-			envBase:  "https://env.example",
-			expected: "https://env.example",
-		},
+	config.Anthropic = &llmtypes.AnthropicConfig{
+		Platform: "copilot",
+		BaseURL:  "https://custom.example",
 	}
+	assert.Equal(t, "https://custom.example", GetConfiguredBaseURL(config))
+	assert.Equal(t, "https://custom.example", resolveClientBaseURL(config, true))
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Setenv("ANTHROPIC_BASE_URL", tt.envBase)
-			assert.Equal(t, tt.expected, GetConfiguredBaseURL(tt.config))
-		})
-	}
-}
-
-func TestResolveClientBaseURL(t *testing.T) {
-	t.Setenv("ANTHROPIC_BASE_URL", "")
-
-	tests := []struct {
-		name       string
-		config     llmtypes.Config
-		useCopilot bool
-		envBase    string
-		expected   string
-	}{
-		{
-			name:       "non-copilot uses SDK default base",
-			config:     llmtypes.Config{},
-			useCopilot: false,
-			expected:   "",
-		},
-		{
-			name:       "copilot uses copilot endpoint by default",
-			config:     llmtypes.Config{},
-			useCopilot: true,
-			expected:   "https://api.githubcopilot.com",
-		},
-		{
-			name: "copilot respects explicit config base override",
-			config: llmtypes.Config{Anthropic: &llmtypes.AnthropicConfig{
-				Platform: "copilot",
-				BaseURL:  "https://custom.example",
-			}},
-			useCopilot: true,
-			expected:   "https://custom.example",
-		},
-		{
-			name: "copilot respects env base override",
-			config: llmtypes.Config{Anthropic: &llmtypes.AnthropicConfig{
-				Platform: "copilot",
-				BaseURL:  "https://custom.example",
-			}},
-			useCopilot: true,
-			envBase:    "https://env.example",
-			expected:   "https://env.example",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Setenv("ANTHROPIC_BASE_URL", tt.envBase)
-			assert.Equal(t, tt.expected, resolveClientBaseURL(tt.config, tt.useCopilot))
-		})
-	}
+	t.Setenv("ANTHROPIC_BASE_URL", "https://env.example")
+	assert.Equal(t, "https://env.example", GetConfiguredBaseURL(config))
+	assert.Equal(t, "https://env.example", resolveClientBaseURL(config, true))
 }
 
 func TestAnthropicThreadDeterministicHelpers(t *testing.T) {
-	thread := &Thread{}
+	thread, err := NewAnthropicThread(llmtypes.Config{})
+	require.NoError(t, err)
+	assert.Equal(t, anthropic.ModelClaudeOpus4_7, thread.Config.Model)
 	assert.Equal(t, "anthropic", thread.Provider())
 
 	assert.False(t, isMessageToolUse(anthropic.NewUserMessage()))
@@ -504,7 +436,7 @@ func TestAnthropicContextBreakdownAccumulatesReportedThinking(t *testing.T) {
 
 func TestAnthropicToolResultBlockUsesMultimodalPartsWhenAvailable(t *testing.T) {
 	const descriptor = "Artifact ID: art_test"
-	const imageBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+	imageBase64 := encodedPNG(t, 1, 1)
 	result := fakeAnthropicMultiModalToolResult{
 		BaseToolResult: tooltypes.BaseToolResult{Result: "fallback"},
 		parts: []tooltypes.ToolResultContentPart{
@@ -561,7 +493,7 @@ func TestAnthropicToolResultBlockFallsBackToAssistantFacing(t *testing.T) {
 }
 
 func TestAnthropicToolResultBlockErrorImagesBecomeText(t *testing.T) {
-	const imageBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+	imageBase64 := encodedPNG(t, 1, 1)
 	for _, tc := range []struct {
 		name       string
 		artifactID string
@@ -597,41 +529,61 @@ func TestAnthropicToolResultBlockErrorImagesBecomeText(t *testing.T) {
 	}
 }
 
-func TestGetModelPricingMatchesFamiliesAndDefault(t *testing.T) {
-	assert.Equal(t, ModelPricingMap[anthropic.ModelClaudeHaiku5_5], getModelPricing(anthropic.ModelClaudeHaiku5_5))
-	assert.Equal(t, ModelPricingMap[anthropic.ModelClaudeHaiku5_5], getModelPricing("claude-haiku-5-5-custom"))
-	assert.Equal(t, ModelPricingMap[anthropic.ModelClaudeSonnet5_5], getModelPricing(anthropic.ModelClaudeSonnet5_5))
-	assert.Equal(t, ModelPricingMap[anthropic.ModelClaudeSonnet5_5], getModelPricing("claude-sonnet-5-5-latest"))
-	assert.Equal(t, ModelPricingMap[anthropic.ModelClaudeSonnet5], getModelPricing(anthropic.ModelClaudeSonnet5))
-	assert.Equal(t, ModelPricingMap[anthropic.ModelClaudeSonnet5], getModelPricing("claude-sonnet-5-latest"))
-	assert.Equal(t, ModelPricingMap[anthropic.ModelClaudeFable5_1], getModelPricing(anthropic.ModelClaudeFable5_1))
-	assert.Equal(t, ModelPricingMap[anthropic.ModelClaudeFable5_1], getModelPricing("claude-fable-5-1-latest"))
-	assert.Equal(t, ModelPricingMap[anthropic.ModelClaudeFable5], getModelPricing(anthropic.ModelClaudeFable5))
-	assert.Equal(t, ModelPricingMap[anthropic.ModelClaudeFable5], getModelPricing("claude-fable-5-latest"))
-	assert.Equal(t, ModelPricingMap[anthropic.ModelClaudeSonnet4_6], getModelPricing(anthropic.ModelClaudeSonnet4_6))
-	assert.Equal(t, ModelPricingMap[modelClaudeSonnet45], getModelPricing("claude-sonnet-4-5-latest"))
-	assert.Equal(t, ModelPricingMap[anthropic.ModelClaudeOpus5_5], getModelPricing(anthropic.ModelClaudeOpus5_5))
-	assert.Equal(t, ModelPricingMap[anthropic.ModelClaudeOpus5_5], getModelPricing("claude-opus-5-5-latest"))
-	assert.Equal(t, ModelPricingMap[anthropic.ModelClaudeOpus5], getModelPricing(anthropic.ModelClaudeOpus5))
-	assert.Equal(t, ModelPricingMap[anthropic.ModelClaudeOpus5], getModelPricing("claude-opus-5-latest"))
-	assert.Equal(t, ModelPricingMap[anthropic.ModelClaudeOpus4_8], getModelPricing("claude-opus-4-8-latest"))
-	assert.Equal(t, ModelPricingMap[anthropic.ModelClaudeOpus4_7], getModelPricing("claude-opus-4-7-latest"))
-	assert.Equal(t, ModelPricingMap[anthropic.ModelClaudeOpus4_6], getModelPricing("claude-opus-4-6-custom"))
-	assert.Equal(t, ModelPricingMap[anthropic.ModelClaudeOpus4_5_20251101], getModelPricing("claude-opus-4-5-custom"))
-	assert.Equal(t, ModelPricingMap[anthropic.ModelClaudeHaiku4_5], getModelPricing("claude-haiku-4-5-custom"))
-	assert.Equal(t, ModelPricingMap[modelClaude35Haiku], getModelPricing("claude-3-5-haiku-20241022"))
-	assert.Equal(t, ModelPricingMap[anthropic.ModelClaudeSonnet4_6], getModelPricing("unknown-model"))
+func TestModelPricing(t *testing.T) {
+	// Rates in dollars per million tokens, not per token.
+	for _, tt := range []struct {
+		model                  anthropic.Model
+		input, output          float64
+		write5m, write1h, read float64
+		window                 int
+	}{
+		{anthropic.ModelClaudeHaiku5_5, 0.10, 0.50, 0.125, 0.20, 0.01, 1_000_000},
+		{anthropic.ModelClaudeSonnet5_5, 2, 10, 2.50, 4, 0.20, 1_000_000},
+		{anthropic.ModelClaudeSonnet5, 2, 10, 2.50, 4, 0.20, 1_000_000},
+		{anthropic.ModelClaudeOpus5_5, 4, 20, 5, 8, 0.20, 1_000_000},
+		{anthropic.ModelClaudeOpus5, 5, 25, 6.25, 10, 0.50, 1_000_000},
+		{modelClaudeMythos52, 8, 40, 10, 16, 0.20, 1_000_000},
+		{modelClaudeFable52, 8, 40, 10, 16, 0.20, 1_000_000},
+		{anthropic.ModelClaudeFable5_1, 10, 50, 12.50, 20, 0.25, 1_000_000},
+		{anthropic.ModelClaudeFable5, 10, 50, 12.50, 20, 1, 1_000_000},
+		{anthropic.ModelClaudeOpus4_8, 5, 25, 6.25, 10, 0.50, 1_000_000},
+		{anthropic.ModelClaudeOpus4_7, 5, 25, 6.25, 10, 0.50, 1_000_000},
+		{anthropic.ModelClaudeOpus4_6, 5, 25, 6.25, 10, 0.50, 1_000_000},
+		{anthropic.ModelClaudeOpus4_5, 5, 25, 6.25, 10, 0.50, 200_000},
+		{anthropic.ModelClaudeSonnet4_6, 3, 15, 3.75, 6, 0.30, 1_000_000},
+		{modelClaudeSonnet45, 3, 15, 3.75, 6, 0.30, 200_000},
+		{anthropic.ModelClaudeHaiku4_5, 1, 5, 1.25, 2, 0.10, 200_000},
+		{modelClaude35Haiku, 0.80, 4, 1, 1.60, 0.08, 200_000},
+	} {
+		t.Run(tt.model, func(t *testing.T) {
+			p, ok := ModelPricingMap[tt.model]
+			require.True(t, ok)
+			assert.InDelta(t, tt.input, p.Input*1e6, 1e-12)
+			assert.InDelta(t, tt.output, p.Output*1e6, 1e-12)
+			assert.InDelta(t, tt.write5m, p.PromptCachingWrite5m*1e6, 1e-12)
+			assert.InDelta(t, tt.write1h, p.PromptCachingWrite1h*1e6, 1e-12)
+			assert.InDelta(t, tt.read, p.PromptCachingRead*1e6, 1e-12)
+			assert.Equal(t, tt.window, p.ContextWindow)
+
+			assert.Equal(t, p, getModelPricing(tt.model))
+			assert.Equal(t, p, getModelPricing(tt.model+"-latest"))
+			assert.Equal(t, p, getModelPricing(strings.ToUpper(tt.model)+"-custom"))
+		})
+	}
 }
 
-func TestHaiku55Pricing(t *testing.T) {
-	pricing := ModelPricingMap[anthropic.ModelClaudeHaiku5_5]
+func TestModelPricingAliasesAndFallback(t *testing.T) {
+	assert.Equal(t, ModelPricingMap[modelClaude35Haiku], getModelPricing("claude-3-5-haiku-20241022"))
+	assert.Equal(t, ModelPricingMap[anthropic.ModelClaudeOpus4_5_20251101], getModelPricing("claude-opus-4-5-custom"))
 
-	assert.Equal(t, 0.0000001, pricing.Input)
-	assert.Equal(t, 0.0000005, pricing.Output)
-	assert.Equal(t, 0.000000125, pricing.PromptCachingWrite5m)
-	assert.Equal(t, 0.0000002, pricing.PromptCachingWrite1h)
-	assert.Equal(t, 0.00000001, pricing.PromptCachingRead)
-	assert.Equal(t, 1_000_000, pricing.ContextWindow)
+	for _, model := range []anthropic.Model{
+		"unknown-model",
+		"claude-opus-4-20250514",
+		"claude-opus-4-1-20250805",
+		"claude-sonnet-4-20250514",
+	} {
+		assert.Equal(t, ModelPricingMap[anthropic.ModelClaudeSonnet4_6], getModelPricing(model), model)
+	}
 }
 
 func TestUsageMetricsRecordPerResponseIncrements(t *testing.T) {
@@ -707,72 +659,22 @@ func TestUsageMetricsRecordPerResponseIncrements(t *testing.T) {
 }
 
 func TestUsagePricingTiers(t *testing.T) {
-	tests := []struct {
-		name       string
-		model      anthropic.Model
-		input      int64
-		cacheRead  int64
-		multiplier float64
+	// Each prompt also includes 3,000 cache writes. Output tokens do not count toward the tier.
+	for _, tt := range []struct {
+		name             string
+		model            anthropic.Model
+		input, cacheRead int64
+		multiplier       float64
 	}{
-		{
-			name:       "output tokens do not affect prompt tier",
-			model:      anthropic.ModelClaudeHaiku5_5,
-			input:      90_000,
-			cacheRead:  3000,
-			multiplier: 1,
-		},
-		{
-			name:       "exactly 100K prompt tokens use base tier",
-			model:      anthropic.ModelClaudeHaiku5_5,
-			input:      94_000,
-			cacheRead:  3000,
-			multiplier: 1,
-		},
-		{
-			name:       "over 100K prompt tokens use higher tier",
-			model:      anthropic.ModelClaudeHaiku5_5,
-			input:      94_001,
-			cacheRead:  3000,
-			multiplier: 5,
-		},
-		{
-			name:       "cached input counts toward threshold",
-			model:      anthropic.ModelClaudeHaiku5_5,
-			input:      1000,
-			cacheRead:  96_001,
-			multiplier: 5,
-		},
-		{
-			name:       "custom family IDs use higher tier",
-			model:      "claude-haiku-5-5-custom",
-			input:      94_001,
-			cacheRead:  3000,
-			multiplier: 5,
-		},
-		{
-			name:       "haiku 4.5 pricing is unchanged",
-			model:      anthropic.ModelClaudeHaiku4_5,
-			input:      94_001,
-			cacheRead:  3000,
-			multiplier: 1,
-		},
-		{
-			name:       "fable 5.2 has no long-context surcharge",
-			model:      modelClaudeFable52,
-			input:      500_000,
-			cacheRead:  3000,
-			multiplier: 1,
-		},
-		{
-			name:       "mythos 5.2 has no long-context surcharge",
-			model:      modelClaudeMythos52,
-			input:      500_000,
-			cacheRead:  3000,
-			multiplier: 1,
-		},
-	}
-
-	for _, tt := range tests {
+		{"below 100K despite output", anthropic.ModelClaudeHaiku5_5, 90_000, 3_000, 1},
+		{"exactly 100K", anthropic.ModelClaudeHaiku5_5, 94_000, 3_000, 1},
+		{"one token over 100K", anthropic.ModelClaudeHaiku5_5, 94_001, 3_000, 5},
+		{"cached input counts", anthropic.ModelClaudeHaiku5_5, 1_000, 96_001, 5},
+		{"custom family ID", "claude-haiku-5-5-custom", 94_001, 3_000, 5},
+		{"Haiku 4.5 unchanged", anthropic.ModelClaudeHaiku4_5, 94_001, 3_000, 1},
+		{"Fable 5.2 no surcharge", modelClaudeFable52, 500_000, 3_000, 1},
+		{"Mythos 5.2 no surcharge", modelClaudeMythos52, 500_000, 3_000, 1},
+	} {
 		t.Run(tt.name, func(t *testing.T) {
 			thread, err := NewAnthropicThread(llmtypes.Config{Model: tt.model})
 			require.NoError(t, err)
@@ -802,129 +704,17 @@ func TestUsagePricingTiers(t *testing.T) {
 	}
 }
 
-func TestOpus55Pricing(t *testing.T) {
-	pricing := ModelPricingMap[anthropic.ModelClaudeOpus5_5]
-
-	assert.Equal(t, 0.000004, pricing.Input)
-	assert.Equal(t, 0.000005, pricing.PromptCachingWrite5m)
-	assert.Equal(t, 0.000008, pricing.PromptCachingWrite1h)
-	assert.Equal(t, 0.0000002, pricing.PromptCachingRead)
-	assert.Equal(t, 0.000020, pricing.Output)
-	assert.Equal(t, 1_000_000, pricing.ContextWindow)
-}
-
-func TestOpus5Pricing(t *testing.T) {
-	pricing := ModelPricingMap[anthropic.ModelClaudeOpus5]
-
-	assert.Equal(t, 0.000005, pricing.Input)
-	assert.Equal(t, 0.00000625, pricing.PromptCachingWrite5m)
-	assert.Equal(t, 0.00001, pricing.PromptCachingWrite1h)
-	assert.Equal(t, 0.0000005, pricing.PromptCachingRead)
-	assert.Equal(t, 0.000025, pricing.Output)
-	assert.Equal(t, 1_000_000, pricing.ContextWindow)
-}
-
-func TestFable5Pricing(t *testing.T) {
-	pricing := ModelPricingMap[anthropic.ModelClaudeFable5]
-
-	assert.Equal(t, 0.000010, pricing.Input)
-	assert.Equal(t, 0.0000125, pricing.PromptCachingWrite5m)
-	assert.Equal(t, 0.000020, pricing.PromptCachingWrite1h)
-	assert.Equal(t, 0.000001, pricing.PromptCachingRead)
-	assert.Equal(t, 0.000050, pricing.Output)
-	assert.Equal(t, 1_000_000, pricing.ContextWindow)
-}
-
-func TestFable51Pricing(t *testing.T) {
-	pricing := ModelPricingMap[anthropic.ModelClaudeFable5_1]
-
-	assert.Equal(t, 0.000010, pricing.Input)
-	assert.Equal(t, 0.0000125, pricing.PromptCachingWrite5m)
-	assert.Equal(t, 0.000020, pricing.PromptCachingWrite1h)
-	assert.Equal(t, 0.00000025, pricing.PromptCachingRead)
-	assert.Equal(t, 0.000050, pricing.Output)
-	assert.Equal(t, 1_000_000, pricing.ContextWindow)
-}
-
-func TestFableAndMythos52Pricing(t *testing.T) {
-	want := ModelPricing{
-		Input:                0.000008,
-		Output:               0.000040,
-		PromptCachingWrite5m: 0.000010,
-		PromptCachingWrite1h: 0.000016,
-		PromptCachingRead:    0.0000002,
-		ContextWindow:        1_000_000,
-	}
-	for _, model := range []anthropic.Model{modelClaudeFable52, modelClaudeMythos52} {
-		t.Run(model, func(t *testing.T) {
-			pricing, ok := ModelPricingMap[model]
-			require.True(t, ok)
-			assert.Equal(t, want, pricing)
-			assert.Equal(t, want, getModelPricing(model))
-			assert.Equal(t, want, getModelPricing(model+"-latest"))
-			assert.Equal(t, want, getModelPricing(strings.ToUpper(model)+"-custom"))
-		})
-	}
-}
-
-func TestSonnet55Pricing(t *testing.T) {
-	pricing := ModelPricingMap[anthropic.ModelClaudeSonnet5_5]
-
-	assert.Equal(t, 0.000002, pricing.Input)
-	assert.Equal(t, 0.0000025, pricing.PromptCachingWrite5m)
-	assert.Equal(t, 0.000004, pricing.PromptCachingWrite1h)
-	assert.Equal(t, 0.0000002, pricing.PromptCachingRead)
-	assert.Equal(t, 0.000010, pricing.Output)
-	assert.Equal(t, 1_000_000, pricing.ContextWindow)
-}
-
-func TestSonnet5Pricing(t *testing.T) {
-	pricing := ModelPricingMap[anthropic.ModelClaudeSonnet5]
-
-	assert.Equal(t, 0.000002, pricing.Input)
-	assert.Equal(t, 0.0000025, pricing.PromptCachingWrite5m)
-	assert.Equal(t, 0.000004, pricing.PromptCachingWrite1h)
-	assert.Equal(t, 0.0000002, pricing.PromptCachingRead)
-	assert.Equal(t, 0.000010, pricing.Output)
-	assert.Equal(t, 1_000_000, pricing.ContextWindow)
-}
-
-func TestRemovedLegacyClaude4PricingFallsBackToDefault(t *testing.T) {
-	defaultPricing := ModelPricingMap[anthropic.ModelClaudeSonnet4_6]
-
-	assert.Equal(t, defaultPricing, getModelPricing("claude-opus-4-20250514"))
-	assert.Equal(t, defaultPricing, getModelPricing("claude-opus-4-1-20250805"))
-	assert.Equal(t, defaultPricing, getModelPricing("claude-sonnet-4-20250514"))
-}
-
-func TestOpus47PricingMatchesScreenshot(t *testing.T) {
-	pricing := ModelPricingMap[anthropic.ModelClaudeOpus4_7]
-
-	assert.Equal(t, 0.000005, pricing.Input)
-	assert.Equal(t, 0.00000625, pricing.PromptCachingWrite5m)
-	assert.Equal(t, 0.00001, pricing.PromptCachingWrite1h)
-	assert.Equal(t, 0.0000005, pricing.PromptCachingRead)
-	assert.Equal(t, 0.000025, pricing.Output)
-}
-
-func TestCacheCreationCostUsesTTLBreakdown(t *testing.T) {
-	pricing := ModelPricingMap[anthropic.ModelClaudeOpus4_7]
-	usage := anthropic.Usage{
-		CacheCreationInputTokens: 300,
-		CacheCreation: anthropic.CacheCreation{
-			Ephemeral5mInputTokens: 100,
-			Ephemeral1hInputTokens: 200,
-		},
-	}
-
-	assert.Equal(t, (100*pricing.PromptCachingWrite5m)+(200*pricing.PromptCachingWrite1h), cacheCreationCost(usage, pricing))
-}
-
-func TestCacheCreationCostFallsBackToLegacyAggregateTokens(t *testing.T) {
+func TestCacheCreationCost(t *testing.T) {
 	pricing := ModelPricingMap[anthropic.ModelClaudeOpus4_7]
 	usage := anthropic.Usage{CacheCreationInputTokens: 300}
+	assert.Equal(t, 300*pricing.PromptCachingWrite5m, cacheCreationCost(usage, pricing), "legacy aggregate")
 
-	assert.Equal(t, 300*pricing.PromptCachingWrite5m, cacheCreationCost(usage, pricing))
+	usage.CacheCreation = anthropic.CacheCreation{
+		Ephemeral5mInputTokens: 100,
+		Ephemeral1hInputTokens: 200,
+	}
+	want := 100*pricing.PromptCachingWrite5m + 200*pricing.PromptCachingWrite1h
+	assert.Equal(t, want, cacheCreationCost(usage, pricing), "per-TTL breakdown")
 }
 
 func TestNewAnthropicThreadCopilotUsesConfiguredBaseURL(t *testing.T) {
@@ -980,257 +770,130 @@ func TestNewAnthropicThreadCopilotUsesConfiguredBaseURL(t *testing.T) {
 }
 
 func TestProcessImageURL(t *testing.T) {
-	thread, err := NewAnthropicThread(llmtypes.Config{})
+	thread := createTestThread()
+	const url = "https://example.com/image.jpg"
+	block, err := thread.processImage(url)
 	require.NoError(t, err)
-	assert.Equal(t, anthropic.ModelClaudeOpus4_7, thread.Config.Model)
+	require.NotNil(t, block.OfImage)
+	require.NotNil(t, block.OfImage.Source.OfURL)
+	assert.Equal(t, url, block.OfImage.Source.OfURL.URL)
 
-	tests := []struct {
-		name     string
-		url      string
-		hasError bool
-	}{
-		{"Valid HTTPS URL", "https://example.com/image.jpg", false},
-		{"HTTP URL (should fail)", "http://example.com/image.jpg", true},
-		{"Invalid URL format", "not-a-url", true},
-		{"FTP URL (should fail)", "ftp://example.com/image.jpg", true},
+	for _, invalid := range []string{
+		"http://example.com/image.jpg",
+		"not-a-url",
+		"ftp://example.com/image.jpg",
+	} {
+		block, err := thread.processImageURL(invalid)
+		assert.Error(t, err, invalid)
+		assert.Nil(t, block)
 	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			result, err := thread.processImageURL(test.url)
-			if test.hasError {
-				assert.Error(t, err)
-				assert.Nil(t, result)
-			} else {
-				assert.NoError(t, err)
-				assert.NotNil(t, result)
-			}
-		})
-	}
+	_, err = thread.processImage("http://example.com/image.jpg")
+	assert.ErrorContains(t, err, "only HTTPS")
 }
 
 func TestProcessImageDataURL(t *testing.T) {
-	thread, err := NewAnthropicThread(llmtypes.Config{})
-	require.NoError(t, err)
-
-	// A minimal valid 1x1 PNG image encoded in base64
-	validPNGBase64 := "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
-
-	tests := []struct {
-		name     string
-		dataURL  string
-		hasError bool
-	}{
-		{"Valid PNG data URL", "data:image/png;base64," + validPNGBase64, false},
-		{"Valid JPEG data URL", "data:image/jpeg;base64," + validPNGBase64, false},
-		{"Valid GIF data URL", "data:image/gif;base64," + validPNGBase64, false},
-		{"Valid WebP data URL", "data:image/webp;base64," + validPNGBase64, false},
-		{"Missing data: prefix", "image/png;base64," + validPNGBase64, true},
-		{"Missing base64 separator", "data:image/png," + validPNGBase64, true},
-		{"Unsupported mime type", "data:image/bmp;base64," + validPNGBase64, true},
-		{"Unsupported mime type svg", "data:image/svg+xml;base64," + validPNGBase64, true},
-		{"Empty data URL", "", true},
-		// Note: Invalid base64 is not validated client-side by Anthropic SDK, validation happens server-side
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			result, err := thread.processImageDataURL(test.dataURL)
-			if test.hasError {
-				assert.Error(t, err)
-				assert.Nil(t, result)
-			} else {
-				assert.NoError(t, err)
-				assert.NotNil(t, result)
-			}
-		})
-	}
-}
-
-func TestMimeTypeToAnthropicMediaType(t *testing.T) {
-	tests := []struct {
+	thread := createTestThread()
+	data := encodedPNG(t, 1, 1)
+	for _, tt := range []struct {
 		mimeType string
-		expected anthropic.Base64ImageSourceMediaType
-		hasError bool
+		want     anthropic.Base64ImageSourceMediaType
 	}{
-		{"image/jpeg", anthropic.Base64ImageSourceMediaTypeImageJPEG, false},
-		{"image/png", anthropic.Base64ImageSourceMediaTypeImagePNG, false},
-		{"image/gif", anthropic.Base64ImageSourceMediaTypeImageGIF, false},
-		{"image/webp", anthropic.Base64ImageSourceMediaTypeImageWebP, false},
-		{"IMAGE/JPEG", anthropic.Base64ImageSourceMediaTypeImageJPEG, false}, // Case insensitive
-		{"IMAGE/PNG", anthropic.Base64ImageSourceMediaTypeImagePNG, false},
-		{"image/bmp", "", true},
-		{"image/svg+xml", "", true},
-		{"text/plain", "", true},
-		{"", "", true},
+		{"image/jpeg", anthropic.Base64ImageSourceMediaTypeImageJPEG},
+		{"image/png", anthropic.Base64ImageSourceMediaTypeImagePNG},
+		{"image/gif", anthropic.Base64ImageSourceMediaTypeImageGIF},
+		{"image/webp", anthropic.Base64ImageSourceMediaTypeImageWebP},
+		{"IMAGE/JPEG", anthropic.Base64ImageSourceMediaTypeImageJPEG},
+		{"IMAGE/PNG", anthropic.Base64ImageSourceMediaTypeImagePNG},
+	} {
+		t.Run(tt.mimeType, func(t *testing.T) {
+			block, err := thread.processImage("data:" + tt.mimeType + ";base64," + data)
+			require.NoError(t, err)
+			require.NotNil(t, block.OfImage)
+			source := block.OfImage.Source.OfBase64
+			require.NotNil(t, source)
+			assert.Equal(t, tt.want, source.MediaType)
+			assert.Equal(t, data, source.Data)
+		})
 	}
 
-	for _, test := range tests {
-		t.Run(test.mimeType, func(t *testing.T) {
-			result, err := mimeTypeToAnthropicMediaType(test.mimeType)
-			if test.hasError {
-				assert.Error(t, err)
-			} else {
-				assert.NoError(t, err)
-				assert.Equal(t, test.expected, result)
-			}
-		})
+	for _, invalid := range []string{
+		"",
+		"image/png;base64," + data,
+		"data:image/png," + data,
+		"data:;base64," + data,
+		"data:image/bmp;base64," + data,
+		"data:image/svg+xml;base64," + data,
+		"data:text/plain;base64," + data,
+	} {
+		block, err := thread.processImageDataURL(invalid)
+		assert.Error(t, err, invalid)
+		assert.Nil(t, block)
 	}
 }
 
-func TestProcessImage_DataURLRouting(t *testing.T) {
-	thread, err := NewAnthropicThread(llmtypes.Config{})
+func writeTestPNG(t *testing.T, name string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
+	data, err := base64.StdEncoding.DecodeString(encodedPNG(t, 1, 1))
 	require.NoError(t, err)
-
-	validPNGBase64 := "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
-
-	tests := []struct {
-		name      string
-		imagePath string
-		hasError  bool
-	}{
-		{"Data URL is routed correctly", "data:image/png;base64," + validPNGBase64, false},
-		{"HTTPS URL is routed correctly", "https://example.com/image.jpg", false},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			result, err := thread.processImage(test.imagePath)
-			if test.hasError {
-				assert.Error(t, err)
-				assert.Nil(t, result)
-			} else {
-				assert.NoError(t, err)
-				assert.NotNil(t, result)
-			}
-		})
-	}
+	require.NoError(t, os.WriteFile(path, data, 0o600))
+	return path
 }
 
 func TestProcessImageFile(t *testing.T) {
-	thread, err := NewAnthropicThread(llmtypes.Config{})
+	thread := createTestThread()
+	block, err := thread.processImage(writeTestPNG(t, "image.png"))
 	require.NoError(t, err)
+	require.NotNil(t, block.OfImage)
+	source := block.OfImage.Source.OfBase64
+	require.NotNil(t, source)
+	assert.Equal(t, anthropic.Base64ImageSourceMediaTypeImagePNG, source.MediaType)
+	assert.Equal(t, encodedPNG(t, 1, 1), source.Data)
 
-	// Create a temporary directory for test files
-	tempDir := t.TempDir()
-
-	// Create a small test image file (PNG)
-	pngData := []byte{
-		0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, // PNG signature
-		0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52, // IHDR chunk header
-		0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, // 1x1 pixel
-		0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4, // bit depth, color type, etc.
-		0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, // IDAT chunk
-		0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
-		0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00,
-		0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, // IEND chunk
-		0x42, 0x60, 0x82,
-	}
-
-	testImagePath := filepath.Join(tempDir, "test.png")
-	err = os.WriteFile(testImagePath, pngData, 0o644)
-	require.NoError(t, err)
-
-	// Create a large test file (exceeds base.MaxImageFileSize)
-	largeFilePath := filepath.Join(tempDir, "large.png")
-	largeData := make([]byte, base.MaxImageFileSize+1)
-	err = os.WriteFile(largeFilePath, largeData, 0o644)
-	require.NoError(t, err)
-
-	// Create a file with unsupported extension
-	unsupportedPath := filepath.Join(tempDir, "test.bmp")
-	err = os.WriteFile(unsupportedPath, pngData, 0o644)
-	require.NoError(t, err)
-
-	tests := []struct {
-		name     string
-		filePath string
-		hasError bool
-	}{
-		{"Valid PNG file", testImagePath, false},
-		{"Non-existent file", filepath.Join(tempDir, "nonexistent.png"), true},
-		{"File too large", largeFilePath, true},
-		{"Unsupported format", unsupportedPath, true},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			result, err := thread.processImageFile(test.filePath)
-			if test.hasError {
-				assert.Error(t, err)
-				assert.Nil(t, result)
-			} else {
-				assert.NoError(t, err)
-				assert.NotNil(t, result)
-			}
-		})
+	large := writeTestPNG(t, "large.png")
+	require.NoError(t, os.Truncate(large, base.MaxImageFileSize+1))
+	for _, path := range []string{
+		filepath.Join(t.TempDir(), "missing.png"),
+		large,
+		writeTestPNG(t, "unsupported.bmp"),
+	} {
+		block, err := thread.processImageFile(path)
+		assert.Error(t, err, path)
+		assert.Nil(t, block)
 	}
 }
 
 func TestAddUserMessage(t *testing.T) {
-	thread, err := NewAnthropicThread(llmtypes.Config{})
-	require.NoError(t, err)
-
-	// Create a temporary directory for test files
-	tempDir := t.TempDir()
-
-	// Create a small test image file
-	pngData := []byte{
-		0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, // PNG signature
-		0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52, // IHDR chunk header
-		0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, // 1x1 pixel
-		0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4, // bit depth, color type, etc.
-		0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, // IDAT chunk
-		0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
-		0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00,
-		0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, // IEND chunk
-		0x42, 0x60, 0x82,
+	const url = "https://example.com/image.jpg"
+	file := writeTestPNG(t, "image.png")
+	tooMany := make([]string, base.MaxImageCount+1)
+	for i := range tooMany {
+		tooMany[i] = url
 	}
-
-	testImagePath := filepath.Join(tempDir, "test.png")
-	err = os.WriteFile(testImagePath, pngData, 0o644)
-	require.NoError(t, err)
-
-	tests := []struct {
-		name        string
-		message     string
-		images      []string
-		expectCount int // Expected number of content blocks
+	for _, tt := range []struct {
+		name       string
+		images     []string
+		wantImages int
 	}{
-		{"Text only", "Hello world", nil, 1},
-		{"Text with valid image", "Analyze this image", []string{testImagePath}, 2},
-		{"Text with HTTPS URL", "Check this URL", []string{"https://example.com/image.jpg"}, 2},
-		{"Text with mixed valid/invalid images", "Mixed test", []string{testImagePath, "invalid-path.png"}, 2}, // Only valid image should be added
-		{"Too many images", "Many images", make([]string, base.MaxImageCount+5), 1 + base.MaxImageCount},       // Should cap at base.MaxImageCount
-	}
+		{"text only", nil, 0},
+		{"local file", []string{file}, 1},
+		{"HTTPS", []string{url}, 1},
+		{"skip invalid image", []string{file, "invalid-path.png"}, 1},
+		{"cap image count", tooMany, base.MaxImageCount},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			thread := createTestThread()
+			thread.AddUserMessage(t.Context(), "Hello", tt.images...)
 
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			initialCount := len(thread.messages)
-
-			// For the "too many images" test, fill the slice with valid HTTPS URLs
-			if test.name == "Too many images" {
-				for i := range test.images {
-					test.images[i] = "https://example.com/image.jpg"
-				}
+			require.Len(t, thread.messages, 1)
+			assert.Equal(t, anthropic.MessageParamRoleUser, thread.messages[0].Role)
+			blocks := thread.messages[0].Content
+			require.Len(t, blocks, tt.wantImages+1)
+			for _, block := range blocks[:tt.wantImages] {
+				assert.NotNil(t, block.OfImage)
 			}
-
-			thread.AddUserMessage(context.Background(), test.message, test.images...)
-
-			// Should have added exactly one message
-			assert.Equal(t, initialCount+1, len(thread.messages))
-
-			// Check the last message
-			lastMessage := thread.messages[len(thread.messages)-1]
-			assert.Equal(t, anthropic.MessageParamRoleUser, lastMessage.Role)
-
-			// Check content block count (text + valid images)
-			expectedBlocks := test.expectCount
-			if test.name == "Text with mixed valid/invalid images" {
-				// Only the text and the valid image should be added
-				expectedBlocks = 2
-			}
-			assert.Equal(t, expectedBlocks, len(lastMessage.Content))
+			require.NotNil(t, blocks[tt.wantImages].OfText)
+			assert.Equal(t, "Hello", blocks[tt.wantImages].OfText.Text)
 		})
 	}
 }
@@ -1249,48 +912,41 @@ func TestAddAssistantMessage(t *testing.T) {
 }
 
 func TestProcessPendingSteerWithImages(t *testing.T) {
-	steerStore := steer.NewStore(dbtest.OpenTemp(t))
-	_, err := steerStore.Enqueue(context.Background(), "conv-test", "Use this image", []string{"data:image/png;base64,aGVsbG8="})
-	require.NoError(t, err)
+	const image = "data:image/png;base64,aGVsbG8="
+	process := func(t *testing.T, handler llmtypes.MessageHandler) {
+		t.Helper()
+		thread := createTestThread()
+		store := steer.NewStore(dbtest.OpenTemp(t))
+		thread.SetStorage(base.Storage{Steering: store})
+		_, err := store.Enqueue(t.Context(), thread.ConversationID, "Use this image", []string{image})
+		require.NoError(t, err)
 
-	thread := &Thread{
-		Thread: base.NewThread(llmtypes.Config{Provider: "anthropic", Model: "claude-sonnet-4-6"}, "conv-test"),
+		params := &anthropic.MessageNewParams{}
+		require.NoError(t, thread.processPendingSteer(t.Context(), params, handler))
+		require.Len(t, params.Messages, 1)
+		blocks := params.Messages[0].Content
+		require.Len(t, blocks, 2)
+		assert.NotNil(t, blocks[0].OfImage)
+		require.NotNil(t, blocks[1].OfText)
+		assert.Equal(t, "Use this image", blocks[1].OfText.Text)
+		pending, err := store.HasPending(t.Context(), thread.ConversationID)
+		require.NoError(t, err)
+		assert.False(t, pending)
 	}
-	thread.SetStorage(base.Storage{Steering: steerStore})
-	params := &anthropic.MessageNewParams{}
-	handler := &llmtypes.StringCollectorHandler{Silent: true}
 
-	err = thread.processPendingSteer(context.Background(), params, handler)
-	require.NoError(t, err)
+	t.Run("text notice", func(t *testing.T) {
+		handler := &llmtypes.StringCollectorHandler{Silent: true}
+		process(t, handler)
+		assert.Contains(t, handler.CollectedText(), "🗣️ User steering: Use this image (1 image)")
+	})
 
-	require.Len(t, params.Messages, 1)
-	require.Len(t, params.Messages[0].Content, 2)
-	assert.NotNil(t, params.Messages[0].Content[0].OfImage)
-	assert.Equal(t, "Use this image", params.Messages[0].Content[1].OfText.Text)
-	assert.Contains(t, handler.CollectedText(), "🗣️ User steering: Use this image (1 image)")
-	hasPending, err := steerStore.HasPending(context.Background(), "conv-test")
-	require.NoError(t, err)
-	assert.False(t, hasPending)
-}
-
-func TestProcessPendingSteerWithUserMessageHandler(t *testing.T) {
-	steerStore := steer.NewStore(dbtest.OpenTemp(t))
-	_, err := steerStore.Enqueue(context.Background(), "conv-test", "Use this image", []string{"data:image/png;base64,aGVsbG8="})
-	require.NoError(t, err)
-
-	thread := &Thread{
-		Thread: base.NewThread(llmtypes.Config{Provider: "anthropic", Model: "claude-sonnet-4-6"}, "conv-test"),
-	}
-	thread.SetStorage(base.Storage{Steering: steerStore})
-	params := &anthropic.MessageNewParams{}
-	handler := &captureUserMessageHandler{}
-
-	err = thread.processPendingSteer(context.Background(), params, handler)
-	require.NoError(t, err)
-
-	assert.Equal(t, "Use this image", handler.content)
-	assert.Equal(t, []string{"data:image/png;base64,aGVsbG8="}, handler.images)
-	assert.Empty(t, handler.CollectedText())
+	t.Run("user message handler", func(t *testing.T) {
+		handler := &captureUserMessageHandler{}
+		process(t, handler)
+		assert.Equal(t, "Use this image", handler.content)
+		assert.Equal(t, []string{image}, handler.images)
+		assert.Empty(t, handler.CollectedText())
+	})
 }
 
 type codeModeAnthropicEnvironment struct {
@@ -1894,294 +1550,95 @@ func anthropicToolUseBlockForTest(t *testing.T, id string, input any, name strin
 }
 
 func TestShouldAutoCompact(t *testing.T) {
-	tests := []struct {
-		name                 string
-		compactRatio         float64
-		currentContextWindow int
-		maxContextWindow     int
-		expectedResult       bool
+	for _, tt := range []struct {
+		name        string
+		ratio       float64
+		used, limit int
+		want        bool
 	}{
-		{
-			name:                 "should compact when ratio exceeded",
-			compactRatio:         0.8,
-			currentContextWindow: 80,
-			maxContextWindow:     100,
-			expectedResult:       true,
-		},
-		{
-			name:                 "should not compact when ratio not exceeded",
-			compactRatio:         0.8,
-			currentContextWindow: 70,
-			maxContextWindow:     100,
-			expectedResult:       false,
-		},
-		{
-			name:                 "should not compact when ratio is zero",
-			compactRatio:         0.0,
-			currentContextWindow: 90,
-			maxContextWindow:     100,
-			expectedResult:       false,
-		},
-		{
-			name:                 "should not compact when ratio is negative",
-			compactRatio:         -0.5,
-			currentContextWindow: 90,
-			maxContextWindow:     100,
-			expectedResult:       false,
-		},
-		{
-			name:                 "should not compact when ratio is greater than 1",
-			compactRatio:         1.5,
-			currentContextWindow: 90,
-			maxContextWindow:     100,
-			expectedResult:       false,
-		},
-		{
-			name:                 "should not compact when max context window is zero",
-			compactRatio:         0.8,
-			currentContextWindow: 80,
-			maxContextWindow:     0,
-			expectedResult:       false,
-		},
-		{
-			name:                 "should compact when ratio is exactly at threshold",
-			compactRatio:         0.8,
-			currentContextWindow: 80,
-			maxContextWindow:     100,
-			expectedResult:       true,
-		},
-		{
-			name:                 "should compact when ratio is 1.0 and context is full",
-			compactRatio:         1.0,
-			currentContextWindow: 100,
-			maxContextWindow:     100,
-			expectedResult:       true,
-		},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			thread, err := NewAnthropicThread(llmtypes.Config{})
-			require.NoError(t, err)
-
-			// Mock the usage stats
-			thread.Usage.CurrentContextWindow = test.currentContextWindow
-			thread.Usage.MaxContextWindow = test.maxContextWindow
-
-			result := thread.ShouldAutoCompact(test.compactRatio)
-			assert.Equal(t, test.expectedResult, result)
-		})
-	}
-}
-
-func TestIsThinkingModel(t *testing.T) {
-	tests := []struct {
-		name     string
-		model    anthropic.Model
-		expected bool
-	}{
-		{
-			name:     "fable 5.2 supports thinking",
-			model:    modelClaudeFable52,
-			expected: true,
-		},
-		{
-			name:     "mythos 5.2 supports thinking",
-			model:    modelClaudeMythos52,
-			expected: true,
-		},
-		{
-			name:     "haiku 5.5 supports thinking",
-			model:    anthropic.ModelClaudeHaiku5_5,
-			expected: true,
-		},
-		{
-			name:     "sonnet 5.5 supports thinking",
-			model:    anthropic.ModelClaudeSonnet5_5,
-			expected: true,
-		},
-		{
-			name:     "fable 5.1 supports thinking",
-			model:    anthropic.ModelClaudeFable5_1,
-			expected: true,
-		},
-		{
-			name:     "fable 5 supports thinking",
-			model:    anthropic.ModelClaudeFable5,
-			expected: true,
-		},
-		{
-			name:     "opus 5.5 supports thinking",
-			model:    anthropic.ModelClaudeOpus5_5,
-			expected: true,
-		},
-		{
-			name:     "opus 5 supports thinking",
-			model:    anthropic.ModelClaudeOpus5,
-			expected: true,
-		},
-		{
-			name:     "opus 4.8 supports thinking",
-			model:    anthropic.ModelClaudeOpus4_8,
-			expected: true,
-		},
-		{
-			name:     "mythos preview supports thinking",
-			model:    modelClaudeMythosPreview,
-			expected: true,
-		},
-		{
-			name:     "haiku 4.5 alias supports thinking",
-			model:    anthropic.ModelClaudeHaiku4_5,
-			expected: true,
-		},
-		{
-			name:     "haiku 4.5 dated model supports thinking",
-			model:    anthropic.ModelClaudeHaiku4_5_20251001,
-			expected: true,
-		},
-		{
-			name:     "sonnet 4.5 supports thinking",
-			model:    modelClaudeSonnet45,
-			expected: true,
-		},
-		{
-			name:     "unsupported model does not support thinking",
-			model:    anthropic.Model("unsupported-model"),
-			expected: false,
-		},
-	}
-
-	for _, tt := range tests {
+		{"below threshold", 0.8, 79, 100, false},
+		{"at threshold", 0.8, 80, 100, true},
+		{"above threshold", 0.8, 85, 100, true},
+		{"higher threshold", 0.9, 85, 100, false},
+		{"lower threshold", 0.5, 60, 100, true},
+		{"full context", 1, 100, 100, true},
+		{"zero ratio", 0, 90, 100, false},
+		{"negative ratio", -0.5, 90, 100, false},
+		{"ratio above one", 1.5, 150, 100, false},
+		{"unknown limit", 0.8, 80, 0, false},
+	} {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.expected, isThinkingModel(tt.model))
+			thread := createTestThread()
+			thread.Usage.CurrentContextWindow = tt.used
+			thread.Usage.MaxContextWindow = tt.limit
+			assert.Equal(t, tt.want, thread.ShouldAutoCompact(tt.ratio))
 		})
 	}
 }
 
-func TestThinkingConfigForModel(t *testing.T) {
-	thread, err := NewAnthropicThread(llmtypes.Config{ThinkingBudgetTokens: 4096})
-	require.NoError(t, err)
-
-	t.Run("adaptive models use adaptive thinking", func(t *testing.T) {
-		config, ok := thread.thinkingConfigForModel(anthropic.ModelClaudeOpus4_7)
-		require.True(t, ok)
-		require.NotNil(t, config.OfAdaptive)
-		assert.Nil(t, config.GetBudgetTokens())
-		require.NotNil(t, config.GetType())
-		assert.Equal(t, "adaptive", *config.GetType())
-		assert.Equal(t, anthropic.ThinkingConfigAdaptiveDisplaySummarized, config.OfAdaptive.Display)
-	})
-
-	t.Run("fable 5 uses adaptive thinking", func(t *testing.T) {
-		config, ok := thread.thinkingConfigForModel(anthropic.ModelClaudeFable5)
-		require.True(t, ok)
-		require.NotNil(t, config.OfAdaptive)
-		assert.Nil(t, config.GetBudgetTokens())
-		require.NotNil(t, config.GetType())
-		assert.Equal(t, "adaptive", *config.GetType())
-	})
-
-	t.Run("fable 5.1 uses adaptive thinking", func(t *testing.T) {
-		config, ok := thread.thinkingConfigForModel(anthropic.ModelClaudeFable5_1)
-		require.True(t, ok)
-		require.NotNil(t, config.OfAdaptive)
-		assert.Nil(t, config.GetBudgetTokens())
-		require.NotNil(t, config.GetType())
-		assert.Equal(t, "adaptive", *config.GetType())
-	})
-
+func TestAdaptiveThinkingIgnoresBudget(t *testing.T) {
 	for _, model := range []anthropic.Model{
 		modelClaudeFable52,
 		modelClaudeMythos52,
-		anthropic.ModelClaudeOpus5_5,
-		anthropic.ModelClaudeSonnet5_5,
+		modelClaudeMythosPreview,
 		anthropic.ModelClaudeHaiku5_5,
+		anthropic.ModelClaudeSonnet5_5,
+		anthropic.ModelClaudeFable5_1,
+		anthropic.ModelClaudeFable5,
+		anthropic.ModelClaudeOpus5_5,
+		anthropic.ModelClaudeOpus5,
+		anthropic.ModelClaudeOpus4_8,
+		anthropic.ModelClaudeOpus4_7,
 	} {
-		t.Run(model+" uses adaptive thinking regardless of budget", func(t *testing.T) {
-			for _, budget := range []int{0, 4096} {
-				modelThread, err := NewAnthropicThread(llmtypes.Config{
+		for _, budget := range []int{0, 4096} {
+			t.Run(fmt.Sprintf("%s/budget=%d", model, budget), func(t *testing.T) {
+				thread, err := NewAnthropicThread(llmtypes.Config{
 					Model:                model,
 					ThinkingBudgetTokens: budget,
 				})
 				require.NoError(t, err)
+				assert.True(t, isThinkingModel(model))
+				require.NoError(t, thread.validateThinkingConfigForModel(model))
 
-				config, ok := modelThread.thinkingConfigForModel(model)
+				config, ok := thread.thinkingConfigForModel(model)
 				require.True(t, ok)
 				require.NotNil(t, config.OfAdaptive)
 				assert.Nil(t, config.GetBudgetTokens())
+				assert.Equal(t, "adaptive", *config.GetType())
 				assert.Equal(t, anthropic.ThinkingConfigAdaptiveDisplaySummarized, config.OfAdaptive.Display)
-				require.NoError(t, modelThread.validateThinkingConfigForModel(model))
-			}
+				assert.False(t, requiresInterleavedThinkingBeta(anthropic.MessageNewParams{Thinking: config}))
+			})
+		}
+	}
+}
+
+func TestManualThinkingRequiresBudget(t *testing.T) {
+	thread, err := NewAnthropicThread(llmtypes.Config{ThinkingBudgetTokens: 4096})
+	require.NoError(t, err)
+	disabled, err := NewAnthropicThread(llmtypes.Config{ThinkingBudgetTokens: 0})
+	require.NoError(t, err)
+	assert.False(t, isThinkingModel("unsupported-model"))
+
+	for _, model := range []anthropic.Model{
+		modelClaudeSonnet45,
+		anthropic.ModelClaudeHaiku4_5,
+		anthropic.ModelClaudeHaiku4_5_20251001,
+	} {
+		t.Run(model, func(t *testing.T) {
+			assert.True(t, isThinkingModel(model))
+			config, ok := thread.thinkingConfigForModel(model)
+			require.True(t, ok)
+			require.NotNil(t, config.OfEnabled)
+			assert.Equal(t, "enabled", *config.GetType())
+			assert.EqualValues(t, 4096, *config.GetBudgetTokens())
+			assert.Equal(t, anthropic.ThinkingConfigEnabledDisplaySummarized, config.OfEnabled.Display)
+			assert.True(t, requiresInterleavedThinkingBeta(anthropic.MessageNewParams{Thinking: config}))
+
+			config, ok = disabled.thinkingConfigForModel(model)
+			assert.False(t, ok)
+			assert.Nil(t, config.GetType())
 		})
 	}
-
-	t.Run("legacy models keep budgeted thinking", func(t *testing.T) {
-		config, ok := thread.thinkingConfigForModel(modelClaudeSonnet45)
-		require.True(t, ok)
-		require.NotNil(t, config.OfEnabled)
-		require.NotNil(t, config.GetBudgetTokens())
-		assert.EqualValues(t, 4096, *config.GetBudgetTokens())
-		require.NotNil(t, config.GetType())
-		assert.Equal(t, "enabled", *config.GetType())
-		assert.Equal(t, anthropic.ThinkingConfigEnabledDisplaySummarized, config.OfEnabled.Display)
-	})
-
-	t.Run("adaptive models ignore zero budget", func(t *testing.T) {
-		disabledThread, err := NewAnthropicThread(llmtypes.Config{ThinkingBudgetTokens: 0})
-		require.NoError(t, err)
-
-		config, ok := disabledThread.thinkingConfigForModel(anthropic.ModelClaudeOpus4_7)
-		require.True(t, ok)
-		require.NotNil(t, config.OfAdaptive)
-		assert.Equal(t, "adaptive", *config.GetType())
-	})
-
-	t.Run("reasoning effort none disables adaptive thinking", func(t *testing.T) {
-		disabledThread, err := NewAnthropicThread(llmtypes.Config{ReasoningEffort: "none"})
-		require.NoError(t, err)
-
-		config, ok := disabledThread.thinkingConfigForModel(anthropic.ModelClaudeOpus4_7)
-		assert.False(t, ok)
-		assert.Nil(t, config.GetType())
-	})
-
-	t.Run("haiku 5.5 explicitly disables default thinking for none effort", func(t *testing.T) {
-		disabledThread, err := NewAnthropicThread(llmtypes.Config{ReasoningEffort: "none"})
-		require.NoError(t, err)
-
-		config, ok := disabledThread.thinkingConfigForModel(anthropic.ModelClaudeHaiku5_5)
-		require.True(t, ok)
-		require.NotNil(t, config.OfDisabled)
-		assert.Equal(t, "disabled", *config.GetType())
-		require.NoError(t, disabledThread.validateThinkingConfigForModel(anthropic.ModelClaudeHaiku5_5))
-		outputConfig, ok := disabledThread.outputConfigForModel(anthropic.ModelClaudeHaiku5_5)
-		require.True(t, ok)
-		assert.Equal(t, anthropic.OutputConfigEffortLow, outputConfig.Effort)
-	})
-
-	t.Run("zero budget disables manual thinking", func(t *testing.T) {
-		disabledThread, err := NewAnthropicThread(llmtypes.Config{ThinkingBudgetTokens: 0})
-		require.NoError(t, err)
-
-		config, ok := disabledThread.thinkingConfigForModel(modelClaudeSonnet45)
-		assert.False(t, ok)
-		assert.Nil(t, config.GetType())
-	})
-
-	t.Run("config can force adaptive thinking for custom models", func(t *testing.T) {
-		customThread, err := NewAnthropicThread(llmtypes.Config{
-			Model:           "claude-opus-4.6",
-			ReasoningEffort: "max",
-			Anthropic:       &llmtypes.AnthropicConfig{AdaptiveThinking: true},
-		})
-		require.NoError(t, err)
-
-		config, ok := customThread.thinkingConfigForModel(anthropic.Model("claude-opus-4.6"))
-		require.True(t, ok)
-		require.NotNil(t, config.OfAdaptive)
-		assert.Equal(t, "adaptive", *config.GetType())
-	})
 }
 
 func TestFableAndMythos52MessageParams(t *testing.T) {
@@ -2239,44 +1696,37 @@ func TestFableAndMythos52MessageParams(t *testing.T) {
 	}
 }
 
-func TestValidateThinkingConfigForModel(t *testing.T) {
+func TestDisabledAdaptiveThinking(t *testing.T) {
 	thread, err := NewAnthropicThread(llmtypes.Config{ReasoningEffort: "none"})
 	require.NoError(t, err)
 
-	t.Run("mythos rejects disabled adaptive thinking", func(t *testing.T) {
-		err := thread.validateThinkingConfigForModel(modelClaudeMythosPreview)
-		require.Error(t, err)
-		assert.ErrorContains(t, err, "does not support disabling adaptive thinking")
-	})
+	for _, model := range []anthropic.Model{
+		modelClaudeMythosPreview,
+		anthropic.ModelClaudeFable5,
+		anthropic.ModelClaudeFable5_1,
+		anthropic.ModelClaudeOpus5_5,
+		anthropic.ModelClaudeSonnet5_5,
+	} {
+		err := thread.validateThinkingConfigForModel(model)
+		assert.ErrorContains(t, err, model+" does not support disabling adaptive thinking")
+	}
 
-	t.Run("fable 5 rejects disabled adaptive thinking", func(t *testing.T) {
-		err := thread.validateThinkingConfigForModel(anthropic.ModelClaudeFable5)
-		require.Error(t, err)
-		assert.ErrorContains(t, err, "does not support disabling adaptive thinking")
-	})
+	for _, model := range []anthropic.Model{anthropic.ModelClaudeOpus4_7, anthropic.ModelClaudeHaiku5_5} {
+		require.NoError(t, thread.validateThinkingConfigForModel(model))
+		output, ok := thread.outputConfigForModel(model)
+		require.True(t, ok, model)
+		assert.Equal(t, anthropic.OutputConfigEffortLow, output.Effort, model)
+	}
 
-	t.Run("fable 5.1 rejects disabled adaptive thinking", func(t *testing.T) {
-		err := thread.validateThinkingConfigForModel(anthropic.ModelClaudeFable5_1)
-		require.Error(t, err)
-		assert.ErrorContains(t, err, "does not support disabling adaptive thinking")
-	})
+	config, ok := thread.thinkingConfigForModel(anthropic.ModelClaudeOpus4_7)
+	assert.False(t, ok)
+	assert.Nil(t, config.GetType())
 
-	t.Run("opus 5.5 rejects disabled adaptive thinking", func(t *testing.T) {
-		err := thread.validateThinkingConfigForModel(anthropic.ModelClaudeOpus5_5)
-		require.Error(t, err)
-		assert.ErrorContains(t, err, "claude-opus-5-5 does not support disabling adaptive thinking")
-	})
-
-	t.Run("sonnet 5.5 rejects disabled adaptive thinking", func(t *testing.T) {
-		err := thread.validateThinkingConfigForModel(anthropic.ModelClaudeSonnet5_5)
-		require.Error(t, err)
-		assert.ErrorContains(t, err, "claude-sonnet-5-5 does not support disabling adaptive thinking")
-	})
-
-	t.Run("opus 4.7 allows disabled adaptive thinking", func(t *testing.T) {
-		err := thread.validateThinkingConfigForModel(anthropic.ModelClaudeOpus4_7)
-		assert.NoError(t, err)
-	})
+	// Haiku defaults to thinking unless explicitly disabled.
+	config, ok = thread.thinkingConfigForModel(anthropic.ModelClaudeHaiku5_5)
+	require.True(t, ok)
+	require.NotNil(t, config.OfDisabled)
+	assert.Equal(t, "disabled", *config.GetType())
 }
 
 func TestAnthropicReasoningEffortForModel(t *testing.T) {
@@ -2463,65 +1913,35 @@ func TestOutputConfigForModel(t *testing.T) {
 	thread, err := NewAnthropicThread(llmtypes.Config{ReasoningEffort: "xhigh"})
 	require.NoError(t, err)
 
-	t.Run("adaptive models emit output config", func(t *testing.T) {
-		config, ok := thread.outputConfigForModel(anthropic.ModelClaudeOpus4_7)
-		require.True(t, ok)
-		assert.Equal(t, anthropic.OutputConfigEffortXhigh, config.Effort)
-	})
+	config, ok := thread.outputConfigForModel(anthropic.ModelClaudeOpus4_7)
+	require.True(t, ok)
+	assert.Equal(t, anthropic.OutputConfigEffortXhigh, config.Effort)
 
-	t.Run("unsupported models omit output config", func(t *testing.T) {
-		config, ok := thread.outputConfigForModel(modelClaudeSonnet45)
-		assert.False(t, ok)
-		assert.Equal(t, anthropic.OutputConfigEffort(""), config.Effort)
-	})
-
-	t.Run("adaptive models keep low effort when thinking is disabled", func(t *testing.T) {
-		disabledThread, err := NewAnthropicThread(llmtypes.Config{ReasoningEffort: "none"})
-		require.NoError(t, err)
-
-		config, ok := disabledThread.outputConfigForModel(anthropic.ModelClaudeOpus4_7)
-		require.True(t, ok)
-		assert.Equal(t, anthropic.OutputConfigEffortLow, config.Effort)
-	})
-
-	t.Run("config can force adaptive output config for custom models", func(t *testing.T) {
-		customThread, err := NewAnthropicThread(llmtypes.Config{
-			Model:           "claude-opus-4.6",
-			ReasoningEffort: "max",
-			Anthropic:       &llmtypes.AnthropicConfig{AdaptiveThinking: true},
-		})
-		require.NoError(t, err)
-
-		config, ok := customThread.outputConfigForModel(anthropic.Model("claude-opus-4.6"))
-		require.True(t, ok)
-		assert.Equal(t, anthropic.OutputConfigEffortMax, config.Effort)
-
-		otherConfig, otherOK := customThread.outputConfigForModel(anthropic.Model("custom-weak-model"))
-		assert.False(t, otherOK)
-		assert.Equal(t, anthropic.OutputConfigEffort(""), otherConfig.Effort)
-	})
+	config, ok = thread.outputConfigForModel(modelClaudeSonnet45)
+	assert.False(t, ok)
+	assert.Empty(t, config.Effort)
 }
 
-func TestRequiresInterleavedThinkingBeta(t *testing.T) {
-	t.Run("adaptive thinking does not need beta header", func(t *testing.T) {
-		params := anthropic.MessageNewParams{
-			Thinking: anthropic.ThinkingConfigParamUnion{
-				OfAdaptive: &anthropic.ThinkingConfigAdaptiveParam{},
-			},
-		}
-
-		assert.False(t, requiresInterleavedThinkingBeta(params))
+func TestCustomAdaptiveThinkingAppliesOnlyToConfiguredModel(t *testing.T) {
+	const model = "claude-opus-4.6"
+	thread, err := NewAnthropicThread(llmtypes.Config{
+		Model:           model,
+		ReasoningEffort: "max",
+		Anthropic:       &llmtypes.AnthropicConfig{AdaptiveThinking: true},
 	})
+	require.NoError(t, err)
 
-	t.Run("manual thinking keeps beta header", func(t *testing.T) {
-		params := anthropic.MessageNewParams{
-			Thinking: anthropic.ThinkingConfigParamUnion{
-				OfEnabled: &anthropic.ThinkingConfigEnabledParam{BudgetTokens: 4096},
-			},
-		}
+	thinking, ok := thread.thinkingConfigForModel(model)
+	require.True(t, ok)
+	require.NotNil(t, thinking.OfAdaptive)
+	assert.Equal(t, "adaptive", *thinking.GetType())
+	output, ok := thread.outputConfigForModel(model)
+	require.True(t, ok)
+	assert.Equal(t, anthropic.OutputConfigEffortMax, output.Effort)
 
-		assert.True(t, requiresInterleavedThinkingBeta(params))
-	})
+	output, ok = thread.outputConfigForModel("custom-weak-model")
+	assert.False(t, ok)
+	assert.Empty(t, output.Effort)
 }
 
 func TestCompactContextIntegration(t *testing.T) {
@@ -2628,274 +2048,52 @@ func TestCompactContextIntegration(t *testing.T) {
 	})
 }
 
-func TestAutoCompactTriggerLogic(t *testing.T) {
-	t.Run("auto-compact triggers when ratio exceeded", func(t *testing.T) {
-		thread, err := NewAnthropicThread(llmtypes.Config{})
-		require.NoError(t, err)
-
-		// Set up context window to trigger auto-compact
-		thread.Usage.CurrentContextWindow = 85 // 85% utilization
-		thread.Usage.MaxContextWindow = 100
-
-		// Verify ShouldAutoCompact returns true for ratio 0.8
-		assert.True(t, thread.ShouldAutoCompact(0.8),
-			"Should trigger auto-compact when ratio (0.85) exceeds threshold (0.8)")
-	})
-
-	t.Run("auto-compact does not trigger when ratio not exceeded", func(t *testing.T) {
-		thread, err := NewAnthropicThread(llmtypes.Config{})
-		require.NoError(t, err)
-
-		// Set up context window below auto-compact threshold
-		thread.Usage.CurrentContextWindow = 75 // 75% utilization
-		thread.Usage.MaxContextWindow = 100
-
-		// Verify ShouldAutoCompact returns false for ratio 0.8
-		assert.False(t, thread.ShouldAutoCompact(0.8),
-			"Should not trigger auto-compact when ratio (0.75) below threshold (0.8)")
-	})
-
-	t.Run("auto-compact respects different compact ratios", func(t *testing.T) {
-		tests := []struct {
-			name          string
-			ratio         float64
-			utilization   int
-			shouldTrigger bool
-		}{
-			{
-				name:          "conservative ratio - should not trigger",
-				ratio:         0.9,
-				utilization:   85,
-				shouldTrigger: false,
-			},
-			{
-				name:          "conservative ratio - should trigger",
-				ratio:         0.9,
-				utilization:   95,
-				shouldTrigger: true,
-			},
-			{
-				name:          "aggressive ratio - should trigger",
-				ratio:         0.5,
-				utilization:   60,
-				shouldTrigger: true,
-			},
-			{
-				name:          "aggressive ratio - should not trigger",
-				ratio:         0.5,
-				utilization:   40,
-				shouldTrigger: false,
-			},
-		}
-
-		for _, test := range tests {
-			t.Run(test.name, func(t *testing.T) {
-				thread, err := NewAnthropicThread(llmtypes.Config{})
-				require.NoError(t, err)
-
-				// Set up context window
-				thread.Usage.CurrentContextWindow = test.utilization
-				thread.Usage.MaxContextWindow = 100
-
-				result := thread.ShouldAutoCompact(test.ratio)
-				assert.Equal(t, test.shouldTrigger, result,
-					"Compact ratio %f with %d%% utilization should trigger: %v",
-					test.ratio, test.utilization, test.shouldTrigger)
-			})
-		}
-	})
-}
-
-func TestNormalizeToolName(t *testing.T) {
-	tests := []struct {
-		name            string
-		useSubscription bool
-		toolName        string
-		expected        string
+func TestToolNameCasing(t *testing.T) {
+	subscription := &Thread{useSubscription: true}
+	standard := &Thread{}
+	for _, tt := range []struct {
+		input, capitalized, decapitalized string
 	}{
-		{
-			name:            "subscription mode decapitalizes",
-			useSubscription: true,
-			toolName:        "File_read",
-			expected:        "file_read",
-		},
-		{
-			name:            "subscription mode already lowercase",
-			useSubscription: true,
-			toolName:        "file_read",
-			expected:        "file_read",
-		},
-		{
-			name:            "subscription mode empty string",
-			useSubscription: true,
-			toolName:        "",
-			expected:        "",
-		},
-		{
-			name:            "non-subscription mode normal name",
-			useSubscription: false,
-			toolName:        "file_read",
-			expected:        "file_read",
-		},
-		{
-			name:            "non-subscription mode capitalized input preserved",
-			useSubscription: false,
-			toolName:        "File_read",
-			expected:        "File_read",
-		},
-		{
-			name:            "non-subscription mode empty string",
-			useSubscription: false,
-			toolName:        "",
-			expected:        "",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			thread := &Thread{useSubscription: tt.useSubscription}
-			result := thread.normalizeToolName(tt.toolName)
-			assert.Equal(t, tt.expected, result)
-		})
-	}
-}
-
-func TestCapitalizeToolName(t *testing.T) {
-	tests := []struct {
-		name     string
-		input    string
-		expected string
-	}{
-		{
-			name:     "lowercase first letter",
-			input:    "file_read",
-			expected: "File_read",
-		},
-		{
-			name:     "already capitalized",
-			input:    "File_read",
-			expected: "File_read",
-		},
-		{
-			name:     "empty string",
-			input:    "",
-			expected: "",
-		},
-		{
-			name:     "single character",
-			input:    "a",
-			expected: "A",
-		},
-		{
-			name:     "single uppercase character",
-			input:    "A",
-			expected: "A",
-		},
-		{
-			name:     "underscore first",
-			input:    "_test",
-			expected: "_test",
-		},
-		{
-			name:     "unicode character",
-			input:    "über_tool",
-			expected: "Über_tool",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := capitalizeToolName(tt.input)
-			assert.Equal(t, tt.expected, result)
-		})
-	}
-}
-
-func TestDecapitalizeToolName(t *testing.T) {
-	tests := []struct {
-		name     string
-		input    string
-		expected string
-	}{
-		{
-			name:     "uppercase first letter",
-			input:    "File_read",
-			expected: "file_read",
-		},
-		{
-			name:     "already lowercase",
-			input:    "file_read",
-			expected: "file_read",
-		},
-		{
-			name:     "empty string",
-			input:    "",
-			expected: "",
-		},
-		{
-			name:     "single character",
-			input:    "A",
-			expected: "a",
-		},
-		{
-			name:     "single lowercase character",
-			input:    "a",
-			expected: "a",
-		},
-		{
-			name:     "underscore first",
-			input:    "_Test",
-			expected: "_Test",
-		},
-		{
-			name:     "unicode character",
-			input:    "Über_tool",
-			expected: "über_tool",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := decapitalizeToolName(tt.input)
-			assert.Equal(t, tt.expected, result)
+		{"file_read", "File_read", "file_read"},
+		{"File_read", "File_read", "file_read"},
+		{"", "", ""},
+		{"a", "A", "a"},
+		{"A", "A", "a"},
+		{"_test", "_test", "_test"},
+		{"_Test", "_Test", "_Test"},
+		{"über_tool", "Über_tool", "über_tool"},
+		{"Über_tool", "Über_tool", "über_tool"},
+	} {
+		t.Run(tt.input, func(t *testing.T) {
+			assert.Equal(t, tt.capitalized, capitalizeToolName(tt.input))
+			assert.Equal(t, tt.decapitalized, decapitalizeToolName(tt.input))
+			assert.Equal(t, tt.decapitalized, subscription.normalizeToolName(tt.input))
+			assert.Equal(t, tt.input, standard.normalizeToolName(tt.input))
 		})
 	}
 }
 
 func TestToAnthropicTools(t *testing.T) {
-	t.Run("with subscription", func(t *testing.T) {
-		tool := testTool{name: "file_read"}
-		tools := toAnthropicTools([]tooltypes.Tool{tool}, true)
-		require.Len(t, tools, 1)
-		require.NotNil(t, tools[0].OfTool)
-		assert.Equal(t, "File_read", tools[0].OfTool.Name)
-	})
-
-	t.Run("without subscription", func(t *testing.T) {
-		tool := testTool{name: "file_read"}
-		tools := toAnthropicTools([]tooltypes.Tool{tool}, false)
-		require.Len(t, tools, 1)
-		require.NotNil(t, tools[0].OfTool)
-		assert.Equal(t, "file_read", tools[0].OfTool.Name)
-	})
-
-	t.Run("empty tools slice", func(t *testing.T) {
-		tools := toAnthropicTools([]tooltypes.Tool{}, true)
-		require.Len(t, tools, 0)
-	})
-
-	t.Run("multiple tools", func(t *testing.T) {
-		toolList := []tooltypes.Tool{
-			testTool{name: "file_read"},
-			testTool{name: "bash"},
-			testTool{name: "grep_tool"},
+	assert.Empty(t, toAnthropicTools([]tooltypes.Tool{}, true))
+	toolList := []tooltypes.Tool{
+		testTool{name: "file_read"},
+		testTool{name: "bash"},
+		testTool{name: "grep_tool"},
+	}
+	for _, tt := range []struct {
+		subscription bool
+		names        []string
+	}{
+		{true, []string{"File_read", "Bash", "Grep_tool"}},
+		{false, []string{"file_read", "bash", "grep_tool"}},
+	} {
+		tools := toAnthropicTools(toolList, tt.subscription)
+		require.Len(t, tools, len(tt.names))
+		for i, name := range tt.names {
+			require.NotNil(t, tools[i].OfTool)
+			assert.Equal(t, name, tools[i].OfTool.Name)
 		}
-		tools := toAnthropicTools(toolList, true)
-		require.Len(t, tools, 3)
-		assert.Equal(t, "File_read", tools[0].OfTool.Name)
-		assert.Equal(t, "Bash", tools[1].OfTool.Name)
-		assert.Equal(t, "Grep_tool", tools[2].OfTool.Name)
-	})
+	}
 
 	t.Run("raw JSON Schema", func(t *testing.T) {
 		rawSchema := map[string]any{
