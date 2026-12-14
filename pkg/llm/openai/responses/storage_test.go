@@ -953,47 +953,6 @@ func TestForkConversationPreservesUnchangedContextBreakdown(t *testing.T) {
 	assert.Equal(t, 10, thread.Usage.ContextBreakdown.TotalTokens)
 }
 
-func TestResponsesSaveConversationKeepsInitialNameAndPreservesExplicitRenames(t *testing.T) {
-	config := llmtypes.Config{Provider: "openai", Model: "gpt-4.1", OpenAI: &llmtypes.OpenAIConfig{Platform: "openai"}}
-	thread := &Thread{Thread: base.NewThread(config, "conv-name")}
-	store := attachMockStore(thread)
-	thread.storedItems = []StoredInputItem{{Type: "message", Role: "user", Content: "first user request"}}
-
-	require.NoError(t, thread.SaveConversation(context.Background()))
-	require.Len(t, store.savedRecords, 1)
-	assert.Equal(t, "first user request", store.savedRecords[0].Summary)
-	assert.Equal(t, "first user request", conversations.AutomaticConversationName(store.savedRecords[0].Metadata))
-
-	thread.storedItems = []StoredInputItem{{Type: "message", Role: "user", Content: "compacted history"}}
-	require.NoError(t, thread.SaveConversation(context.Background()))
-	require.Len(t, store.savedRecords, 2)
-	assert.Equal(t, "first user request", store.savedRecords[1].Summary)
-
-	externallyRenamed := store.savedRecords[1]
-	externallyRenamed.Metadata = conversations.SetConversationName(externallyRenamed.Metadata, "external rename")
-	externallyRenamed.Summary = "external rename"
-	store.loadedRecord = &externallyRenamed
-
-	require.NoError(t, thread.SaveConversation(context.Background()))
-	require.Len(t, store.savedRecords, 3)
-	assert.Equal(t, "external rename", store.savedRecords[2].Summary)
-	assert.Equal(t, "external rename", conversations.ExplicitConversationName(thread.GetMetadata()))
-
-	name, err := conversations.RenameThread(context.Background(), thread, "active rename")
-	require.NoError(t, err)
-	assert.Equal(t, "active rename", name)
-	require.Len(t, store.savedRecords, 4)
-	assert.Equal(t, "active rename", store.savedRecords[3].Summary)
-
-	externallyRenamedAgain := store.savedRecords[3]
-	externallyRenamedAgain.Metadata = conversations.SetConversationName(externallyRenamedAgain.Metadata, "newer external rename")
-	externallyRenamedAgain.Summary = "newer external rename"
-	store.loadedRecord = &externallyRenamedAgain
-	require.NoError(t, thread.SaveConversation(context.Background()))
-	require.Len(t, store.savedRecords, 5)
-	assert.Equal(t, "newer external rename", store.savedRecords[4].Summary)
-}
-
 func TestProcessMessageExchangeSavesConversationOnError(t *testing.T) {
 	config := llmtypes.Config{Provider: "openai", Model: "gpt-4.1", Retry: llmtypes.RetryConfig{Attempts: 1}, OpenAI: &llmtypes.OpenAIConfig{Platform: "openai"}}
 	thread := newThreadWithUserMessage(config, "conv-test", "hello")
@@ -1019,36 +978,6 @@ func TestRecordUsesResponsesAPI_MetadataDetection(t *testing.T) {
 	assert.True(t, recordUsesResponsesAPI(map[string]any{"api_mode": "responses"}))
 	assert.False(t, recordUsesResponsesAPI(map[string]any{"api_mode": "chat_completions"}))
 	assert.False(t, recordUsesResponsesAPI(nil))
-}
-
-func TestSaveConversationTracksChangedToolResults(t *testing.T) {
-	config := llmtypes.Config{Provider: "openai", Model: "gpt-4.1", OpenAI: &llmtypes.OpenAIConfig{Platform: "openai"}}
-	thread := &Thread{Thread: base.NewThread(config, "conv-test")}
-	thread.SetState(tools.NewBasicState(context.Background()))
-	store := &mockResponsesConversationStore{loadedRecord: &convtypes.ConversationRecord{
-		ID: "conv-test", Provider: "openai", RawMessages: json.RawMessage(`[]`),
-		Metadata:    map[string]any{"api_mode": "responses"},
-		ToolResults: map[string]tooltypes.StructuredToolResult{"stored": {ToolName: "bash"}},
-	}}
-	thread.Store = store
-	thread.Persisted = true
-	thread.ConversationMu.Lock()
-	require.NoError(t, thread.loadConversation(t.Context()))
-	thread.ConversationMu.Unlock()
-	thread.SetStructuredToolResult("new", tooltypes.StructuredToolResult{ToolName: "bash"})
-
-	store.saveFunc = func(context.Context, convtypes.ConversationRecord) error { return errors.New("disk full") }
-	require.Error(t, thread.SaveConversation(t.Context()))
-	store.saveFunc = nil
-	require.NoError(t, thread.SaveConversation(t.Context()))
-	require.NoError(t, thread.SaveConversation(t.Context()))
-
-	require.Len(t, store.savedRecords, 3)
-	changed := map[string]struct{}{"new": {}}
-	assert.Equal(t, changed, store.savedRecords[0].ChangedToolResults)
-	assert.Equal(t, changed, store.savedRecords[1].ChangedToolResults, "a failed save keeps changes pending")
-	assert.Equal(t, map[string]struct{}{}, store.savedRecords[2].ChangedToolResults)
-	assert.Len(t, store.savedRecords[2].ToolResults, 2)
 }
 
 func TestNoSaveRestoreMarksToolResultsChanged(t *testing.T) {

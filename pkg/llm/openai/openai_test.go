@@ -37,13 +37,6 @@ import (
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 )
 
-// skipIfNoOpenAIAPIKey skips the test if OPENAI_API_KEY is not set
-func skipIfNoOpenAIAPIKey(t *testing.T) {
-	if os.Getenv("OPENAI_API_KEY") == "" {
-		t.Skip("OPENAI_API_KEY environment variable not set")
-	}
-}
-
 func TestChatCompletionsRejectsPersistentReasoning(t *testing.T) {
 	_, err := NewOpenAIThread(llm.Config{
 		Provider:        "openai",

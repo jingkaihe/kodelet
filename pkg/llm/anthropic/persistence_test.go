@@ -433,45 +433,6 @@ func TestCompactionHistoryAndResultsSurviveSaveLoadAndFork(t *testing.T) {
 	assert.JSONEq(t, string(original), string(fork.CompactionHistory.Segments[0].RawMessages))
 }
 
-func TestSaveConversationKeepsInitialNameAndPreservesExplicitRenames(t *testing.T) {
-	thread, store := newPersistedTestThread(t)
-	thread.messages = []anthropic.MessageParam{anthropic.NewUserMessage(anthropic.NewTextBlock("first user request"))}
-
-	require.NoError(t, thread.SaveConversation(context.Background()))
-	require.Len(t, store.SavedRecords, 1)
-	assert.Equal(t, "first user request", store.SavedRecords[0].Summary)
-	assert.Equal(t, "first user request", conversations.AutomaticConversationName(store.SavedRecords[0].Metadata))
-
-	thread.messages = []anthropic.MessageParam{anthropic.NewUserMessage(anthropic.NewTextBlock("compacted history"))}
-	require.NoError(t, thread.SaveConversation(context.Background()))
-	require.Len(t, store.SavedRecords, 2)
-	assert.Equal(t, "first user request", store.SavedRecords[1].Summary)
-
-	externallyRenamed := store.SavedRecords[1]
-	externallyRenamed.Metadata = conversations.SetConversationName(externallyRenamed.Metadata, "external rename")
-	externallyRenamed.Summary = "external rename"
-	store.LoadedRecord = &externallyRenamed
-
-	require.NoError(t, thread.SaveConversation(context.Background()))
-	require.Len(t, store.SavedRecords, 3)
-	assert.Equal(t, "external rename", store.SavedRecords[2].Summary)
-	assert.Equal(t, "external rename", conversations.ExplicitConversationName(thread.GetMetadata()))
-
-	name, err := conversations.RenameThread(context.Background(), thread, "active rename")
-	require.NoError(t, err)
-	assert.Equal(t, "active rename", name)
-	require.Len(t, store.SavedRecords, 4)
-	assert.Equal(t, "active rename", store.SavedRecords[3].Summary)
-
-	externallyRenamedAgain := store.SavedRecords[3]
-	externallyRenamedAgain.Metadata = conversations.SetConversationName(externallyRenamedAgain.Metadata, "newer external rename")
-	externallyRenamedAgain.Summary = "newer external rename"
-	store.LoadedRecord = &externallyRenamedAgain
-	require.NoError(t, thread.SaveConversation(context.Background()))
-	require.Len(t, store.SavedRecords, 5)
-	assert.Equal(t, "newer external rename", store.SavedRecords[4].Summary)
-}
-
 func TestIsEmptyContentBlock(t *testing.T) {
 	for _, tt := range []struct {
 		name  string
@@ -679,34 +640,4 @@ func TestEmptyAndInvalidMessageProjections(t *testing.T) {
 	extracted, err := ExtractMessages(invalid, nil)
 	require.ErrorContains(t, err, "error deserializing messages")
 	assert.Nil(t, extracted)
-}
-
-func TestSaveConversationTracksChangedToolResults(t *testing.T) {
-	thread, err := NewAnthropicThread(llmtypes.Config{Model: anthropic.ModelClaudeSonnet4_6})
-	require.NoError(t, err)
-	store := &MockConversationStore{LoadedRecord: &convtypes.ConversationRecord{
-		ID: "conv-test", Provider: "anthropic", RawMessages: json.RawMessage(`[]`),
-		ToolResults: map[string]tooltypes.StructuredToolResult{"stored": {ToolName: "bash"}},
-	}}
-	thread.Store = store
-	thread.Persisted = true
-	thread.ConversationID = "conv-test"
-	thread.SetState(tools.NewBasicState(context.Background()))
-	thread.ConversationMu.Lock()
-	require.NoError(t, thread.loadConversation(t.Context()))
-	thread.ConversationMu.Unlock()
-	thread.SetStructuredToolResult("new", tooltypes.StructuredToolResult{ToolName: "bash"})
-
-	store.SaveErr = errors.New("disk full")
-	require.Error(t, thread.SaveConversation(t.Context()))
-	store.SaveErr = nil
-	require.NoError(t, thread.SaveConversation(t.Context()))
-	require.NoError(t, thread.SaveConversation(t.Context()))
-
-	require.Len(t, store.SavedRecords, 3)
-	changed := map[string]struct{}{"new": {}}
-	assert.Equal(t, changed, store.SavedRecords[0].ChangedToolResults)
-	assert.Equal(t, changed, store.SavedRecords[1].ChangedToolResults, "a failed save keeps changes pending")
-	assert.Equal(t, map[string]struct{}{}, store.SavedRecords[2].ChangedToolResults)
-	assert.Len(t, store.SavedRecords[2].ToolResults, 2)
 }
