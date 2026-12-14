@@ -169,9 +169,7 @@ func responseStreamFromMaps(t *testing.T, events []map[string]any) *ssestream.St
 
 	streamEvents := make([]ssestream.Event, 0, len(events))
 	for _, event := range events {
-		payload, err := json.Marshal(event)
-		require.NoError(t, err)
-		streamEvents = append(streamEvents, ssestream.Event{Data: payload})
+		streamEvents = append(streamEvents, ssestream.Event{Data: mustJSON(t, event)})
 	}
 
 	return ssestream.NewStream[responses.ResponseStreamEventUnion](&fakeDecoder{events: streamEvents}, nil)
@@ -729,23 +727,52 @@ func TestBuildStoredFunctionCallOutputPreservesMultimodalContent(t *testing.T) {
 	}
 }
 
-func TestProcessStreamCompletesFunctionCallAndStoresToolOutput(t *testing.T) {
-	usage := map[string]any{
-		"input_tokens":  1,
-		"output_tokens": 1,
-		"input_tokens_details": map[string]any{
-			"cached_tokens": 0,
-		},
+func newStreamTestThread(extensionTools ...tooltypes.Tool) *Thread {
+	thread := &Thread{
+		Thread:      base.NewThread(llmtypes.Config{Provider: "openai", Model: "gpt-5.5"}, "test"),
+		storedItems: make([]StoredInputItem, 0),
+		inputItems:  make([]responses.ResponseInputItemUnionParam, 0),
 	}
-	completedEvent := map[string]any{
+	if len(extensionTools) > 0 {
+		thread.SetState(tools.NewBasicState(context.Background(), tools.WithExtensionTools(extensionTools)))
+	}
+	return thread
+}
+
+func streamUsage(input, output, cached int) map[string]any {
+	return map[string]any{
+		"input_tokens":         input,
+		"output_tokens":        output,
+		"input_tokens_details": map[string]any{"cached_tokens": cached},
+	}
+}
+
+func completedEvent(id string) map[string]any {
+	return map[string]any{
 		"type": "response.completed",
 		"response": map[string]any{
-			"id":     "resp_1",
+			"id":     id,
 			"status": "completed",
-			"usage":  usage,
+			"usage":  streamUsage(1, 1, 0),
 		},
 	}
-	events := []map[string]any{
+}
+
+func functionCallEvent(index int, callID, name, arguments string) map[string]any {
+	return map[string]any{
+		"type":         "response.output_item.done",
+		"output_index": index,
+		"item": map[string]any{
+			"type":      "function_call",
+			"call_id":   callID,
+			"name":      name,
+			"arguments": arguments,
+		},
+	}
+}
+
+func TestProcessStreamCompletesFunctionCallAndStoresToolOutput(t *testing.T) {
+	stream := responseStreamFromMaps(t, []map[string]any{
 		{"type": "response.output_text.delta", "delta": "Before tool"},
 		{
 			"type": "response.output_item.done",
@@ -756,16 +783,9 @@ func TestProcessStreamCompletesFunctionCallAndStoresToolOutput(t *testing.T) {
 				"arguments": `{}`,
 			},
 		},
-		completedEvent,
-	}
-
-	stream := responseStreamFromMaps(t, events)
-	thread := &Thread{
-		Thread:      base.NewThread(llmtypes.Config{Provider: "openai", Model: "gpt-5.5"}, "test"),
-		storedItems: make([]StoredInputItem, 0),
-		inputItems:  make([]responses.ResponseInputItemUnionParam, 0),
-	}
-	thread.SetState(tools.NewBasicState(context.Background(), tools.WithExtensionTools([]tooltypes.Tool{responsesTestTool{name: "ok_tool"}})))
+		completedEvent("resp_1"),
+	})
+	thread := newStreamTestThread(responsesTestTool{name: "ok_tool"})
 	handler := &captureStreamHandler{}
 
 	streamResult, err := thread.processStream(context.Background(), stream, handler, "gpt-5.5", llmtypes.MessageOpt{})
@@ -808,51 +828,14 @@ func TestProcessStreamExecutesFunctionCallsInParallelAndStreamsUpdates(t *testin
 		results: make(chan string, 2),
 	}
 	stream := responseStreamFromMaps(t, []map[string]any{
-		{
-			"type":         "response.output_item.done",
-			"output_index": 1,
-			"item": map[string]any{
-				"type":      "function_call",
-				"call_id":   "call_2",
-				"name":      "tool_2",
-				"arguments": `{}`,
-			},
-		},
-		{
-			"type":         "response.output_item.done",
-			"output_index": 0,
-			"item": map[string]any{
-				"type":      "function_call",
-				"call_id":   "call_1",
-				"name":      "tool_1",
-				"arguments": `{}`,
-			},
-		},
-		{
-			"type": "response.completed",
-			"response": map[string]any{
-				"id":     "resp_parallel",
-				"status": "completed",
-				"usage": map[string]any{
-					"input_tokens":  1,
-					"output_tokens": 1,
-					"input_tokens_details": map[string]any{
-						"cached_tokens": 0,
-					},
-				},
-			},
-		},
+		functionCallEvent(1, "call_2", "tool_2", "{}"),
+		functionCallEvent(0, "call_1", "tool_1", "{}"),
+		completedEvent("resp_parallel"),
 	})
-
-	thread := &Thread{
-		Thread:      base.NewThread(llmtypes.Config{Provider: "openai", Model: "gpt-5.5"}, "test"),
-		storedItems: make([]StoredInputItem, 0),
-		inputItems:  make([]responses.ResponseInputItemUnionParam, 0),
-	}
-	thread.SetState(tools.NewBasicState(context.Background(), tools.WithExtensionTools([]tooltypes.Tool{
+	thread := newStreamTestThread(
 		streamingResponsesTestTool{name: "tool_1", started: started, finished: finished, release: releaseFirst},
 		streamingResponsesTestTool{name: "tool_2", started: started, finished: finished, release: releaseSecond},
-	})))
+	)
 
 	type processResult struct {
 		result processStreamResult
@@ -936,12 +919,8 @@ func (e *clockBatchEnvironment) ExecuteTool(ctx context.Context, req agentenv.To
 func clockBatchStream(t *testing.T) *ssestream.Stream[responses.ResponseStreamEventUnion] {
 	t.Helper()
 	return responseStreamFromMaps(t, []map[string]any{
-		{"type": "response.output_item.done", "output_index": 0, "item": map[string]any{
-			"type": "function_call", "call_id": "wait", "name": "clock_sleep", "arguments": `{"seconds":600}`,
-		}},
-		{"type": "response.output_item.done", "output_index": 1, "item": map[string]any{
-			"type": "function_call", "call_id": "now", "name": "clock_now", "arguments": "{}",
-		}},
+		functionCallEvent(0, "wait", "clock_sleep", `{"seconds":600}`),
+		functionCallEvent(1, "now", "clock_now", "{}"),
 		{"type": "response.completed", "response": map[string]any{"id": "done", "status": "completed"}},
 	})
 }
@@ -1064,40 +1043,10 @@ func TestInterruptedParallelBatchSurvivesSQLiteResume(t *testing.T) {
 func TestProcessStreamDoesNotExecuteQueuedFunctionCallsAfterCancellation(t *testing.T) {
 	executed := make(chan struct{}, 1)
 	stream := responseStreamFromMaps(t, []map[string]any{
-		{
-			"type":         "response.output_item.done",
-			"output_index": 0,
-			"item": map[string]any{
-				"type":      "function_call",
-				"call_id":   "call_cancelled",
-				"name":      "recording_tool",
-				"arguments": `{}`,
-			},
-		},
-		{
-			"type": "response.completed",
-			"response": map[string]any{
-				"id":     "resp_cancelled",
-				"status": "completed",
-				"usage": map[string]any{
-					"input_tokens":  1,
-					"output_tokens": 1,
-					"input_tokens_details": map[string]any{
-						"cached_tokens": 0,
-					},
-				},
-			},
-		},
+		functionCallEvent(0, "call_cancelled", "recording_tool", "{}"),
+		completedEvent("resp_cancelled"),
 	})
-
-	thread := &Thread{
-		Thread:      base.NewThread(llmtypes.Config{Provider: "openai", Model: "gpt-5.5"}, "test"),
-		storedItems: make([]StoredInputItem, 0),
-		inputItems:  make([]responses.ResponseInputItemUnionParam, 0),
-	}
-	thread.SetState(tools.NewBasicState(context.Background(), tools.WithExtensionTools([]tooltypes.Tool{
-		recordingResponsesTestTool{name: "recording_tool", executed: executed},
-	})))
+	thread := newStreamTestThread(recordingResponsesTestTool{name: "recording_tool", executed: executed})
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -1119,40 +1068,10 @@ func TestProcessStreamDoesNotExecuteQueuedFunctionCallsAfterCancellation(t *test
 func TestProcessStreamRechecksCancellationBeforeEachFunctionCall(t *testing.T) {
 	executed := make(chan struct{}, 1)
 	stream := responseStreamFromMaps(t, []map[string]any{
-		{
-			"type":         "response.output_item.done",
-			"output_index": 0,
-			"item": map[string]any{
-				"type":      "function_call",
-				"call_id":   "call_cancelled_during_launch",
-				"name":      "recording_tool",
-				"arguments": `{}`,
-			},
-		},
-		{
-			"type": "response.completed",
-			"response": map[string]any{
-				"id":     "resp_cancelled_during_launch",
-				"status": "completed",
-				"usage": map[string]any{
-					"input_tokens":  1,
-					"output_tokens": 1,
-					"input_tokens_details": map[string]any{
-						"cached_tokens": 0,
-					},
-				},
-			},
-		},
+		functionCallEvent(0, "call_cancelled_during_launch", "recording_tool", "{}"),
+		completedEvent("resp_cancelled_during_launch"),
 	})
-
-	thread := &Thread{
-		Thread:      base.NewThread(llmtypes.Config{Provider: "openai", Model: "gpt-5.5"}, "test"),
-		storedItems: make([]StoredInputItem, 0),
-		inputItems:  make([]responses.ResponseInputItemUnionParam, 0),
-	}
-	thread.SetState(tools.NewBasicState(context.Background(), tools.WithExtensionTools([]tooltypes.Tool{
-		recordingResponsesTestTool{name: "recording_tool", executed: executed},
-	})))
+	thread := newStreamTestThread(recordingResponsesTestTool{name: "recording_tool", executed: executed})
 
 	ctx, cancel := context.WithCancel(context.Background())
 	streamResult, err := thread.processStream(ctx, stream, &cancelOnToolUseHandler{cancel: cancel}, "gpt-5.5", llmtypes.MessageOpt{})
@@ -1181,73 +1100,42 @@ func TestProcessStreamRechecksCancellationBeforeEachFunctionCall(t *testing.T) {
 }
 
 func TestProcessStreamThinkingEndsBeforeText(t *testing.T) {
-	usage := map[string]any{
-		"input_tokens":  1,
-		"output_tokens": 1,
-		"input_tokens_details": map[string]any{
-			"cached_tokens": 0,
-		},
+	for name, withDone := range map[string]bool{"explicit done": true, "without done": false} {
+		t.Run(name, func(t *testing.T) {
+			events := []map[string]any{
+				{"type": "response.reasoning_text.delta", "delta": "Thought"},
+			}
+			if withDone {
+				events = append(events, map[string]any{"type": "response.reasoning_text.done"})
+			}
+			events = append(events,
+				map[string]any{"type": "response.output_text.delta", "delta": "Answer"},
+				completedEvent("resp_1"),
+			)
+			stream := responseStreamFromMaps(t, events)
+			thread := newStreamTestThread()
+			handler := &captureStreamHandler{}
+
+			streamResult, err := thread.processStream(context.Background(), stream, handler, "gpt-5.5", llmtypes.MessageOpt{})
+			require.NoError(t, err)
+			assert.False(t, streamResult.toolsUsed)
+			assert.True(t, streamResult.responseCompleted)
+			assert.Equal(t, []string{
+				"thinking_start",
+				"thinking_delta:Thought",
+				"thinking_block_end",
+				"text_delta:Answer",
+				"content_block_end",
+			}, handler.events)
+			require.Len(t, thread.storedItems, 1)
+			assert.Equal(t, "reasoning", thread.storedItems[0].Type)
+			assert.Equal(t, "Thought", thread.storedItems[0].Content)
+		})
 	}
-	completedEvent := map[string]any{
-		"type": "response.completed",
-		"response": map[string]any{
-			"id":     "resp_1",
-			"status": "completed",
-			"usage":  usage,
-		},
-	}
-
-	events := []map[string]any{
-		{"type": "response.reasoning_text.delta", "delta": "Thought"},
-		{"type": "response.reasoning_text.done"},
-		{"type": "response.output_text.delta", "delta": "Answer"},
-		completedEvent,
-	}
-
-	stream := responseStreamFromMaps(t, events)
-
-	thread := &Thread{
-		Thread:      base.NewThread(llmtypes.Config{Provider: "openai", Model: "gpt-5.5"}, "test"),
-		storedItems: make([]StoredInputItem, 0),
-		inputItems:  make([]responses.ResponseInputItemUnionParam, 0),
-	}
-
-	handler := &captureStreamHandler{}
-
-	streamResult, err := thread.processStream(context.Background(), stream, handler, "gpt-5.5", llmtypes.MessageOpt{})
-	require.NoError(t, err)
-	assert.False(t, streamResult.toolsUsed)
-	assert.True(t, streamResult.responseCompleted)
-	assert.Equal(t, []string{
-		"thinking_start",
-		"thinking_delta:Thought",
-		"thinking_block_end",
-		"text_delta:Answer",
-		"content_block_end",
-	}, handler.events)
-	require.Len(t, thread.storedItems, 1)
-	assert.Equal(t, "reasoning", thread.storedItems[0].Type)
-	assert.Equal(t, "Thought", thread.storedItems[0].Content)
 }
 
 func TestProcessStreamPersistsMultipleReasoningBlocksSeparately(t *testing.T) {
-	usage := map[string]any{
-		"input_tokens":  1,
-		"output_tokens": 1,
-		"input_tokens_details": map[string]any{
-			"cached_tokens": 0,
-		},
-	}
-	completedEvent := map[string]any{
-		"type": "response.completed",
-		"response": map[string]any{
-			"id":     "resp_1",
-			"status": "completed",
-			"usage":  usage,
-		},
-	}
-
-	events := []map[string]any{
+	stream := responseStreamFromMaps(t, []map[string]any{
 		{"type": "response.reasoning_text.delta", "delta": "First thought"},
 		{"type": "response.reasoning_text.done"},
 		{"type": "response.reasoning_text.delta", "delta": "Second thought"},
@@ -1255,17 +1143,9 @@ func TestProcessStreamPersistsMultipleReasoningBlocksSeparately(t *testing.T) {
 		{"type": "response.reasoning_text.delta", "delta": "Third thought"},
 		{"type": "response.reasoning_text.done"},
 		{"type": "response.output_text.delta", "delta": "Done"},
-		completedEvent,
-	}
-
-	stream := responseStreamFromMaps(t, events)
-
-	thread := &Thread{
-		Thread:      base.NewThread(llmtypes.Config{Provider: "openai", Model: "gpt-5.5"}, "test"),
-		storedItems: make([]StoredInputItem, 0),
-		inputItems:  make([]responses.ResponseInputItemUnionParam, 0),
-	}
-
+		completedEvent("resp_1"),
+	})
+	thread := newStreamTestThread()
 	handler := &captureStreamHandler{}
 
 	streamResult, err := thread.processStream(context.Background(), stream, handler, "gpt-5.5", llmtypes.MessageOpt{})
@@ -1292,60 +1172,6 @@ func TestProcessStreamPersistsMultipleReasoningBlocksSeparately(t *testing.T) {
 	assert.Equal(t, "Second thought", thread.storedItems[1].Content)
 	assert.Equal(t, "reasoning", thread.storedItems[2].Type)
 	assert.Equal(t, "Third thought", thread.storedItems[2].Content)
-}
-
-func TestProcessStreamThinkingEndsBeforeTextWithoutDoneEvent(t *testing.T) {
-	usage := map[string]any{
-		"input_tokens":  1,
-		"output_tokens": 1,
-		"input_tokens_details": map[string]any{
-			"cached_tokens": 0,
-		},
-	}
-	completedEvent := map[string]any{
-		"type": "response.completed",
-		"response": map[string]any{
-			"id":     "resp_1",
-			"status": "completed",
-			"usage":  usage,
-		},
-	}
-
-	events := []map[string]any{
-		{"type": "response.reasoning_text.delta", "delta": "Thought"},
-		{"type": "response.output_text.delta", "delta": "Answer"},
-		completedEvent,
-	}
-
-	streamEvents := make([]ssestream.Event, 0, len(events))
-	for _, event := range events {
-		payload, err := json.Marshal(event)
-		require.NoError(t, err)
-		streamEvents = append(streamEvents, ssestream.Event{Data: payload})
-	}
-
-	decoder := &fakeDecoder{events: streamEvents}
-	stream := ssestream.NewStream[responses.ResponseStreamEventUnion](decoder, nil)
-
-	thread := &Thread{
-		Thread:      base.NewThread(llmtypes.Config{Provider: "openai", Model: "gpt-5.5"}, "test"),
-		storedItems: make([]StoredInputItem, 0),
-		inputItems:  make([]responses.ResponseInputItemUnionParam, 0),
-	}
-
-	handler := &captureStreamHandler{}
-
-	streamResult, err := thread.processStream(context.Background(), stream, handler, "gpt-5.5", llmtypes.MessageOpt{})
-	require.NoError(t, err)
-	assert.False(t, streamResult.toolsUsed)
-	assert.True(t, streamResult.responseCompleted)
-	assert.Equal(t, []string{
-		"thinking_start",
-		"thinking_delta:Thought",
-		"thinking_block_end",
-		"text_delta:Answer",
-		"content_block_end",
-	}, handler.events)
 }
 
 func TestUsageMetricsRecordPerResponseIncrements(t *testing.T) {
@@ -1592,26 +1418,14 @@ func TestProcessStreamUsesCallModelForLongContextPricing(t *testing.T) {
 		},
 	}
 
-	completedEvent := map[string]any{
+	stream := responseStreamFromMaps(t, []map[string]any{{
 		"type": "response.completed",
 		"response": map[string]any{
 			"id":     "resp_weak_usage",
 			"status": "completed",
-			"usage": map[string]any{
-				"input_tokens":  101,
-				"output_tokens": 10,
-				"input_tokens_details": map[string]any{
-					"cached_tokens": 1,
-				},
-			},
+			"usage":  streamUsage(101, 10, 1),
 		},
-	}
-
-	payload, err := json.Marshal(completedEvent)
-	require.NoError(t, err)
-
-	decoder := &fakeDecoder{events: []ssestream.Event{{Data: payload}}}
-	stream := ssestream.NewStream[responses.ResponseStreamEventUnion](decoder, nil)
+	}})
 
 	handler := &captureStreamHandler{}
 	streamResult, err := thread.processStream(context.Background(), stream, handler, "weak-model", llmtypes.MessageOpt{DisableUsageLog: true})
@@ -1628,34 +1442,34 @@ func TestProcessStreamUsesCallModelForLongContextPricing(t *testing.T) {
 	assert.Equal(t, 200_000, thread.Usage.MaxContextWindow)
 }
 
-func TestProcessStreamUsesReturnedServiceTierForPricing(t *testing.T) {
-	tests := []struct {
-		name                  string
-		configuredTier        llmtypes.OpenAIServiceTier
-		returnedTier          string
-		expectedInputCost     float64
-		expectedCacheReadCost float64
-		expectedOutputCost    float64
-	}{
-		{
-			name:                  "auto served as priority",
-			configuredTier:        llmtypes.OpenAIServiceTierAuto,
-			returnedTier:          "priority",
-			expectedInputCost:     80 * 0.00001,
-			expectedCacheReadCost: 20 * 0.000001,
-			expectedOutputCost:    10 * 0.00006,
-		},
-		{
-			name:                  "priority served as default",
-			configuredTier:        llmtypes.OpenAIServiceTierPriority,
-			returnedTier:          "default",
-			expectedInputCost:     80 * 0.000005,
-			expectedCacheReadCost: 20 * 0.0000005,
-			expectedOutputCost:    10 * 0.00003,
-		},
-	}
+var serviceTierPricingCases = []struct {
+	name                  string
+	configuredTier        llmtypes.OpenAIServiceTier
+	returnedTier          string
+	expectedInputCost     float64
+	expectedCacheReadCost float64
+	expectedOutputCost    float64
+}{
+	{
+		name:                  "auto served as priority",
+		configuredTier:        llmtypes.OpenAIServiceTierAuto,
+		returnedTier:          "priority",
+		expectedInputCost:     80 * 0.00001,
+		expectedCacheReadCost: 20 * 0.000001,
+		expectedOutputCost:    10 * 0.00006,
+	},
+	{
+		name:                  "priority served as default",
+		configuredTier:        llmtypes.OpenAIServiceTierPriority,
+		returnedTier:          "default",
+		expectedInputCost:     80 * 0.000005,
+		expectedCacheReadCost: 20 * 0.0000005,
+		expectedOutputCost:    10 * 0.00003,
+	},
+}
 
-	for _, tt := range tests {
+func TestProcessStreamUsesReturnedServiceTierForPricing(t *testing.T) {
+	for _, tt := range serviceTierPricingCases {
 		t.Run(tt.name, func(t *testing.T) {
 			config := llmtypes.Config{
 				Provider: "openai",
@@ -1678,13 +1492,7 @@ func TestProcessStreamUsesReturnedServiceTierForPricing(t *testing.T) {
 						"id":           "resp_tier_usage",
 						"status":       "completed",
 						"service_tier": tt.returnedTier,
-						"usage": map[string]any{
-							"input_tokens":  100,
-							"output_tokens": 10,
-							"input_tokens_details": map[string]any{
-								"cached_tokens": 20,
-							},
-						},
+						"usage":        streamUsage(100, 10, 20),
 					},
 				},
 			})
@@ -1733,46 +1541,19 @@ func TestGetPricingForServiceTierPreservesConfiguredOverride(t *testing.T) {
 }
 
 func TestProcessStreamReturnsErrorOnIncompleteResponse(t *testing.T) {
-	usage := map[string]any{
-		"input_tokens":  1,
-		"output_tokens": 1,
-		"input_tokens_details": map[string]any{
-			"cached_tokens": 0,
-		},
-	}
-	incompleteEvent := map[string]any{
-		"type": "response.incomplete",
-		"response": map[string]any{
-			"id":     "resp_2",
-			"status": "incomplete",
-			"incomplete_details": map[string]any{
-				"reason": "max_output_tokens",
-			},
-			"usage": usage,
-		},
-	}
-
-	events := []map[string]any{
+	stream := responseStreamFromMaps(t, []map[string]any{
 		{"type": "response.output_text.delta", "delta": "Partial"},
-		incompleteEvent,
-	}
-
-	streamEvents := make([]ssestream.Event, 0, len(events))
-	for _, event := range events {
-		payload, err := json.Marshal(event)
-		require.NoError(t, err)
-		streamEvents = append(streamEvents, ssestream.Event{Data: payload})
-	}
-
-	decoder := &fakeDecoder{events: streamEvents}
-	stream := ssestream.NewStream[responses.ResponseStreamEventUnion](decoder, nil)
-
-	thread := &Thread{
-		Thread:      base.NewThread(llmtypes.Config{Provider: "openai", Model: "gpt-5.5"}, "test"),
-		storedItems: make([]StoredInputItem, 0),
-		inputItems:  make([]responses.ResponseInputItemUnionParam, 0),
-	}
-
+		{
+			"type": "response.incomplete",
+			"response": map[string]any{
+				"id":                 "resp_2",
+				"status":             "incomplete",
+				"incomplete_details": map[string]any{"reason": "max_output_tokens"},
+				"usage":              streamUsage(1, 1, 0),
+			},
+		},
+	})
+	thread := newStreamTestThread()
 	handler := &captureStreamHandler{}
 
 	streamResult, err := thread.processStream(context.Background(), stream, handler, "gpt-5.5", llmtypes.MessageOpt{})
@@ -1812,23 +1593,24 @@ func TestProcessStreamIncompleteResponseRetriesOnlyContentFilter(t *testing.T) {
 	}
 }
 
+func assistantMessageEvent(id, phase, text string) map[string]any {
+	return map[string]any{
+		"type": "response.output_item.done",
+		"item": map[string]any{
+			"id":      id,
+			"type":    "message",
+			"role":    "assistant",
+			"status":  "completed",
+			"phase":   phase,
+			"content": []map[string]any{{"type": "output_text", "text": text}},
+		},
+	}
+}
+
 func TestProcessStreamEndsCommittedMessageBeforeRetryableFailure(t *testing.T) {
 	stream := responseStreamFromMaps(t, []map[string]any{
 		{"type": "response.output_text.delta", "delta": "Committed"},
-		{
-			"type": "response.output_item.done",
-			"item": map[string]any{
-				"id":     "msg_1",
-				"type":   "message",
-				"role":   "assistant",
-				"status": "completed",
-				"phase":  "commentary",
-				"content": []map[string]any{{
-					"type": "output_text",
-					"text": "Committed",
-				}},
-			},
-		},
+		assistantMessageEvent("msg_1", "commentary", "Committed"),
 		{
 			"type": "response.failed",
 			"response": map[string]any{
@@ -1841,11 +1623,7 @@ func TestProcessStreamEndsCommittedMessageBeforeRetryableFailure(t *testing.T) {
 			},
 		},
 	})
-	thread := &Thread{
-		Thread:      base.NewThread(llmtypes.Config{Provider: "openai", Model: "gpt-5.5"}, "test"),
-		storedItems: make([]StoredInputItem, 0),
-		inputItems:  make([]responses.ResponseInputItemUnionParam, 0),
-	}
+	thread := newStreamTestThread()
 	handler := &captureStreamHandler{}
 
 	_, err := thread.processStream(context.Background(), stream, handler, "gpt-5.5", llmtypes.MessageOpt{})
@@ -1866,55 +1644,12 @@ func TestProcessStreamEndsCommittedMessageBeforeRetryableFailure(t *testing.T) {
 func TestProcessStreamEndsEachAssistantMessageItem(t *testing.T) {
 	stream := responseStreamFromMaps(t, []map[string]any{
 		{"type": "response.output_text.delta", "delta": "Commentary"},
-		{
-			"type": "response.output_item.done",
-			"item": map[string]any{
-				"id":     "msg_commentary",
-				"type":   "message",
-				"role":   "assistant",
-				"status": "completed",
-				"phase":  "commentary",
-				"content": []map[string]any{{
-					"type": "output_text",
-					"text": "Commentary",
-				}},
-			},
-		},
+		assistantMessageEvent("msg_commentary", "commentary", "Commentary"),
 		{"type": "response.output_text.delta", "delta": "Final"},
-		{
-			"type": "response.output_item.done",
-			"item": map[string]any{
-				"id":     "msg_final",
-				"type":   "message",
-				"role":   "assistant",
-				"status": "completed",
-				"phase":  "final_answer",
-				"content": []map[string]any{{
-					"type": "output_text",
-					"text": "Final",
-				}},
-			},
-		},
-		{
-			"type": "response.completed",
-			"response": map[string]any{
-				"id":     "resp_1",
-				"status": "completed",
-				"usage": map[string]any{
-					"input_tokens":  1,
-					"output_tokens": 1,
-					"input_tokens_details": map[string]any{
-						"cached_tokens": 0,
-					},
-				},
-			},
-		},
+		assistantMessageEvent("msg_final", "final_answer", "Final"),
+		completedEvent("resp_1"),
 	})
-	thread := &Thread{
-		Thread:      base.NewThread(llmtypes.Config{Provider: "openai", Model: "gpt-5.5"}, "test"),
-		storedItems: make([]StoredInputItem, 0),
-		inputItems:  make([]responses.ResponseInputItemUnionParam, 0),
-	}
+	thread := newStreamTestThread()
 	handler := &captureStreamHandler{}
 
 	streamResult, err := thread.processStream(context.Background(), stream, handler, "gpt-5.5", llmtypes.MessageOpt{})
@@ -2156,23 +1891,7 @@ func TestProcessStreamFlushesInterruptedWebSearchText(t *testing.T) {
 }
 
 func TestProcessStreamWebSearchDoesNotTriggerFollowUpTurn(t *testing.T) {
-	usage := map[string]any{
-		"input_tokens":  1,
-		"output_tokens": 1,
-		"input_tokens_details": map[string]any{
-			"cached_tokens": 0,
-		},
-	}
-	completedEvent := map[string]any{
-		"type": "response.completed",
-		"response": map[string]any{
-			"id":     "resp_search",
-			"status": "completed",
-			"usage":  usage,
-		},
-	}
-
-	events := []map[string]any{
+	stream := responseStreamFromMaps(t, []map[string]any{
 		{
 			"type": "response.output_item.done",
 			"item": map[string]any{
@@ -2187,25 +1906,9 @@ func TestProcessStreamWebSearchDoesNotTriggerFollowUpTurn(t *testing.T) {
 				},
 			},
 		},
-		completedEvent,
-	}
-
-	streamEvents := make([]ssestream.Event, 0, len(events))
-	for _, event := range events {
-		payload, err := json.Marshal(event)
-		require.NoError(t, err)
-		streamEvents = append(streamEvents, ssestream.Event{Data: payload})
-	}
-
-	decoder := &fakeDecoder{events: streamEvents}
-	stream := ssestream.NewStream[responses.ResponseStreamEventUnion](decoder, nil)
-
-	thread := &Thread{
-		Thread:      base.NewThread(llmtypes.Config{Provider: "openai", Model: "gpt-5.5"}, "test"),
-		storedItems: make([]StoredInputItem, 0),
-		inputItems:  make([]responses.ResponseInputItemUnionParam, 0),
-	}
-
+		completedEvent("resp_search"),
+	})
+	thread := newStreamTestThread()
 	handler := &captureStreamHandler{}
 
 	streamResult, err := thread.processStream(context.Background(), stream, handler, "gpt-5.5", llmtypes.MessageOpt{})
@@ -2223,23 +1926,7 @@ func TestProcessStreamWebSearchDoesNotTriggerFollowUpTurn(t *testing.T) {
 }
 
 func TestProcessStreamWebSearchOpenPagePreservesURL(t *testing.T) {
-	usage := map[string]any{
-		"input_tokens":  1,
-		"output_tokens": 1,
-		"input_tokens_details": map[string]any{
-			"cached_tokens": 0,
-		},
-	}
-	completedEvent := map[string]any{
-		"type": "response.completed",
-		"response": map[string]any{
-			"id":     "resp_open_page",
-			"status": "completed",
-			"usage":  usage,
-		},
-	}
-
-	events := []map[string]any{
+	stream := responseStreamFromMaps(t, []map[string]any{
 		{
 			"type": "response.output_item.done",
 			"item": map[string]any{
@@ -2252,25 +1939,9 @@ func TestProcessStreamWebSearchOpenPagePreservesURL(t *testing.T) {
 				},
 			},
 		},
-		completedEvent,
-	}
-
-	streamEvents := make([]ssestream.Event, 0, len(events))
-	for _, event := range events {
-		payload, err := json.Marshal(event)
-		require.NoError(t, err)
-		streamEvents = append(streamEvents, ssestream.Event{Data: payload})
-	}
-
-	decoder := &fakeDecoder{events: streamEvents}
-	stream := ssestream.NewStream[responses.ResponseStreamEventUnion](decoder, nil)
-
-	thread := &Thread{
-		Thread:      base.NewThread(llmtypes.Config{Provider: "openai", Model: "gpt-5.5"}, "test"),
-		storedItems: make([]StoredInputItem, 0),
-		inputItems:  make([]responses.ResponseInputItemUnionParam, 0),
-	}
-
+		completedEvent("resp_open_page"),
+	})
+	thread := newStreamTestThread()
 	handler := &captureStreamHandler{}
 
 	streamResult, err := thread.processStream(context.Background(), stream, handler, "gpt-5.5", llmtypes.MessageOpt{})
@@ -2288,23 +1959,7 @@ func TestProcessStreamWebSearchOpenPagePreservesURL(t *testing.T) {
 }
 
 func TestProcessStreamWebSearchFlushesReasoningIntoReplayState(t *testing.T) {
-	usage := map[string]any{
-		"input_tokens":  1,
-		"output_tokens": 1,
-		"input_tokens_details": map[string]any{
-			"cached_tokens": 0,
-		},
-	}
-	completedEvent := map[string]any{
-		"type": "response.completed",
-		"response": map[string]any{
-			"id":     "resp_search_reasoning",
-			"status": "completed",
-			"usage":  usage,
-		},
-	}
-
-	events := []map[string]any{
+	stream := responseStreamFromMaps(t, []map[string]any{
 		{"type": "response.reasoning_text.delta", "delta": "Need to look this up."},
 		{
 			"type": "response.output_item.done",
@@ -2320,25 +1975,9 @@ func TestProcessStreamWebSearchFlushesReasoningIntoReplayState(t *testing.T) {
 				},
 			},
 		},
-		completedEvent,
-	}
-
-	streamEvents := make([]ssestream.Event, 0, len(events))
-	for _, event := range events {
-		payload, err := json.Marshal(event)
-		require.NoError(t, err)
-		streamEvents = append(streamEvents, ssestream.Event{Data: payload})
-	}
-
-	decoder := &fakeDecoder{events: streamEvents}
-	stream := ssestream.NewStream[responses.ResponseStreamEventUnion](decoder, nil)
-
-	thread := &Thread{
-		Thread:      base.NewThread(llmtypes.Config{Provider: "openai", Model: "gpt-5.5"}, "test"),
-		storedItems: make([]StoredInputItem, 0),
-		inputItems:  make([]responses.ResponseInputItemUnionParam, 0),
-	}
-
+		completedEvent("resp_search_reasoning"),
+	})
+	thread := newStreamTestThread()
 	handler := &captureStreamHandler{}
 
 	streamResult, err := thread.processStream(context.Background(), stream, handler, "gpt-5.5", llmtypes.MessageOpt{})

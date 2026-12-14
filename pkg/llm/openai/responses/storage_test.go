@@ -14,7 +14,6 @@ import (
 	llmtypes "github.com/jingkaihe/kodelet/pkg/types/llm"
 	tooltypes "github.com/jingkaihe/kodelet/pkg/types/tools"
 	"github.com/openai/openai-go/v4/option"
-	"github.com/openai/openai-go/v4/packages/param"
 	"github.com/openai/openai-go/v4/packages/ssestream"
 	openairesponses "github.com/openai/openai-go/v4/responses"
 	"github.com/pkg/errors"
@@ -74,18 +73,9 @@ func TestStoredItemsAndRawInputHelpers(t *testing.T) {
 }
 
 func TestExtractMessages(t *testing.T) {
-	// Create sample input items in JSON format
 	inputItems := `[
-		{
-			"type": "message",
-			"role": "user",
-			"content": "Hello, world!"
-		},
-		{
-			"type": "message",
-			"role": "assistant",
-			"content": "Hi there!"
-		}
+		{"type": "message", "role": "user", "content": "Hello, world!"},
+		{"type": "message", "role": "assistant", "content": "Hi there!"}
 	]`
 
 	messages, err := ExtractMessages([]byte(inputItems), nil)
@@ -99,29 +89,11 @@ func TestExtractMessages(t *testing.T) {
 }
 
 func TestExtractMessagesWithToolResults(t *testing.T) {
-	// Create sample input items with function call and result
 	inputItems := `[
-		{
-			"type": "message",
-			"role": "user",
-			"content": "What files are in the directory?"
-		},
-		{
-			"type": "function_call",
-			"call_id": "call_123",
-			"name": "list_files",
-			"arguments": "{\"path\": \"/tmp\"}"
-		},
-		{
-			"type": "function_call_output",
-			"call_id": "call_123",
-			"output": "file1.txt\nfile2.txt"
-		},
-		{
-			"type": "message",
-			"role": "assistant",
-			"content": "The directory contains file1.txt and file2.txt."
-		}
+		{"type": "message", "role": "user", "content": "What files are in the directory?"},
+		{"type": "function_call", "call_id": "call_123", "name": "list_files", "arguments": "{\"path\": \"/tmp\"}"},
+		{"type": "function_call_output", "call_id": "call_123", "output": "file1.txt\nfile2.txt"},
+		{"type": "message", "role": "assistant", "content": "The directory contains file1.txt and file2.txt."}
 	]`
 
 	// Add tool results map
@@ -160,6 +132,17 @@ func TestFromStoredItemsWithRawCompactionSummary(t *testing.T) {
 	assert.Equal(t, "enc_value", restored[0].OfCompaction.EncryptedContent)
 }
 
+func assertAssistantOutput(t *testing.T, item openairesponses.ResponseInputItemUnionParam, text string) string {
+	t.Helper()
+	require.NotNil(t, item.OfOutputMessage)
+	wire := string(mustJSON(t, item))
+	assert.Contains(t, wire, `"role":"assistant"`)
+	assert.Contains(t, wire, `"type":"message"`)
+	assert.Contains(t, wire, `"type":"output_text"`)
+	assert.Contains(t, wire, `"text":`+string(mustJSON(t, text)))
+	return wire
+}
+
 func TestFromStoredItemsWithCompactedAssistantRawMessage(t *testing.T) {
 	stored := []StoredInputItem{
 		{
@@ -178,33 +161,15 @@ func TestFromStoredItemsWithCompactedAssistantRawMessage(t *testing.T) {
 
 	restored := fromStoredItems(stored)
 	require.Len(t, restored, 1)
-	require.NotNil(t, restored[0].OfOutputMessage)
-	b, err := json.Marshal(restored[0])
-	require.NoError(t, err)
-	assert.Contains(t, string(b), `"role":"assistant"`)
-	assert.Contains(t, string(b), `"type":"message"`)
-	assert.Contains(t, string(b), `"type":"output_text"`)
+	assertAssistantOutput(t, restored[0], "Compacted assistant context")
 	assert.Equal(t, "Compacted assistant context", extractInputItemText(restored[0]))
 }
 
 func TestStreamMessages(t *testing.T) {
 	inputItems := `[
-		{
-			"type": "message",
-			"role": "user",
-			"content": "Hello"
-		},
-		{
-			"type": "function_call",
-			"call_id": "call_123",
-			"name": "test_tool",
-			"arguments": "{}"
-		},
-		{
-			"type": "function_call_output",
-			"call_id": "call_123",
-			"output": "result"
-		}
+		{"type": "message", "role": "user", "content": "Hello"},
+		{"type": "function_call", "call_id": "call_123", "name": "test_tool", "arguments": "{}"},
+		{"type": "function_call_output", "call_id": "call_123", "output": "result"}
 	]`
 
 	streamable, err := StreamMessages(json.RawMessage(inputItems), nil)
@@ -252,23 +217,10 @@ func TestStreamMessagesWebSearchUsesRawItemDetails(t *testing.T) {
 }
 
 func TestExtractMessagesWithReasoning(t *testing.T) {
-	// Create sample input items with reasoning as a separate item
 	inputItems := `[
-		{
-			"type": "message",
-			"role": "user",
-			"content": "What is 2+2?"
-		},
-		{
-			"type": "reasoning",
-			"role": "assistant",
-			"content": "I need to add 2 and 2 together. 2+2=4."
-		},
-		{
-			"type": "message",
-			"role": "assistant",
-			"content": "The answer is 4."
-		}
+		{"type": "message", "role": "user", "content": "What is 2+2?"},
+		{"type": "reasoning", "role": "assistant", "content": "I need to add 2 and 2 together. 2+2=4."},
+		{"type": "message", "role": "assistant", "content": "The answer is 4."}
 	]`
 
 	messages, err := ExtractMessages([]byte(inputItems), nil)
@@ -289,21 +241,9 @@ func TestExtractMessagesWithReasoning(t *testing.T) {
 
 func TestStreamMessagesWithReasoning(t *testing.T) {
 	inputItems := `[
-		{
-			"type": "message",
-			"role": "user",
-			"content": "Hello"
-		},
-		{
-			"type": "reasoning",
-			"role": "assistant",
-			"content": "The user greeted me, I should respond politely."
-		},
-		{
-			"type": "message",
-			"role": "assistant",
-			"content": "Hi there!"
-		}
+		{"type": "message", "role": "user", "content": "Hello"},
+		{"type": "reasoning", "role": "assistant", "content": "The user greeted me, I should respond politely."},
+		{"type": "message", "role": "assistant", "content": "Hi there!"}
 	]`
 
 	streamable, err := StreamMessages(json.RawMessage(inputItems), nil)
@@ -324,30 +264,11 @@ func TestStreamMessagesWithReasoning(t *testing.T) {
 
 func TestExtractMessagesAfterCompaction(t *testing.T) {
 	inputItems := `[
-		{
-			"type": "message",
-			"role": "user",
-			"content": "old user"
-		},
-		{
-			"type": "message",
-			"role": "assistant",
-			"content": "old assistant"
-		},
-		{
-			"type": "compaction",
-			"encrypted_content": "enc"
-		},
-		{
-			"type": "message",
-			"role": "user",
-			"content": "new user"
-		},
-		{
-			"type": "message",
-			"role": "assistant",
-			"content": "new assistant"
-		}
+		{"type": "message", "role": "user", "content": "old user"},
+		{"type": "message", "role": "assistant", "content": "old assistant"},
+		{"type": "compaction", "encrypted_content": "enc"},
+		{"type": "message", "role": "user", "content": "new user"},
+		{"type": "message", "role": "assistant", "content": "new assistant"}
 	]`
 
 	messages, err := ExtractMessages([]byte(inputItems), nil)
@@ -364,25 +285,10 @@ func TestExtractMessagesAfterCompaction(t *testing.T) {
 
 func TestStreamMessagesAfterCompaction(t *testing.T) {
 	inputItems := `[
-		{
-			"type": "message",
-			"role": "user",
-			"content": "old user"
-		},
-		{
-			"type": "compaction",
-			"encrypted_content": "enc"
-		},
-		{
-			"type": "reasoning",
-			"role": "assistant",
-			"content": "thinking"
-		},
-		{
-			"type": "message",
-			"role": "assistant",
-			"content": "new assistant"
-		}
+		{"type": "message", "role": "user", "content": "old user"},
+		{"type": "compaction", "encrypted_content": "enc"},
+		{"type": "reasoning", "role": "assistant", "content": "thinking"},
+		{"type": "message", "role": "assistant", "content": "new assistant"}
 	]`
 
 	streamable, err := StreamMessages(json.RawMessage(inputItems), nil)
@@ -399,52 +305,22 @@ func TestStreamMessagesAfterCompaction(t *testing.T) {
 }
 
 func TestStorageRoundTripWithReasoning(t *testing.T) {
-	// Create stored items directly (simulating what happens during streaming)
-	// Items are stored in order: user message -> reasoning -> assistant message
 	storedItems := []StoredInputItem{
-		{
-			Type:    "message",
-			Role:    "user",
-			Content: "What is 2+2?",
-		},
-		{
-			Type:    "reasoning",
-			Role:    "assistant",
-			Content: "I need to add 2 and 2 together. 2+2=4.",
-		},
-		{
-			Type:    "message",
-			Role:    "assistant",
-			Content: "The answer is 4.",
-		},
+		{Type: "message", Role: "user", Content: "What is 2+2?"},
+		{Type: "reasoning", Role: "assistant", Content: "I need to add 2 and 2 together. 2+2=4."},
+		{Type: "message", Role: "assistant", Content: "The answer is 4."},
 	}
 
-	// Convert to SDK format - reasoning is skipped (only for display)
+	// Reasoning is for display only; it must not be replayed to the API.
 	restoredItems := fromStoredItems(storedItems)
-
-	// Verify restored items (2 SDK items, reasoning is skipped for API calls)
 	require.Len(t, restoredItems, 2)
-	assert.NotNil(t, restoredItems[0].OfMessage)
+	require.NotNil(t, restoredItems[0].OfMessage)
 	assert.Equal(t, openairesponses.EasyInputMessageRoleUser, restoredItems[0].OfMessage.Role)
-	assert.NotNil(t, restoredItems[1].OfOutputMessage)
-	b, err := json.Marshal(restoredItems[1])
-	require.NoError(t, err)
-	assert.Contains(t, string(b), `"role":"assistant"`)
-	assert.Contains(t, string(b), `"type":"message"`)
-	assert.Contains(t, string(b), `"type":"output_text"`)
-	assert.Contains(t, string(b), `"text":"The answer is 4."`)
-
-	// Verify JSON round-trip preserves reasoning for display
-	jsonData, err := json.Marshal(storedItems)
-	require.NoError(t, err)
+	assertAssistantOutput(t, restoredItems[1], "The answer is 4.")
 
 	var parsedItems []StoredInputItem
-	err = json.Unmarshal(jsonData, &parsedItems)
-	require.NoError(t, err)
-
-	require.Len(t, parsedItems, 3)
-	assert.Equal(t, "reasoning", parsedItems[1].Type)
-	assert.Equal(t, "I need to add 2 and 2 together. 2+2=4.", parsedItems[1].Content)
+	require.NoError(t, json.Unmarshal(mustJSON(t, storedItems), &parsedItems))
+	assert.Equal(t, storedItems, parsedItems)
 }
 
 func TestFromStoredItemsAssistantStoredMessageUsesOutputMessage(t *testing.T) {
@@ -456,13 +332,7 @@ func TestFromStoredItemsAssistantStoredMessageUsesOutputMessage(t *testing.T) {
 
 	restoredItems := fromStoredItems(storedItems)
 	require.Len(t, restoredItems, 1)
-	require.NotNil(t, restoredItems[0].OfOutputMessage)
-	b, err := json.Marshal(restoredItems[0])
-	require.NoError(t, err)
-	assert.Contains(t, string(b), `"role":"assistant"`)
-	assert.Contains(t, string(b), `"type":"message"`)
-	assert.Contains(t, string(b), `"type":"output_text"`)
-	assert.Contains(t, string(b), `"text":"The answer is 4."`)
+	assertAssistantOutput(t, restoredItems[0], "The answer is 4.")
 }
 
 func TestFromStoredItemsAssistantRawInputTextMessageNormalizesToOutputMessage(t *testing.T) {
@@ -482,15 +352,10 @@ func TestFromStoredItemsAssistantRawInputTextMessageNormalizesToOutputMessage(t 
 
 	restoredItems := fromStoredItems(storedItems)
 	require.Len(t, restoredItems, 1)
-	require.NotNil(t, restoredItems[0].OfOutputMessage)
-	b, err := json.Marshal(restoredItems[0])
-	require.NoError(t, err)
-	assert.Contains(t, string(b), `"id":"msg_legacy"`)
-	assert.Contains(t, string(b), `"role":"assistant"`)
-	assert.Contains(t, string(b), `"status":"completed"`)
-	assert.Contains(t, string(b), `"phase":"final_answer"`)
-	assert.Contains(t, string(b), `"type":"output_text"`)
-	assert.Contains(t, string(b), `"text":"legacy assistant text"`)
+	wire := assertAssistantOutput(t, restoredItems[0], "legacy assistant text")
+	assert.Contains(t, wire, `"id":"msg_legacy"`)
+	assert.Contains(t, wire, `"status":"completed"`)
+	assert.Contains(t, wire, `"phase":"final_answer"`)
 }
 
 func TestAddUserMessageWithImagesPersistsRawItem(t *testing.T) {
@@ -630,6 +495,13 @@ func TestConversationSnapshotRemovesTrailingFunctionCallFromStorage(t *testing.T
 	assert.Equal(t, uint64(1), thread.historyRevision)
 }
 
+func attachMockStore(thread *Thread) *mockResponsesConversationStore {
+	store := &mockResponsesConversationStore{}
+	thread.Store = store
+	thread.Persisted = true
+	return store
+}
+
 type mockResponsesConversationStore struct {
 	savedRecords []convtypes.ConversationRecord
 	loadedRecord *convtypes.ConversationRecord
@@ -665,34 +537,15 @@ func (*mockResponsesConversationStore) Close() error {
 
 func TestProcessMessageExchangeSavesConversationPerTurn(t *testing.T) {
 	config := llmtypes.Config{Provider: "openai", Model: "gpt-4.1", OpenAI: &llmtypes.OpenAIConfig{Platform: "openai", ServiceTier: llmtypes.OpenAIServiceTierFlex}}
-	thread := &Thread{
-		Thread: base.NewThread(config, "conv-test"),
-	}
+	thread := newThreadWithUserMessage(config, "conv-test", "hello")
 	thread.SetState(tools.NewBasicState(context.Background()))
-
-	store := &mockResponsesConversationStore{}
-	thread.Store = store
-	thread.Persisted = true
-	thread.inputItems = []openairesponses.ResponseInputItemUnionParam{
-		{
-			OfMessage: &openairesponses.EasyInputMessageParam{
-				Role:    openairesponses.EasyInputMessageRoleUser,
-				Content: openairesponses.EasyInputMessageContentUnionParam{OfString: param.NewOpt("hello")},
-			},
-		},
-	}
-	thread.storedItems = []StoredInputItem{{Type: "message", Role: "user", Content: "hello"}}
+	store := attachMockStore(thread)
 
 	thread.newStreamingFunc = func(_ context.Context, _ openairesponses.ResponseNewParams, _ ...option.RequestOption) *ssestream.Stream[openairesponses.ResponseStreamEventUnion] {
 		return nil
 	}
 	thread.processStreamFunc = func(_ context.Context, _ *ssestream.Stream[openairesponses.ResponseStreamEventUnion], _ llmtypes.MessageHandler, _ string, _ llmtypes.MessageOpt) (processStreamResult, error) {
-		thread.inputItems = append(thread.inputItems, openairesponses.ResponseInputItemUnionParam{
-			OfMessage: &openairesponses.EasyInputMessageParam{
-				Role:    openairesponses.EasyInputMessageRoleAssistant,
-				Content: openairesponses.EasyInputMessageContentUnionParam{OfString: param.NewOpt("turn")},
-			},
-		})
+		thread.inputItems = append(thread.inputItems, responseMessageItem(openairesponses.EasyInputMessageRoleAssistant, "turn"))
 		thread.storedItems = append(thread.storedItems, StoredInputItem{Type: "message", Role: "assistant", Content: "turn"})
 		return processStreamResult{responseCompleted: true}, nil
 	}
@@ -700,7 +553,7 @@ func TestProcessMessageExchangeSavesConversationPerTurn(t *testing.T) {
 	handler := &llmtypes.StringCollectorHandler{Silent: true}
 	_, _, _, err := thread.processMessageExchange(context.Background(), handler, "gpt-4.1", 256, "system", llmtypes.MessageOpt{NoToolUse: true})
 	require.NoError(t, err)
-	require.Equal(t, 1, len(store.savedRecords))
+	require.Len(t, store.savedRecords, 1)
 	assert.Equal(t, "openai", store.savedRecords[0].Provider)
 	assert.Equal(t, "responses", store.savedRecords[0].Metadata["api_mode"])
 	assert.Equal(t, "openai", store.savedRecords[0].Metadata["platform"])
@@ -723,9 +576,7 @@ func TestResponsesSaveConversationPreservesProviderNeutralMetadata(t *testing.T)
 		thread.SetMetadataValue(key, value)
 	}
 	thread.storedItems = []StoredInputItem{{Type: "message", Role: "user", Content: "expanded recipe prompt"}}
-	store := &mockResponsesConversationStore{}
-	thread.Store = store
-	thread.Persisted = true
+	store := attachMockStore(thread)
 
 	err := thread.SaveConversation(context.Background())
 	require.NoError(t, err)
@@ -745,13 +596,7 @@ func TestRemoteCompactionV2PersistsLoadsAndReplaysFollowUp(t *testing.T) {
 			APIMode:  llmtypes.OpenAIAPIModeResponses,
 		},
 	}
-	thread := &Thread{
-		Thread: base.NewThread(config, "conv-compact-lifecycle"),
-		inputItems: []openairesponses.ResponseInputItemUnionParam{
-			openairesponses.ResponseInputItemParamOfMessage("original request", openairesponses.EasyInputMessageRoleUser),
-		},
-		storedItems: []StoredInputItem{{Type: "message", Role: "user", Content: "original request"}},
-	}
+	thread := newThreadWithUserMessage(config, "conv-compact-lifecycle", "original request")
 	thread.SetState(tools.NewBasicState(context.Background()))
 	thread.newStreamingFunc = func(context.Context, openairesponses.ResponseNewParams, ...option.RequestOption) *ssestream.Stream[openairesponses.ResponseStreamEventUnion] {
 		return remoteCompactionV2Stream(t, "persisted-encrypted-summary")
@@ -761,9 +606,7 @@ func TestRemoteCompactionV2PersistsLoadsAndReplaysFollowUp(t *testing.T) {
 	require.NoError(t, thread.CompactContext(context.Background()))
 	assert.Empty(t, thread.GetUsage().ContextThinkingByResponse)
 	thread.RecordContextThinking("after-compaction", 20)
-	store := &mockResponsesConversationStore{}
-	thread.Store = store
-	thread.Persisted = true
+	store := attachMockStore(thread)
 	require.NoError(t, thread.SaveConversation(context.Background()))
 	require.Len(t, store.savedRecords, 1)
 
@@ -796,24 +639,7 @@ func TestRemoteCompactionV2PersistsLoadsAndReplaysFollowUp(t *testing.T) {
 
 	restored.AddUserMessage(context.Background(), "follow up")
 	expectedInferenceInput := restored.inputItemsSnapshot()
-	var captured openairesponses.ResponseNewParams
-	restored.newStreamingFunc = func(_ context.Context, params openairesponses.ResponseNewParams, _ ...option.RequestOption) *ssestream.Stream[openairesponses.ResponseStreamEventUnion] {
-		captured = params
-		return nil
-	}
-	restored.processStreamFunc = func(context.Context, *ssestream.Stream[openairesponses.ResponseStreamEventUnion], llmtypes.MessageHandler, string, llmtypes.MessageOpt) (processStreamResult, error) {
-		return processStreamResult{responseCompleted: true}, nil
-	}
-
-	_, _, _, err := restored.processMessageExchange(
-		context.Background(),
-		&llmtypes.StringCollectorHandler{Silent: true},
-		"gpt-5.5",
-		256,
-		"system",
-		llmtypes.MessageOpt{NoToolUse: true},
-	)
-	require.NoError(t, err)
+	captured, _ := captureExchangeParams(t, t.Context(), restored, llmtypes.MessageOpt{NoToolUse: true})
 	_, capturedHistory := splitRequestSystemPrompt(t, captured)
 	assert.JSONEq(t, string(mustJSON(t, expectedInferenceInput)), string(mustJSON(t, capturedHistory)))
 	require.Len(t, capturedHistory, 3)
@@ -890,15 +716,9 @@ func TestCodexWindowGenerationPersistsAcrossCompactionAndLoad(t *testing.T) {
 		},
 	}
 	installationID := "00000000-0000-4000-8000-000000000001"
-	thread := &Thread{
-		Thread:              base.NewThread(config, "conv-window"),
-		isCodex:             true,
-		codexInstallationID: installationID,
-		inputItems: []openairesponses.ResponseInputItemUnionParam{
-			openairesponses.ResponseInputItemParamOfMessage("original request", openairesponses.EasyInputMessageRoleUser),
-		},
-		storedItems: []StoredInputItem{{Type: "message", Role: "user", Content: "original request"}},
-	}
+	thread := newThreadWithUserMessage(config, "conv-window", "original request")
+	thread.isCodex = true
+	thread.codexInstallationID = installationID
 	thread.SetState(tools.NewBasicState(context.Background()))
 	thread.newStreamingFunc = func(context.Context, openairesponses.ResponseNewParams, ...option.RequestOption) *ssestream.Stream[openairesponses.ResponseStreamEventUnion] {
 		return remoteCompactionV2Stream(t, "persisted-window-summary")
@@ -907,9 +727,7 @@ func TestCodexWindowGenerationPersistsAcrossCompactionAndLoad(t *testing.T) {
 	require.NoError(t, thread.CompactContext(context.Background()))
 	assert.Equal(t, uint64(1), thread.snapshotHistory().codexWindowGeneration)
 
-	store := &mockResponsesConversationStore{}
-	thread.Store = store
-	thread.Persisted = true
+	store := attachMockStore(thread)
 	require.NoError(t, thread.SaveConversation(context.Background()))
 	require.Len(t, store.savedRecords, 1)
 	assert.Equal(t, uint64(1), store.savedRecords[0].Metadata[convtypes.CodexResponsesWindowGenerationMetadataKey])
@@ -926,23 +744,8 @@ func TestCodexWindowGenerationPersistsAcrossCompactionAndLoad(t *testing.T) {
 	assert.Equal(t, uint64(1), restored.snapshotHistory().codexWindowGeneration)
 
 	restored.AddUserMessage(context.Background(), "follow up")
-	var captured openairesponses.ResponseNewParams
-	restored.newStreamingFunc = func(_ context.Context, params openairesponses.ResponseNewParams, _ ...option.RequestOption) *ssestream.Stream[openairesponses.ResponseStreamEventUnion] {
-		captured = params
-		return nil
-	}
-	restored.processStreamFunc = func(context.Context, *ssestream.Stream[openairesponses.ResponseStreamEventUnion], llmtypes.MessageHandler, string, llmtypes.MessageOpt) (processStreamResult, error) {
-		return processStreamResult{responseCompleted: true}, nil
-	}
-	_, _, _, err := restored.processMessageExchange(
-		context.WithValue(context.Background(), codexTurnIDContextKey{}, "turn-after-load"),
-		&llmtypes.StringCollectorHandler{Silent: true},
-		"gpt-5.5",
-		256,
-		"system",
-		llmtypes.MessageOpt{NoToolUse: true},
-	)
-	require.NoError(t, err)
+	ctx := context.WithValue(t.Context(), codexTurnIDContextKey{}, "turn-after-load")
+	captured, _ := captureExchangeParams(t, ctx, restored, llmtypes.MessageOpt{NoToolUse: true})
 	clientMetadata := codexClientMetadataFromParams(t, captured)
 	assert.Equal(t, "conv-window:1", clientMetadata[auth.CodexWindowIDHeader])
 	turnMetadata := codexTurnMetadataFromClientMetadata(t, clientMetadata)
@@ -963,21 +766,13 @@ func TestPersistedCodexWindowGenerationRejectsMalformedValues(t *testing.T) {
 
 func TestSaveConversationSnapshotsCompactionStateCoherently(t *testing.T) {
 	config := llmtypes.Config{Provider: "openai", Model: "gpt-4.1", OpenAI: &llmtypes.OpenAIConfig{Platform: "openai"}}
-	thread := &Thread{
-		Thread: base.NewThread(config, "conv-coherent-save"),
-		inputItems: []openairesponses.ResponseInputItemUnionParam{
-			openairesponses.ResponseInputItemParamOfMessage("old history", openairesponses.EasyInputMessageRoleUser),
-		},
-		storedItems: []StoredInputItem{{Type: "message", Role: "user", Content: "old history"}},
-	}
+	thread := newThreadWithUserMessage(config, "conv-coherent-save", "old history")
 	thread.Usage.CurrentContextWindow = 50
 	thread.Usage.MaxContextWindow = 100
 	thread.ToolResults = map[string]tooltypes.StructuredToolResult{
 		"call-old": {ToolName: "bash", Success: true},
 	}
-	store := &mockResponsesConversationStore{}
-	thread.Store = store
-	thread.Persisted = true
+	store := attachMockStore(thread)
 
 	thread.Mu.Lock()
 	saveErr := make(chan error, 1)
@@ -1039,8 +834,7 @@ func TestForkConversationPreservesCompactionArchive(t *testing.T) {
 	thread.AddUserMessage(t.Context(), "follow up")
 	originalArchive := thread.CompactionHistory.Clone()
 	originalRaw := mustJSON(t, thread.snapshotHistory().storedItems)
-	store := &mockResponsesConversationStore{}
-	thread.Store, thread.Persisted = store, true
+	store := attachMockStore(thread)
 
 	_, err := thread.ForkConversation(t.Context())
 	require.NoError(t, err)
@@ -1085,9 +879,7 @@ func TestForkConversationSnapshotsLiveContextWithoutMutatingParent(t *testing.T)
 	thread.Usage.MaxContextWindow = 456
 	thread.Usage.ContextBreakdown = &llmtypes.ContextBreakdown{TotalTokens: 123}
 	thread.SetMetadataValue("custom_key", "parent value")
-	store := &mockResponsesConversationStore{}
-	thread.Store = store
-	thread.Persisted = true
+	store := attachMockStore(thread)
 
 	originalHistory := thread.snapshotHistory()
 	originalMetadata, originalUsage := thread.GetMetadata(), thread.GetUsage()
@@ -1146,9 +938,7 @@ func TestForkConversationPreservesUnchangedContextBreakdown(t *testing.T) {
 			{Type: "message", Role: "assistant", Content: "hi"},
 		},
 	}
-	store := &mockResponsesConversationStore{}
-	thread.Store = store
-	thread.Persisted = true
+	store := attachMockStore(thread)
 	thread.Usage.ContextBreakdown = &llmtypes.ContextBreakdown{InputTextTokens: 10, TotalTokens: 10}
 
 	snapshot, err := thread.SnapshotConversationFork(t.Context())
@@ -1166,9 +956,7 @@ func TestForkConversationPreservesUnchangedContextBreakdown(t *testing.T) {
 func TestResponsesSaveConversationKeepsInitialNameAndPreservesExplicitRenames(t *testing.T) {
 	config := llmtypes.Config{Provider: "openai", Model: "gpt-4.1", OpenAI: &llmtypes.OpenAIConfig{Platform: "openai"}}
 	thread := &Thread{Thread: base.NewThread(config, "conv-name")}
-	store := &mockResponsesConversationStore{}
-	thread.Store = store
-	thread.Persisted = true
+	store := attachMockStore(thread)
 	thread.storedItems = []StoredInputItem{{Type: "message", Role: "user", Content: "first user request"}}
 
 	require.NoError(t, thread.SaveConversation(context.Background()))
@@ -1208,23 +996,9 @@ func TestResponsesSaveConversationKeepsInitialNameAndPreservesExplicitRenames(t 
 
 func TestProcessMessageExchangeSavesConversationOnError(t *testing.T) {
 	config := llmtypes.Config{Provider: "openai", Model: "gpt-4.1", Retry: llmtypes.RetryConfig{Attempts: 1}, OpenAI: &llmtypes.OpenAIConfig{Platform: "openai"}}
-	thread := &Thread{
-		Thread: base.NewThread(config, "conv-test"),
-	}
+	thread := newThreadWithUserMessage(config, "conv-test", "hello")
 	thread.SetState(tools.NewBasicState(context.Background()))
-
-	store := &mockResponsesConversationStore{}
-	thread.Store = store
-	thread.Persisted = true
-	thread.inputItems = []openairesponses.ResponseInputItemUnionParam{
-		{
-			OfMessage: &openairesponses.EasyInputMessageParam{
-				Role:    openairesponses.EasyInputMessageRoleUser,
-				Content: openairesponses.EasyInputMessageContentUnionParam{OfString: param.NewOpt("hello")},
-			},
-		},
-	}
-	thread.storedItems = []StoredInputItem{{Type: "message", Role: "user", Content: "hello"}}
+	store := attachMockStore(thread)
 
 	thread.newStreamingFunc = func(_ context.Context, _ openairesponses.ResponseNewParams, _ ...option.RequestOption) *ssestream.Stream[openairesponses.ResponseStreamEventUnion] {
 		return nil
@@ -1236,7 +1010,7 @@ func TestProcessMessageExchangeSavesConversationOnError(t *testing.T) {
 	handler := &llmtypes.StringCollectorHandler{Silent: true}
 	_, _, _, err := thread.processMessageExchange(context.Background(), handler, "gpt-4.1", 256, "system", llmtypes.MessageOpt{NoToolUse: true})
 	require.Error(t, err)
-	require.Equal(t, 1, len(store.savedRecords))
+	require.Len(t, store.savedRecords, 1)
 	assert.Equal(t, "openai", store.savedRecords[0].Provider)
 	assert.Equal(t, "responses", store.savedRecords[0].Metadata["api_mode"])
 }

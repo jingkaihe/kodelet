@@ -14,7 +14,6 @@ import (
 	llmtypes "github.com/jingkaihe/kodelet/pkg/types/llm"
 	openai "github.com/openai/openai-go/v4"
 	"github.com/openai/openai-go/v4/option"
-	"github.com/openai/openai-go/v4/packages/param"
 	"github.com/openai/openai-go/v4/packages/ssestream"
 	openairesponses "github.com/openai/openai-go/v4/responses"
 	"github.com/openai/openai-go/v4/shared"
@@ -265,9 +264,7 @@ func TestProcessMessageExchangeUsesStableCodexWebSocketHeaders(t *testing.T) {
 			return ssestream.NewStream[openairesponses.ResponseStreamEventUnion](emptyResponsesStreamDecoder{}, nil), nil
 		},
 	}
-	thread.processStreamFunc = func(context.Context, *ssestream.Stream[openairesponses.ResponseStreamEventUnion], llmtypes.MessageHandler, string, llmtypes.MessageOpt) (processStreamResult, error) {
-		return processStreamResult{responseCompleted: true}, nil
-	}
+	thread.processStreamFunc = mockCompletedStream
 
 	_, _, _, err := thread.processMessageExchange(
 		context.WithValue(context.Background(), codexTurnIDContextKey{}, "turn-normal"),
@@ -489,25 +486,10 @@ func TestProcessMessageExchangeMirrorsCodexPromptCachingRequestShape(t *testing.
 	thread := &Thread{
 		Thread: base.NewThread(config, "conv-test"),
 	}
-	thread.inputItems = []openairesponses.ResponseInputItemUnionParam{
-		{
-			OfMessage: &openairesponses.EasyInputMessageParam{
-				Role:    openairesponses.EasyInputMessageRoleUser,
-				Content: openairesponses.EasyInputMessageContentUnionParam{OfString: param.NewOpt("hello 1")},
-			},
-		},
-		{
-			OfMessage: &openairesponses.EasyInputMessageParam{
-				Role:    openairesponses.EasyInputMessageRoleAssistant,
-				Content: openairesponses.EasyInputMessageContentUnionParam{OfString: param.NewOpt("hi")},
-			},
-		},
-		{
-			OfMessage: &openairesponses.EasyInputMessageParam{
-				Role:    openairesponses.EasyInputMessageRoleUser,
-				Content: openairesponses.EasyInputMessageContentUnionParam{OfString: param.NewOpt("hello 2")},
-			},
-		},
+	thread.inputItems = openairesponses.ResponseInputParam{
+		responseMessageItem(openairesponses.EasyInputMessageRoleUser, "hello 1"),
+		responseMessageItem(openairesponses.EasyInputMessageRoleAssistant, "hi"),
+		responseMessageItem(openairesponses.EasyInputMessageRoleUser, "hello 2"),
 	}
 	thread.storedItems = []StoredInputItem{
 		{Type: "message", Role: "user", Content: "hello 1"},
@@ -515,18 +497,7 @@ func TestProcessMessageExchangeMirrorsCodexPromptCachingRequestShape(t *testing.
 		{Type: "message", Role: "user", Content: "hello 2"},
 	}
 
-	var capturedParams openairesponses.ResponseNewParams
-	thread.newStreamingFunc = func(_ context.Context, params openairesponses.ResponseNewParams, _ ...option.RequestOption) *ssestream.Stream[openairesponses.ResponseStreamEventUnion] {
-		capturedParams = params
-		return nil
-	}
-	thread.processStreamFunc = func(_ context.Context, _ *ssestream.Stream[openairesponses.ResponseStreamEventUnion], _ llmtypes.MessageHandler, _ string, _ llmtypes.MessageOpt) (processStreamResult, error) {
-		return processStreamResult{responseCompleted: true}, nil
-	}
-
-	handler := &llmtypes.StringCollectorHandler{Silent: true}
-	_, _, _, err := thread.processMessageExchange(context.Background(), handler, "gpt-4.1", 256, "system", llmtypes.MessageOpt{NoToolUse: true})
-	require.NoError(t, err)
+	capturedParams, _ := captureExchangeParams(t, t.Context(), thread, llmtypes.MessageOpt{NoToolUse: true})
 
 	systemPrompt, history := splitRequestSystemPrompt(t, capturedParams)
 	assert.Equal(t, "system", systemPrompt)
@@ -745,17 +716,7 @@ func TestProcessMessageExchangeGPT6(t *testing.T) {
 					reasoningEffort: shared.ReasoningEffortMax,
 					isCodex:         platform == "codex",
 				}
-				var captured openairesponses.ResponseNewParams
-				thread.newStreamingFunc = func(_ context.Context, params openairesponses.ResponseNewParams, _ ...option.RequestOption) *ssestream.Stream[openairesponses.ResponseStreamEventUnion] {
-					captured = params
-					return nil
-				}
-				thread.processStreamFunc = func(_ context.Context, _ *ssestream.Stream[openairesponses.ResponseStreamEventUnion], _ llmtypes.MessageHandler, _ string, _ llmtypes.MessageOpt) (processStreamResult, error) {
-					return processStreamResult{responseCompleted: true}, nil
-				}
-
-				_, _, _, err := thread.processMessageExchange(context.Background(), &llmtypes.StringCollectorHandler{Silent: true}, model, 256, "system", llmtypes.MessageOpt{NoToolUse: true})
-				require.NoError(t, err)
+				captured, _ := captureExchangeParams(t, t.Context(), thread, llmtypes.MessageOpt{NoToolUse: true})
 				body := responseParamsBody(t, captured)
 				assert.Equal(t, model, body["model"])
 				assert.Equal(t, map[string]any{"effort": "max", "summary": "auto"}, body["reasoning"])
@@ -782,32 +743,10 @@ func TestProcessMessageExchangeSetsConfiguredServiceTier(t *testing.T) {
 			ServiceTier: llmtypes.OpenAIServiceTierFast,
 		},
 	}
-	thread := &Thread{
-		Thread: base.NewThread(config, "conv-test"),
-	}
-	thread.inputItems = []openairesponses.ResponseInputItemUnionParam{
-		{
-			OfMessage: &openairesponses.EasyInputMessageParam{
-				Role:    openairesponses.EasyInputMessageRoleUser,
-				Content: openairesponses.EasyInputMessageContentUnionParam{OfString: param.NewOpt("hello")},
-			},
-		},
-	}
-	thread.storedItems = []StoredInputItem{{Type: "message", Role: "user", Content: "hello"}}
+	thread := newThreadWithUserMessage(config, "conv-test", "hello")
 	thread.isCodex = true
 
-	var capturedParams openairesponses.ResponseNewParams
-	thread.newStreamingFunc = func(_ context.Context, params openairesponses.ResponseNewParams, _ ...option.RequestOption) *ssestream.Stream[openairesponses.ResponseStreamEventUnion] {
-		capturedParams = params
-		return nil
-	}
-	thread.processStreamFunc = func(_ context.Context, _ *ssestream.Stream[openairesponses.ResponseStreamEventUnion], _ llmtypes.MessageHandler, _ string, _ llmtypes.MessageOpt) (processStreamResult, error) {
-		return processStreamResult{responseCompleted: true}, nil
-	}
-
-	handler := &llmtypes.StringCollectorHandler{Silent: true}
-	_, _, _, err := thread.processMessageExchange(context.Background(), handler, "gpt-5.5", 256, "system", llmtypes.MessageOpt{NoToolUse: true})
-	require.NoError(t, err)
+	capturedParams, _ := captureExchangeParams(t, t.Context(), thread, llmtypes.MessageOpt{NoToolUse: true})
 	assert.Equal(t, openairesponses.ResponseNewParamsServiceTierPriority, capturedParams.ServiceTier)
 }
 
@@ -836,26 +775,11 @@ func TestProcessMessageExchangeSetsTextVerbosity(t *testing.T) {
 				},
 			}
 			thread := &Thread{Thread: base.NewThread(config, "conv-test")}
-			thread.inputItems = []openairesponses.ResponseInputItemUnionParam{
-				{
-					OfMessage: &openairesponses.EasyInputMessageParam{
-						Role:    openairesponses.EasyInputMessageRoleUser,
-						Content: openairesponses.EasyInputMessageContentUnionParam{OfString: param.NewOpt("hello")},
-					},
-				},
+			thread.inputItems = openairesponses.ResponseInputParam{
+				responseMessageItem(openairesponses.EasyInputMessageRoleUser, "hello"),
 			}
 
-			var capturedParams openairesponses.ResponseNewParams
-			thread.newStreamingFunc = func(_ context.Context, params openairesponses.ResponseNewParams, _ ...option.RequestOption) *ssestream.Stream[openairesponses.ResponseStreamEventUnion] {
-				capturedParams = params
-				return nil
-			}
-			thread.processStreamFunc = func(_ context.Context, _ *ssestream.Stream[openairesponses.ResponseStreamEventUnion], _ llmtypes.MessageHandler, _ string, _ llmtypes.MessageOpt) (processStreamResult, error) {
-				return processStreamResult{responseCompleted: true}, nil
-			}
-
-			_, _, _, err := thread.processMessageExchange(context.Background(), &llmtypes.StringCollectorHandler{Silent: true}, tt.model, 256, "system", llmtypes.MessageOpt{NoToolUse: true})
-			require.NoError(t, err)
+			capturedParams, _ := captureExchangeParams(t, t.Context(), thread, llmtypes.MessageOpt{NoToolUse: true})
 			assert.Equal(t, tt.expected, capturedParams.Text.Verbosity)
 
 			body, err := capturedParams.MarshalJSON()

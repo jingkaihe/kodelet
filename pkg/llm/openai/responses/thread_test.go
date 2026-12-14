@@ -855,38 +855,57 @@ func TestResponsesContextThinkingAccumulatesReportedUsage(t *testing.T) {
 	assert.Equal(t, map[string]int{"first": 30, "second": 12, "third": 0}, thread.GetUsage().ContextThinkingByResponse)
 }
 
+func newThreadWithUserMessage(config llmtypes.Config, conversationID, text string) *Thread {
+	return &Thread{
+		Thread: base.NewThread(config, conversationID),
+		inputItems: openairesponses.ResponseInputParam{
+			responseMessageItem(openairesponses.EasyInputMessageRoleUser, text),
+		},
+		storedItems: []StoredInputItem{{Type: "message", Role: "user", Content: text}},
+	}
+}
+
+func mockCompletedStream(
+	context.Context,
+	*ssestream.Stream[openairesponses.ResponseStreamEventUnion],
+	llmtypes.MessageHandler,
+	string,
+	llmtypes.MessageOpt,
+) (processStreamResult, error) {
+	return processStreamResult{responseCompleted: true}, nil
+}
+
+// Capture the request built by a successful exchange without reading a response.
+func captureExchangeParams(
+	t *testing.T,
+	ctx context.Context,
+	thread *Thread,
+	opt llmtypes.MessageOpt,
+) (openairesponses.ResponseNewParams, *llmtypes.StringCollectorHandler) {
+	t.Helper()
+	var capturedParams openairesponses.ResponseNewParams
+	thread.newStreamingFunc = func(_ context.Context, params openairesponses.ResponseNewParams, _ ...option.RequestOption) *ssestream.Stream[openairesponses.ResponseStreamEventUnion] {
+		capturedParams = params
+		return nil
+	}
+	thread.processStreamFunc = mockCompletedStream
+
+	handler := &llmtypes.StringCollectorHandler{Silent: true}
+	_, _, _, err := thread.processMessageExchange(ctx, handler, thread.Config.Model, 256, "system", opt)
+	require.NoError(t, err)
+	return capturedParams, handler
+}
+
 func TestProcessMessageExchangeInjectsPendingSteer(t *testing.T) {
 	steerStore := steer.NewStore(dbtest.OpenTemp(t))
 	_, err := steerStore.Enqueue(context.Background(), "conv-test", "Please focus on error handling", nil)
 	require.NoError(t, err)
 
 	config := llmtypes.Config{Provider: "openai", Model: "gpt-4.1", OpenAI: &llmtypes.OpenAIConfig{Platform: "openai"}}
-	thread := &Thread{
-		Thread: base.NewThread(config, "conv-test"),
-	}
+	thread := newThreadWithUserMessage(config, "conv-test", "hello")
 	thread.SetStorage(base.Storage{Steering: steerStore})
-	thread.inputItems = []openairesponses.ResponseInputItemUnionParam{
-		{
-			OfMessage: &openairesponses.EasyInputMessageParam{
-				Role:    openairesponses.EasyInputMessageRoleUser,
-				Content: openairesponses.EasyInputMessageContentUnionParam{OfString: param.NewOpt("hello")},
-			},
-		},
-	}
-	thread.storedItems = []StoredInputItem{{Type: "message", Role: "user", Content: "hello"}}
 
-	var capturedParams openairesponses.ResponseNewParams
-	thread.newStreamingFunc = func(_ context.Context, params openairesponses.ResponseNewParams, _ ...option.RequestOption) *ssestream.Stream[openairesponses.ResponseStreamEventUnion] {
-		capturedParams = params
-		return nil
-	}
-	thread.processStreamFunc = func(_ context.Context, _ *ssestream.Stream[openairesponses.ResponseStreamEventUnion], _ llmtypes.MessageHandler, _ string, _ llmtypes.MessageOpt) (processStreamResult, error) {
-		return processStreamResult{responseCompleted: true}, nil
-	}
-
-	handler := &llmtypes.StringCollectorHandler{Silent: true}
-	_, _, _, err = thread.processMessageExchange(context.Background(), handler, "gpt-4.1", 256, "system", llmtypes.MessageOpt{NoToolUse: true})
-	require.NoError(t, err)
+	capturedParams, handler := captureExchangeParams(t, t.Context(), thread, llmtypes.MessageOpt{NoToolUse: true})
 
 	_, history := splitRequestSystemPrompt(t, capturedParams)
 	require.Len(t, history, 2)
@@ -913,18 +932,7 @@ func TestProcessMessageExchangeInjectsPendingSteerWithImages(t *testing.T) {
 	}
 	thread.SetStorage(base.Storage{Steering: steerStore})
 
-	var capturedParams openairesponses.ResponseNewParams
-	thread.newStreamingFunc = func(_ context.Context, params openairesponses.ResponseNewParams, _ ...option.RequestOption) *ssestream.Stream[openairesponses.ResponseStreamEventUnion] {
-		capturedParams = params
-		return nil
-	}
-	thread.processStreamFunc = func(_ context.Context, _ *ssestream.Stream[openairesponses.ResponseStreamEventUnion], _ llmtypes.MessageHandler, _ string, _ llmtypes.MessageOpt) (processStreamResult, error) {
-		return processStreamResult{responseCompleted: true}, nil
-	}
-
-	handler := &llmtypes.StringCollectorHandler{Silent: true}
-	_, _, _, err = thread.processMessageExchange(context.Background(), handler, "gpt-4.1", 256, "system", llmtypes.MessageOpt{NoToolUse: true})
-	require.NoError(t, err)
+	capturedParams, handler := captureExchangeParams(t, t.Context(), thread, llmtypes.MessageOpt{NoToolUse: true})
 
 	_, history := splitRequestSystemPrompt(t, capturedParams)
 	require.Len(t, history, 1)
@@ -945,32 +953,10 @@ func TestProcessMessageExchangeRegistersNativeOpenAISearchToolInRequest(t *testi
 			APIMode:  llmtypes.OpenAIAPIModeResponses,
 		},
 	}
-	thread := &Thread{
-		Thread: base.NewThread(config, "conv-test"),
-	}
+	thread := newThreadWithUserMessage(config, "conv-test", "hello")
 	thread.SetState(tools.NewBasicState(context.Background(), tools.WithLLMConfig(config)))
-	thread.inputItems = []openairesponses.ResponseInputItemUnionParam{
-		{
-			OfMessage: &openairesponses.EasyInputMessageParam{
-				Role:    openairesponses.EasyInputMessageRoleUser,
-				Content: openairesponses.EasyInputMessageContentUnionParam{OfString: param.NewOpt("hello")},
-			},
-		},
-	}
-	thread.storedItems = []StoredInputItem{{Type: "message", Role: "user", Content: "hello"}}
 
-	var capturedParams openairesponses.ResponseNewParams
-	thread.newStreamingFunc = func(_ context.Context, params openairesponses.ResponseNewParams, _ ...option.RequestOption) *ssestream.Stream[openairesponses.ResponseStreamEventUnion] {
-		capturedParams = params
-		return nil
-	}
-	thread.processStreamFunc = func(_ context.Context, _ *ssestream.Stream[openairesponses.ResponseStreamEventUnion], _ llmtypes.MessageHandler, _ string, _ llmtypes.MessageOpt) (processStreamResult, error) {
-		return processStreamResult{responseCompleted: true}, nil
-	}
-
-	handler := &llmtypes.StringCollectorHandler{Silent: true}
-	_, _, _, err := thread.processMessageExchange(context.Background(), handler, "gpt-4.1", 256, "system", llmtypes.MessageOpt{})
-	require.NoError(t, err)
+	capturedParams, _ := captureExchangeParams(t, t.Context(), thread, llmtypes.MessageOpt{})
 
 	foundWebSearch := false
 	for _, toolDef := range capturedParams.Tools {
@@ -984,7 +970,7 @@ func TestProcessMessageExchangeRegistersNativeOpenAISearchToolInRequest(t *testi
 	assert.Equal(t, openairesponses.ToolChoiceOptionsAuto, capturedParams.ToolChoice.OfToolChoiceMode.Value)
 }
 
-func TestProcessMessageExchangeRetriesHTTPSStreamError(t *testing.T) {
+func newRetryTestThread(opts ...tools.BasicStateOption) *Thread {
 	config := llmtypes.Config{
 		Provider: "openai",
 		Model:    "gpt-5.5",
@@ -996,19 +982,13 @@ func TestProcessMessageExchangeRetriesHTTPSStreamError(t *testing.T) {
 		},
 		OpenAI: &llmtypes.OpenAIConfig{Platform: "openai"},
 	}
-	thread := &Thread{
-		Thread: base.NewThread(config, "conv-test"),
-	}
-	thread.SetState(tools.NewBasicState(context.Background()))
-	thread.inputItems = []openairesponses.ResponseInputItemUnionParam{
-		{
-			OfMessage: &openairesponses.EasyInputMessageParam{
-				Role:    openairesponses.EasyInputMessageRoleUser,
-				Content: openairesponses.EasyInputMessageContentUnionParam{OfString: param.NewOpt("hello")},
-			},
-		},
-	}
-	thread.storedItems = []StoredInputItem{{Type: "message", Role: "user", Content: "hello"}}
+	thread := newThreadWithUserMessage(config, "conv-test", "hello")
+	thread.SetState(tools.NewBasicState(context.Background(), opts...))
+	return thread
+}
+
+func TestProcessMessageExchangeRetriesHTTPSStreamError(t *testing.T) {
+	thread := newRetryTestThread()
 
 	attempts := 0
 	thread.newStreamingFunc = func(_ context.Context, _ openairesponses.ResponseNewParams, _ ...option.RequestOption) *ssestream.Stream[openairesponses.ResponseStreamEventUnion] {
@@ -1019,12 +999,7 @@ func TestProcessMessageExchangeRetriesHTTPSStreamError(t *testing.T) {
 		if attempts < 3 {
 			return processStreamResult{}, errors.New("stream disconnected")
 		}
-		thread.inputItems = append(thread.inputItems, openairesponses.ResponseInputItemUnionParam{
-			OfMessage: &openairesponses.EasyInputMessageParam{
-				Role:    openairesponses.EasyInputMessageRoleAssistant,
-				Content: openairesponses.EasyInputMessageContentUnionParam{OfString: param.NewOpt("done")},
-			},
-		})
+		thread.inputItems = append(thread.inputItems, responseMessageItem(openairesponses.EasyInputMessageRoleAssistant, "done"))
 		return processStreamResult{responseCompleted: true}, nil
 	}
 
@@ -1059,18 +1034,7 @@ func testProcessMessageExchangeServerOverload(t *testing.T, retryAfter *time.Tim
 		Model:    "gpt-5.5",
 		OpenAI:   &llmtypes.OpenAIConfig{Platform: "openai"},
 	}
-	thread := &Thread{
-		Thread: base.NewThread(config, "conv-test"),
-		inputItems: []openairesponses.ResponseInputItemUnionParam{
-			{
-				OfMessage: &openairesponses.EasyInputMessageParam{
-					Role:    openairesponses.EasyInputMessageRoleUser,
-					Content: openairesponses.EasyInputMessageContentUnionParam{OfString: param.NewOpt("hello")},
-				},
-			},
-		},
-		storedItems: []StoredInputItem{{Type: "message", Role: "user", Content: "hello"}},
-	}
+	thread := newThreadWithUserMessage(config, "conv-test", "hello")
 	thread.SetState(tools.NewBasicState(context.Background()))
 
 	attempts := 0
@@ -1082,12 +1046,7 @@ func testProcessMessageExchangeServerOverload(t *testing.T, retryAfter *time.Tim
 		if attempts == 1 {
 			return processStreamResult{}, &responseStreamEventError{code: "server_is_overloaded", message: "server overloaded", retryAfter: retryAfter}
 		}
-		thread.inputItems = append(thread.inputItems, openairesponses.ResponseInputItemUnionParam{
-			OfMessage: &openairesponses.EasyInputMessageParam{
-				Role:    openairesponses.EasyInputMessageRoleAssistant,
-				Content: openairesponses.EasyInputMessageContentUnionParam{OfString: param.NewOpt("done")},
-			},
-		})
+		thread.inputItems = append(thread.inputItems, responseMessageItem(openairesponses.EasyInputMessageRoleAssistant, "done"))
 		return processStreamResult{responseCompleted: true}, nil
 	}
 
@@ -1166,19 +1125,8 @@ func TestProcessMessageExchangeHTTPRetryBudgets(t *testing.T) {
 					StreamMaxRetries: new(2),
 				},
 			}
-			thread := &Thread{
-				Thread: base.NewThread(config, "conv-test"),
-				client: &client,
-				inputItems: []openairesponses.ResponseInputItemUnionParam{
-					{
-						OfMessage: &openairesponses.EasyInputMessageParam{
-							Role:    openairesponses.EasyInputMessageRoleUser,
-							Content: openairesponses.EasyInputMessageContentUnionParam{OfString: param.NewOpt("hello")},
-						},
-					},
-				},
-				storedItems: []StoredInputItem{{Type: "message", Role: "user", Content: "hello"}},
-			}
+			thread := newThreadWithUserMessage(config, "conv-test", "hello")
+			thread.client = &client
 			thread.SetState(tools.NewBasicState(context.Background()))
 			thread.newStreamingFunc = thread.client.Responses.NewStreaming
 
@@ -1197,18 +1145,7 @@ func TestProcessMessageExchangeServerOverloadBackoffHonorsCancellation(t *testin
 		Retry:    llmtypes.RetryConfig{Attempts: 3},
 		OpenAI:   &llmtypes.OpenAIConfig{Platform: "openai"},
 	}
-	thread := &Thread{
-		Thread: base.NewThread(config, "conv-test"),
-		inputItems: []openairesponses.ResponseInputItemUnionParam{
-			{
-				OfMessage: &openairesponses.EasyInputMessageParam{
-					Role:    openairesponses.EasyInputMessageRoleUser,
-					Content: openairesponses.EasyInputMessageContentUnionParam{OfString: param.NewOpt("hello")},
-				},
-			},
-		},
-		storedItems: []StoredInputItem{{Type: "message", Role: "user", Content: "hello"}},
-	}
+	thread := newThreadWithUserMessage(config, "conv-test", "hello")
 	thread.SetState(tools.NewBasicState(context.Background()))
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -1230,30 +1167,7 @@ func TestProcessMessageExchangeServerOverloadBackoffHonorsCancellation(t *testin
 }
 
 func TestProcessMessageExchangeKeepsDurableStateBeforeHTTPSStreamRetry(t *testing.T) {
-	config := llmtypes.Config{
-		Provider: "openai",
-		Model:    "gpt-5.5",
-		Retry: llmtypes.RetryConfig{
-			Attempts:     3,
-			InitialDelay: 1,
-			MaxDelay:     1,
-			BackoffType:  "fixed",
-		},
-		OpenAI: &llmtypes.OpenAIConfig{Platform: "openai"},
-	}
-	thread := &Thread{
-		Thread: base.NewThread(config, "conv-test"),
-		inputItems: []openairesponses.ResponseInputItemUnionParam{
-			{
-				OfMessage: &openairesponses.EasyInputMessageParam{
-					Role:    openairesponses.EasyInputMessageRoleUser,
-					Content: openairesponses.EasyInputMessageContentUnionParam{OfString: param.NewOpt("hello")},
-				},
-			},
-		},
-		storedItems: []StoredInputItem{{Type: "message", Role: "user", Content: "hello"}},
-	}
-	thread.SetState(tools.NewBasicState(context.Background()))
+	thread := newRetryTestThread()
 	thread.SetStructuredToolResult("existing", tooltypes.StructuredToolResult{ToolName: "existing", Success: true})
 
 	attempts := 0
@@ -1267,22 +1181,12 @@ func TestProcessMessageExchangeKeepsDurableStateBeforeHTTPSStreamRetry(t *testin
 	thread.processStreamFunc = func(_ context.Context, _ *ssestream.Stream[openairesponses.ResponseStreamEventUnion], _ llmtypes.MessageHandler, _ string, _ llmtypes.MessageOpt) (processStreamResult, error) {
 		if attempts == 1 {
 			thread.pendingReasoning.WriteString("partial reasoning")
-			thread.inputItems = append(thread.inputItems, openairesponses.ResponseInputItemUnionParam{
-				OfMessage: &openairesponses.EasyInputMessageParam{
-					Role:    openairesponses.EasyInputMessageRoleAssistant,
-					Content: openairesponses.EasyInputMessageContentUnionParam{OfString: param.NewOpt("partial")},
-				},
-			})
+			thread.inputItems = append(thread.inputItems, responseMessageItem(openairesponses.EasyInputMessageRoleAssistant, "partial"))
 			thread.storedItems = append(thread.storedItems, StoredInputItem{Type: "message", Role: "assistant", Content: "partial"})
 			thread.SetStructuredToolResult("partial", tooltypes.StructuredToolResult{ToolName: "partial", Success: true})
 			return processStreamResult{}, errors.New("stream disconnected")
 		}
-		thread.inputItems = append(thread.inputItems, openairesponses.ResponseInputItemUnionParam{
-			OfMessage: &openairesponses.EasyInputMessageParam{
-				Role:    openairesponses.EasyInputMessageRoleAssistant,
-				Content: openairesponses.EasyInputMessageContentUnionParam{OfString: param.NewOpt("done")},
-			},
-		})
+		thread.inputItems = append(thread.inputItems, responseMessageItem(openairesponses.EasyInputMessageRoleAssistant, "done"))
 		thread.storedItems = append(thread.storedItems, StoredInputItem{Type: "message", Role: "assistant", Content: "done"})
 		return processStreamResult{responseCompleted: true}, nil
 	}
@@ -1304,30 +1208,7 @@ func TestProcessMessageExchangeKeepsDurableStateBeforeHTTPSStreamRetry(t *testin
 }
 
 func TestProcessMessageExchangeRetriesFromToolResultAfterLocalToolExecution(t *testing.T) {
-	config := llmtypes.Config{
-		Provider: "openai",
-		Model:    "gpt-5.5",
-		Retry: llmtypes.RetryConfig{
-			Attempts:     3,
-			InitialDelay: 1,
-			MaxDelay:     1,
-			BackoffType:  "fixed",
-		},
-		OpenAI: &llmtypes.OpenAIConfig{Platform: "openai"},
-	}
-	thread := &Thread{
-		Thread: base.NewThread(config, "conv-test"),
-		inputItems: []openairesponses.ResponseInputItemUnionParam{
-			{
-				OfMessage: &openairesponses.EasyInputMessageParam{
-					Role:    openairesponses.EasyInputMessageRoleUser,
-					Content: openairesponses.EasyInputMessageContentUnionParam{OfString: param.NewOpt("hello")},
-				},
-			},
-		},
-		storedItems: []StoredInputItem{{Type: "message", Role: "user", Content: "hello"}},
-	}
-	thread.SetState(tools.NewBasicState(context.Background(), tools.WithExtensionTools([]tooltypes.Tool{responsesTestTool{name: "ok_tool"}})))
+	thread := newRetryTestThread(tools.WithExtensionTools([]tooltypes.Tool{responsesTestTool{name: "ok_tool"}}))
 
 	attempts := 0
 	var inputLengths []int
@@ -1361,20 +1242,7 @@ func TestProcessMessageExchangeRetriesFromToolResultAfterLocalToolExecution(t *t
 					},
 				},
 			},
-			{
-				"type": "response.completed",
-				"response": map[string]any{
-					"id":     "resp_2",
-					"status": "completed",
-					"usage": map[string]any{
-						"input_tokens":  1,
-						"output_tokens": 1,
-						"input_tokens_details": map[string]any{
-							"cached_tokens": 0,
-						},
-					},
-				},
-			},
+			completedEvent("resp_2"),
 		})
 	}
 
@@ -1406,30 +1274,7 @@ func TestProcessMessageExchangeRetriesFromToolResultAfterLocalToolExecution(t *t
 }
 
 func TestProcessMessageExchangeDoesNotRetryHTTPSUnrecoverableStreamError(t *testing.T) {
-	config := llmtypes.Config{
-		Provider: "openai",
-		Model:    "gpt-5.5",
-		Retry: llmtypes.RetryConfig{
-			Attempts:     3,
-			InitialDelay: 1,
-			MaxDelay:     1,
-			BackoffType:  "fixed",
-		},
-		OpenAI: &llmtypes.OpenAIConfig{Platform: "openai"},
-	}
-	thread := &Thread{
-		Thread: base.NewThread(config, "conv-test"),
-	}
-	thread.SetState(tools.NewBasicState(context.Background()))
-	thread.inputItems = []openairesponses.ResponseInputItemUnionParam{
-		{
-			OfMessage: &openairesponses.EasyInputMessageParam{
-				Role:    openairesponses.EasyInputMessageRoleUser,
-				Content: openairesponses.EasyInputMessageContentUnionParam{OfString: param.NewOpt("hello")},
-			},
-		},
-	}
-	thread.storedItems = []StoredInputItem{{Type: "message", Role: "user", Content: "hello"}}
+	thread := newRetryTestThread()
 
 	attempts := 0
 	thread.newStreamingFunc = func(_ context.Context, _ openairesponses.ResponseNewParams, _ ...option.RequestOption) *ssestream.Stream[openairesponses.ResponseStreamEventUnion] {
@@ -1448,29 +1293,16 @@ func TestProcessMessageExchangeDoesNotRetryHTTPSUnrecoverableStreamError(t *test
 
 func TestProcessMessageExchangeAddsHTTPSStreamOptions(t *testing.T) {
 	config := llmtypes.Config{Provider: "openai", Model: "gpt-5.1-codex", OpenAI: &llmtypes.OpenAIConfig{Platform: "codex"}}
-	thread := &Thread{
-		Thread:  base.NewThread(config, "conv-test"),
-		isCodex: true,
-	}
+	thread := newThreadWithUserMessage(config, "conv-test", "hello")
+	thread.isCodex = true
 	thread.SetState(tools.NewBasicState(context.Background()))
-	thread.inputItems = []openairesponses.ResponseInputItemUnionParam{
-		{
-			OfMessage: &openairesponses.EasyInputMessageParam{
-				Role:    openairesponses.EasyInputMessageRoleUser,
-				Content: openairesponses.EasyInputMessageContentUnionParam{OfString: param.NewOpt("hello")},
-			},
-		},
-	}
-	thread.storedItems = []StoredInputItem{{Type: "message", Role: "user", Content: "hello"}}
 
 	streamingOptsCount := 0
 	thread.newStreamingFunc = func(_ context.Context, _ openairesponses.ResponseNewParams, opts ...option.RequestOption) *ssestream.Stream[openairesponses.ResponseStreamEventUnion] {
 		streamingOptsCount = len(opts)
 		return nil
 	}
-	thread.processStreamFunc = func(_ context.Context, _ *ssestream.Stream[openairesponses.ResponseStreamEventUnion], _ llmtypes.MessageHandler, _ string, _ llmtypes.MessageOpt) (processStreamResult, error) {
-		return processStreamResult{responseCompleted: true}, nil
-	}
+	thread.processStreamFunc = mockCompletedStream
 
 	handler := &llmtypes.StringCollectorHandler{Silent: true}
 	_, _, _, err := thread.processMessageExchange(context.Background(), handler, "gpt-5.1-codex", 256, "system", llmtypes.MessageOpt{NoToolUse: true})

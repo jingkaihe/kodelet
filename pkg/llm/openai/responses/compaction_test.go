@@ -32,15 +32,8 @@ import (
 )
 
 func TestThreadSwapContextArchivesHistoryAndPreservesToolResults(t *testing.T) {
-	state := tools.NewBasicState(context.Background())
-	thread := &Thread{
-		Thread: base.NewThread(llmtypes.Config{Model: "gpt-4.1"}, "conv-swap"),
-		inputItems: []openairesponses.ResponseInputItemUnionParam{
-			openairesponses.ResponseInputItemParamOfMessage("old message", openairesponses.EasyInputMessageRoleUser),
-		},
-		storedItems: []StoredInputItem{{Type: "message", Role: "user", Content: "old message"}},
-	}
-	thread.SetState(state)
+	thread := newThreadWithUserMessage(llmtypes.Config{Model: "gpt-4.1"}, "conv-swap", "old message")
+	thread.SetState(tools.NewBasicState(context.Background()))
 	thread.SetStructuredToolResult("call-1", tooltypes.StructuredToolResult{ToolName: "bash", Success: true})
 	thread.SetContextBreakdown(&llmtypes.ContextBreakdown{TotalTokens: 100})
 	thread.RecordContextThinking("before-compaction", 20)
@@ -79,15 +72,19 @@ func TestThreadSwapContextArchivesHistoryAndPreservesToolResults(t *testing.T) {
 	}
 }
 
+func compactionTestConfig(model, platform string) llmtypes.Config {
+	return llmtypes.Config{
+		Provider: "openai",
+		Model:    model,
+		Retry:    llmtypes.RetryConfig{Attempts: 1},
+		OpenAI:   &llmtypes.OpenAIConfig{Platform: platform},
+	}
+}
+
 func TestRepeatedCompactionArchivesOnlyNewChat(t *testing.T) {
 	for _, method := range []string{"api", "summary"} {
 		t.Run(method, func(t *testing.T) {
-			config := llmtypes.Config{
-				Provider: "openai",
-				Model:    "gpt-5.5",
-				Retry:    llmtypes.RetryConfig{Attempts: 1},
-				OpenAI:   &llmtypes.OpenAIConfig{Platform: "openai"},
-			}
+			config := compactionTestConfig("gpt-5.5", "openai")
 			thread := &Thread{Thread: base.NewThread(config, "repeated-compact")}
 			thread.AddUserMessage(t.Context(), "first request", "data:image/png;base64,aGVsbG8=")
 			firstAnswer := []StoredInputItem{
@@ -190,6 +187,13 @@ func TestCompactionArchiveFailureDoesNotReplaceContext(t *testing.T) {
 	}
 }
 
+func compactionOutputEvent(encrypted string) map[string]any {
+	return map[string]any{
+		"type": "response.output_item.done",
+		"item": map[string]any{"type": "compaction", "encrypted_content": encrypted},
+	}
+}
+
 func remoteCompactionV2Stream(t *testing.T, encryptedContent string, extraOutputItems ...map[string]any) *ssestream.Stream[openairesponses.ResponseStreamEventUnion] {
 	t.Helper()
 	events := make([]map[string]any, 0, len(extraOutputItems)+2)
@@ -200,13 +204,7 @@ func remoteCompactionV2Stream(t *testing.T, encryptedContent string, extraOutput
 		})
 	}
 	events = append(events,
-		map[string]any{
-			"type": "response.output_item.done",
-			"item": map[string]any{
-				"type":              "compaction",
-				"encrypted_content": encryptedContent,
-			},
-		},
+		compactionOutputEvent(encryptedContent),
 		remoteCompactionV2TerminalEvent("response.completed", "", 100, 10, 20),
 	)
 	return responseStreamFromMaps(t, events)
@@ -263,19 +261,8 @@ func (*agentInitPromptEnvironment) ProcessAgentInit(
 }
 
 func TestAutoCompactionReusesTurnSystemPrompt(t *testing.T) {
-	config := llmtypes.Config{
-		Provider: "openai",
-		Model:    "gpt-6.2-sol",
-		Retry:    llmtypes.RetryConfig{Attempts: 1},
-		OpenAI:   &llmtypes.OpenAIConfig{Platform: "openai"},
-	}
-	thread := &Thread{
-		Thread: base.NewThread(config, "conv-auto-prompt"),
-		inputItems: []openairesponses.ResponseInputItemUnionParam{
-			openairesponses.ResponseInputItemParamOfMessage("existing user", openairesponses.EasyInputMessageRoleUser),
-		},
-		storedItems: []StoredInputItem{{Type: "message", Role: "user", Content: "existing user"}},
-	}
+	config := compactionTestConfig("gpt-6.2-sol", "openai")
+	thread := newThreadWithUserMessage(config, "conv-auto-prompt", "existing user")
 	thread.SetState(tools.NewBasicState(t.Context()))
 	thread.SetEnvironment(&agentInitPromptEnvironment{reloadCheckpointEnvironment{manifest: agentenv.Manifest{
 		Config: &agentenv.EnvironmentConfig{SystemPromptContent: "base prompt"},
@@ -316,19 +303,8 @@ func TestAutoCompactionReusesTurnSystemPrompt(t *testing.T) {
 }
 
 func TestCompactContextUsesRemoteCompactionV2(t *testing.T) {
-	config := llmtypes.Config{
-		Provider: "openai",
-		Model:    "gpt-5.5",
-		Retry:    llmtypes.RetryConfig{Attempts: 1},
-		OpenAI:   &llmtypes.OpenAIConfig{Platform: "openai"},
-	}
-	thread := &Thread{
-		Thread: base.NewThread(config, "conv-test"),
-		inputItems: []openairesponses.ResponseInputItemUnionParam{
-			openairesponses.ResponseInputItemParamOfMessage("hello", openairesponses.EasyInputMessageRoleUser),
-		},
-		storedItems: []StoredInputItem{{Type: "message", Role: "user", Content: "hello"}},
-	}
+	config := compactionTestConfig("gpt-5.5", "openai")
+	thread := newThreadWithUserMessage(config, "conv-test", "hello")
 	thread.SetState(tools.NewBasicState(context.Background()))
 
 	var captured openairesponses.ResponseNewParams
@@ -365,24 +341,13 @@ func TestCompactContextUsesRemoteCompactionV2(t *testing.T) {
 }
 
 func TestCompactContextRemoteV2SummaryFallbackAdvancesCodexWindowOnce(t *testing.T) {
-	config := llmtypes.Config{
-		Provider: "openai",
-		Model:    "gpt-5.5",
-		Retry:    llmtypes.RetryConfig{Attempts: 1},
-		OpenAI:   &llmtypes.OpenAIConfig{Platform: "codex"},
-	}
+	config := compactionTestConfig("gpt-5.5", "codex")
+	thread := newThreadWithUserMessage(config, "conv-summary-fallback", "hello")
+	thread.isCodex = true
+	thread.codexInstallationID = "00000000-0000-4000-8000-000000000001"
+	thread.codexWindowGeneration = 4
 	fakeWebSocket := &fakeResponsesWebSocketStreamer{}
-	thread := &Thread{
-		Thread:                base.NewThread(config, "conv-summary-fallback"),
-		isCodex:               true,
-		codexInstallationID:   "00000000-0000-4000-8000-000000000001",
-		codexWindowGeneration: 4,
-		inputItems: []openairesponses.ResponseInputItemUnionParam{
-			openairesponses.ResponseInputItemParamOfMessage("hello", openairesponses.EasyInputMessageRoleUser),
-		},
-		storedItems: []StoredInputItem{{Type: "message", Role: "user", Content: "hello"}},
-		webSocket:   fakeWebSocket,
-	}
+	thread.webSocket = fakeWebSocket
 	thread.newStreamingFunc = func(context.Context, openairesponses.ResponseNewParams, ...option.RequestOption) *ssestream.Stream[openairesponses.ResponseStreamEventUnion] {
 		return responseStreamFromMaps(t, []map[string]any{
 			remoteCompactionV2TerminalEvent("response.completed", "", 1, 1, 0),
@@ -430,16 +395,12 @@ func TestCompactContextOpenAICompatiblePlatformsUseSummaryCompaction(t *testing.
 }
 
 func TestSummaryContextReplacementRejectsConcurrentHistoryChange(t *testing.T) {
-	thread := &Thread{
-		Thread: base.NewThread(
-			llmtypes.Config{Provider: "openai", Model: "gpt-5", OpenAI: &llmtypes.OpenAIConfig{Platform: "fireworks"}},
-			"conv-summary-stale",
-		),
-		inputItems: []openairesponses.ResponseInputItemUnionParam{
-			openairesponses.ResponseInputItemParamOfMessage("original", openairesponses.EasyInputMessageRoleUser),
-		},
-		storedItems: []StoredInputItem{{Type: "message", Role: "user", Content: "original"}},
+	config := llmtypes.Config{
+		Provider: "openai",
+		Model:    "gpt-5",
+		OpenAI:   &llmtypes.OpenAIConfig{Platform: "fireworks"},
 	}
+	thread := newThreadWithUserMessage(config, "conv-summary-stale", "original")
 	requestStarted := make(chan struct{})
 	releaseRequest := make(chan struct{})
 	thread.compactWithSummaryFunc = func(context.Context) error {
@@ -467,73 +428,33 @@ func TestSummaryContextReplacementRejectsConcurrentHistoryChange(t *testing.T) {
 }
 
 func TestSupportsRemoteCompactionV2(t *testing.T) {
-	tests := []struct {
-		name     string
-		config   llmtypes.Config
-		expected bool
-	}{
-		{
-			name:     "default platform is openai",
-			config:   llmtypes.Config{},
-			expected: true,
-		},
-		{
-			name:     "openai",
-			config:   llmtypes.Config{OpenAI: &llmtypes.OpenAIConfig{Platform: "openai"}},
-			expected: true,
-		},
-		{
-			name:     "codex",
-			config:   llmtypes.Config{OpenAI: &llmtypes.OpenAIConfig{Platform: "codex"}},
-			expected: true,
-		},
-		{
-			name:     "copilot",
-			config:   llmtypes.Config{OpenAI: &llmtypes.OpenAIConfig{Platform: "copilot"}},
-			expected: true,
-		},
-		{
-			name:     "custom compatible platform",
-			config:   llmtypes.Config{OpenAI: &llmtypes.OpenAIConfig{Platform: "fireworks"}},
-			expected: false,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.expected, supportsRemoteCompactionV2(tt.config))
+	t.Run("default platform is openai", func(t *testing.T) {
+		assert.True(t, supportsRemoteCompactionV2(llmtypes.Config{}))
+	})
+	for platform, supported := range map[string]bool{
+		"openai":    true,
+		"codex":     true,
+		"copilot":   true,
+		"fireworks": false,
+	} {
+		t.Run(platform, func(t *testing.T) {
+			config := llmtypes.Config{OpenAI: &llmtypes.OpenAIConfig{Platform: platform}}
+			assert.Equal(t, supported, supportsRemoteCompactionV2(config))
 		})
 	}
 }
 
 func TestCompactContextAccountsCacheWriteUsage(t *testing.T) {
-	config := llmtypes.Config{
-		Provider: "openai",
-		Model:    "gpt-5.6-sol",
-		Retry:    llmtypes.RetryConfig{Attempts: 1},
-		OpenAI: &llmtypes.OpenAIConfig{
-			Platform:    "openai",
-			ServiceTier: llmtypes.OpenAIServiceTierDefault,
-		},
-	}
-	_, customPricing := loadCustomConfiguration(config)
-	thread := &Thread{
-		Thread:        base.NewThread(config, "conv-test"),
-		customPricing: customPricing,
-		inputItems: []openairesponses.ResponseInputItemUnionParam{
-			openairesponses.ResponseInputItemParamOfMessage("hello", openairesponses.EasyInputMessageRoleUser),
-		},
-		storedItems: []StoredInputItem{{Type: "message", Role: "user", Content: "hello"}},
-	}
+	config := compactionTestConfig("gpt-5.6-sol", "openai")
+	config.OpenAI.ServiceTier = llmtypes.OpenAIServiceTierDefault
+	thread := newThreadWithUserMessage(config, "conv-test", "hello")
+	_, thread.customPricing = loadCustomConfiguration(config)
 
 	var captured openairesponses.ResponseNewParams
 	thread.newStreamingFunc = func(_ context.Context, params openairesponses.ResponseNewParams, _ ...option.RequestOption) *ssestream.Stream[openairesponses.ResponseStreamEventUnion] {
 		captured = params
 		return responseStreamFromMaps(t, []map[string]any{
-			{
-				"type": "response.output_item.done",
-				"item": map[string]any{"type": "compaction", "encrypted_content": "enc"},
-			},
+			compactionOutputEvent("enc"),
 			{
 				"type": "response.completed",
 				"response": map[string]any{
@@ -575,59 +496,16 @@ func TestCompactContextAccountsCacheWriteUsage(t *testing.T) {
 }
 
 func TestCompactContextRemoteV2UsesReturnedServiceTierForPricing(t *testing.T) {
-	tests := []struct {
-		name                  string
-		configuredTier        llmtypes.OpenAIServiceTier
-		returnedTier          string
-		expectedInputCost     float64
-		expectedCacheReadCost float64
-		expectedOutputCost    float64
-	}{
-		{
-			name:                  "auto served as priority",
-			configuredTier:        llmtypes.OpenAIServiceTierAuto,
-			returnedTier:          "priority",
-			expectedInputCost:     80 * 0.00001,
-			expectedCacheReadCost: 20 * 0.000001,
-			expectedOutputCost:    10 * 0.00006,
-		},
-		{
-			name:                  "priority served as default",
-			configuredTier:        llmtypes.OpenAIServiceTierPriority,
-			returnedTier:          "default",
-			expectedInputCost:     80 * 0.000005,
-			expectedCacheReadCost: 20 * 0.0000005,
-			expectedOutputCost:    10 * 0.00003,
-		},
-	}
-
-	for _, tt := range tests {
+	for _, tt := range serviceTierPricingCases {
 		t.Run(tt.name, func(t *testing.T) {
-			config := llmtypes.Config{
-				Provider: "openai",
-				Model:    "gpt-5.6-sol",
-				Retry:    llmtypes.RetryConfig{Attempts: 1},
-				OpenAI: &llmtypes.OpenAIConfig{
-					Platform:    "openai",
-					ServiceTier: tt.configuredTier,
-				},
-			}
-			_, customPricing := loadCustomConfiguration(config)
-			thread := &Thread{
-				Thread:        base.NewThread(config, "conv-returned-tier"),
-				customPricing: customPricing,
-				inputItems: []openairesponses.ResponseInputItemUnionParam{
-					openairesponses.ResponseInputItemParamOfMessage("hello", openairesponses.EasyInputMessageRoleUser),
-				},
-				storedItems: []StoredInputItem{{Type: "message", Role: "user", Content: "hello"}},
-			}
+			config := compactionTestConfig("gpt-5.6-sol", "openai")
+			config.OpenAI.ServiceTier = tt.configuredTier
+			thread := newThreadWithUserMessage(config, "conv-returned-tier", "hello")
+			_, thread.customPricing = loadCustomConfiguration(config)
 
 			thread.newStreamingFunc = func(context.Context, openairesponses.ResponseNewParams, ...option.RequestOption) *ssestream.Stream[openairesponses.ResponseStreamEventUnion] {
 				return responseStreamFromMaps(t, []map[string]any{
-					{
-						"type": "response.output_item.done",
-						"item": map[string]any{"type": "compaction", "encrypted_content": "enc"},
-					},
+					compactionOutputEvent("enc"),
 					remoteCompactionV2TerminalEvent("response.completed", tt.returnedTier, 100, 10, 20),
 				})
 			}
@@ -641,19 +519,8 @@ func TestCompactContextRemoteV2UsesReturnedServiceTierForPricing(t *testing.T) {
 }
 
 func TestCompactContextFallsBackOnRemoteCompactionV2Error(t *testing.T) {
-	config := llmtypes.Config{
-		Provider: "openai",
-		Model:    "gpt-4.1",
-		Retry:    llmtypes.RetryConfig{Attempts: 1},
-		OpenAI:   &llmtypes.OpenAIConfig{Platform: "openai"},
-	}
-	thread := &Thread{
-		Thread: base.NewThread(config, "conv-test"),
-		inputItems: []openairesponses.ResponseInputItemUnionParam{
-			openairesponses.ResponseInputItemParamOfMessage("hello", openairesponses.EasyInputMessageRoleUser),
-		},
-		storedItems: []StoredInputItem{{Type: "message", Role: "user", Content: "hello"}},
-	}
+	config := compactionTestConfig("gpt-4.1", "openai")
+	thread := newThreadWithUserMessage(config, "conv-test", "hello")
 
 	thread.newStreamingFunc = func(_ context.Context, _ openairesponses.ResponseNewParams, _ ...option.RequestOption) *ssestream.Stream[openairesponses.ResponseStreamEventUnion] {
 		return responseStreamFromMaps(t, []map[string]any{
@@ -706,12 +573,6 @@ func TestCollectRemoteCompactionV2StreamPreservesIncompleteUsage(t *testing.T) {
 
 func TestCollectRemoteCompactionV2StreamValidation(t *testing.T) {
 	completed := remoteCompactionV2TerminalEvent("response.completed", "", 1, 1, 0)
-	compaction := func(encrypted string) map[string]any {
-		return map[string]any{
-			"type": "response.output_item.done",
-			"item": map[string]any{"type": "compaction", "encrypted_content": encrypted},
-		}
-	}
 
 	tests := []struct {
 		name        string
@@ -720,8 +581,8 @@ func TestCollectRemoteCompactionV2StreamValidation(t *testing.T) {
 		recoverable bool
 	}{
 		{name: "missing compaction", events: []map[string]any{completed}, message: "exactly one compaction"},
-		{name: "multiple compactions", events: []map[string]any{compaction("one"), compaction("two"), completed}, message: "got 2"},
-		{name: "missing completion", events: []map[string]any{compaction("one")}, message: "before response.completed", recoverable: true},
+		{name: "multiple compactions", events: []map[string]any{compactionOutputEvent("one"), compactionOutputEvent("two"), completed}, message: "got 2"},
+		{name: "missing completion", events: []map[string]any{compactionOutputEvent("one")}, message: "before response.completed", recoverable: true},
 		{
 			name: "incomplete response",
 			events: []map[string]any{{
@@ -735,7 +596,7 @@ func TestCollectRemoteCompactionV2StreamValidation(t *testing.T) {
 			message:     "response incomplete",
 			recoverable: true,
 		},
-		{name: "empty encrypted content", events: []map[string]any{compaction(""), completed}, message: "empty encrypted content"},
+		{name: "empty encrypted content", events: []map[string]any{compactionOutputEvent(""), completed}, message: "empty encrypted content"},
 	}
 
 	for _, tt := range tests {
@@ -754,11 +615,8 @@ func TestCompactContextRemoteV2RetriesRetryableStreamTermination(t *testing.T) {
 		firstEvents []map[string]any
 	}{
 		{
-			name: "clean close before completion",
-			firstEvents: []map[string]any{{
-				"type": "response.output_item.done",
-				"item": map[string]any{"type": "compaction", "encrypted_content": "partial"},
-			}},
+			name:        "clean close before completion",
+			firstEvents: []map[string]any{compactionOutputEvent("partial")},
 		},
 		{
 			name: "content-filtered response",
@@ -786,13 +644,7 @@ func TestCompactContextRemoteV2RetriesRetryableStreamTermination(t *testing.T) {
 				},
 				OpenAI: &llmtypes.OpenAIConfig{Platform: "openai"},
 			}
-			thread := &Thread{
-				Thread: base.NewThread(config, "conv-test"),
-				inputItems: []openairesponses.ResponseInputItemUnionParam{
-					openairesponses.ResponseInputItemParamOfMessage("hello", openairesponses.EasyInputMessageRoleUser),
-				},
-				storedItems: []StoredInputItem{{Type: "message", Role: "user", Content: "hello"}},
-			}
+			thread := newThreadWithUserMessage(config, "conv-test", "hello")
 
 			attempts := 0
 			thread.newStreamingFunc = func(_ context.Context, _ openairesponses.ResponseNewParams, _ ...option.RequestOption) *ssestream.Stream[openairesponses.ResponseStreamEventUnion] {
@@ -825,15 +677,8 @@ func TestCompactContextRemoteV2AccumulatesIncompleteRetryUsage(t *testing.T) {
 			StreamMaxRetries: new(1),
 		},
 	}
-	_, customPricing := loadCustomConfiguration(config)
-	thread := &Thread{
-		Thread:        base.NewThread(config, "conv-incomplete-retries"),
-		customPricing: customPricing,
-		inputItems: []openairesponses.ResponseInputItemUnionParam{
-			openairesponses.ResponseInputItemParamOfMessage("hello", openairesponses.EasyInputMessageRoleUser),
-		},
-		storedItems: []StoredInputItem{{Type: "message", Role: "user", Content: "hello"}},
-	}
+	thread := newThreadWithUserMessage(config, "conv-incomplete-retries", "hello")
+	_, thread.customPricing = loadCustomConfiguration(config)
 	thread.Usage.CurrentContextWindow = 55
 	thread.Usage.MaxContextWindow = 100
 
@@ -905,39 +750,29 @@ func TestApproximateStoredMessageTokensUsesUTF8Bytes(t *testing.T) {
 	}))
 }
 
+func inlineImageOutput(payloadLength int) openairesponses.ResponseInputItemUnionParam {
+	item := openairesponses.ResponseInputItemParamOfFunctionCallOutput(openairesponses.ResponseFunctionCallOutputItemListParam{{
+		OfInputImage: &openairesponses.ResponseInputImageContentParam{
+			ImageURL: param.NewOpt("data:image/png;base64," + strings.Repeat("a", payloadLength)),
+		},
+	}})
+	item.OfFunctionCallOutput.CallID = param.NewOpt("call-image")
+	return item
+}
+
 func TestApproximateResponseInputItemTokensDiscountsInlineImagePayload(t *testing.T) {
 	userImage := func(payloadLength int) openairesponses.ResponseInputItemUnionParam {
-		return openairesponses.ResponseInputItemUnionParam{
-			OfMessage: &openairesponses.EasyInputMessageParam{
-				Role: openairesponses.EasyInputMessageRoleUser,
-				Content: openairesponses.EasyInputMessageContentUnionParam{
-					OfInputItemContentList: openairesponses.ResponseInputMessageContentListParam{{
-						OfInputImage: &openairesponses.ResponseInputImageParam{
-							ImageURL: param.NewOpt("data:image/png;base64," + strings.Repeat("a", payloadLength)),
-						},
-					}},
-				},
+		content := openairesponses.ResponseInputMessageContentListParam{{
+			OfInputImage: &openairesponses.ResponseInputImageParam{
+				ImageURL: param.NewOpt("data:image/png;base64," + strings.Repeat("a", payloadLength)),
 			},
-		}
-	}
-	functionOutputImage := func(payloadLength int) openairesponses.ResponseInputItemUnionParam {
-		return openairesponses.ResponseInputItemUnionParam{
-			OfFunctionCallOutput: &openairesponses.ResponseInputItemFunctionCallOutputParam{
-				CallID: param.NewOpt("call-image"),
-				Output: openairesponses.ResponseInputItemFunctionCallOutputOutputUnionParam{
-					OfResponseFunctionCallOutputItemArray: openairesponses.ResponseFunctionCallOutputItemListParam{{
-						OfInputImage: &openairesponses.ResponseInputImageContentParam{
-							ImageURL: param.NewOpt("data:image/png;base64," + strings.Repeat("a", payloadLength)),
-						},
-					}},
-				},
-			},
-		}
+		}}
+		return openairesponses.ResponseInputItemParamOfMessage(content, openairesponses.EasyInputMessageRoleUser)
 	}
 
 	for name, build := range map[string]func(int) openairesponses.ResponseInputItemUnionParam{
 		"user message":    userImage,
-		"function output": functionOutputImage,
+		"function output": inlineImageOutput,
 	} {
 		t.Run(name, func(t *testing.T) {
 			assert.Equal(t,
@@ -1009,18 +844,7 @@ func TestBuildRemoteCompactionV2ParamsCountsSystemPromptOnce(t *testing.T) {
 }
 
 func TestTrimRemoteCompactionV2InputDoesNotRewriteForInlineImageEncodingSize(t *testing.T) {
-	input := []openairesponses.ResponseInputItemUnionParam{{
-		OfFunctionCallOutput: &openairesponses.ResponseInputItemFunctionCallOutputParam{
-			CallID: param.NewOpt("call-image"),
-			Output: openairesponses.ResponseInputItemFunctionCallOutputOutputUnionParam{
-				OfResponseFunctionCallOutputItemArray: openairesponses.ResponseFunctionCallOutputItemListParam{{
-					OfInputImage: &openairesponses.ResponseInputImageContentParam{
-						ImageURL: param.NewOpt("data:image/png;base64," + strings.Repeat("a", 100_000)),
-					},
-				}},
-			},
-		},
-	}}
+	input := openairesponses.ResponseInputParam{inlineImageOutput(100_000)}
 
 	trimmed, rewritten := trimRemoteCompactionV2InputToContextWindow(input, "", 2_500)
 
@@ -1033,19 +857,15 @@ func TestTrimRemoteCompactionV2InputAccountsForOriginalImagePatches(t *testing.T
 	var imageBytes bytes.Buffer
 	require.NoError(t, png.Encode(&imageBytes, image.NewGray(image.Rect(0, 0, 2048, 2048))))
 	imageURL := "data:image/png;base64," + base64.StdEncoding.EncodeToString(imageBytes.Bytes())
-	input := []openairesponses.ResponseInputItemUnionParam{{
-		OfFunctionCallOutput: &openairesponses.ResponseInputItemFunctionCallOutputParam{
-			CallID: param.NewOpt("call-original-image"),
-			Output: openairesponses.ResponseInputItemFunctionCallOutputOutputUnionParam{
-				OfResponseFunctionCallOutputItemArray: openairesponses.ResponseFunctionCallOutputItemListParam{{
-					OfInputImage: &openairesponses.ResponseInputImageContentParam{
-						Detail:   openairesponses.ResponseInputImageContentDetailOriginal,
-						ImageURL: param.NewOpt(imageURL),
-					},
-				}},
-			},
+	output := openairesponses.ResponseFunctionCallOutputItemListParam{{
+		OfInputImage: &openairesponses.ResponseInputImageContentParam{
+			Detail:   openairesponses.ResponseInputImageContentDetailOriginal,
+			ImageURL: param.NewOpt(imageURL),
 		},
 	}}
+	item := openairesponses.ResponseInputItemParamOfFunctionCallOutput(output)
+	item.OfFunctionCallOutput.CallID = param.NewOpt("call-original-image")
+	input := openairesponses.ResponseInputParam{item}
 
 	assert.Greater(t, approximateResponseInputItemTokens(input[0]), 4_000)
 	trimmed, rewritten := trimRemoteCompactionV2InputToContextWindow(input, "", 3_000)
@@ -1076,22 +896,8 @@ func TestEstimateRemoteCompactionV2ContextTokensCountsRetainedImages(t *testing.
 }
 
 func TestTrimRemoteCompactionV2InputRewritesNewestFunctionOutputsFirst(t *testing.T) {
-	oldOutput := openairesponses.ResponseInputItemUnionParam{
-		OfFunctionCallOutput: &openairesponses.ResponseInputItemFunctionCallOutputParam{
-			CallID: param.NewOpt("call-old"),
-			Output: openairesponses.ResponseInputItemFunctionCallOutputOutputUnionParam{
-				OfString: param.NewOpt(strings.Repeat("o", 4_000)),
-			},
-		},
-	}
-	newOutput := openairesponses.ResponseInputItemUnionParam{
-		OfFunctionCallOutput: &openairesponses.ResponseInputItemFunctionCallOutputParam{
-			CallID: param.NewOpt("call-new"),
-			Output: openairesponses.ResponseInputItemFunctionCallOutputOutputUnionParam{
-				OfString: param.NewOpt(strings.Repeat("n", 4_000)),
-			},
-		},
-	}
+	oldOutput := responseFunctionCallOutputItem("call-old", strings.Repeat("o", 4_000))
+	newOutput := responseFunctionCallOutputItem("call-new", strings.Repeat("n", 4_000))
 	input := []openairesponses.ResponseInputItemUnionParam{oldOutput, newOutput}
 	totalTokens := approximateResponseInputItemTokens(oldOutput) + approximateResponseInputItemTokens(newOutput)
 	rewrittenNew, ok := rewriteResponseInputFunctionOutputForContextWindow(newOutput)
@@ -1115,14 +921,9 @@ func TestTrimRemoteCompactionV2InputRewritesMultimodalFunctionOutput(t *testing.
 			},
 		},
 	}
-	input := []openairesponses.ResponseInputItemUnionParam{{
-		OfFunctionCallOutput: &openairesponses.ResponseInputItemFunctionCallOutputParam{
-			CallID: param.NewOpt("call-multimodal"),
-			Output: openairesponses.ResponseInputItemFunctionCallOutputOutputUnionParam{
-				OfResponseFunctionCallOutputItemArray: outputItems,
-			},
-		},
-	}}
+	item := openairesponses.ResponseInputItemParamOfFunctionCallOutput(outputItems)
+	item.OfFunctionCallOutput.CallID = param.NewOpt("call-multimodal")
+	input := openairesponses.ResponseInputParam{item}
 
 	trimmed, rewritten := trimRemoteCompactionV2InputToContextWindow(input, "", 1)
 
@@ -1134,19 +935,8 @@ func TestTrimRemoteCompactionV2InputRewritesMultimodalFunctionOutput(t *testing.
 }
 
 func TestCompactContextRemoteV2UpdatesContextWindowEstimate(t *testing.T) {
-	config := llmtypes.Config{
-		Provider: "openai",
-		Model:    "gpt-4.1",
-		Retry:    llmtypes.RetryConfig{Attempts: 1},
-		OpenAI:   &llmtypes.OpenAIConfig{Platform: "openai"},
-	}
-	thread := &Thread{
-		Thread: base.NewThread(config, "conv-test"),
-		inputItems: []openairesponses.ResponseInputItemUnionParam{
-			openairesponses.ResponseInputItemParamOfMessage("hello", openairesponses.EasyInputMessageRoleUser),
-		},
-		storedItems: []StoredInputItem{{Type: "message", Role: "user", Content: "hello"}},
-	}
+	config := compactionTestConfig("gpt-4.1", "openai")
+	thread := newThreadWithUserMessage(config, "conv-test", "hello")
 	thread.Usage.CurrentContextWindow = 200000
 	thread.Usage.MaxContextWindow = 1047576
 	thread.ToolResults = map[string]tooltypes.StructuredToolResult{
@@ -1170,26 +960,15 @@ func TestCompactContextRemoteV2UpdatesContextWindowEstimate(t *testing.T) {
 }
 
 func TestCompactContextRemoteV2UsesWebSocket(t *testing.T) {
-	config := llmtypes.Config{
-		Provider: "openai",
-		Model:    "gpt-5.1-codex",
-		Retry:    llmtypes.RetryConfig{Attempts: 1},
-		OpenAI:   &llmtypes.OpenAIConfig{Platform: "codex"},
-	}
-	thread := &Thread{
-		Thread:                base.NewThread(config, "conv-test"),
-		isCodex:               true,
-		codexInstallationID:   "00000000-0000-4000-8000-000000000001",
-		codexWindowGeneration: 3,
-		useWebSocket:          true,
-		inputItems: []openairesponses.ResponseInputItemUnionParam{
-			openairesponses.ResponseInputItemParamOfMessage("hello", openairesponses.EasyInputMessageRoleUser),
-		},
-		storedItems: []StoredInputItem{{Type: "message", Role: "user", Content: "hello"}},
-		webSocketContinuation: responsesWebSocketContinuation{
-			connectionGeneration: 1,
-			responseID:           "resp_before_compact",
-		},
+	config := compactionTestConfig("gpt-5.1-codex", "codex")
+	thread := newThreadWithUserMessage(config, "conv-test", "hello")
+	thread.isCodex = true
+	thread.codexInstallationID = "00000000-0000-4000-8000-000000000001"
+	thread.codexWindowGeneration = 3
+	thread.useWebSocket = true
+	thread.webSocketContinuation = responsesWebSocketContinuation{
+		connectionGeneration: 1,
+		responseID:           "resp_before_compact",
 	}
 
 	var captured openairesponses.ResponseNewParams
@@ -1236,23 +1015,14 @@ func TestCompactContextRemoteV2FallsBackFromWebSocketToHTTPS(t *testing.T) {
 		Model:    "gpt-5.5",
 		OpenAI:   &llmtypes.OpenAIConfig{Platform: "openai", StreamMaxRetries: new(0)},
 	}
-	thread := &Thread{
-		Thread:       base.NewThread(config, "conv-test"),
-		useWebSocket: true,
-		inputItems: []openairesponses.ResponseInputItemUnionParam{
-			openairesponses.ResponseInputItemParamOfMessage("hello", openairesponses.EasyInputMessageRoleUser),
-		},
-		storedItems: []StoredInputItem{{Type: "message", Role: "user", Content: "hello"}},
-	}
+	thread := newThreadWithUserMessage(config, "conv-test", "hello")
+	thread.useWebSocket = true
 
 	webSocketAttempts := 0
 	thread.webSocket = &fakeResponsesWebSocketStreamer{
 		streamFunc: func(context.Context, openairesponses.ResponseNewParams, [][2]string, auth.HTTPAuthorizer) (*ssestream.Stream[openairesponses.ResponseStreamEventUnion], error) {
 			webSocketAttempts++
-			return responseStreamFromMaps(t, []map[string]any{{
-				"type": "response.output_item.done",
-				"item": map[string]any{"type": "compaction", "encrypted_content": "partial"},
-			}}), nil
+			return responseStreamFromMaps(t, []map[string]any{compactionOutputEvent("partial")}), nil
 		},
 	}
 	httpsAttempts := 0
@@ -1274,9 +1044,7 @@ func TestCompactContextRemoteV2FallsBackFromWebSocketToHTTPS(t *testing.T) {
 		httpsAttempts++
 		return nil
 	}
-	thread.processStreamFunc = func(context.Context, *ssestream.Stream[openairesponses.ResponseStreamEventUnion], llmtypes.MessageHandler, string, llmtypes.MessageOpt) (processStreamResult, error) {
-		return processStreamResult{responseCompleted: true}, nil
-	}
+	thread.processStreamFunc = mockCompletedStream
 	_, _, _, err := thread.processMessageExchange(
 		context.Background(),
 		&llmtypes.StringCollectorHandler{Silent: true},
@@ -1308,16 +1076,9 @@ func TestCompactContextRemoteV2PreservesWebSocketUsageAcrossHTTPSFallback(t *tes
 					StreamMaxRetries: new(0),
 				},
 			}
-			_, customPricing := loadCustomConfiguration(config)
-			thread := &Thread{
-				Thread:        base.NewThread(config, "conv-websocket-fallback-usage"),
-				customPricing: customPricing,
-				useWebSocket:  true,
-				inputItems: []openairesponses.ResponseInputItemUnionParam{
-					openairesponses.ResponseInputItemParamOfMessage("hello", openairesponses.EasyInputMessageRoleUser),
-				},
-				storedItems: []StoredInputItem{{Type: "message", Role: "user", Content: "hello"}},
-			}
+			thread := newThreadWithUserMessage(config, "conv-websocket-fallback-usage", "hello")
+			_, thread.customPricing = loadCustomConfiguration(config)
+			thread.useWebSocket = true
 			thread.Usage.CurrentContextWindow = 55
 			thread.Usage.MaxContextWindow = 100
 			thread.webSocket = &fakeResponsesWebSocketStreamer{
@@ -1333,10 +1094,7 @@ func TestCompactContextRemoteV2PreservesWebSocketUsageAcrossHTTPSFallback(t *tes
 				}
 				if httpsSucceeds {
 					events = []map[string]any{
-						{
-							"type": "response.output_item.done",
-							"item": map[string]any{"type": "compaction", "encrypted_content": "https-summary"},
-						},
+						compactionOutputEvent("https-summary"),
 						remoteCompactionV2TerminalEvent("response.completed", "default", 20, 2, 4),
 					}
 				}
@@ -1379,14 +1137,8 @@ func TestCompactContextRemoteV2NonRetryableWebSocketErrorDoesNotDisableWebSocket
 		Retry:    llmtypes.RetryConfig{Attempts: 2},
 		OpenAI:   &llmtypes.OpenAIConfig{Platform: "openai"},
 	}
-	thread := &Thread{
-		Thread:       base.NewThread(config, "conv-test"),
-		useWebSocket: true,
-		inputItems: []openairesponses.ResponseInputItemUnionParam{
-			openairesponses.ResponseInputItemParamOfMessage("hello", openairesponses.EasyInputMessageRoleUser),
-		},
-		storedItems: []StoredInputItem{{Type: "message", Role: "user", Content: "hello"}},
-	}
+	thread := newThreadWithUserMessage(config, "conv-test", "hello")
+	thread.useWebSocket = true
 
 	webSocketAttempts := 0
 	fakeWebSocket := &fakeResponsesWebSocketStreamer{
@@ -1436,22 +1188,12 @@ func TestCompactContextRemoteV2UsesSDKResponsesEndpoint(t *testing.T) {
 		option.WithAPIKey("test-key"),
 		option.WithMaxRetries(0),
 	)
-	config := llmtypes.Config{
-		Provider: "openai",
-		Model:    "gpt-5.1-codex",
-		Retry:    llmtypes.RetryConfig{Attempts: 1},
-		OpenAI:   &llmtypes.OpenAIConfig{Platform: "codex", BaseURL: server.URL},
-	}
-	thread := &Thread{
-		Thread:              base.NewThread(config, "conv-sdk"),
-		client:              &client,
-		isCodex:             true,
-		codexInstallationID: "00000000-0000-4000-8000-000000000001",
-		inputItems: []openairesponses.ResponseInputItemUnionParam{
-			openairesponses.ResponseInputItemParamOfMessage("hello", openairesponses.EasyInputMessageRoleUser),
-		},
-		storedItems: []StoredInputItem{{Type: "message", Role: "user", Content: "hello"}},
-	}
+	config := compactionTestConfig("gpt-5.1-codex", "codex")
+	config.OpenAI.BaseURL = server.URL
+	thread := newThreadWithUserMessage(config, "conv-sdk", "hello")
+	thread.isCodex = true
+	thread.codexInstallationID = "00000000-0000-4000-8000-000000000001"
+	thread.client = &client
 	thread.newStreamingFunc = client.Responses.NewStreaming
 
 	require.NoError(t, thread.CompactContext(context.Background()))
@@ -1527,14 +1269,8 @@ func TestCompactContextRemoteV2HTTPRetryBudgets(t *testing.T) {
 				Model:    "gpt-5.5",
 				OpenAI:   &llmtypes.OpenAIConfig{Platform: "openai", BaseURL: server.URL, StreamMaxRetries: new(1)},
 			}
-			thread := &Thread{
-				Thread: base.NewThread(config, "conv-test"),
-				client: &client,
-				inputItems: []openairesponses.ResponseInputItemUnionParam{
-					responseMessageItem(openairesponses.EasyInputMessageRoleUser, "hello"),
-				},
-				storedItems: []StoredInputItem{{Type: "message", Role: "user", Content: "hello"}},
-			}
+			thread := newThreadWithUserMessage(config, "conv-test", "hello")
+			thread.client = &client
 			thread.newStreamingFunc = client.Responses.NewStreaming
 
 			require.Error(t, thread.compactContextRemoteV2(t.Context(), "system"))
@@ -1544,19 +1280,8 @@ func TestCompactContextRemoteV2HTTPRetryBudgets(t *testing.T) {
 }
 
 func TestCompactContextRemoteV2RejectsStaleHistorySnapshot(t *testing.T) {
-	config := llmtypes.Config{
-		Provider: "openai",
-		Model:    "gpt-5.5",
-		Retry:    llmtypes.RetryConfig{Attempts: 1},
-		OpenAI:   &llmtypes.OpenAIConfig{Platform: "openai"},
-	}
-	thread := &Thread{
-		Thread: base.NewThread(config, "conv-test"),
-		inputItems: []openairesponses.ResponseInputItemUnionParam{
-			openairesponses.ResponseInputItemParamOfMessage("original", openairesponses.EasyInputMessageRoleUser),
-		},
-		storedItems: []StoredInputItem{{Type: "message", Role: "user", Content: "original"}},
-	}
+	config := compactionTestConfig("gpt-5.5", "openai")
+	thread := newThreadWithUserMessage(config, "conv-test", "original")
 	thread.Usage.InputTokens = 7
 	thread.Usage.CurrentContextWindow = 55
 	thread.Usage.MaxContextWindow = 100

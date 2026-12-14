@@ -740,21 +740,8 @@ func completedWebSocketEvent(responseID string) []byte {
 
 func TestProcessMessageExchangeDoesNotCloseWebSocketTransportAfterStreamError(t *testing.T) {
 	config := llmtypes.Config{Provider: "openai", Model: "gpt-5.5", Retry: llmtypes.RetryConfig{Attempts: 1}, OpenAI: &llmtypes.OpenAIConfig{Platform: "openai"}}
-	thread := &Thread{
-		Thread:       base.NewThread(config, "conv-test"),
-		useWebSocket: true,
-		inputItems: []openairesponses.ResponseInputItemUnionParam{
-			{
-				OfMessage: &openairesponses.EasyInputMessageParam{
-					Role: openairesponses.EasyInputMessageRoleUser,
-					Content: openairesponses.EasyInputMessageContentUnionParam{
-						OfString: param.NewOpt("hello"),
-					},
-				},
-			},
-		},
-		storedItems: []StoredInputItem{{Type: "message", Role: "user", Content: "hello"}},
-	}
+	thread := newThreadWithUserMessage(config, "conv-test", "hello")
+	thread.useWebSocket = true
 	thread.SetState(tools.NewBasicState(context.Background()))
 	fakeStreamer := &fakeResponsesWebSocketStreamer{
 		streamFunc: func(context.Context, openairesponses.ResponseNewParams, [][2]string, auth.HTTPAuthorizer) (*ssestream.Stream[openairesponses.ResponseStreamEventUnion], error) {
@@ -839,21 +826,8 @@ func TestProcessMessageExchangeFallsBackToHTTPSAfterWebSocketRetries(t *testing.
 
 func testProcessMessageExchangeFallsBackToHTTPS(t *testing.T, httpsSucceeds bool) {
 	config := llmtypes.Config{Provider: "openai", Model: "gpt-5.5", OpenAI: &llmtypes.OpenAIConfig{Platform: "openai"}}
-	thread := &Thread{
-		Thread:       base.NewThread(config, "conv-test"),
-		useWebSocket: true,
-		inputItems: []openairesponses.ResponseInputItemUnionParam{
-			{
-				OfMessage: &openairesponses.EasyInputMessageParam{
-					Role: openairesponses.EasyInputMessageRoleUser,
-					Content: openairesponses.EasyInputMessageContentUnionParam{
-						OfString: param.NewOpt("hello"),
-					},
-				},
-			},
-		},
-		storedItems: []StoredInputItem{{Type: "message", Role: "user", Content: "hello"}},
-	}
+	thread := newThreadWithUserMessage(config, "conv-test", "hello")
+	thread.useWebSocket = true
 	thread.SetState(tools.NewBasicState(context.Background()))
 	webSocketAttempts := 0
 	fakeStreamer := &fakeResponsesWebSocketStreamer{
@@ -871,9 +845,7 @@ func testProcessMessageExchangeFallsBackToHTTPS(t *testing.T, httpsSucceeds bool
 		}
 		return ssestream.NewStream[openairesponses.ResponseStreamEventUnion](emptyResponsesStreamDecoder{}, nil)
 	}
-	thread.processStreamFunc = func(context.Context, *ssestream.Stream[openairesponses.ResponseStreamEventUnion], llmtypes.MessageHandler, string, llmtypes.MessageOpt) (processStreamResult, error) {
-		return processStreamResult{responseCompleted: true}, nil
-	}
+	thread.processStreamFunc = mockCompletedStream
 
 	handler := &llmtypes.StringCollectorHandler{Silent: true}
 	_, _, completed, err := thread.processMessageExchange(context.Background(), handler, "gpt-5.5", 256, "system", llmtypes.MessageOpt{NoToolUse: true})
@@ -893,144 +865,44 @@ func testProcessMessageExchangeFallsBackToHTTPS(t *testing.T, httpsSucceeds bool
 }
 
 func TestProcessMessageExchangeRetriesWebSocketCreationFailure(t *testing.T) {
-	config := llmtypes.Config{
-		Provider: "openai",
-		Model:    "gpt-5.5",
-		Retry: llmtypes.RetryConfig{
-			Attempts:     3,
-			InitialDelay: 1,
-			MaxDelay:     1,
-			BackoffType:  "fixed",
-		},
-		OpenAI: &llmtypes.OpenAIConfig{Platform: "openai"},
-	}
-	thread := &Thread{
-		Thread:       base.NewThread(config, "conv-test"),
-		useWebSocket: true,
-		inputItems: []openairesponses.ResponseInputItemUnionParam{
-			{
-				OfMessage: &openairesponses.EasyInputMessageParam{
-					Role: openairesponses.EasyInputMessageRoleUser,
-					Content: openairesponses.EasyInputMessageContentUnionParam{
-						OfString: param.NewOpt("hello"),
-					},
+	for name, failure := range map[string]error{
+		"creation":            assert.AnError,
+		"forbidden handshake": &websocketHandshakeStatusError{message: "forbidden", statusCode: http.StatusForbidden},
+	} {
+		t.Run(name, func(t *testing.T) {
+			thread := newRetryTestThread()
+			thread.useWebSocket = true
+			attempts := 0
+			thread.webSocket = &fakeResponsesWebSocketStreamer{
+				streamFunc: func(context.Context, openairesponses.ResponseNewParams, [][2]string, auth.HTTPAuthorizer) (*ssestream.Stream[openairesponses.ResponseStreamEventUnion], error) {
+					attempts++
+					if attempts < 3 {
+						return nil, failure
+					}
+					return ssestream.NewStream[openairesponses.ResponseStreamEventUnion](emptyResponsesStreamDecoder{}, nil), nil
 				},
-			},
-		},
-		storedItems: []StoredInputItem{{Type: "message", Role: "user", Content: "hello"}},
-	}
-	thread.SetState(tools.NewBasicState(context.Background()))
-
-	attempts := 0
-	fakeStreamer := &fakeResponsesWebSocketStreamer{
-		streamFunc: func(context.Context, openairesponses.ResponseNewParams, [][2]string, auth.HTTPAuthorizer) (*ssestream.Stream[openairesponses.ResponseStreamEventUnion], error) {
-			attempts++
-			if attempts < 3 {
-				return nil, assert.AnError
 			}
-			return ssestream.NewStream[openairesponses.ResponseStreamEventUnion](emptyResponsesStreamDecoder{}, nil), nil
-		},
-	}
-	thread.webSocket = fakeStreamer
-	thread.processStreamFunc = func(context.Context, *ssestream.Stream[openairesponses.ResponseStreamEventUnion], llmtypes.MessageHandler, string, llmtypes.MessageOpt) (processStreamResult, error) {
-		return processStreamResult{responseCompleted: true}, nil
-	}
+			thread.processStreamFunc = mockCompletedStream
 
-	handler := &llmtypes.StringCollectorHandler{Silent: true}
-	_, _, completed, err := thread.processMessageExchange(context.Background(), handler, "gpt-5.5", 256, "system", llmtypes.MessageOpt{NoToolUse: true})
-	require.NoError(t, err)
-	assert.True(t, completed)
-	assert.Equal(t, 3, attempts)
-}
-
-func TestProcessMessageExchangeRetriesWebSocketForbiddenHandshakeFailure(t *testing.T) {
-	config := llmtypes.Config{
-		Provider: "openai",
-		Model:    "gpt-5.5",
-		Retry: llmtypes.RetryConfig{
-			Attempts:     3,
-			InitialDelay: 1,
-			MaxDelay:     1,
-			BackoffType:  "fixed",
-		},
-		OpenAI: &llmtypes.OpenAIConfig{Platform: "openai"},
+			handler := &llmtypes.StringCollectorHandler{Silent: true}
+			_, _, completed, err := thread.processMessageExchange(context.Background(), handler, "gpt-5.5", 256, "system", llmtypes.MessageOpt{NoToolUse: true})
+			require.NoError(t, err)
+			assert.True(t, completed)
+			assert.Equal(t, 3, attempts)
+		})
 	}
-	thread := &Thread{
-		Thread:       base.NewThread(config, "conv-test"),
-		useWebSocket: true,
-		inputItems: []openairesponses.ResponseInputItemUnionParam{
-			{
-				OfMessage: &openairesponses.EasyInputMessageParam{
-					Role: openairesponses.EasyInputMessageRoleUser,
-					Content: openairesponses.EasyInputMessageContentUnionParam{
-						OfString: param.NewOpt("hello"),
-					},
-				},
-			},
-		},
-		storedItems: []StoredInputItem{{Type: "message", Role: "user", Content: "hello"}},
-	}
-	thread.SetState(tools.NewBasicState(context.Background()))
-
-	attempts := 0
-	fakeStreamer := &fakeResponsesWebSocketStreamer{
-		streamFunc: func(context.Context, openairesponses.ResponseNewParams, [][2]string, auth.HTTPAuthorizer) (*ssestream.Stream[openairesponses.ResponseStreamEventUnion], error) {
-			attempts++
-			if attempts < 3 {
-				return nil, &websocketHandshakeStatusError{message: "forbidden", statusCode: http.StatusForbidden}
-			}
-			return ssestream.NewStream[openairesponses.ResponseStreamEventUnion](emptyResponsesStreamDecoder{}, nil), nil
-		},
-	}
-	thread.webSocket = fakeStreamer
-	thread.processStreamFunc = func(context.Context, *ssestream.Stream[openairesponses.ResponseStreamEventUnion], llmtypes.MessageHandler, string, llmtypes.MessageOpt) (processStreamResult, error) {
-		return processStreamResult{responseCompleted: true}, nil
-	}
-
-	handler := &llmtypes.StringCollectorHandler{Silent: true}
-	_, _, completed, err := thread.processMessageExchange(context.Background(), handler, "gpt-5.5", 256, "system", llmtypes.MessageOpt{NoToolUse: true})
-	require.NoError(t, err)
-	assert.True(t, completed)
-	assert.Equal(t, 3, attempts)
 }
 
 func TestProcessMessageExchangeRetriesWebSocketStreamAfterPresentationOnlyOutput(t *testing.T) {
-	config := llmtypes.Config{
-		Provider: "openai",
-		Model:    "gpt-5.5",
-		Retry: llmtypes.RetryConfig{
-			Attempts:     3,
-			InitialDelay: 1,
-			MaxDelay:     1,
-			BackoffType:  "fixed",
-		},
-		OpenAI: &llmtypes.OpenAIConfig{Platform: "openai"},
-	}
-	thread := &Thread{
-		Thread:       base.NewThread(config, "conv-test"),
-		useWebSocket: true,
-		inputItems: []openairesponses.ResponseInputItemUnionParam{
-			{
-				OfMessage: &openairesponses.EasyInputMessageParam{
-					Role: openairesponses.EasyInputMessageRoleUser,
-					Content: openairesponses.EasyInputMessageContentUnionParam{
-						OfString: param.NewOpt("hello"),
-					},
-				},
-			},
-		},
-		storedItems: []StoredInputItem{{Type: "message", Role: "user", Content: "hello"}},
-	}
-	thread.SetState(tools.NewBasicState(context.Background()))
-
+	thread := newRetryTestThread()
+	thread.useWebSocket = true
 	attempts := 0
-	fakeStreamer := &fakeResponsesWebSocketStreamer{
+	thread.webSocket = &fakeResponsesWebSocketStreamer{
 		streamFunc: func(context.Context, openairesponses.ResponseNewParams, [][2]string, auth.HTTPAuthorizer) (*ssestream.Stream[openairesponses.ResponseStreamEventUnion], error) {
 			attempts++
 			return ssestream.NewStream[openairesponses.ResponseStreamEventUnion](emptyResponsesStreamDecoder{}, nil), nil
 		},
 	}
-	thread.webSocket = fakeStreamer
 	thread.processStreamFunc = func(context.Context, *ssestream.Stream[openairesponses.ResponseStreamEventUnion], llmtypes.MessageHandler, string, llmtypes.MessageOpt) (processStreamResult, error) {
 		if attempts == 1 {
 			thread.pendingReasoning.WriteString("partial reasoning")
@@ -1048,59 +920,22 @@ func TestProcessMessageExchangeRetriesWebSocketStreamAfterPresentationOnlyOutput
 }
 
 func TestProcessMessageExchangeKeepsWebSocketStreamDurableStateBeforeRetry(t *testing.T) {
-	config := llmtypes.Config{
-		Provider: "openai",
-		Model:    "gpt-5.5",
-		Retry: llmtypes.RetryConfig{
-			Attempts:     3,
-			InitialDelay: 1,
-			MaxDelay:     1,
-			BackoffType:  "fixed",
-		},
-		OpenAI: &llmtypes.OpenAIConfig{Platform: "openai"},
-	}
-	thread := &Thread{
-		Thread:       base.NewThread(config, "conv-test"),
-		useWebSocket: true,
-		inputItems: []openairesponses.ResponseInputItemUnionParam{
-			{
-				OfMessage: &openairesponses.EasyInputMessageParam{
-					Role: openairesponses.EasyInputMessageRoleUser,
-					Content: openairesponses.EasyInputMessageContentUnionParam{
-						OfString: param.NewOpt("hello"),
-					},
-				},
-			},
-		},
-		storedItems: []StoredInputItem{{Type: "message", Role: "user", Content: "hello"}},
-	}
-	thread.SetState(tools.NewBasicState(context.Background()))
-
+	thread := newRetryTestThread()
+	thread.useWebSocket = true
 	attempts := 0
-	fakeStreamer := &fakeResponsesWebSocketStreamer{
+	thread.webSocket = &fakeResponsesWebSocketStreamer{
 		streamFunc: func(context.Context, openairesponses.ResponseNewParams, [][2]string, auth.HTTPAuthorizer) (*ssestream.Stream[openairesponses.ResponseStreamEventUnion], error) {
 			attempts++
 			return ssestream.NewStream[openairesponses.ResponseStreamEventUnion](emptyResponsesStreamDecoder{}, nil), nil
 		},
 	}
-	thread.webSocket = fakeStreamer
 	thread.processStreamFunc = func(context.Context, *ssestream.Stream[openairesponses.ResponseStreamEventUnion], llmtypes.MessageHandler, string, llmtypes.MessageOpt) (processStreamResult, error) {
 		if attempts == 1 {
-			thread.inputItems = append(thread.inputItems, openairesponses.ResponseInputItemUnionParam{
-				OfMessage: &openairesponses.EasyInputMessageParam{
-					Role:    openairesponses.EasyInputMessageRoleAssistant,
-					Content: openairesponses.EasyInputMessageContentUnionParam{OfString: param.NewOpt("first attempt")},
-				},
-			})
+			thread.inputItems = append(thread.inputItems, responseMessageItem(openairesponses.EasyInputMessageRoleAssistant, "first attempt"))
 			thread.storedItems = append(thread.storedItems, StoredInputItem{Type: "message", Role: "assistant", Content: "first attempt"})
 			return processStreamResult{}, assert.AnError
 		}
-		thread.inputItems = append(thread.inputItems, openairesponses.ResponseInputItemUnionParam{
-			OfMessage: &openairesponses.EasyInputMessageParam{
-				Role:    openairesponses.EasyInputMessageRoleAssistant,
-				Content: openairesponses.EasyInputMessageContentUnionParam{OfString: param.NewOpt("second attempt")},
-			},
-		})
+		thread.inputItems = append(thread.inputItems, responseMessageItem(openairesponses.EasyInputMessageRoleAssistant, "second attempt"))
 		thread.storedItems = append(thread.storedItems, StoredInputItem{Type: "message", Role: "assistant", Content: "second attempt"})
 		return processStreamResult{responseCompleted: true}, nil
 	}
@@ -1118,42 +953,15 @@ func TestProcessMessageExchangeKeepsWebSocketStreamDurableStateBeforeRetry(t *te
 }
 
 func TestProcessMessageExchangeRetriesWebSocketStreamAfterPendingToolCallOnly(t *testing.T) {
-	config := llmtypes.Config{
-		Provider: "openai",
-		Model:    "gpt-5.5",
-		Retry: llmtypes.RetryConfig{
-			Attempts:     3,
-			InitialDelay: 1,
-			MaxDelay:     1,
-			BackoffType:  "fixed",
-		},
-		OpenAI: &llmtypes.OpenAIConfig{Platform: "openai"},
-	}
-	thread := &Thread{
-		Thread:       base.NewThread(config, "conv-test"),
-		useWebSocket: true,
-		inputItems: []openairesponses.ResponseInputItemUnionParam{
-			{
-				OfMessage: &openairesponses.EasyInputMessageParam{
-					Role: openairesponses.EasyInputMessageRoleUser,
-					Content: openairesponses.EasyInputMessageContentUnionParam{
-						OfString: param.NewOpt("hello"),
-					},
-				},
-			},
-		},
-		storedItems: []StoredInputItem{{Type: "message", Role: "user", Content: "hello"}},
-	}
-	thread.SetState(tools.NewBasicState(context.Background()))
-
+	thread := newRetryTestThread()
+	thread.useWebSocket = true
 	attempts := 0
-	fakeStreamer := &fakeResponsesWebSocketStreamer{
+	thread.webSocket = &fakeResponsesWebSocketStreamer{
 		streamFunc: func(context.Context, openairesponses.ResponseNewParams, [][2]string, auth.HTTPAuthorizer) (*ssestream.Stream[openairesponses.ResponseStreamEventUnion], error) {
 			attempts++
 			return ssestream.NewStream[openairesponses.ResponseStreamEventUnion](emptyResponsesStreamDecoder{}, nil), nil
 		},
 	}
-	thread.webSocket = fakeStreamer
 	thread.processStreamFunc = func(context.Context, *ssestream.Stream[openairesponses.ResponseStreamEventUnion], llmtypes.MessageHandler, string, llmtypes.MessageOpt) (processStreamResult, error) {
 		if attempts == 1 {
 			return processStreamResult{toolsUsed: true}, assert.AnError
