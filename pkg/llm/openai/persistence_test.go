@@ -8,6 +8,7 @@ import (
 
 	conversationmeta "github.com/jingkaihe/kodelet/pkg/conversations"
 	"github.com/jingkaihe/kodelet/pkg/llm/base"
+	"github.com/jingkaihe/kodelet/pkg/llm/internal/llmtest"
 	"github.com/jingkaihe/kodelet/pkg/tools"
 	"github.com/jingkaihe/kodelet/pkg/types/conversations"
 	tooltypes "github.com/jingkaihe/kodelet/pkg/types/tools"
@@ -19,48 +20,7 @@ import (
 	llmtypes "github.com/jingkaihe/kodelet/pkg/types/llm"
 )
 
-// MockConversationStore is a test implementation of the ConversationStore interface
-type MockConversationStore struct {
-	SavedRecords []conversations.ConversationRecord
-	LoadedRecord *conversations.ConversationRecord
-	SaveErr      error
-}
-
-func (m *MockConversationStore) Save(_ context.Context, record conversations.ConversationRecord) error {
-	m.SavedRecords = append(m.SavedRecords, record)
-	return m.SaveErr
-}
-
-func (m *MockConversationStore) Load(_ context.Context, id string) (conversations.ConversationRecord, error) {
-	if m.LoadedRecord != nil {
-		return *m.LoadedRecord, nil
-	}
-
-	// Find the record with the matching ID
-	for _, record := range m.SavedRecords {
-		if record.ID == id {
-			return record, nil
-		}
-	}
-
-	return conversations.ConversationRecord{}, conversations.ErrConversationNotFound
-}
-
-func (m *MockConversationStore) List(_ context.Context) ([]conversations.ConversationSummary, error) {
-	return nil, nil
-}
-
-func (m *MockConversationStore) Delete(_ context.Context, _ string) error {
-	return nil
-}
-
-func (m *MockConversationStore) Query(_ context.Context, _ conversations.QueryOptions) (conversations.QueryResult, error) {
-	return conversations.QueryResult{}, nil
-}
-
-func (m *MockConversationStore) Close() error {
-	return nil
-}
+type MockConversationStore = llmtest.Store
 
 func TestLoadConversationRejectsBoundaryRemovedByCleanup(t *testing.T) {
 	thread := createTestThread()
