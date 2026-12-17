@@ -1,5 +1,9 @@
 # Kodelet
 
+## 0.9.3
+
+OpenAI Go SDK v4.12.0 shrinks Kodelet by about 7% on Apple silicon. Vite 8.3.7 and updated `semver` packages fix security issues in the Web UI development tools.
+
 ## 0.9.2
 
 Internal cleanup of `kodelet chat` and the Web UI, with no behavior changes. The TUI drops its unused local execution code, including the deprecated `tui.Config.Remote` field.
