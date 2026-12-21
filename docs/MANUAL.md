@@ -1209,7 +1209,7 @@ Opus 5.6, Sonnet 5.6, Fable 5.2 and Mythos 5.2 use always-on adaptive thinking w
 
 On Opus 5.6 and Sonnet 5.6, each thinking summary arrives in one piece once that reasoning finishes rather than streaming. Opus 5.6 requires 30-day data retention unless your organization is eligible for zero data retention; otherwise the API rejects requests with a 400 error.
 
-These models, like Fable 5.2 and Mythos 5.2, reject earlier thinking if the system prompt, tools or messages before it have changed, such as when a conversation resumes on a later date or after a resource reload. When the API reports a thinking block as bound to a different conversation, Kodelet retries once with the `thinking-binding-controls-2026-08-01` beta and `prefix_mismatch_behavior: drop_block`, and keeps that setting for later requests in the same session. Dropped thinking can increase output tokens.
+Opus 5.6, Sonnet 5.6, Fable 5.2 and Mythos 5.2 bind each thinking block to the system prompt, tools and messages before it. If those change afterwards, such as when a conversation resumes on a later date or after a resource reload, the API may accept the earlier thinking or reject the request as bound to a different conversation, depending on how you access it. On that error, Kodelet retries once with the `thinking-binding-controls-2026-08-01` beta and `prefix_mismatch_behavior: drop_block`, and keeps that setting for later requests in the same session. Dropped thinking can increase output tokens.
 
 ### OpenAI
 

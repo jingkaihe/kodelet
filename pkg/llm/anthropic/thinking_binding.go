@@ -12,8 +12,8 @@ import (
 	"github.com/jingkaihe/kodelet/pkg/logger"
 )
 
-// Models with preserved thinking reject earlier thinking whose system prompt, tools
-// or messages have since changed, e.g. after a resume on a new date or a reload.
+// Models with preserved thinking can reject earlier thinking whose system prompt,
+// tools or messages have since changed, e.g. after a resume on a new date or a reload.
 // https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks
 const thinkingPrefixMismatchMessage = "bound to a different conversation"
 
