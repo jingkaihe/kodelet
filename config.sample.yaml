@@ -267,11 +267,12 @@ profiles:
 
   gemini:
     provider: "google"
-    # Built-in: gemini-3.8-flash (default), gemini-4-hydrogen, gemini-4-neon, gemini-4-carbon.
-    model: "gemini-3.8-flash"
-    # Gemini thinking levels: low, medium or high; Neon and Hydrogen also accept
-    # xhigh. Kodelet does not send max_tokens to Gemini because thinking counts
-    # against the output limit.
+    # Built-in: gemini-4-neon (default), gemini-3.8-flash, gemini-helium,
+    # gemini-4-hydrogen, gemini-4-carbon.
+    model: "gemini-4-neon"
+    # Gemini thinking levels: low, medium or high; Helium, Neon and Hydrogen also
+    # accept xhigh, and Helium accepts minimal. Kodelet does not send max_tokens to
+    # Gemini because thinking counts against the output limit.
     reasoning_effort: "medium"
     google:
       # gemini (Gemini API, GEMINI_API_KEY or GOOGLE_API_KEY) or vertex

@@ -42,6 +42,7 @@ var providerReasoningEfforts = map[string][]string{
 		"max",
 	},
 	"google": {
+		"minimal",
 		"low",
 		"medium",
 		"high",
@@ -52,8 +53,10 @@ var providerReasoningEfforts = map[string][]string{
 // modelReasoningEfforts narrows a provider's efforts for models that accept fewer.
 var modelReasoningEfforts = map[string]map[string][]string{
 	"google": {
-		"gemini-4-carbon":  {"low", "medium", "high"},
-		"gemini-3.8-flash": {"low", "medium", "high"},
+		"gemini-4-neon":     {"low", "medium", "high", "xhigh"},
+		"gemini-4-hydrogen": {"low", "medium", "high", "xhigh"},
+		"gemini-4-carbon":   {"low", "medium", "high"},
+		"gemini-3.8-flash":  {"low", "medium", "high"},
 	},
 }
 

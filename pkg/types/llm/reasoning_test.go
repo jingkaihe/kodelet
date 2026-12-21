@@ -91,6 +91,9 @@ func TestReasoningEffortOptionsUsesProviderDefaultsWithoutPolicy(t *testing.T) {
 	google.Model = "gemini-4-carbon"
 	assert.Equal(t, []string{"low", "medium", "high"}, ReasoningEffortOptions(google))
 
+	google.Model = "gemini-helium"
+	assert.Equal(t, []string{"minimal", "low", "medium", "high", "xhigh"}, ReasoningEffortOptions(google))
+
 	unknown := Config{Provider: "custom", ReasoningEffort: "high"}
 	assert.Equal(t, []string{"high"}, ReasoningEffortOptions(unknown))
 

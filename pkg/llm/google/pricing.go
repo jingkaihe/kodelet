@@ -26,6 +26,12 @@ var builtinPricing = map[string]llmtypes.ModelPricing{
 		Output:        0.0000075,   // $7.50 per million tokens
 		ContextWindow: defaultContextWindow,
 	},
+	"gemini-helium": {
+		Input:         0.0000015,   // $1.50 per million tokens
+		CachedInput:   0.000000075, // $0.075 per million tokens
+		Output:        0.0000075,   // $7.50 per million tokens
+		ContextWindow: defaultContextWindow,
+	},
 	"gemini-4-carbon": {
 		Input:         0.000004,  // $4.00 per million tokens
 		CachedInput:   0.0000002, // $0.20 per million tokens

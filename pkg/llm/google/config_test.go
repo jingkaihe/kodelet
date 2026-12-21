@@ -195,9 +195,13 @@ func TestThinkingLevel(t *testing.T) {
 		want          genai.ThinkingLevel
 	}{
 		{effort: "", model: "gemini-4-neon", want: genai.ThinkingLevelMedium},
+		{effort: "minimal", model: "gemini-helium", want: genai.ThinkingLevelMinimal},
+		{effort: "minimal", model: "gemini-4-hydrogen", want: genai.ThinkingLevelLow},
+		{effort: "minimal", model: "gateway-model", want: genai.ThinkingLevelMinimal},
 		{effort: "low", model: "gemini-4-neon", want: genai.ThinkingLevelLow},
 		{effort: "high", model: "gemini-3.8-flash", want: genai.ThinkingLevelHigh},
 		{effort: "XHIGH", model: "gemini-4-hydrogen", want: genai.ThinkingLevelXhigh},
+		{effort: "xhigh", model: "gemini-helium", want: genai.ThinkingLevelXhigh},
 		{effort: "xhigh", model: "gateway-model", want: genai.ThinkingLevelXhigh},
 		{effort: "xhigh", model: "gemini-4-carbon", want: genai.ThinkingLevelHigh},
 		{effort: "xhigh", model: "gemini-3.8-flash", want: genai.ThinkingLevelHigh},
@@ -206,7 +210,7 @@ func TestThinkingLevel(t *testing.T) {
 		require.NoError(t, err, tc)
 		assert.Equal(t, tc.want, level, tc)
 	}
-	for _, effort := range []string{"none", "minimal", "max"} {
+	for _, effort := range []string{"none", "max"} {
 		_, err := thinkingLevel(effort, "gemini-4-neon")
 		require.ErrorContains(t, err, "not supported by the google provider", effort)
 	}
@@ -222,6 +226,7 @@ func TestModelPricing(t *testing.T) {
 	}{
 		{model: "gemini-4-neon", at: december, input: 3, cached: 0.15, output: 15},
 		{model: "gemini-4-hydrogen", at: december, input: 1.5, cached: 0.075, output: 7.5},
+		{model: "gemini-helium", at: december, input: 1.5, cached: 0.075, output: 7.5},
 		{model: "gemini-4-carbon", at: december, input: 4, cached: 0.2, output: 20},
 		{model: "gemini-3.8-flash", at: december, input: 0.75, cached: 0.075, output: 3.75},
 		{model: "gemini-3.8-flash", at: january, input: 1.5, cached: 0.15, output: 7.5},

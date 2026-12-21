@@ -416,7 +416,7 @@ func TestNormalizeConfigDefaults(t *testing.T) {
 	config, err := normalizeConfig(llmtypes.Config{})
 	require.NoError(t, err)
 	assert.Equal(t, "google", config.Provider)
-	assert.Equal(t, "gemini-3.8-flash", config.Model)
+	assert.Equal(t, "gemini-4-neon", config.Model)
 	assert.Equal(t, "medium", config.ReasoningEffort)
 }
 

@@ -1251,9 +1251,10 @@ Kodelet uses the Google Gen AI SDK for the Gemini API and Vertex AI with `provid
 
 | Model | Use | Input / cached / output | Thinking levels |
 | --- | --- | --- | --- |
-| `gemini-3.8-flash` | Default; fast and lowest cost | $0.75 / $0.075 / $3.75 until 31 December 2026, then $1.50 / $0.15 / $7.50 | low, medium, high |
+| `gemini-3.8-flash` | Fast and lowest cost | $0.75 / $0.075 / $3.75 until 31 December 2026, then $1.50 / $0.15 / $7.50 | low, medium, high |
+| `gemini-helium` | Fast everyday coding, subagents and high-volume work; succeeds Hydrogen | $1.50 / $0.075 / $7.50 | minimal, low, medium, high, xhigh |
 | `gemini-4-hydrogen` | Efficient everyday coding and agentic work | $1.50 / $0.075 / $7.50 | low, medium, high, xhigh |
-| `gemini-4-neon` | Frontier coding and agentic work | $3 / $0.15 / $15 | low, medium, high, xhigh |
+| `gemini-4-neon` | Default; frontier coding and agentic work | $3 / $0.15 / $15 | low, medium, high, xhigh |
 | `gemini-4-carbon` | Strongest reasoning | $4 / $0.20 / $20 | low, medium, high |
 
 Other Gemini 3 and later models work too, and report zero cost unless `google.pricing` configures them. Gemini 2.5 and earlier models are not supported: they reject the `thinkingLevel` setting that Kodelet sends with every request.
@@ -1270,7 +1271,7 @@ profiles:
   neon:
     provider: google
     model: gemini-4-neon
-    weak_model: gemini-4-hydrogen
+    weak_model: gemini-helium
     reasoning_effort: high
     tool_mode: full
     google:
@@ -1306,7 +1307,7 @@ profiles:
 ```
 
 Features:
-- Thinking levels through `reasoning_effort: low|medium|high|xhigh` (default `medium`). The effort picker offers only the levels the profile's model accepts, and requests to models without `xhigh` use `high`. `minimal`, `none` and `max` are rejected, and `thinking_budget_tokens` is ignored.
+- Thinking levels through `reasoning_effort: minimal|low|medium|high|xhigh` (default `medium`). The effort picker offers only the levels the profile's model accepts. Among the models above, those without `minimal` use `low` instead, and those without `xhigh` use `high`; other models receive the level unchanged. `none` and `max` are rejected, and `thinking_budget_tokens` is ignored.
 - Thought summaries stream as thinking. Thought signatures are saved with the conversation and returned with every request, as Gemini requires for function calling.
 - Parallel function calls, image results from tools such as `view_image`, and image input.
 - Implicit context caching, reported as cached input.

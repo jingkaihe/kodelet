@@ -701,6 +701,17 @@ func TestExecutionOptionsRejectedBeforeEnvironmentEffects(t *testing.T) {
 	}
 }
 
+func TestApplyExecutionOptionsAcceptsMinimalForGemini(t *testing.T) {
+	base := llmtypes.Config{Provider: "google", Model: "gemini-4-neon", ReasoningEffort: "medium"}
+	config, err := applyExecutionOptions(base, &llmtypes.ExecutionOptions{
+		Model:           new("gemini-helium"),
+		ReasoningEffort: new("minimal"),
+	}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, "gemini-helium", config.Model)
+	assert.Equal(t, "minimal", config.ReasoningEffort)
+}
+
 func TestApplyExecutionOptionsSnapshotLockUsesEffectiveDefaults(t *testing.T) {
 	base := llmtypes.Config{Provider: "openai", Model: "private-main", ReasoningEffort: "medium"}
 	metadata, err := conversationservice.AddConfigSnapshot(nil, base)

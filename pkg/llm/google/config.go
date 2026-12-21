@@ -18,7 +18,7 @@ const (
 	// PlatformVertex selects the Vertex AI wire format and default endpoint.
 	PlatformVertex = "vertex"
 
-	defaultModel          = "gemini-3.8-flash"
+	defaultModel          = "gemini-4-neon"
 	defaultVertexLocation = "global"
 )
 
@@ -155,10 +155,15 @@ func (t withoutAPIKey) RoundTrip(req *http.Request) (*http.Response, error) {
 	return t.base.RoundTrip(req)
 }
 
-// thinkingLevel maps reasoning effort to a Gemini thinking level, using high
-// for models without xhigh.
+// thinkingLevel maps reasoning effort to a Gemini thinking level, using low for
+// models without minimal and high for models without xhigh.
 func thinkingLevel(effort, model string) (genai.ThinkingLevel, error) {
 	switch strings.ToLower(strings.TrimSpace(effort)) {
+	case "minimal":
+		if slices.Contains(llmtypes.ModelReasoningEfforts(ProviderName, model), "minimal") {
+			return genai.ThinkingLevelMinimal, nil
+		}
+		return genai.ThinkingLevelLow, nil
 	case "", "medium":
 		return genai.ThinkingLevelMedium, nil
 	case "low":
@@ -171,6 +176,6 @@ func thinkingLevel(effort, model string) (genai.ThinkingLevel, error) {
 		}
 		return genai.ThinkingLevelHigh, nil
 	default:
-		return "", errors.Errorf("reasoning_effort %q is not supported by the google provider; use low, medium, high or xhigh", effort)
+		return "", errors.Errorf("reasoning_effort %q is not supported by the google provider; use minimal, low, medium, high or xhigh", effort)
 	}
 }
