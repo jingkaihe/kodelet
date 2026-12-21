@@ -144,11 +144,13 @@ aliases:
   gpt-5.6: "gpt-5.6-sol"
   sonnet-46: "claude-sonnet-4-6"
   sonnet-55: "claude-sonnet-5-5"
+  sonnet-56: "claude-sonnet-5-6"
   haiku-45: "claude-haiku-4-5-20251001"
   haiku-55: "claude-haiku-5-5"
   opus-48: "claude-opus-4-8"
   opus-5: "claude-opus-5"
   opus-55: "claude-opus-5-5"
+  opus-56: "claude-opus-5-6"
 
 # Optional default model profile for new conversations on the daemon.
 # May name an extension-only profile without a matching entry under profiles.
@@ -172,7 +174,7 @@ profile: "anthropic"
 profiles:
   anthropic:
     provider: "anthropic"
-    model: "claude-opus-5-5"
+    model: "claude-opus-5-6"
     weak_model: "claude-sonnet-4-6"
     max_tokens: 64000
     weak_model_max_tokens: 8192

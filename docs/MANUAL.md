@@ -1034,14 +1034,14 @@ tracing:
 profiles:
   anthropic:
     provider: "anthropic"
-    model: "opus-55" # alias to "claude-opus-5-5"
+    model: "opus-56" # alias to "claude-opus-5-6"
     weak_model: "sonnet-46" # alias to "claude-sonnet-4-6"
     max_tokens: 64000
     weak_model_max_tokens: 8192
     reasoning_effort: "max"
     allowed_reasoning_efforts: ["medium", "high", "xhigh", "max"]
     # On adaptive Claude models, reasoning_effort controls adaptive thinking.
-    # Opus 5.5 requires adaptive thinking; reasoning_effort: none is unsupported.
+    # Opus 5.6 requires adaptive thinking; reasoning_effort: none is unsupported.
     # thinking_budget_tokens applies only to models using manual thinking.
     # For non-standard model IDs supporting adaptive thinking:
     # anthropic:
@@ -1067,8 +1067,10 @@ aliases:
     opus-48: claude-opus-4-8
     opus-5: claude-opus-5
     opus-55: claude-opus-5-5
+    opus-56: claude-opus-5-6
     sonnet-46: claude-sonnet-4-6
     sonnet-55: claude-sonnet-5-5
+    sonnet-56: claude-sonnet-5-6
 ```
 
 `allowed_reasoning_efforts` defines the ordered reasoning-effort choices available in the TUI and Web UI, both for new conversations and when switching effort between turns of an existing one. When omitted or empty, the available efforts depend on the provider, model and platform. An existing conversation can always keep its current effort, even if the list no longer includes it.
@@ -1184,7 +1186,9 @@ When output exceeds that budget, Kodelet writes the complete byte stream to a lo
 ### Anthropic Claude
 
 Kodelet supports various Anthropic Claude models:
-- `claude-opus-5-5` (Opus 5.5, 1M-token context window, recommended default for coding and agentic work)
+- `claude-opus-5-6` (Opus 5.6, 1M-token context window, recommended default for coding and agentic work; available through the sample configuration's `opus-56` alias)
+- `claude-sonnet-5-6` (Sonnet 5.6, 1M-token context window, available through the sample configuration's `sonnet-56` alias)
+- `claude-opus-5-5` (Opus 5.5, available through the sample configuration's `opus-55` alias)
 - `claude-sonnet-5-5` (Sonnet 5.5, 1M-token context window, available through the sample configuration's `sonnet-55` alias)
 - `claude-haiku-5-5` (Haiku 5.5, 1M-token context window, recommended for lightweight tasks and the weak model in `kodelet setup`; available through the sample configuration's `haiku-55` alias)
 - `claude-opus-5` (Opus 5, available through the retained `opus-5` alias)
@@ -1201,7 +1205,11 @@ Features:
 - Message caching for improved performance
 - Thinking mode for complex reasoning
 
-Fable 5.2 and Mythos 5.2 use always-on adaptive thinking with `reasoning_effort: low|medium|high|xhigh|max`; `none` is rejected, and `thinking_budget_tokens` is ignored. Both support original-detail image input.
+Opus 5.6, Sonnet 5.6, Fable 5.2 and Mythos 5.2 use always-on adaptive thinking with `reasoning_effort: low|medium|high|xhigh|max`; `none` is rejected, and `thinking_budget_tokens` is ignored. All four support original-detail image input. Kodelet always sends an explicit effort, so Sonnet 5.6's lower API default (`medium` rather than `high`) does not change its behaviour.
+
+On Opus 5.6 and Sonnet 5.6, each thinking summary arrives in one piece once that reasoning finishes rather than streaming. Opus 5.6 requires 30-day data retention unless your organization is eligible for zero data retention; otherwise the API rejects requests with a 400 error.
+
+These models, like Fable 5.2 and Mythos 5.2, reject earlier thinking if the system prompt, tools or messages before it have changed, such as when a conversation resumes on a later date or after a resource reload. When the API reports a thinking block as bound to a different conversation, Kodelet retries once with the `thinking-binding-controls-2026-08-01` beta and `prefix_mismatch_behavior: drop_block`, and keeps that setting for later requests in the same session. Dropped thinking can increase output tokens.
 
 ### OpenAI
 

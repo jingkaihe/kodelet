@@ -42,6 +42,8 @@ var modelsSupportingOriginalImageDetail = map[string]struct{}{
 	"gpt-5.4-mini":  {},
 	"gpt-5.3-codex": {},
 	// Anthropic models with automatic high-resolution image input.
+	"claude-opus-5-6":   {},
+	"claude-sonnet-5-6": {},
 	"claude-fable-5-2":  {},
 	"claude-mythos-5-2": {},
 	"claude-sonnet-5-5": {},

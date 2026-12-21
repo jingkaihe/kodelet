@@ -33,7 +33,7 @@ profiles:
         weak_model_max_tokens: 8192
     anthropic:
         max_tokens: 64000
-        model: claude-opus-5-5
+        model: claude-opus-5-6
         provider: anthropic
         reasoning_effort: xhigh
         allowed_reasoning_efforts:

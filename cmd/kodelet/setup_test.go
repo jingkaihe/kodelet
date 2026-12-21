@@ -37,7 +37,7 @@ func TestRecommendedSetupConfigYAML_SeparatesModelProfilesFromRunnerDefaults(t *
 			assert.Equal(t, viper.GetString("profile"), config.Profile)
 			anthropicConfig, err := llm.GetConfigFromViperWithProfile("anthropic")
 			require.NoError(t, err)
-			assert.Equal(t, "claude-opus-5-5", anthropicConfig.Model)
+			assert.Equal(t, "claude-opus-5-6", anthropicConfig.Model)
 			if name == "setup" {
 				assert.Equal(t, "xhigh", config.ReasoningEffort)
 				assert.Equal(t, "xhigh", anthropicConfig.ReasoningEffort)
@@ -60,6 +60,8 @@ func TestRecommendedSetupConfigYAML_SeparatesModelProfilesFromRunnerDefaults(t *
 				assert.Equal(t, "claude-opus-5", config.Aliases["opus-5"])
 				assert.Equal(t, "claude-opus-5-5", config.Aliases["opus-55"])
 				assert.Equal(t, "claude-sonnet-5-5", config.Aliases["sonnet-55"])
+				assert.Equal(t, "claude-opus-5-6", config.Aliases["opus-56"])
+				assert.Equal(t, "claude-sonnet-5-6", config.Aliases["sonnet-56"])
 				assert.Equal(t, "claude-haiku-5-5", config.Aliases["haiku-55"])
 			}
 		})

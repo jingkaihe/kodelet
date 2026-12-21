@@ -503,8 +503,10 @@ func TestModelPricing(t *testing.T) {
 		window                 int
 	}{
 		{anthropic.ModelClaudeHaiku5_5, 0.10, 0.50, 0.125, 0.20, 0.01, 1_000_000},
-		{anthropic.ModelClaudeSonnet5_5, 2, 10, 2.50, 4, 0.20, 1_000_000},
+		{modelClaudeSonnet56, 2, 10, 2.50, 4, 0.10, 1_000_000},
+		{anthropic.ModelClaudeSonnet5_5, 2, 10, 2.50, 4, 0.10, 1_000_000},
 		{anthropic.ModelClaudeSonnet5, 2, 10, 2.50, 4, 0.20, 1_000_000},
+		{modelClaudeOpus56, 4, 20, 5, 8, 0.20, 1_000_000},
 		{anthropic.ModelClaudeOpus5_5, 4, 20, 5, 8, 0.20, 1_000_000},
 		{anthropic.ModelClaudeOpus5, 5, 25, 6.25, 10, 0.50, 1_000_000},
 		{modelClaudeMythos52, 8, 40, 10, 16, 0.20, 1_000_000},
@@ -1543,6 +1545,8 @@ func TestShouldAutoCompact(t *testing.T) {
 
 func TestAdaptiveThinkingIgnoresBudget(t *testing.T) {
 	for _, model := range []anthropic.Model{
+		modelClaudeOpus56,
+		modelClaudeSonnet56,
 		modelClaudeFable52,
 		modelClaudeMythos52,
 		modelClaudeMythosPreview,
@@ -1606,8 +1610,13 @@ func TestManualThinkingRequiresBudget(t *testing.T) {
 	}
 }
 
-func TestFableAndMythos52MessageParams(t *testing.T) {
-	for _, model := range []anthropic.Model{modelClaudeFable52, modelClaudeMythos52} {
+func TestAlwaysOnAdaptiveThinkingMessageParams(t *testing.T) {
+	for _, model := range []anthropic.Model{
+		modelClaudeOpus56,
+		modelClaudeSonnet56,
+		modelClaudeFable52,
+		modelClaudeMythos52,
+	} {
 		for _, subscription := range []bool{false, true} {
 			for _, weak := range []bool{false, true} {
 				name := fmt.Sprintf("%s/subscription=%t/weak=%t", model, subscription, weak)
@@ -1666,6 +1675,8 @@ func TestDisabledAdaptiveThinking(t *testing.T) {
 	require.NoError(t, err)
 
 	for _, model := range []anthropic.Model{
+		modelClaudeOpus56,
+		modelClaudeSonnet56,
 		modelClaudeMythosPreview,
 		anthropic.ModelClaudeFable5,
 		anthropic.ModelClaudeFable5_1,
@@ -1704,6 +1715,12 @@ func TestAnthropicReasoningEffortForModel(t *testing.T) {
 		{anthropic.ModelClaudeOpus4_7, "", anthropic.OutputConfigEffortMedium},
 		{anthropic.ModelClaudeOpus5_5, "", anthropic.OutputConfigEffortMedium},
 		{anthropic.ModelClaudeSonnet5_5, "", anthropic.OutputConfigEffortMedium},
+		{modelClaudeOpus56, "", anthropic.OutputConfigEffortMedium},
+		{modelClaudeSonnet56, "", anthropic.OutputConfigEffortMedium},
+		{modelClaudeOpus56, "xhigh", anthropic.OutputConfigEffortXhigh},
+		{modelClaudeSonnet56, "xhigh", anthropic.OutputConfigEffortXhigh},
+		{modelClaudeOpus56, "max", anthropic.OutputConfigEffortMax},
+		{modelClaudeSonnet56, "max", anthropic.OutputConfigEffortMax},
 		{anthropic.ModelClaudeHaiku5_5, "", anthropic.OutputConfigEffortMedium},
 		{anthropic.ModelClaudeOpus4_7, "none", anthropic.OutputConfigEffortLow},
 		{anthropic.ModelClaudeOpus4_7, "minimal", anthropic.OutputConfigEffortLow},

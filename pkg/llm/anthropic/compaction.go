@@ -5,12 +5,14 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 
 	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/anthropics/anthropic-sdk-go/option"
 	"github.com/anthropics/anthropic-sdk-go/packages/param"
+	"github.com/anthropics/anthropic-sdk-go/packages/ssestream"
 	"github.com/jingkaihe/kodelet/pkg/llm/base"
 	"github.com/jingkaihe/kodelet/pkg/logger"
 	"github.com/jingkaihe/kodelet/pkg/sysprompt"
@@ -201,7 +203,15 @@ func (t *Thread) compactContextNative(ctx context.Context, params anthropic.Mess
 		)
 		base.FinishModelSpan(span, err)
 	}()
-	stream := t.client.Beta.Messages.NewStreaming(ctx, betaParams, requestOpts...)
+	openStream := func() *ssestream.Stream[anthropic.BetaRawMessageStreamEventUnion] {
+		opts := append(slices.Clone(requestOpts), t.thinkingBlockBindingOptions(params.Thinking)...)
+		return t.client.Beta.Messages.NewStreaming(ctx, betaParams, opts...)
+	}
+	stream := openStream()
+	if t.recoverThinkingPrefixMismatch(ctx, params.Thinking, stream.Err()) {
+		_ = stream.Close()
+		stream = openStream()
+	}
 	defer stream.Close()
 	completed := false
 	for stream.Next() {

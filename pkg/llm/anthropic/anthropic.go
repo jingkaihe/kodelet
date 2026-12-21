@@ -11,10 +11,12 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/anthropics/anthropic-sdk-go/option"
+	"github.com/anthropics/anthropic-sdk-go/packages/ssestream"
 	"golang.org/x/sync/errgroup"
 
 	"github.com/jingkaihe/kodelet/pkg/auth"
@@ -42,6 +44,8 @@ type Thread struct {
 	useCopilot      bool // Whether using GitHub Copilot Anthropic-compatible API
 
 	compactionSupport nativeCompactionSupport // Per-model native compaction capability
+
+	dropMismatchedThinking atomic.Bool // Set after a thinking prefix mismatch
 }
 
 // Provider returns the provider name for this thread
@@ -966,6 +970,8 @@ func anthropicReasoningEffort(configured string, supportsXhigh bool) (anthropic.
 
 func isAdaptiveThinkingModel(model anthropic.Model) bool {
 	adaptiveThinkingModels := []anthropic.Model{
+		modelClaudeOpus56,
+		modelClaudeSonnet56,
 		modelClaudeFable52,
 		modelClaudeMythos52,
 		anthropic.ModelClaudeHaiku5_5,
@@ -986,6 +992,8 @@ func isAdaptiveThinkingModel(model anthropic.Model) bool {
 
 func isAlwaysOnAdaptiveThinkingModel(model anthropic.Model) bool {
 	alwaysOnAdaptiveThinkingModels := []anthropic.Model{
+		modelClaudeOpus56,
+		modelClaudeSonnet56,
 		modelClaudeFable52,
 		modelClaudeMythos52,
 		anthropic.ModelClaudeSonnet5_5,
@@ -1000,6 +1008,8 @@ func isAlwaysOnAdaptiveThinkingModel(model anthropic.Model) bool {
 
 func isXhighEffortModel(model anthropic.Model) bool {
 	xhighEffortModels := []anthropic.Model{
+		modelClaudeOpus56,
+		modelClaudeSonnet56,
 		modelClaudeFable52,
 		modelClaudeMythos52,
 		anthropic.ModelClaudeHaiku5_5,
@@ -1017,6 +1027,8 @@ func isXhighEffortModel(model anthropic.Model) bool {
 
 func isThinkingModel(model anthropic.Model) bool {
 	thinkingModels := []anthropic.Model{
+		modelClaudeOpus56,
+		modelClaudeSonnet56,
 		modelClaudeFable52,
 		modelClaudeMythos52,
 		anthropic.ModelClaudeHaiku5_5,
@@ -1122,7 +1134,15 @@ func (t *Thread) NewMessage(ctx context.Context, params anthropic.MessageNewPara
 		requestOpts = append(requestOpts, auth.CopilotAnthropicRequestOptions(opt)...)
 	}
 
-	stream := t.client.Messages.NewStreaming(ctx, params, requestOpts...)
+	openStream := func() *ssestream.Stream[anthropic.MessageStreamEventUnion] {
+		opts := append(slices.Clone(requestOpts), t.thinkingBlockBindingOptions(params.Thinking)...)
+		return t.client.Messages.NewStreaming(ctx, params, opts...)
+	}
+	stream := openStream()
+	if t.recoverThinkingPrefixMismatch(ctx, params.Thinking, stream.Err()) {
+		_ = stream.Close()
+		stream = openStream()
+	}
 	defer stream.Close()
 
 	if stream.Err() != nil {
@@ -1190,7 +1210,10 @@ func (t *Thread) NewMessage(ctx context.Context, params anthropic.MessageNewPara
 						streamHandler.HandleTextDelta(deltaVariant.Text)
 					}
 				case anthropic.ThinkingDelta:
-					streamHandler.HandleThinkingDelta(deltaVariant.Thinking)
+					// 5.6 models send empty deltas while a summary is pending.
+					if deltaVariant.Thinking != "" {
+						streamHandler.HandleThinkingDelta(deltaVariant.Thinking)
+					}
 				}
 			case anthropic.ContentBlockStopEvent:
 				if block := message.Content[eventVariant.Index]; block.Type == "text" {
