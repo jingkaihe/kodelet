@@ -1,5 +1,9 @@
 # Kodelet
 
+## 0.9.4
+
+Added `claude-opus-5-6` (now the Anthropic default in `kodelet setup`) and `claude-sonnet-5-6`, with an automatic retry when the API rejects earlier thinking.
+
 ## 0.9.3
 
 OpenAI Go SDK v4.12.0 shrinks Kodelet by about 7% on Apple silicon. Vite 8.3.7 and updated `semver` packages fix security issues in the Web UI development tools.
