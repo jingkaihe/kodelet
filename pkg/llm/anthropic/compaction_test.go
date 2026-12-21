@@ -102,7 +102,8 @@ type compactionTestRequest struct {
 	params map[string]json.RawMessage
 }
 
-// Replies follow request order; an empty reply simulates unavailable discovery.
+// Replies follow request order. An empty reply simulates unavailable discovery,
+// and an API error body is sent as a 400.
 func newNativeCompactionTestThread(t *testing.T, replies ...string) (*Thread, <-chan compactionTestRequest) {
 	t.Helper()
 	requests := make(chan compactionTestRequest, len(replies))
@@ -123,6 +124,9 @@ func newNativeCompactionTestThread(t *testing.T, replies ...string) (*Thread, <-
 		if replies[i] == "" {
 			w.WriteHeader(http.StatusNotFound)
 			return
+		}
+		if strings.HasPrefix(replies[i], `{"type":"error"`) {
+			w.WriteHeader(http.StatusBadRequest)
 		}
 		_, _ = io.WriteString(w, replies[i])
 	}))

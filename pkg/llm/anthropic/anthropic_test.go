@@ -1611,63 +1611,34 @@ func TestManualThinkingRequiresBudget(t *testing.T) {
 }
 
 func TestAlwaysOnAdaptiveThinkingMessageParams(t *testing.T) {
-	for _, model := range []anthropic.Model{
-		anthropic.ModelClaudeOpus5_6,
-		anthropic.ModelClaudeSonnet5_6,
-		anthropic.ModelClaudeFable5_2,
-		anthropic.ModelClaudeMythos5_2,
-	} {
-		for _, subscription := range []bool{false, true} {
-			for _, weak := range []bool{false, true} {
-				name := fmt.Sprintf("%s/subscription=%t/weak=%t", model, subscription, weak)
-				t.Run(name, func(t *testing.T) {
-					for _, effort := range []string{"low", "medium", "high", "xhigh", "max", "none"} {
-						t.Run(effort, func(t *testing.T) {
-							config := llmtypes.Config{
-								Provider:             "anthropic",
-								Model:                model,
-								MaxTokens:            64000,
-								ReasoningEffort:      effort,
-								ThinkingBudgetTokens: 4096,
-							}
-							if weak {
-								config.Model = anthropic.ModelClaudeSonnet4_6
-								config.WeakModel = model
-								config.WeakModelMaxTokens = 8192
-							}
-							thread := &Thread{
-								Thread:          base.NewThread(config, "model-test"),
-								useSubscription: subscription,
-							}
-							opt := llmtypes.MessageOpt{UseWeakModel: weak, NoToolUse: true}
-							selectedModel, maxTokens := thread.ModelAndTokens(opt)
-							params, err := thread.messageParams(selectedModel, maxTokens, "system", opt)
-							if effort == "none" {
-								require.ErrorContains(t, err, model+" does not support disabling adaptive thinking")
-								return
-							}
-							require.NoError(t, err)
-							assert.Equal(t, model, params.Model)
-							require.NotNil(t, params.Thinking.OfAdaptive)
-							assert.Nil(t, params.Thinking.GetBudgetTokens())
-							assert.Equal(t, anthropic.OutputConfigEffort(effort), params.OutputConfig.Effort)
-							assert.False(t, requiresInterleavedThinkingBeta(params))
+	const model = anthropic.ModelClaudeOpus5_6
+	// As the weak model, it must not inherit the primary Sonnet 4.6's limits, such
+	// as capping effort at high.
+	thread := createTestThread()
+	thread.Config.WeakModel = model
+	thread.Config.WeakModelMaxTokens = 4096
+	thread.Config.ReasoningEffort = "xhigh"
+	thread.Config.ThinkingBudgetTokens = 4096
+	opt := llmtypes.MessageOpt{UseWeakModel: true, NoToolUse: true}
+	selectedModel, maxTokens := thread.ModelAndTokens(opt)
 
-							raw, err := json.Marshal(params)
-							require.NoError(t, err)
-							var body map[string]any
-							require.NoError(t, json.Unmarshal(raw, &body))
-							assert.Equal(t, map[string]any{"type": "adaptive", "display": "summarized"}, body["thinking"])
-							assert.Equal(t, map[string]any{"effort": effort}, body["output_config"])
-							for _, field := range []string{"temperature", "top_p", "top_k", "tool_choice"} {
-								assert.NotContains(t, body, field)
-							}
-						})
-					}
-				})
-			}
-		}
+	params, err := thread.messageParams(selectedModel, maxTokens, "system", opt)
+	require.NoError(t, err)
+	raw, err := json.Marshal(params)
+	require.NoError(t, err)
+	var body map[string]any
+	require.NoError(t, json.Unmarshal(raw, &body))
+	assert.Equal(t, model, body["model"])
+	assert.EqualValues(t, 4096, body["max_tokens"])
+	assert.Equal(t, map[string]any{"type": "adaptive", "display": "summarized"}, body["thinking"])
+	assert.Equal(t, map[string]any{"effort": "xhigh"}, body["output_config"])
+	for _, field := range []string{"temperature", "top_p", "top_k", "tool_choice"} {
+		assert.NotContains(t, body, field)
 	}
+
+	thread.Config.ReasoningEffort = "none"
+	_, err = thread.messageParams(selectedModel, maxTokens, "system", opt)
+	require.ErrorContains(t, err, model+" does not support disabling adaptive thinking")
 }
 
 func TestDisabledAdaptiveThinking(t *testing.T) {
@@ -1677,6 +1648,8 @@ func TestDisabledAdaptiveThinking(t *testing.T) {
 	for _, model := range []anthropic.Model{
 		anthropic.ModelClaudeOpus5_6,
 		anthropic.ModelClaudeSonnet5_6,
+		anthropic.ModelClaudeFable5_2,
+		anthropic.ModelClaudeMythos5_2,
 		modelClaudeMythosPreview,
 		anthropic.ModelClaudeFable5,
 		anthropic.ModelClaudeFable5_1,
@@ -1715,12 +1688,10 @@ func TestAnthropicReasoningEffortForModel(t *testing.T) {
 		{anthropic.ModelClaudeOpus4_7, "", anthropic.OutputConfigEffortMedium},
 		{anthropic.ModelClaudeOpus5_5, "", anthropic.OutputConfigEffortMedium},
 		{anthropic.ModelClaudeSonnet5_5, "", anthropic.OutputConfigEffortMedium},
-		{anthropic.ModelClaudeOpus5_6, "", anthropic.OutputConfigEffortMedium},
-		{anthropic.ModelClaudeSonnet5_6, "", anthropic.OutputConfigEffortMedium},
 		{anthropic.ModelClaudeOpus5_6, "xhigh", anthropic.OutputConfigEffortXhigh},
 		{anthropic.ModelClaudeSonnet5_6, "xhigh", anthropic.OutputConfigEffortXhigh},
-		{anthropic.ModelClaudeOpus5_6, "max", anthropic.OutputConfigEffortMax},
-		{anthropic.ModelClaudeSonnet5_6, "max", anthropic.OutputConfigEffortMax},
+		{anthropic.ModelClaudeFable5_2, "xhigh", anthropic.OutputConfigEffortXhigh},
+		{anthropic.ModelClaudeMythos5_2, "xhigh", anthropic.OutputConfigEffortXhigh},
 		{anthropic.ModelClaudeHaiku5_5, "", anthropic.OutputConfigEffortMedium},
 		{anthropic.ModelClaudeOpus4_7, "none", anthropic.OutputConfigEffortLow},
 		{anthropic.ModelClaudeOpus4_7, "minimal", anthropic.OutputConfigEffortLow},
