@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/anthropics/anthropic-sdk-go"
-	"github.com/anthropics/anthropic-sdk-go/option"
+	"github.com/anthropics/anthropic-sdk-go/v2"
+	"github.com/anthropics/anthropic-sdk-go/v2/option"
 	"github.com/invopop/jsonschema"
 	"github.com/jingkaihe/kodelet/pkg/agentenv"
 	"github.com/jingkaihe/kodelet/pkg/auth"
@@ -176,8 +176,8 @@ func TestAnthropicPromptCachePolicyUsesExplicitBreakpoints(t *testing.T) {
 	}
 	params.Tools[0].OfTool.CacheControl = anthropic.NewCacheControlEphemeralParam()
 	params.System[0].CacheControl = anthropic.NewCacheControlEphemeralParam()
-	params.Messages[0].Content[0].OfText.CacheControl = anthropic.NewCacheControlEphemeralParam()
-	params.Messages[2].Content[0].OfToolResult.CacheControl = anthropic.NewCacheControlEphemeralParam()
+	messageContent(params.Messages[0])[0].OfText.CacheControl = anthropic.NewCacheControlEphemeralParam()
+	messageContent(params.Messages[2])[0].OfToolResult.CacheControl = anthropic.NewCacheControlEphemeralParam()
 
 	applyAnthropicPromptCachePolicy(&params)
 
@@ -190,9 +190,9 @@ func TestAnthropicPromptCachePolicyUsesExplicitBreakpoints(t *testing.T) {
 	assert.Empty(t, params.System[0].CacheControl.Type)
 	assert.Equal(t, "ephemeral", string(params.System[1].CacheControl.Type))
 
-	assert.Empty(t, params.Messages[0].Content[0].OfText.CacheControl.Type)
-	assert.Empty(t, params.Messages[1].Content[0].OfText.CacheControl.Type)
-	assert.Equal(t, "ephemeral", string(params.Messages[2].Content[0].OfToolResult.CacheControl.Type))
+	assert.Empty(t, messageContent(params.Messages[0])[0].OfText.CacheControl.Type)
+	assert.Empty(t, messageContent(params.Messages[1])[0].OfText.CacheControl.Type)
+	assert.Equal(t, "ephemeral", string(messageContent(params.Messages[2])[0].OfToolResult.CacheControl.Type))
 }
 
 func TestAnthropicPromptCachePolicyCachesLastCacheableMessageBlock(t *testing.T) {
@@ -202,14 +202,14 @@ func TestAnthropicPromptCachePolicyCachesLastCacheableMessageBlock(t *testing.T)
 			anthropic.NewAssistantMessage(anthropic.ContentBlockParamUnion{OfThinking: &anthropic.ThinkingBlockParam{Thinking: "uncacheable thinking", Signature: "sig"}}),
 		},
 	}
-	params.Messages[0].Content[0].OfText.CacheControl = anthropic.NewCacheControlEphemeralParam()
-	params.Messages[0].Content[1].OfToolResult.CacheControl = anthropic.NewCacheControlEphemeralParam()
+	messageContent(params.Messages[0])[0].OfText.CacheControl = anthropic.NewCacheControlEphemeralParam()
+	messageContent(params.Messages[0])[1].OfToolResult.CacheControl = anthropic.NewCacheControlEphemeralParam()
 
 	applyAnthropicPromptCachePolicy(&params)
 
-	assert.Empty(t, params.Messages[0].Content[0].OfText.CacheControl.Type)
-	assert.Equal(t, "ephemeral", string(params.Messages[0].Content[1].OfToolResult.CacheControl.Type))
-	assert.Nil(t, params.Messages[1].Content[0].GetCacheControl())
+	assert.Empty(t, messageContent(params.Messages[0])[0].OfText.CacheControl.Type)
+	assert.Equal(t, "ephemeral", string(messageContent(params.Messages[0])[1].OfToolResult.CacheControl.Type))
+	assert.Nil(t, messageContent(params.Messages[1])[0].GetCacheControl())
 }
 
 func TestAnthropicProcessMessageExchangeUsesManualPromptCaching(t *testing.T) {
@@ -503,20 +503,20 @@ func TestModelPricing(t *testing.T) {
 		window                 int
 	}{
 		{anthropic.ModelClaudeHaiku5_5, 0.10, 0.50, 0.125, 0.20, 0.01, 1_000_000},
-		{modelClaudeSonnet56, 2, 10, 2.50, 4, 0.10, 1_000_000},
+		{anthropic.ModelClaudeSonnet5_6, 2, 10, 2.50, 4, 0.10, 1_000_000},
 		{anthropic.ModelClaudeSonnet5_5, 2, 10, 2.50, 4, 0.10, 1_000_000},
 		{anthropic.ModelClaudeSonnet5, 2, 10, 2.50, 4, 0.20, 1_000_000},
-		{modelClaudeOpus56, 4, 20, 5, 8, 0.20, 1_000_000},
+		{anthropic.ModelClaudeOpus5_6, 4, 20, 5, 8, 0.20, 1_000_000},
 		{anthropic.ModelClaudeOpus5_5, 4, 20, 5, 8, 0.20, 1_000_000},
 		{anthropic.ModelClaudeOpus5, 5, 25, 6.25, 10, 0.50, 1_000_000},
-		{modelClaudeMythos52, 8, 40, 10, 16, 0.20, 1_000_000},
-		{modelClaudeFable52, 8, 40, 10, 16, 0.20, 1_000_000},
+		{anthropic.ModelClaudeMythos5_2, 8, 40, 10, 16, 0.20, 1_000_000},
+		{anthropic.ModelClaudeFable5_2, 8, 40, 10, 16, 0.20, 1_000_000},
 		{anthropic.ModelClaudeFable5_1, 10, 50, 12.50, 20, 0.25, 1_000_000},
 		{anthropic.ModelClaudeFable5, 10, 50, 12.50, 20, 1, 1_000_000},
 		{anthropic.ModelClaudeOpus4_8, 5, 25, 6.25, 10, 0.50, 1_000_000},
 		{anthropic.ModelClaudeOpus4_7, 5, 25, 6.25, 10, 0.50, 1_000_000},
 		{anthropic.ModelClaudeOpus4_6, 5, 25, 6.25, 10, 0.50, 1_000_000},
-		{anthropic.ModelClaudeOpus4_5, 5, 25, 6.25, 10, 0.50, 200_000},
+		{modelClaudeOpus45, 5, 25, 6.25, 10, 0.50, 200_000},
 		{anthropic.ModelClaudeSonnet4_6, 3, 15, 3.75, 6, 0.30, 1_000_000},
 		{modelClaudeSonnet45, 3, 15, 3.75, 6, 0.30, 200_000},
 		{anthropic.ModelClaudeHaiku4_5, 1, 5, 1.25, 2, 0.10, 200_000},
@@ -541,7 +541,7 @@ func TestModelPricing(t *testing.T) {
 
 func TestModelPricingAliasesAndFallback(t *testing.T) {
 	assert.Equal(t, ModelPricingMap[modelClaude35Haiku], getModelPricing("claude-3-5-haiku-20241022"))
-	assert.Equal(t, ModelPricingMap[anthropic.ModelClaudeOpus4_5_20251101], getModelPricing("claude-opus-4-5-custom"))
+	assert.Equal(t, ModelPricingMap[modelClaudeOpus4520251101], getModelPricing("claude-opus-4-5-custom"))
 
 	for _, model := range []anthropic.Model{
 		"unknown-model",
@@ -639,8 +639,8 @@ func TestUsagePricingTiers(t *testing.T) {
 		{"cached input counts", anthropic.ModelClaudeHaiku5_5, 1_000, 96_001, 5},
 		{"custom family ID", "claude-haiku-5-5-custom", 94_001, 3_000, 5},
 		{"Haiku 4.5 unchanged", anthropic.ModelClaudeHaiku4_5, 94_001, 3_000, 1},
-		{"Fable 5.2 no surcharge", modelClaudeFable52, 500_000, 3_000, 1},
-		{"Mythos 5.2 no surcharge", modelClaudeMythos52, 500_000, 3_000, 1},
+		{"Fable 5.2 no surcharge", anthropic.ModelClaudeFable5_2, 500_000, 3_000, 1},
+		{"Mythos 5.2 no surcharge", anthropic.ModelClaudeMythos5_2, 500_000, 3_000, 1},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			thread, err := NewAnthropicThread(llmtypes.Config{Model: tt.model})
@@ -853,8 +853,8 @@ func TestAddUserMessage(t *testing.T) {
 			thread.AddUserMessage(t.Context(), "Hello", tt.images...)
 
 			require.Len(t, thread.messages, 1)
-			assert.Equal(t, anthropic.MessageParamRoleUser, thread.messages[0].Role)
-			blocks := thread.messages[0].Content
+			assert.Equal(t, "user", messageRole(thread.messages[0]))
+			blocks := messageContent(thread.messages[0])
 			require.Len(t, blocks, tt.wantImages+1)
 			for _, block := range blocks[:tt.wantImages] {
 				assert.NotNil(t, block.OfImage)
@@ -872,10 +872,10 @@ func TestAddAssistantMessage(t *testing.T) {
 	assert.Nil(t, thread.GetUsage().ContextBreakdown)
 
 	require.Len(t, thread.messages, 1)
-	assert.Equal(t, anthropic.MessageParamRoleAssistant, thread.messages[0].Role)
-	require.Len(t, thread.messages[0].Content, 1)
-	require.NotNil(t, thread.messages[0].Content[0].OfText)
-	assert.Equal(t, "Direct response", thread.messages[0].Content[0].OfText.Text)
+	assert.Equal(t, "assistant", messageRole(thread.messages[0]))
+	require.Len(t, messageContent(thread.messages[0]), 1)
+	require.NotNil(t, messageContent(thread.messages[0])[0].OfText)
+	assert.Equal(t, "Direct response", messageContent(thread.messages[0])[0].OfText.Text)
 }
 
 func TestProcessPendingSteerWithImages(t *testing.T) {
@@ -891,7 +891,7 @@ func TestProcessPendingSteerWithImages(t *testing.T) {
 		params := &anthropic.MessageNewParams{}
 		require.NoError(t, thread.processPendingSteer(t.Context(), params, handler))
 		require.Len(t, params.Messages, 1)
-		blocks := params.Messages[0].Content
+		blocks := messageContent(params.Messages[0])
 		require.Len(t, blocks, 2)
 		assert.NotNil(t, blocks[0].OfImage)
 		require.NotNil(t, blocks[1].OfText)
@@ -1545,10 +1545,10 @@ func TestShouldAutoCompact(t *testing.T) {
 
 func TestAdaptiveThinkingIgnoresBudget(t *testing.T) {
 	for _, model := range []anthropic.Model{
-		modelClaudeOpus56,
-		modelClaudeSonnet56,
-		modelClaudeFable52,
-		modelClaudeMythos52,
+		anthropic.ModelClaudeOpus5_6,
+		anthropic.ModelClaudeSonnet5_6,
+		anthropic.ModelClaudeFable5_2,
+		anthropic.ModelClaudeMythos5_2,
 		modelClaudeMythosPreview,
 		anthropic.ModelClaudeHaiku5_5,
 		anthropic.ModelClaudeSonnet5_5,
@@ -1612,10 +1612,10 @@ func TestManualThinkingRequiresBudget(t *testing.T) {
 
 func TestAlwaysOnAdaptiveThinkingMessageParams(t *testing.T) {
 	for _, model := range []anthropic.Model{
-		modelClaudeOpus56,
-		modelClaudeSonnet56,
-		modelClaudeFable52,
-		modelClaudeMythos52,
+		anthropic.ModelClaudeOpus5_6,
+		anthropic.ModelClaudeSonnet5_6,
+		anthropic.ModelClaudeFable5_2,
+		anthropic.ModelClaudeMythos5_2,
 	} {
 		for _, subscription := range []bool{false, true} {
 			for _, weak := range []bool{false, true} {
@@ -1675,8 +1675,8 @@ func TestDisabledAdaptiveThinking(t *testing.T) {
 	require.NoError(t, err)
 
 	for _, model := range []anthropic.Model{
-		modelClaudeOpus56,
-		modelClaudeSonnet56,
+		anthropic.ModelClaudeOpus5_6,
+		anthropic.ModelClaudeSonnet5_6,
 		modelClaudeMythosPreview,
 		anthropic.ModelClaudeFable5,
 		anthropic.ModelClaudeFable5_1,
@@ -1715,12 +1715,12 @@ func TestAnthropicReasoningEffortForModel(t *testing.T) {
 		{anthropic.ModelClaudeOpus4_7, "", anthropic.OutputConfigEffortMedium},
 		{anthropic.ModelClaudeOpus5_5, "", anthropic.OutputConfigEffortMedium},
 		{anthropic.ModelClaudeSonnet5_5, "", anthropic.OutputConfigEffortMedium},
-		{modelClaudeOpus56, "", anthropic.OutputConfigEffortMedium},
-		{modelClaudeSonnet56, "", anthropic.OutputConfigEffortMedium},
-		{modelClaudeOpus56, "xhigh", anthropic.OutputConfigEffortXhigh},
-		{modelClaudeSonnet56, "xhigh", anthropic.OutputConfigEffortXhigh},
-		{modelClaudeOpus56, "max", anthropic.OutputConfigEffortMax},
-		{modelClaudeSonnet56, "max", anthropic.OutputConfigEffortMax},
+		{anthropic.ModelClaudeOpus5_6, "", anthropic.OutputConfigEffortMedium},
+		{anthropic.ModelClaudeSonnet5_6, "", anthropic.OutputConfigEffortMedium},
+		{anthropic.ModelClaudeOpus5_6, "xhigh", anthropic.OutputConfigEffortXhigh},
+		{anthropic.ModelClaudeSonnet5_6, "xhigh", anthropic.OutputConfigEffortXhigh},
+		{anthropic.ModelClaudeOpus5_6, "max", anthropic.OutputConfigEffortMax},
+		{anthropic.ModelClaudeSonnet5_6, "max", anthropic.OutputConfigEffortMax},
 		{anthropic.ModelClaudeHaiku5_5, "", anthropic.OutputConfigEffortMedium},
 		{anthropic.ModelClaudeOpus4_7, "none", anthropic.OutputConfigEffortLow},
 		{anthropic.ModelClaudeOpus4_7, "minimal", anthropic.OutputConfigEffortLow},
@@ -1803,19 +1803,13 @@ func TestCompactContextIntegration(t *testing.T) {
 
 		// Set up some realistic conversation history
 		thread.AddUserMessage(context.Background(), "Help me debug this Python function", []string{}...)
-		thread.messages = append(thread.messages, anthropic.MessageParam{
-			Role: anthropic.MessageParamRoleAssistant,
-			Content: []anthropic.ContentBlockParamUnion{
-				anthropic.NewTextBlock("I'd be happy to help you debug your Python function. Could you please share the code?"),
-			},
-		})
+		thread.messages = append(thread.messages, anthropic.NewAssistantMessage(
+			anthropic.NewTextBlock("I'd be happy to help you debug your Python function. Could you please share the code?"),
+		))
 		thread.AddUserMessage(context.Background(), "Here's the function: def add(a, b): return a + b", []string{}...)
-		thread.messages = append(thread.messages, anthropic.MessageParam{
-			Role: anthropic.MessageParamRoleAssistant,
-			Content: []anthropic.ContentBlockParamUnion{
-				anthropic.NewTextBlock("Your function looks correct. It's a simple addition function that takes two parameters and returns their sum."),
-			},
-		})
+		thread.messages = append(thread.messages, anthropic.NewAssistantMessage(
+			anthropic.NewTextBlock("Your function looks correct. It's a simple addition function that takes two parameters and returns their sum."),
+		))
 
 		// Add some tool results to verify they get cleared
 		thread.ToolResults = map[string]tooltypes.StructuredToolResult{
@@ -1843,12 +1837,12 @@ func TestCompactContextIntegration(t *testing.T) {
 
 		// Verify the single remaining message is a user message containing a summary
 		if len(thread.messages) > 0 {
-			assert.Equal(t, anthropic.MessageParamRoleUser, thread.messages[0].Role)
-			assert.Greater(t, len(thread.messages[0].Content), 0, "Compact message should have content")
+			assert.Equal(t, "user", messageRole(thread.messages[0]))
+			assert.Greater(t, len(messageContent(thread.messages[0])), 0, "Compact message should have content")
 
 			// Extract text content and verify it's a reasonable summary
 			var messageText string
-			for _, block := range thread.messages[0].Content {
+			for _, block := range messageContent(thread.messages[0]) {
 				if block.OfText != nil {
 					messageText += block.OfText.Text
 				}
@@ -1867,12 +1861,9 @@ func TestCompactContextIntegration(t *testing.T) {
 
 		// Add some conversation history
 		thread.AddUserMessage(context.Background(), "What is 2+2?", []string{}...)
-		thread.messages = append(thread.messages, anthropic.MessageParam{
-			Role: anthropic.MessageParamRoleAssistant,
-			Content: []anthropic.ContentBlockParamUnion{
-				anthropic.NewTextBlock("2+2 equals 4."),
-			},
-		})
+		thread.messages = append(thread.messages, anthropic.NewAssistantMessage(
+			anthropic.NewTextBlock("2+2 equals 4."),
+		))
 
 		// Compact the context with timeout
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -1885,7 +1876,7 @@ func TestCompactContextIntegration(t *testing.T) {
 
 		// Should now have 2 messages: the compact summary + new user message
 		assert.Equal(t, 2, len(thread.messages))
-		assert.Equal(t, anthropic.MessageParamRoleUser, thread.messages[1].Role)
+		assert.Equal(t, "user", messageRole(thread.messages[1]))
 	})
 }
 

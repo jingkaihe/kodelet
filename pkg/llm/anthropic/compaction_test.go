@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/anthropics/anthropic-sdk-go"
-	"github.com/anthropics/anthropic-sdk-go/option"
+	"github.com/anthropics/anthropic-sdk-go/v2"
+	"github.com/anthropics/anthropic-sdk-go/v2/option"
 	"github.com/jingkaihe/kodelet/pkg/agentenv"
 	"github.com/jingkaihe/kodelet/pkg/llm/prompts"
 	"github.com/jingkaihe/kodelet/pkg/telemetry/telemetrytest"
@@ -249,7 +249,7 @@ func TestNativeCompactionLifecycle(t *testing.T) {
 		betas := strings.Join(request.header.Values("anthropic-beta"), ",")
 		assert.Contains(t, betas, "compact-2026-09-04")
 		assert.Contains(t, betas, "existing-beta")
-		assert.Equal(t, "test-key", request.header.Get("x-api-key"))
+		assert.Equal(t, "Bearer test-key", request.header.Get("Authorization"))
 	}
 	request := compact.params
 	assert.JSONEq(t, `{"type":"summarize"}`, string(request["compaction"]))
@@ -268,9 +268,9 @@ func TestNativeCompactionLifecycle(t *testing.T) {
 	assert.NotContains(t, string(request["messages"]), prompts.CompactPrompt)
 
 	require.Len(t, thread.messages, 1)
-	assert.Equal(t, anthropic.MessageParamRoleAssistant, thread.messages[0].Role)
-	require.Len(t, thread.messages[0].Content, 1)
-	block, err := json.Marshal(thread.messages[0].Content[0])
+	assert.Equal(t, "assistant", messageRole(thread.messages[0]))
+	require.Len(t, messageContent(thread.messages[0]), 1)
+	block, err := json.Marshal(messageContent(thread.messages[0])[0])
 	require.NoError(t, err)
 	assert.JSONEq(t, nativeCompactionTestBlock, string(block), "retain the complete signed block")
 	assert.True(t, hasCompactionBlock(thread.messages))
@@ -386,9 +386,9 @@ func TestNativeCompactionDeserializeStringContent(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, messages, 2)
 	assert.True(t, hasCompactionBlock(messages))
-	require.Len(t, messages[1].Content, 1)
-	require.NotNil(t, messages[1].Content[0].OfText)
-	assert.Equal(t, "continue", messages[1].Content[0].OfText.Text)
+	require.Len(t, messageContent(messages[1]), 1)
+	require.NotNil(t, messageContent(messages[1])[0].OfText)
+	assert.Equal(t, "continue", messageContent(messages[1])[0].OfText.Text)
 }
 
 func TestNativeCompactionDeserializeWithoutCompaction(t *testing.T) {
@@ -398,9 +398,9 @@ func TestNativeCompactionDeserializeWithoutCompaction(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, messages, 2)
 	assert.False(t, hasCompactionBlock(messages))
-	require.Len(t, messages[1].Content, 1)
-	require.NotNil(t, messages[1].Content[0].OfText)
-	assert.Equal(t, "answer", messages[1].Content[0].OfText.Text)
+	require.Len(t, messageContent(messages[1]), 1)
+	require.NotNil(t, messageContent(messages[1])[0].OfText)
+	assert.Equal(t, "answer", messageContent(messages[1])[0].OfText.Text)
 }
 
 func TestNativeCompactionFailureFallsBackToSummary(t *testing.T) {
@@ -612,14 +612,14 @@ func TestNativeCompactionSummaryFallback(t *testing.T) {
 			require.NoError(t, json.Unmarshal(request.params["messages"], &messages))
 			require.NotEmpty(t, messages)
 			last := messages[len(messages)-1]
-			require.NotEmpty(t, last.Content)
-			require.NotNil(t, last.Content[0].OfText)
-			assert.Equal(t, prompts.CompactPrompt, last.Content[0].OfText.Text)
+			require.NotEmpty(t, messageContent(last))
+			require.NotNil(t, messageContent(last)[0].OfText)
+			assert.Equal(t, prompts.CompactPrompt, messageContent(last)[0].OfText.Text)
 			require.Len(t, thread.messages, 1)
-			assert.Equal(t, anthropic.MessageParamRoleUser, thread.messages[0].Role)
-			require.Len(t, thread.messages[0].Content, 1)
-			require.NotNil(t, thread.messages[0].Content[0].OfText)
-			assert.Equal(t, "fallback summary", strings.TrimSpace(thread.messages[0].Content[0].OfText.Text))
+			assert.Equal(t, "user", messageRole(thread.messages[0]))
+			require.Len(t, messageContent(thread.messages[0]), 1)
+			require.NotNil(t, messageContent(thread.messages[0])[0].OfText)
+			assert.Equal(t, "fallback summary", strings.TrimSpace(messageContent(thread.messages[0])[0].OfText.Text))
 			assert.False(t, hasCompactionBlock(thread.messages))
 			history := thread.GetCompactionHistory()
 			require.Len(t, history.Segments, 1)

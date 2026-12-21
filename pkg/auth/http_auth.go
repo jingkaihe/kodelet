@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"os"
 
-	anthropicoption "github.com/anthropics/anthropic-sdk-go/option"
+	anthropicoption "github.com/anthropics/anthropic-sdk-go/v2/option"
 	llmtypes "github.com/jingkaihe/kodelet/pkg/types/llm"
 	openaioption "github.com/openai/openai-go/v4/option"
 	"github.com/pkg/errors"

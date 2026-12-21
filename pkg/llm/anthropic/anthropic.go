@@ -14,9 +14,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/anthropics/anthropic-sdk-go"
-	"github.com/anthropics/anthropic-sdk-go/option"
-	"github.com/anthropics/anthropic-sdk-go/packages/ssestream"
+	"github.com/anthropics/anthropic-sdk-go/v2"
+	"github.com/anthropics/anthropic-sdk-go/v2/option"
+	"github.com/anthropics/anthropic-sdk-go/v2/packages/ssestream"
 	"golang.org/x/sync/errgroup"
 
 	"github.com/jingkaihe/kodelet/pkg/auth"
@@ -280,7 +280,7 @@ func cacheAnthropicSystemPrompt(system []anthropic.TextBlockParam) {
 func cacheAnthropicMessages(messages []anthropic.MessageParam) {
 	clearAnthropicMessageCacheControls(messages)
 	for msgIdx := len(messages) - 1; msgIdx >= 0; msgIdx-- {
-		content := messages[msgIdx].Content
+		content := messageContent(messages[msgIdx])
 		for blkIdx := len(content) - 1; blkIdx >= 0; blkIdx-- {
 			cacheControl := content[blkIdx].GetCacheControl()
 			if cacheControl == nil {
@@ -294,8 +294,9 @@ func cacheAnthropicMessages(messages []anthropic.MessageParam) {
 
 func clearAnthropicMessageCacheControls(messages []anthropic.MessageParam) {
 	for msgIdx := range messages {
-		for blkIdx := range messages[msgIdx].Content {
-			cacheControl := messages[msgIdx].Content[blkIdx].GetCacheControl()
+		content := messageContent(messages[msgIdx])
+		for blkIdx := range content {
+			cacheControl := content[blkIdx].GetCacheControl()
 			if cacheControl == nil {
 				continue
 			}
@@ -398,10 +399,7 @@ func (t *Thread) SendMessage(
 }
 
 func isMessageToolUse(msg anthropic.MessageParam) bool {
-	if len(msg.Content) == 0 {
-		return false
-	}
-	for _, block := range msg.Content {
+	for _, block := range messageContent(msg) {
 		if block.OfToolUse != nil {
 			return true
 		}
@@ -970,10 +968,10 @@ func anthropicReasoningEffort(configured string, supportsXhigh bool) (anthropic.
 
 func isAdaptiveThinkingModel(model anthropic.Model) bool {
 	adaptiveThinkingModels := []anthropic.Model{
-		modelClaudeOpus56,
-		modelClaudeSonnet56,
-		modelClaudeFable52,
-		modelClaudeMythos52,
+		anthropic.ModelClaudeOpus5_6,
+		anthropic.ModelClaudeSonnet5_6,
+		anthropic.ModelClaudeFable5_2,
+		anthropic.ModelClaudeMythos5_2,
 		anthropic.ModelClaudeHaiku5_5,
 		anthropic.ModelClaudeSonnet5_5,
 		anthropic.ModelClaudeFable5_1,
@@ -992,10 +990,10 @@ func isAdaptiveThinkingModel(model anthropic.Model) bool {
 
 func isAlwaysOnAdaptiveThinkingModel(model anthropic.Model) bool {
 	alwaysOnAdaptiveThinkingModels := []anthropic.Model{
-		modelClaudeOpus56,
-		modelClaudeSonnet56,
-		modelClaudeFable52,
-		modelClaudeMythos52,
+		anthropic.ModelClaudeOpus5_6,
+		anthropic.ModelClaudeSonnet5_6,
+		anthropic.ModelClaudeFable5_2,
+		anthropic.ModelClaudeMythos5_2,
 		anthropic.ModelClaudeSonnet5_5,
 		anthropic.ModelClaudeFable5_1,
 		anthropic.ModelClaudeFable5,
@@ -1008,10 +1006,10 @@ func isAlwaysOnAdaptiveThinkingModel(model anthropic.Model) bool {
 
 func isXhighEffortModel(model anthropic.Model) bool {
 	xhighEffortModels := []anthropic.Model{
-		modelClaudeOpus56,
-		modelClaudeSonnet56,
-		modelClaudeFable52,
-		modelClaudeMythos52,
+		anthropic.ModelClaudeOpus5_6,
+		anthropic.ModelClaudeSonnet5_6,
+		anthropic.ModelClaudeFable5_2,
+		anthropic.ModelClaudeMythos5_2,
 		anthropic.ModelClaudeHaiku5_5,
 		anthropic.ModelClaudeSonnet5_5,
 		anthropic.ModelClaudeFable5_1,
@@ -1027,10 +1025,10 @@ func isXhighEffortModel(model anthropic.Model) bool {
 
 func isThinkingModel(model anthropic.Model) bool {
 	thinkingModels := []anthropic.Model{
-		modelClaudeOpus56,
-		modelClaudeSonnet56,
-		modelClaudeFable52,
-		modelClaudeMythos52,
+		anthropic.ModelClaudeOpus5_6,
+		anthropic.ModelClaudeSonnet5_6,
+		anthropic.ModelClaudeFable5_2,
+		anthropic.ModelClaudeMythos5_2,
 		anthropic.ModelClaudeHaiku5_5,
 		anthropic.ModelClaudeSonnet5_5,
 		anthropic.ModelClaudeFable5_1,
@@ -1054,8 +1052,8 @@ func isThinkingModel(model anthropic.Model) bool {
 		anthropic.ModelClaudeOpus4_7,
 		anthropic.Model("claude-opus-4-1"),
 		anthropic.Model("claude-opus-4-1-20250805"),
-		anthropic.ModelClaudeOpus4_5,
-		anthropic.ModelClaudeOpus4_5_20251101,
+		modelClaudeOpus45,
+		modelClaudeOpus4520251101,
 		anthropic.ModelClaudeOpus4_6,
 	}
 	return slices.Contains(thinkingModels, model)
@@ -1278,9 +1276,9 @@ func (t *Thread) getLastMessagesAttributes(messages []anthropic.MessageParam, la
 		idx := i - startIdx // relative index for attribute naming
 
 		// Add message role
-		attrs = append(attrs, attribute.String(fmt.Sprintf("message.%d.role", idx), string(msg.Role)))
+		attrs = append(attrs, attribute.String(fmt.Sprintf("message.%d.role", idx), messageRole(msg)))
 
-		contentJSON, err := json.Marshal(msg.Content)
+		contentJSON, err := json.Marshal(messageContent(msg))
 		if err != nil {
 			attrs = append(attrs, attribute.String(
 				fmt.Sprintf("message.%d.content", idx),
@@ -1387,14 +1385,7 @@ func (t *Thread) SwapContext(_ context.Context, summary string) error {
 	if err := t.ArchiveCompactionLocked(raw, 1, "summary", summary); err != nil {
 		return err
 	}
-	t.messages = []anthropic.MessageParam{
-		{
-			Role: anthropic.MessageParamRoleUser,
-			Content: []anthropic.ContentBlockParamUnion{
-				anthropic.NewTextBlock(summary),
-			},
-		},
-	}
+	t.messages = []anthropic.MessageParam{anthropic.NewUserMessage(anthropic.NewTextBlock(summary))}
 
 	t.FinalizeSwapContextLocked(summary)
 

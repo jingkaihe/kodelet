@@ -8,8 +8,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/anthropics/anthropic-sdk-go"
-	"github.com/anthropics/anthropic-sdk-go/packages/param"
+	"github.com/anthropics/anthropic-sdk-go/v2"
+	"github.com/anthropics/anthropic-sdk-go/v2/packages/param"
 	"github.com/jingkaihe/kodelet/pkg/llm/base"
 	"github.com/jingkaihe/kodelet/pkg/tools/renderers"
 	convtypes "github.com/jingkaihe/kodelet/pkg/types/conversations"
@@ -55,15 +55,14 @@ func cleanedAnthropicMessages(messages []anthropic.MessageParam) []anthropic.Mes
 			continue
 		}
 
-		content := withoutEmptyContentBlocks(lastMessage.Content)
+		content := withoutEmptyContentBlocks(messageContent(lastMessage))
 		if len(content) == 0 {
 			cleaned = cleaned[:len(cleaned)-1]
 			continue
 		}
 
-		if len(content) != len(lastMessage.Content) {
-			lastMessage.Content = content
-			cleaned[len(cleaned)-1] = lastMessage
+		if len(content) != len(messageContent(lastMessage)) {
+			cleaned[len(cleaned)-1] = withMessageContent(lastMessage, content)
 		}
 
 		break
@@ -77,9 +76,10 @@ func cleanedAnthropicMessagesForFork(messages []anthropic.MessageParam) []anthro
 	for len(cleaned) > 0 {
 		lastIndex := len(cleaned) - 1
 		lastMessage := cleaned[lastIndex]
-		content := make([]anthropic.ContentBlockParamUnion, 0, len(lastMessage.Content))
-		for _, contentBlock := range lastMessage.Content {
-			if lastMessage.Role == anthropic.MessageParamRoleAssistant && contentBlock.OfToolUse != nil {
+		lastContent := messageContent(lastMessage)
+		content := make([]anthropic.ContentBlockParamUnion, 0, len(lastContent))
+		for _, contentBlock := range lastContent {
+			if lastMessage.OfAssistant != nil && contentBlock.OfToolUse != nil {
 				continue
 			}
 			if isEmptyContentBlock(contentBlock) {
@@ -91,9 +91,8 @@ func cleanedAnthropicMessagesForFork(messages []anthropic.MessageParam) []anthro
 			cleaned = cleaned[:lastIndex]
 			continue
 		}
-		if len(content) != len(lastMessage.Content) {
-			lastMessage.Content = content
-			cleaned[lastIndex] = lastMessage
+		if len(content) != len(lastContent) {
+			cleaned[lastIndex] = withMessageContent(lastMessage, content)
 		}
 		break
 	}
@@ -216,7 +215,7 @@ func DeserializeMessages(b []byte) ([]anthropic.MessageParam, error) {
 				return nil, errors.Wrap(err, "failed to unmarshal conversation block")
 			}
 		}
-		messages[i].Content = content
+		messages[i] = withMessageContent(messages[i], content)
 	}
 
 	return messages, nil
@@ -235,11 +234,11 @@ func StreamMessages(rawMessages json.RawMessage, toolResults map[string]tooltype
 	var streamable []StreamableMessage
 
 	for _, msg := range messages {
-		for _, contentBlock := range msg.Content {
+		for _, contentBlock := range messageContent(msg) {
 			if textBlock := contentBlock.OfText; textBlock != nil && textBlock.Text != "" {
 				streamable = append(streamable, StreamableMessage{
 					Kind:    "text",
-					Role:    string(msg.Role),
+					Role:    messageRole(msg),
 					Content: textBlock.Text + webSearchCitationLinks(textBlock.Citations),
 				})
 			}
@@ -248,9 +247,9 @@ func StreamMessages(rawMessages json.RawMessage, toolResults map[string]tooltype
 				if imageText := anthropicImageDisplayString(imageBlock); imageText != "" {
 					streamable = append(streamable, StreamableMessage{
 						Kind:    "text",
-						Role:    string(msg.Role),
+						Role:    messageRole(msg),
 						Content: imageText,
-						RawItem: anthropicImageRawItem(string(msg.Role), imageBlock),
+						RawItem: anthropicImageRawItem(messageRole(msg), imageBlock),
 					})
 				}
 			}
@@ -259,7 +258,7 @@ func StreamMessages(rawMessages json.RawMessage, toolResults map[string]tooltype
 				inputJSON, _ := json.Marshal(toolUseBlock.Input)
 				streamable = append(streamable, StreamableMessage{
 					Kind:       "tool-use",
-					Role:       string(msg.Role),
+					Role:       messageRole(msg),
 					ToolName:   toolUseBlock.Name,
 					ToolCallID: toolUseBlock.ID,
 					Input:      string(inputJSON),
@@ -274,14 +273,14 @@ func StreamMessages(rawMessages json.RawMessage, toolResults map[string]tooltype
 					}
 				}
 				result := base.ToolResultMessage(toolResultBlock.ToolUseID, "", output.String(), toolResults)
-				result.Role = string(msg.Role)
+				result.Role = messageRole(msg)
 				streamable = append(streamable, result)
 			}
 
 			if thinkingBlock := contentBlock.OfThinking; thinkingBlock != nil && thinkingBlock.Thinking != "" {
 				streamable = append(streamable, StreamableMessage{
 					Kind:    "thinking",
-					Role:    string(msg.Role),
+					Role:    messageRole(msg),
 					Content: thinkingBlock.Thinking,
 				})
 			}
@@ -302,18 +301,18 @@ func ExtractMessages(rawMessages json.RawMessage, toolResults map[string]tooltyp
 	var messages []llm.Message
 	// Convert Anthropic message format to LLM message format
 	for _, msg := range anthropicMessages {
-		for _, contentBlock := range msg.Content {
+		for _, contentBlock := range messageContent(msg) {
 			// Handle text blocks
 			if textBlock := contentBlock.OfText; textBlock != nil {
 				messages = append(messages, llm.Message{
-					Role:    string(msg.Role),
+					Role:    messageRole(msg),
 					Content: textBlock.Text + webSearchCitationLinks(textBlock.Citations),
 				})
 			}
 			if imageBlock := contentBlock.OfImage; imageBlock != nil {
 				if imageText := anthropicImageDisplayString(imageBlock); imageText != "" {
 					messages = append(messages, llm.Message{
-						Role:    string(msg.Role),
+						Role:    messageRole(msg),
 						Content: imageText,
 					})
 				}
@@ -325,7 +324,7 @@ func ExtractMessages(rawMessages json.RawMessage, toolResults map[string]tooltyp
 					continue // Skip if marshaling fails
 				}
 				messages = append(messages, llm.Message{
-					Role:    string(msg.Role),
+					Role:    messageRole(msg),
 					Content: fmt.Sprintf("🔧 Using tool: %s with input: %s", toolUseBlock.Name, string(inputJSON)),
 				})
 			}

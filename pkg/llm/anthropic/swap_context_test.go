@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/anthropics/anthropic-sdk-go"
+	"github.com/anthropics/anthropic-sdk-go/v2"
 	"github.com/jingkaihe/kodelet/pkg/agentenv"
 	"github.com/jingkaihe/kodelet/pkg/llm/base"
 	llmtypes "github.com/jingkaihe/kodelet/pkg/types/llm"
@@ -34,24 +34,9 @@ func TestSwapContext_ReplacesMessages(t *testing.T) {
 
 	// Add some initial messages
 	thread.messages = []anthropic.MessageParam{
-		{
-			Role: anthropic.MessageParamRoleUser,
-			Content: []anthropic.ContentBlockParamUnion{
-				anthropic.NewTextBlock("first message"),
-			},
-		},
-		{
-			Role: anthropic.MessageParamRoleAssistant,
-			Content: []anthropic.ContentBlockParamUnion{
-				anthropic.NewTextBlock("assistant response"),
-			},
-		},
-		{
-			Role: anthropic.MessageParamRoleUser,
-			Content: []anthropic.ContentBlockParamUnion{
-				anthropic.NewTextBlock("second message"),
-			},
-		},
+		anthropic.NewUserMessage(anthropic.NewTextBlock("first message")),
+		anthropic.NewAssistantMessage(anthropic.NewTextBlock("assistant response")),
+		anthropic.NewUserMessage(anthropic.NewTextBlock("second message")),
 	}
 
 	summary := "This is a conversation summary"
@@ -60,11 +45,11 @@ func TestSwapContext_ReplacesMessages(t *testing.T) {
 
 	// Should have exactly one message - the summary
 	assert.Len(t, thread.messages, 1)
-	assert.Equal(t, anthropic.MessageParamRoleUser, thread.messages[0].Role)
+	assert.Equal(t, "user", messageRole(thread.messages[0]))
 
 	// Verify the message content contains the summary
-	require.Len(t, thread.messages[0].Content, 1)
-	textBlock := thread.messages[0].Content[0]
+	require.Len(t, messageContent(thread.messages[0]), 1)
+	textBlock := messageContent(thread.messages[0])[0]
 	require.NotNil(t, textBlock.OfText)
 	assert.Equal(t, summary, textBlock.OfText.Text)
 

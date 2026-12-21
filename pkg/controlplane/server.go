@@ -20,7 +20,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/anthropics/anthropic-sdk-go"
+	"github.com/anthropics/anthropic-sdk-go/v2"
 	"github.com/gorilla/mux"
 	"github.com/jingkaihe/kodelet/pkg/artifacts"
 	chat "github.com/jingkaihe/kodelet/pkg/chat"
@@ -2176,6 +2176,13 @@ func (s *Server) extractOpenAIResponsesInputContent(rawMessage json.RawMessage) 
 	return normalizeWebContent(textParts, contentBlocks), nil
 }
 
+func anthropicMessageContent(message anthropic.MessageParam) []anthropic.ContentBlockParamUnion {
+	if blocks, ok := message.GetContent().AsAny().(*[]anthropic.ContentBlockParamUnion); ok {
+		return *blocks
+	}
+	return nil
+}
+
 // extractAnthropicContent extracts both text content and thinking blocks using Anthropic SDK
 func (s *Server) extractAnthropicContent(rawMessage json.RawMessage) (any, string, []string, error) {
 	// Deserialize single message using the Anthropic SDK
@@ -2189,7 +2196,7 @@ func (s *Server) extractAnthropicContent(rawMessage json.RawMessage) (any, strin
 	var thinkingText string
 	var thinkingTexts []string
 
-	for _, contentBlock := range anthropicMessage.Content {
+	for _, contentBlock := range anthropicMessageContent(anthropicMessage) {
 		// Handle text blocks
 		if textBlock := contentBlock.OfText; textBlock != nil {
 			textParts = append(textParts, textBlock.Text)
@@ -2228,7 +2235,7 @@ func (s *Server) extractAnthropicToolCalls(rawMessage json.RawMessage) ([]WebToo
 
 	var toolCalls []WebToolCall
 
-	for _, contentBlock := range anthropicMessage.Content {
+	for _, contentBlock := range anthropicMessageContent(anthropicMessage) {
 		// Handle tool use blocks using SDK accessors
 		if toolUseBlock := contentBlock.OfToolUse; toolUseBlock != nil {
 			// Convert input to JSON string using SDK field

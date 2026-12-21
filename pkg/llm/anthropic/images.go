@@ -3,7 +3,7 @@ package anthropic
 import (
 	"context"
 
-	"github.com/anthropics/anthropic-sdk-go"
+	"github.com/anthropics/anthropic-sdk-go/v2"
 
 	"github.com/jingkaihe/kodelet/pkg/logger"
 	"github.com/jingkaihe/kodelet/pkg/vision"
@@ -64,7 +64,7 @@ func fitRequestImages(ctx context.Context, messages []anthropic.MessageParam) {
 func requestImages(messages []anthropic.MessageParam) []*anthropic.ImageBlockParam {
 	var images []*anthropic.ImageBlockParam
 	for _, message := range messages {
-		for _, block := range message.Content {
+		for _, block := range messageContent(message) {
 			if block.OfImage != nil {
 				images = append(images, block.OfImage)
 			}

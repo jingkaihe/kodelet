@@ -3,20 +3,16 @@ package anthropic
 import (
 	"strings"
 
-	"github.com/anthropics/anthropic-sdk-go"
+	"github.com/anthropics/anthropic-sdk-go/v2"
 )
 
+// Model IDs that anthropic-sdk-go v2 no longer defines or has deprecated.
 const (
-	// These model IDs are not yet defined in anthropic-sdk-go v1.84.0.
-	modelClaudeOpus56   anthropic.Model = "claude-opus-5-6"
-	modelClaudeSonnet56 anthropic.Model = "claude-sonnet-5-6"
-	modelClaudeFable52  anthropic.Model = "claude-fable-5-2"
-	modelClaudeMythos52 anthropic.Model = "claude-mythos-5-2"
-
-	modelClaudeMythosPreview   anthropic.Model = "claude-mythos-preview"
-	modelClaude35Haiku         anthropic.Model = "claude-3-5-haiku"
-	modelClaude35Haiku20241022 anthropic.Model = "claude-3-5-haiku-20241022"
-	// Retain supported Sonnet 4.5 IDs despite SDK constant deprecation.
+	modelClaudeOpus45           anthropic.Model = "claude-opus-4-5"
+	modelClaudeOpus4520251101   anthropic.Model = "claude-opus-4-5-20251101"
+	modelClaudeMythosPreview    anthropic.Model = "claude-mythos-preview"
+	modelClaude35Haiku          anthropic.Model = "claude-3-5-haiku"
+	modelClaude35Haiku20241022  anthropic.Model = "claude-3-5-haiku-20241022"
 	modelClaudeSonnet45         anthropic.Model = "claude-sonnet-4-5"
 	modelClaudeSonnet4520250929 anthropic.Model = "claude-sonnet-4-5-20250929"
 )
@@ -33,7 +29,7 @@ type ModelPricing struct {
 
 // ModelPricingMap maps model names to their pricing information
 var ModelPricingMap = map[anthropic.Model]ModelPricing{
-	modelClaudeOpus56: {
+	anthropic.ModelClaudeOpus5_6: {
 		// https://platform.claude.com/docs/en/models/opus-5-6/overview
 		Input:                0.000004,  // $4.00 per million tokens
 		Output:               0.000020,  // $20.00 per million tokens
@@ -42,7 +38,7 @@ var ModelPricingMap = map[anthropic.Model]ModelPricing{
 		PromptCachingRead:    0.0000002, // $0.20 per million tokens
 		ContextWindow:        1_000_000,
 	},
-	modelClaudeSonnet56: {
+	anthropic.ModelClaudeSonnet5_6: {
 		// https://platform.claude.com/docs/en/models/sonnet-5-6/overview
 		Input:                0.000002,  // $2.00 per million tokens
 		Output:               0.000010,  // $10.00 per million tokens
@@ -51,7 +47,7 @@ var ModelPricingMap = map[anthropic.Model]ModelPricing{
 		PromptCachingRead:    0.0000001, // $0.10 per million tokens
 		ContextWindow:        1_000_000,
 	},
-	modelClaudeFable52: {
+	anthropic.ModelClaudeFable5_2: {
 		// https://platform.claude.com/docs/en/models/fable-5-2/overview
 		Input:                0.000008,  // $8.00 per million tokens
 		Output:               0.000040,  // $40.00 per million tokens
@@ -60,7 +56,7 @@ var ModelPricingMap = map[anthropic.Model]ModelPricing{
 		PromptCachingRead:    0.0000002, // $0.20 per million tokens
 		ContextWindow:        1_000_000,
 	},
-	modelClaudeMythos52: {
+	anthropic.ModelClaudeMythos5_2: {
 		// https://platform.claude.com/docs/en/models/mythos-5-2/overview
 		Input:                0.000008,  // $8.00 per million tokens
 		Output:               0.000040,  // $40.00 per million tokens
@@ -159,7 +155,7 @@ var ModelPricingMap = map[anthropic.Model]ModelPricing{
 		PromptCachingRead:    0.0000003,  // $0.30 per million tokens
 		ContextWindow:        200_000,
 	},
-	anthropic.ModelClaudeOpus4_5_20251101: {
+	modelClaudeOpus4520251101: {
 		Input:                0.000005,   // $5.00 per million tokens
 		Output:               0.000025,   // $25.00 per million tokens
 		PromptCachingWrite5m: 0.00000625, // $6.25 per million tokens
@@ -167,7 +163,7 @@ var ModelPricingMap = map[anthropic.Model]ModelPricing{
 		PromptCachingRead:    0.0000005,  // $0.50 per million tokens
 		ContextWindow:        200_000,
 	},
-	anthropic.ModelClaudeOpus4_5: {
+	modelClaudeOpus45: {
 		Input:                0.000005,   // $5.00 per million tokens
 		Output:               0.000025,   // $25.00 per million tokens
 		PromptCachingWrite5m: 0.00000625, // $6.25 per million tokens
@@ -236,21 +232,21 @@ func getModelPricing(model anthropic.Model) ModelPricing {
 	if strings.Contains(lowerModel, "claude-haiku-5-5") {
 		return ModelPricingMap[anthropic.ModelClaudeHaiku5_5]
 	} else if strings.Contains(lowerModel, "claude-sonnet-5-6") {
-		return ModelPricingMap[modelClaudeSonnet56]
+		return ModelPricingMap[anthropic.ModelClaudeSonnet5_6]
 	} else if strings.Contains(lowerModel, "claude-sonnet-5-5") {
 		return ModelPricingMap[anthropic.ModelClaudeSonnet5_5]
 	} else if strings.Contains(lowerModel, "claude-sonnet-5") {
 		return ModelPricingMap[anthropic.ModelClaudeSonnet5]
 	} else if strings.Contains(lowerModel, "claude-fable-5-2") {
-		return ModelPricingMap[modelClaudeFable52]
+		return ModelPricingMap[anthropic.ModelClaudeFable5_2]
 	} else if strings.Contains(lowerModel, "claude-mythos-5-2") {
-		return ModelPricingMap[modelClaudeMythos52]
+		return ModelPricingMap[anthropic.ModelClaudeMythos5_2]
 	} else if strings.Contains(lowerModel, "claude-fable-5-1") {
 		return ModelPricingMap[anthropic.ModelClaudeFable5_1]
 	} else if strings.Contains(lowerModel, "claude-fable-5") {
 		return ModelPricingMap[anthropic.ModelClaudeFable5]
 	} else if strings.Contains(lowerModel, "claude-opus-5-6") {
-		return ModelPricingMap[modelClaudeOpus56]
+		return ModelPricingMap[anthropic.ModelClaudeOpus5_6]
 	} else if strings.Contains(lowerModel, "claude-opus-5-5") {
 		return ModelPricingMap[anthropic.ModelClaudeOpus5_5]
 	} else if strings.Contains(lowerModel, "claude-opus-5") {
@@ -266,7 +262,7 @@ func getModelPricing(model anthropic.Model) ModelPricing {
 	} else if strings.Contains(lowerModel, "claude-opus-4-6") {
 		return ModelPricingMap[anthropic.ModelClaudeOpus4_6]
 	} else if strings.Contains(lowerModel, "claude-opus-4-5") {
-		return ModelPricingMap[anthropic.ModelClaudeOpus4_5_20251101]
+		return ModelPricingMap[modelClaudeOpus4520251101]
 	} else if strings.Contains(lowerModel, "claude-haiku-4-5") {
 		return ModelPricingMap[anthropic.ModelClaudeHaiku4_5]
 	} else if strings.Contains(lowerModel, "claude-3-5-haiku") {

@@ -6,7 +6,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/anthropics/anthropic-sdk-go"
+	"github.com/anthropics/anthropic-sdk-go/v2"
 	"github.com/pkg/errors"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -62,19 +62,19 @@ func TestDeserializeMessages(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, messages, 4)
 
-	assert.Equal(t, anthropic.MessageParamRoleUser, messages[0].Role)
-	require.Len(t, messages[0].Content, 1)
-	prompt := messages[0].Content[0].OfText
+	assert.Equal(t, "user", messageRole(messages[0]))
+	require.Len(t, messageContent(messages[0]), 1)
+	prompt := messageContent(messages[0])[0].OfText
 	require.NotNil(t, prompt)
 	assert.Equal(t, "text", string(prompt.Type))
 	assert.Equal(t, "ls -la", prompt.Text)
 	assert.Equal(t, "ephemeral", string(prompt.CacheControl.Type))
 
-	assert.Equal(t, anthropic.MessageParamRoleAssistant, messages[1].Role)
-	require.Len(t, messages[1].Content, 2)
-	require.NotNil(t, messages[1].Content[0].OfText)
-	assert.Equal(t, "Listing files.", messages[1].Content[0].OfText.Text)
-	call := messages[1].Content[1].OfToolUse
+	assert.Equal(t, "assistant", messageRole(messages[1]))
+	require.Len(t, messageContent(messages[1]), 2)
+	require.NotNil(t, messageContent(messages[1])[0].OfText)
+	assert.Equal(t, "Listing files.", messageContent(messages[1])[0].OfText.Text)
+	call := messageContent(messages[1])[1].OfToolUse
 	require.NotNil(t, call)
 	assert.Equal(t, "call-1", call.ID)
 	assert.Equal(t, "bash", call.Name)
@@ -84,9 +84,9 @@ func TestDeserializeMessages(t *testing.T) {
 		"timeout":     float64(10),
 	}, call.Input)
 
-	assert.Equal(t, anthropic.MessageParamRoleUser, messages[2].Role)
-	require.Len(t, messages[2].Content, 1)
-	result := messages[2].Content[0].OfToolResult
+	assert.Equal(t, "user", messageRole(messages[2]))
+	require.Len(t, messageContent(messages[2]), 1)
+	result := messageContent(messages[2])[0].OfToolResult
 	require.NotNil(t, result)
 	assert.Equal(t, call.ID, result.ToolUseID)
 	assert.False(t, result.IsError.Value)
@@ -94,8 +94,8 @@ func TestDeserializeMessages(t *testing.T) {
 	require.NotNil(t, result.Content[0].OfText)
 	assert.Equal(t, "/root/foo/bar", result.Content[0].OfText.Text)
 
-	assert.Equal(t, anthropic.MessageParamRoleAssistant, messages[3].Role)
-	assert.Empty(t, messages[3].Content, "deserialization must not clean the history")
+	assert.Equal(t, "assistant", messageRole(messages[3]))
+	assert.Empty(t, messageContent(messages[3]), "deserialization must not clean the history")
 }
 
 func TestSaveConversationMessageCleanup(t *testing.T) {
@@ -241,10 +241,10 @@ func TestSavePendingUserMessageRestoresLiveHistory(t *testing.T) {
 			saved, err := DeserializeMessages(store.SavedRecords[0].RawMessages)
 			require.NoError(t, err)
 			require.Len(t, saved, 2)
-			require.Len(t, saved[1].Content, 2)
-			require.NotNil(t, saved[1].Content[0].OfImage)
-			require.NotNil(t, saved[1].Content[1].OfText)
-			assert.Equal(t, "pending", saved[1].Content[1].OfText.Text)
+			require.Len(t, messageContent(saved[1]), 2)
+			require.NotNil(t, messageContent(saved[1])[0].OfImage)
+			require.NotNil(t, messageContent(saved[1])[1].OfText)
+			assert.Equal(t, "pending", messageContent(saved[1])[1].OfText.Text)
 			assert.Equal(t, "checkpoint", store.SavedRecords[0].ID)
 			assert.Equal(t, "previous", conversations.AutomaticConversationName(thread.GetMetadata()), "checkpoint naming retains its existing live metadata update")
 		})
@@ -299,13 +299,13 @@ func TestForkConversationSnapshotsLiveContextWithoutMutatingParent(t *testing.T)
 	var savedMessages []anthropic.MessageParam
 	require.NoError(t, json.Unmarshal(store.SavedRecords[0].RawMessages, &savedMessages))
 	require.Len(t, savedMessages, 2)
-	assert.Equal(t, anthropic.MessageParamRoleUser, savedMessages[0].Role)
-	require.Len(t, savedMessages[1].Content, 2)
-	require.NotNil(t, savedMessages[1].Content[0].OfThinking)
-	assert.Equal(t, "I should delegate this investigation.", savedMessages[1].Content[0].OfThinking.Thinking)
-	require.NotNil(t, savedMessages[1].Content[1].OfText)
-	assert.Equal(t, "I will inspect the implementation.", savedMessages[1].Content[1].OfText.Text)
-	for _, contentBlock := range savedMessages[1].Content {
+	assert.Equal(t, "user", messageRole(savedMessages[0]))
+	require.Len(t, messageContent(savedMessages[1]), 2)
+	require.NotNil(t, messageContent(savedMessages[1])[0].OfThinking)
+	assert.Equal(t, "I should delegate this investigation.", messageContent(savedMessages[1])[0].OfThinking.Thinking)
+	require.NotNil(t, messageContent(savedMessages[1])[1].OfText)
+	assert.Equal(t, "I will inspect the implementation.", messageContent(savedMessages[1])[1].OfText.Text)
+	for _, contentBlock := range messageContent(savedMessages[1]) {
 		assert.Nil(t, contentBlock.OfToolUse)
 	}
 	assert.Zero(t, store.SavedRecords[0].Usage.InputTokens)
@@ -463,7 +463,7 @@ func TestCleanupPreservesAdaptiveThinkingFinalAnswer(t *testing.T) {
 	cleaned := cleanedAnthropicMessages(messages)
 
 	require.Len(t, cleaned, 2)
-	blocks := cleaned[1].Content
+	blocks := messageContent(cleaned[1])
 	require.Len(t, blocks, 2)
 	require.NotNil(t, blocks[0].OfThinking)
 	require.NotNil(t, blocks[1].OfText)
@@ -472,18 +472,25 @@ func TestCleanupPreservesAdaptiveThinkingFinalAnswer(t *testing.T) {
 }
 
 func TestCleanupDoesNotMutateInputSlice(t *testing.T) {
-	messages := []anthropic.MessageParam{
-		anthropic.NewUserMessage(anthropic.NewTextBlock("hello")),
-		anthropic.NewAssistantMessage(anthropic.NewTextBlock(""), anthropic.NewTextBlock("Hi there!")),
+	for name, clean := range map[string]func([]anthropic.MessageParam) []anthropic.MessageParam{
+		"save": cleanedAnthropicMessages,
+		"fork": cleanedAnthropicMessagesForFork,
+	} {
+		t.Run(name, func(t *testing.T) {
+			messages := []anthropic.MessageParam{
+				anthropic.NewUserMessage(anthropic.NewTextBlock("hello")),
+				anthropic.NewAssistantMessage(anthropic.NewTextBlock(""), anthropic.NewTextBlock("Hi there!")),
+			}
+
+			cleaned := clean(messages)
+
+			require.Len(t, cleaned, 2)
+			require.Len(t, messageContent(cleaned[1]), 1)
+			assert.Equal(t, "Hi there!", messageContent(cleaned[1])[0].OfText.Text)
+			require.Len(t, messageContent(messages[1]), 2)
+			assert.Empty(t, messageContent(messages[1])[0].OfText.Text, "input blocks must not be overwritten")
+		})
 	}
-
-	cleaned := cleanedAnthropicMessages(messages)
-
-	require.Len(t, cleaned, 2)
-	require.Len(t, cleaned[1].Content, 1)
-	assert.Equal(t, "Hi there!", cleaned[1].Content[0].OfText.Text)
-	require.Len(t, messages[1].Content, 2)
-	assert.Empty(t, messages[1].Content[0].OfText.Text, "input blocks must not be overwritten")
 }
 
 func TestMessageProjections(t *testing.T) {

@@ -12,8 +12,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/anthropics/anthropic-sdk-go"
-	"github.com/anthropics/anthropic-sdk-go/option"
+	"github.com/anthropics/anthropic-sdk-go/v2"
+	"github.com/anthropics/anthropic-sdk-go/v2/option"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -57,7 +57,7 @@ func TestFitRequestImages(t *testing.T) {
 
 			fitRequestImages(t.Context(), messages)
 
-			assert.Equal(t, tt.directSize, encodedImageSize(t, messages[0].Content[0].OfImage.Source.OfBase64.Data))
+			assert.Equal(t, tt.directSize, encodedImageSize(t, messageContent(messages[0])[0].OfImage.Source.OfBase64.Data))
 			assert.Equal(t, tt.toolSize, encodedImageSize(t, toolImages[0].OfImage.Source.OfBase64.Data))
 			if tt.count == 20 {
 				assert.Equal(t, large, toolImages[0].OfImage.Source.OfBase64.Data)
@@ -75,7 +75,7 @@ func TestFitRequestImages(t *testing.T) {
 
 		fitRequestImages(t.Context(), messages)
 
-		assert.Equal(t, invalid, messages[0].Content[0].OfImage.Source.OfBase64.Data)
+		assert.Equal(t, invalid, messageContent(messages[0])[0].OfImage.Source.OfBase64.Data)
 	})
 }
 
@@ -146,7 +146,7 @@ func TestProcessMessageExchangeFitsResentImagesForManyImageRequests(t *testing.T
 	assert.Equal(
 		t,
 		capturedRequest.Messages[0].Content[0].Source.Data,
-		thread.messages[0].Content[0].OfImage.Source.OfBase64.Data,
+		messageContent(thread.messages[0])[0].OfImage.Source.OfBase64.Data,
 		"the saved conversation keeps the fitted image",
 	)
 }

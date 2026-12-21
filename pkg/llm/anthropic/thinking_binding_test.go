@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/anthropics/anthropic-sdk-go"
-	"github.com/anthropics/anthropic-sdk-go/option"
+	"github.com/anthropics/anthropic-sdk-go/v2"
+	"github.com/anthropics/anthropic-sdk-go/v2/option"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -89,7 +89,7 @@ func newThinkingBindingTestThread(t *testing.T, replies ...thinkingBindingReply)
 		assert.Equal(t, len(replies), calls, "request count")
 	})
 	thread := &Thread{
-		Thread: base.NewThread(llmtypes.Config{Model: modelClaudeOpus56, MaxTokens: 4096}, "conv-binding"),
+		Thread: base.NewThread(llmtypes.Config{Model: anthropic.ModelClaudeOpus5_6, MaxTokens: 4096}, "conv-binding"),
 		client: anthropic.NewClient(
 			option.WithoutEnvironmentDefaults(),
 			option.WithBaseURL(server.URL),
@@ -102,7 +102,7 @@ func newThinkingBindingTestThread(t *testing.T, replies ...thinkingBindingReply)
 
 func adaptiveThinkingParams() anthropic.MessageNewParams {
 	return anthropic.MessageNewParams{
-		Model:     modelClaudeOpus56,
+		Model:     anthropic.ModelClaudeOpus5_6,
 		MaxTokens: 1024,
 		Messages:  []anthropic.MessageParam{anthropic.NewUserMessage(anthropic.NewTextBlock("hello"))},
 		Thinking: anthropic.ThinkingConfigParamUnion{
@@ -215,7 +215,7 @@ func TestNativeCompactionRecoversThinkingPrefixMismatch(t *testing.T) {
 	thread.AddUserMessage(t.Context(), "original question")
 	thread.AddAssistantMessage(t.Context(), "original answer")
 	thread.AddUserMessage(t.Context(), "pending request")
-	params, err := thread.messageParams(modelClaudeOpus56, 4096, "system", llmtypes.MessageOpt{NoToolUse: true})
+	params, err := thread.messageParams(anthropic.ModelClaudeOpus5_6, 4096, "system", llmtypes.MessageOpt{NoToolUse: true})
 	require.NoError(t, err)
 
 	require.NoError(t, thread.compactContextNative(t.Context(), params))

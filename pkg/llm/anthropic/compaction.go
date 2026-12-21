@@ -9,10 +9,10 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/anthropics/anthropic-sdk-go"
-	"github.com/anthropics/anthropic-sdk-go/option"
-	"github.com/anthropics/anthropic-sdk-go/packages/param"
-	"github.com/anthropics/anthropic-sdk-go/packages/ssestream"
+	"github.com/anthropics/anthropic-sdk-go/v2"
+	"github.com/anthropics/anthropic-sdk-go/v2/option"
+	"github.com/anthropics/anthropic-sdk-go/v2/packages/param"
+	"github.com/anthropics/anthropic-sdk-go/v2/packages/ssestream"
 	"github.com/jingkaihe/kodelet/pkg/llm/base"
 	"github.com/jingkaihe/kodelet/pkg/logger"
 	"github.com/jingkaihe/kodelet/pkg/sysprompt"
@@ -340,7 +340,7 @@ func (t *Thread) recordCompactionUsage(
 // of converting it to text or changing every ordinary message to beta types.
 func hasCompactionBlock(messages []anthropic.MessageParam) bool {
 	for _, message := range messages {
-		for _, block := range message.Content {
+		for _, block := range messageContent(message) {
 			raw, _ := block.Overrides()
 			data, ok := raw.(json.RawMessage)
 			if !ok {
