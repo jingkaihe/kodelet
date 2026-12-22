@@ -1,5 +1,11 @@
 # Kodelet
 
+## 0.9.5
+
+Added `gemini-helium` with `minimal` thinking support and changed the default Google Gemini model from `gemini-3.8-flash` to `gemini-4-neon`. Built-in Google models without `minimal` fall back to `low` when `reasoning_effort: minimal` is requested; other models receive it unchanged.
+
+Upgraded `google.golang.org/genai` from `v1.81.0` to `v1.85.0`.
+
 ## 0.9.4
 
 Added `claude-opus-5-6` (now the Anthropic default in `kodelet setup`) and `claude-sonnet-5-6`, with an automatic retry when the API rejects earlier thinking.
