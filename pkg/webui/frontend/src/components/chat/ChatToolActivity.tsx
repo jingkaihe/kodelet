@@ -35,7 +35,7 @@ import ToolImageAttachments, {
   imageAttachmentURL,
 } from '../tool-renderers/ToolImageAttachments';
 import { codeCallStatus, isClockTool, toolLabel, toolOutcome } from '../tool-renderers/toolOutcome';
-import { usedToolsLabel } from './activitySummary';
+import { callKinds } from './activitySummary';
 
 interface ChatToolActivityProps {
   tools: ChatRenderToolCall[];
@@ -609,15 +609,21 @@ const toolGroupKind = (tool: ChatRenderToolCall) => {
   return builtinToolNames.has(name) ? 'tools' : 'extension';
 };
 
+const isRunning = (tool: ChatRenderToolCall): boolean => !!tool.inProgress || !tool.result;
+
 const codeExecutionStatus = (tool: ChatRenderToolCall) => {
   const meta = tool.result?.metadata as CodeExecutionMetadata | undefined;
   const duration =
     meta && Number.isFinite(meta.durationMs) && meta.durationMs >= 0
       ? formatDuration(meta.durationMs * 1_000_000)
       : '';
-  const { details, unknown } = Array.isArray(meta?.calls)
-    ? codeExecutionCallDetails(meta.calls)
+  const calls = Array.isArray(meta?.calls) ? meta.calls : undefined;
+  const { details: counts, unknown } = calls
+    ? codeExecutionCallDetails(calls)
     : { details: [], unknown: false };
+  const kinds = calls && !isRunning(tool) && !toolOutcome(tool.result) ? callKinds(calls) : [];
+  const details: Array<(typeof counts)[number] & ReturnType<typeof callKinds>[number]> =
+    kinds.length > 0 ? [...kinds, ...counts.slice(1)] : [...counts];
   // A script can fail without a failed child, e.g. with a syntax error.
   if (
     tool.result?.success === false &&
@@ -629,12 +635,17 @@ const codeExecutionStatus = (tool: ChatRenderToolCall) => {
   return { duration, details, unknown };
 };
 
+export const EditCounts: React.FC<{ added: number; removed: number }> = ({ added, removed }) => (
+  <>
+    <span className="apply-patch-count-added">+{added}</span>{' '}
+    <span className="apply-patch-count-removed">-{removed}</span>
+  </>
+);
+
 const hasCodeMedia = (tool: ChatRenderToolCall): boolean =>
   !!(tool.result?.metadata as CodeExecutionMetadata | undefined)?.items?.some(
     (item) => item.type === 'image' || item.type === 'artifact'
   );
-
-const isRunning = (tool: ChatRenderToolCall): boolean => !!tool.inProgress || !tool.result;
 
 /** Live progress and inline media stay on screen while their activity run is folded. */
 export const toolGroupStaysVisible = (tools: ChatRenderToolCall[]): boolean => {
@@ -647,9 +658,6 @@ export const toolGroupStaysVisible = (tools: ChatRenderToolCall[]): boolean => {
       tools.some((tool) => galleryImages(tool.result).length > 0))
   );
 };
-
-export const toolGroupRowCount = (tools: ChatRenderToolCall[]): number =>
-  toolGroupKind(tools[0]) === 'file' ? Math.max(1, fileToolChanges(tools[0]).length) : 1;
 
 // Preserve transcript order; only aggregate consecutive calls of the same kind.
 // Finished calls fold away, so a running neighbor must not hold them open.
@@ -733,12 +741,6 @@ const ChatToolActivity: React.FC<ChatToolActivityProps> = ({
         const builtin = commands || kind === 'tools';
         const statuses = group.map(getToolActivityStatus);
         const running = statuses.includes('running');
-        // Once finished, name a script the way its activity run does.
-        const callCount =
-          (toolCall.result?.metadata as CodeExecutionMetadata | undefined)?.calls?.length ?? 0;
-        const codeLabel =
-          codeExecution && !running && callCount > 0 ? usedToolsLabel(callCount) : undefined;
-        const codeDetails = codeLabel ? codeSummary?.details.slice(1) : codeSummary?.details;
         const failedCount = statuses.filter((status) => status === 'failed').length;
         // A script that caught its child's failure still succeeded.
         const failed = codeExecution
@@ -748,7 +750,7 @@ const ChatToolActivity: React.FC<ChatToolActivityProps> = ({
         const description =
           commands && getStringField(parseToolInput(toolCall.input), 'description');
         const summaryText = codeExecution
-          ? codeLabel || 'Code execution'
+          ? 'Code execution'
           : nested
             ? commands && description
               ? `bash · ${collapseWhitespace(description)}`
@@ -805,7 +807,7 @@ const ChatToolActivity: React.FC<ChatToolActivityProps> = ({
                           {codeSummary.duration}
                         </span>
                       ) : null}
-                      {codeDetails?.map((detail, index) => (
+                      {codeSummary.details.map((detail, index) => (
                         <React.Fragment key={detail.text}>
                           {codeSummary.duration || index > 0 ? ' · ' : null}
                           <span
@@ -815,6 +817,12 @@ const ChatToolActivity: React.FC<ChatToolActivityProps> = ({
                             )}
                           >
                             {detail.text}
+                            {detail.edits ? (
+                              <>
+                                {' '}
+                                <EditCounts {...detail.edits} />
+                              </>
+                            ) : null}
                           </span>
                         </React.Fragment>
                       ))}

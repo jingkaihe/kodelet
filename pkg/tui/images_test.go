@@ -128,14 +128,15 @@ func TestTranscriptImageFailures(t *testing.T) {
 		text: "![London Bridge at sunset](/i/" + testShortCode + ")",
 	}}})
 
+	openActivityRuns(&m)
 	m.refreshViewport(true)
 	waitForImages(t, &m, func() bool {
 		return !m.images.sources["chart"].loading && !m.images.sources["broken"].loading && !m.images.sources[testShortCode].loading
 	})
 	m.refreshViewport(true)
 	plain := ansi.Strip(m.viewport.GetContent())
-	assert.Contains(t, plain, "/i/chart\n\n  Image preview unavailable: server returned HTTP 404")
-	assert.Contains(t, plain, "/i/broken\n\n  Image preview unavailable: unsupported image format")
+	assert.Contains(t, plain, "/i/chart\n\n    Image preview unavailable: server returned HTTP 404")
+	assert.Contains(t, plain, "/i/broken\n\n    Image preview unavailable: unsupported image format")
 	assert.Contains(t, plain, "London Bridge at sunset", "a reply image that cannot load keeps its link")
 }
 

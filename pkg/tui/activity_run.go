@@ -11,7 +11,7 @@ import (
 )
 
 // An activity run is the thoughts and tool calls between two agent messages.
-// Once it has more than one finished step, those steps fold behind a summary.
+// Its finished steps fold behind a summary; a lone thought is its own summary.
 
 const activityRunIndent = 2
 
@@ -77,13 +77,14 @@ func (m *model) renderActivityRun(
 	blocks := m.entries[entryIndex].blocks
 	clocks := m.transcriptElapsedClocks
 	steps := m.activitySteps(blocks, start, end)
-	finished := 0
+	finished, finishedTools := 0, false
 	for _, step := range steps {
 		if !step.visible {
 			finished++
+			finishedTools = finishedTools || len(step.groups) > 0
 		}
 	}
-	foldable := finished > 1
+	foldable := finished > 1 || finishedTools
 	open := !foldable || blocks[start].runIsExpanded()
 	indent := 0
 	if foldable {
@@ -214,6 +215,7 @@ func (m *model) renderToolGroup(
 // its scripts made, so the summary reads the same with or without it.
 type activityCounts struct {
 	tools, thoughts int
+	added, removed  int // Lines changed by successful edits.
 	outcomes        renderers.CodeOutcomeCounts
 }
 
@@ -238,11 +240,15 @@ func activityRunSummary(blocks []assistantBlock, steps []activityStep, open bool
 			counts.addTool(tool)
 		}
 	}
-	return toolRenderGroup{
+	summary := toolRenderGroup{
 		changeIndex: -1, codeParent: true, expanded: open,
 		label: counts.label(), hasUnknown: counts.outcomes.Unknown > 0,
-		statusParts: outcomeStatusParts(counts.outcomes),
 	}
+	if counts.added+counts.removed > 0 {
+		summary.statusParts = append(summary.statusParts, renderEditCounts(counts.added, counts.removed))
+	}
+	summary.statusParts = append(summary.statusParts, outcomeStatusParts(counts.outcomes)...)
+	return summary
 }
 
 func (counts *activityCounts) addTool(tool toolCall) {
@@ -250,7 +256,19 @@ func (counts *activityCounts) addTool(tool toolCall) {
 	if tool.structured != nil {
 		tooltypes.ExtractMetadata(tool.structured.Metadata, &meta)
 	}
-	counts.tools += max(1, len(meta.Calls))
+	calls := []toolCall{tool}
+	if len(meta.Calls) > 0 {
+		calls = calls[:0]
+		for _, call := range meta.Calls {
+			calls = append(calls, codeCallTool(call))
+		}
+	}
+	counts.tools += len(calls)
+	for _, call := range calls {
+		edits := toolEdits(call)
+		counts.added += edits.Added
+		counts.removed += edits.Removed
+	}
 	childUnsuccessful := counts.outcomes.Add(meta.Calls)
 	// A script that failed because of its child is one failure, not two.
 	if outcomeLabels[toolOutcome(tool)] != "" || !childUnsuccessful {
@@ -263,19 +281,82 @@ func (counts *activityCounts) addTool(tool toolCall) {
 }
 
 func (counts activityCounts) label() string {
+	tools := fmt.Sprintf("Used %d %s", counts.tools, pluralize(counts.tools, "tool", "tools"))
 	thoughts := fmt.Sprintf("had %d %s", counts.thoughts, pluralize(counts.thoughts, "thought", "thoughts"))
 	switch {
 	case counts.tools == 0:
 		return "H" + thoughts[1:]
 	case counts.thoughts == 0:
-		return usedToolsLabel(counts.tools)
+		return tools
 	default:
-		return usedToolsLabel(counts.tools) + " · " + thoughts
+		return tools + " · " + thoughts
 	}
 }
 
-func usedToolsLabel(count int) string {
-	return fmt.Sprintf("Used %d %s", count, pluralize(count, "tool", "tools"))
+// toolEdits returns the file changes a call made, if any.
+func toolEdits(tool toolCall) diffview.Summary {
+	switch {
+	case tool.failed:
+		return diffview.Summary{}
+	case isApplyPatchTool(tool):
+		return applyPatchSummary(tool)
+	case isFileChangeTool(tool):
+		return fileChangeSummary(tool)
+	default:
+		return diffview.Summary{}
+	}
+}
+
+func renderEditCounts(added, removed int) string {
+	return renderPersistentStyle(diffAddedStyle, fmt.Sprintf("+%d", added)) +
+		renderPersistentStyle(mutedStyle, " ") +
+		renderPersistentStyle(diffRemovedStyle, fmt.Sprintf("-%d", removed))
+}
+
+// callKindParts breaks a finished script's calls down by kind. Failed edits and
+// calls that did not run are left to the outcome counts.
+func callKindParts(calls []tooltypes.CodeExecutionCall) []string {
+	files := map[string]bool{}
+	var added, removed, commands, others int
+	for _, call := range calls {
+		if outcomeLabels[call.Outcome()] != "" {
+			continue
+		}
+		tool := codeCallTool(call)
+		switch {
+		case isBashTool(tool):
+			commands++
+		case isApplyPatchTool(tool), isFileChangeTool(tool):
+			if tool.failed {
+				continue
+			}
+			edits := toolEdits(tool)
+			for _, file := range edits.Files {
+				files[file.Path] = true
+			}
+			if len(edits.Files) == 0 {
+				files[stringField(toolInputFields(tool.input), "file_path")] = true
+			}
+			added += edits.Added
+			removed += edits.Removed
+		default:
+			others++
+		}
+	}
+	var parts []string
+	add := func(count int, verb, singular, plural string) {
+		if count > 0 {
+			text := fmt.Sprintf("%s %d %s", verb, count, pluralize(count, singular, plural))
+			parts = append(parts, renderPersistentStyle(mutedStyle, text))
+		}
+	}
+	add(len(files), "edited", "file", "files")
+	if added+removed > 0 {
+		parts[0] += renderPersistentStyle(mutedStyle, " ") + renderEditCounts(added, removed)
+	}
+	add(commands, "ran", "command", "commands")
+	add(others, "used", "tool", "tools")
+	return parts
 }
 
 func outcomeStatusParts(counts renderers.CodeOutcomeCounts) []string {

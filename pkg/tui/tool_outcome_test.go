@@ -41,6 +41,8 @@ func TestCancellingRunStillReportsUncertainToolResult(t *testing.T) {
 		ToolResult: &tooltypes.StructuredToolResult{ToolName: "bash", Outcome: tooltypes.OutcomeUnknown},
 	}})
 	content, _ := m.renderTranscript()
+	assert.Equal(t, "! Used 1 tool ▸  1 unknown\n", xansi.Strip(content))
+	content, _ = renderSteps(m)
 	assert.Contains(t, xansi.Strip(content), "Bash · Outcome unknown")
 	assert.NotContains(t, content, "Check for side effects before retrying.")
 }
@@ -200,10 +202,9 @@ func TestCodeExecutionOutcomeFolds(t *testing.T) {
 	}
 	result.Success, result.Outcome = false, tooltypes.OutcomeCancelled
 	m.applyChatEvent(chat.ChatEvent{Kind: "tool-result", ToolCallID: "parent", ToolResult: result})
-	content, regions := m.renderTranscript()
+	content, regions := renderSteps(m)
 	require.Len(t, regions, 1)
 	assert.Contains(t, xansi.Strip(content), "! Run code · Cancelled ▸")
-	m.detailRegions = regions
 	require.True(t, m.toggleDetailAt(regions[0].line))
 	content, _ = m.renderTranscript()
 	assert.Contains(t, content, "Wait interrupted by user message ▸")

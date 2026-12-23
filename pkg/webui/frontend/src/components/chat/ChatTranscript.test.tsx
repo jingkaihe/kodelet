@@ -1144,7 +1144,9 @@ describe('ChatTranscript', () => {
         toolsBlock('second', 'file_read'),
       ])
     );
-    await userEvent.click(screen.getByRole('button', { expanded: false }));
+    for (const run of screen.getAllByRole('button', { expanded: false })) {
+      await userEvent.click(run);
+    }
 
     expect(screen.getAllByText('Ran 1 command')).toHaveLength(2);
     expect(screen.getByText('Read file: first.md')).toBeVisible();

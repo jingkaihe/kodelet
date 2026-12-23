@@ -240,15 +240,14 @@ func TestRenderTranscriptImageAttachmentErrors(t *testing.T) {
 				input: `{"artifactId":"internal-artifact"}`, result: structuredToolResultText(result), structured: result,
 			}}}
 			m.entries = []chatEntry{{kind: entryAssistant, blocks: []assistantBlock{block}}}
-			m.refreshViewport(true)
-			content, regions := m.renderTranscript()
+			content, regions := renderSteps(&m)
 			plain := xansi.Strip(content)
 			require.Len(t, regions, 1)
-			assert.Equal(t, tt.header, strings.Split(plain, "\n")[regions[0].line])
+			assert.Equal(t, tt.header, strings.TrimSpace(strings.Split(plain, "\n")[regions[0].line]))
 			if tt.folded {
 				assert.NotContains(t, plain, "Upload interrupted")
 				assert.True(t, m.toggleDetailAt(regions[0].line))
-				content, _ = m.renderTranscript()
+				content, _ = renderSteps(&m)
 				plain = xansi.Strip(content)
 			}
 			if tt.error != "" {
@@ -352,7 +351,7 @@ func TestRenderTranscriptGroupsToolBlocksByType(t *testing.T) {
 	)
 
 	content, _ := m.renderTranscript()
-	assert.Equal(t, "✓ Used 7 tools ▸\n", xansi.Strip(content))
+	assert.Equal(t, "✓ Used 7 tools ▸  +2 -1\n", xansi.Strip(content))
 	openActivityRuns(&m)
 	content, regions := m.renderTranscript()
 
@@ -379,7 +378,7 @@ func TestBrowserDetailsRetainJavaScriptOutputAndFailures(t *testing.T) {
 	assert.True(t, groups[0].markdownBody)
 	assert.Contains(t, groups[0].body, "```javascript\n"+expression)
 	m.entries = []chatEntry{{kind: entryAssistant, blocks: []assistantBlock{block}}}
-	content, _ := m.renderTranscript()
+	content, _ := renderSteps(&m)
 	assert.Contains(t, xansi.Strip(content), "Browser: Run code… ▾")
 	assert.Contains(t, xansi.Strip(content), "  const title = document.title;")
 	assert.NotContains(t, content, "```javascript")
@@ -393,10 +392,10 @@ func TestBrowserDetailsRetainJavaScriptOutputAndFailures(t *testing.T) {
 	}
 	tool.result = structuredToolResultText(tool.structured)
 	m.entries[0].blocks[0].tools[0] = tool
-	content, _ = m.renderTranscript()
-	assert.Equal(t, "✓ Browser: Run code ▸", strings.TrimSpace(xansi.Strip(content)), "completed metadata wins over input and details start collapsed")
+	content, _ = renderSteps(&m)
+	assert.Equal(t, "✓ Used 1 tool ▾\n\n  ✓ Browser: Run code ▸\n", xansi.Strip(content), "completed metadata wins over input and details start collapsed")
 	m.entries[0].blocks[0].tools[0].expanded = true
-	content, _ = m.renderTranscript()
+	content, _ = renderSteps(&m)
 	plain := xansi.Strip(content)
 	assert.Contains(t, plain, "const title = document.title;")
 	assert.Equal(t, 1, strings.Count(plain, `{"value":"Page ready"}`))
@@ -407,7 +406,7 @@ func TestBrowserDetailsRetainJavaScriptOutputAndFailures(t *testing.T) {
 	tool.structured.Success = false
 	tool.structured.Error = "JavaScript evaluation failed: \x1b[2JReferenceError"
 	m.entries[0].blocks[0].tools[0] = tool
-	content, _ = m.renderTranscript()
+	content, _ = renderSteps(&m)
 	plain = xansi.Strip(content)
 	assert.Contains(t, plain, "✗ Browser: Run code ▾")
 	assert.Contains(t, plain, "const title = document.title;")
@@ -419,7 +418,7 @@ func TestBrowserDetailsRetainJavaScriptOutputAndFailures(t *testing.T) {
 		name: "browser", input: `{"action":"stop","sessionId":"session-1"}`,
 		done: true, failed: true, result: "Runner \x1b[2Jdisconnected",
 	}
-	content, _ = m.renderTranscript()
+	content, _ = renderSteps(&m)
 	plain = xansi.Strip(content)
 	assert.Contains(t, plain, "✗ Browser: Stop ▾")
 	assert.Contains(t, plain, "Session: session-1")
@@ -583,7 +582,7 @@ func TestTaskRunPresentationControlsCompactLabel(t *testing.T) {
 	tool := toolCall{name: result.ToolName, structured: result}
 	m.entries = toolTranscript(tool)
 
-	content, _ := m.renderTranscript()
+	content, _ := renderSteps(&m)
 	plain := xansi.Strip(content)
 	assert.Contains(t, plain, "Wait for parser-reviewer… ▾")
 	assert.NotContains(t, plain, "reviewing parser tests")
@@ -594,7 +593,7 @@ func TestTaskRunPresentationControlsCompactLabel(t *testing.T) {
 	snapshot.Status, snapshot.Phase = "completed", "completed"
 	snapshot.Counts.Running = 0
 	m.entries = toolTranscript(tool)
-	content, _ = m.renderTranscript()
+	content, _ = renderSteps(&m)
 	plain = xansi.Strip(content)
 	assert.Contains(t, plain, "Wait for parser-reviewer ▸")
 	assert.NotContains(t, plain, "2 actions")
@@ -610,7 +609,7 @@ func TestRenderTranscriptPreservesIndentedToolOutput(t *testing.T) {
 		expanded: true,
 	})
 
-	content, _ := m.renderTranscript()
+	content, _ := renderSteps(&m)
 	plain := xansi.Strip(content)
 
 	assert.Contains(t, plain, "  pkg/tui/model.go:")
@@ -833,7 +832,7 @@ func TestRenderTranscriptShowsTaskRunProgressAndFinalMarkdown(t *testing.T) {
 	}
 	progress := toolCall{name: "code_search", structured: testTaskRunResult("code_search", snapshot)}
 	m.entries = toolTranscript(progress)
-	content, _ := m.renderTranscript()
+	content, _ := renderSteps(&m)
 	plain := xansi.Strip(content)
 	assert.Contains(t, plain, "⣾ Searching code - 2 actions running… ▾")
 	assert.NotContains(t, plain, "⣾  Searching code - 2 actions running… ▾")
@@ -852,7 +851,7 @@ func TestRenderTranscriptShowsTaskRunProgressAndFinalMarkdown(t *testing.T) {
 	snapshot.Title, snapshot.Detail = "Searched code", ""
 	snapshot.Counts.Running = 0
 	m.entries = toolTranscript(progress)
-	content, _ = m.renderTranscript()
+	content, _ = renderSteps(&m)
 	plain = xansi.Strip(content)
 	assert.Contains(t, plain, "Searched code · 10 actions · 1m 08s")
 	assert.Contains(t, plain, "Findings")
@@ -926,7 +925,7 @@ func TestRenderTranscriptShowsFailedTaskRun(t *testing.T) {
 			result.Error = test.err
 			result.Metadata.(*tooltypes.ExtensionToolMetadata).Output = test.output
 			m.entries = toolTranscript(toolCall{name: test.tool, done: true, failed: true, structured: result})
-			content, _ := m.renderTranscript()
+			content, _ := renderSteps(&m)
 			plain := xansi.Strip(content)
 			assert.Contains(t, plain, test.label)
 			assert.Equal(t, 1, strings.Count(plain, test.err))
@@ -1057,15 +1056,13 @@ func TestRenderTranscriptApplyPatchDiffToggle(t *testing.T) {
 		},
 	})
 
-	m.refreshViewport(true)
-	content, regions := m.renderTranscript()
+	content, regions := renderSteps(&m)
 	require.Len(t, regions, 1)
-	m.detailRegions = regions
 	assert.Contains(t, content, "Edit edit.go")
 	assert.NotContains(t, content, "@@ -1 +1 @@")
 
 	assert.True(t, m.toggleDetailAt(regions[0].line))
-	content, _ = m.renderTranscript()
+	content, _ = renderSteps(&m)
 	assert.Contains(t, content, "@@ -1 +1 @@")
 	assert.Contains(t, content, "-old")
 	assert.Contains(t, content, "+new")
@@ -1092,8 +1089,7 @@ func TestRenderTranscriptFileEditUsesDiffHeaderAndAbsoluteLineGutter(t *testing.
 		},
 	})
 
-	m.refreshViewport(true)
-	content, regions := m.renderTranscript()
+	content, regions := renderSteps(&m)
 	plain := xansi.Strip(content)
 	require.Len(t, regions, 1)
 	assert.Contains(t, plain, "Edit edit.go (+1 -1)")
@@ -1101,7 +1097,7 @@ func TestRenderTranscriptFileEditUsesDiffHeaderAndAbsoluteLineGutter(t *testing.
 	assert.NotContains(t, plain, "@@ -42,3 +42,3 @@")
 
 	assert.True(t, m.toggleDetailAt(regions[0].line))
-	content, _ = m.renderTranscript()
+	content, _ = renderSteps(&m)
 	plain = xansi.Strip(content)
 	assert.Contains(t, plain, "@@ -42,3 +42,3 @@")
 	assert.Contains(t, plain, "42 42 │  before")
@@ -1151,8 +1147,7 @@ func TestRenderTranscriptFileWriteUsesDiffStyle(t *testing.T) {
 				},
 			})
 
-			m.refreshViewport(true)
-			content, regions := m.renderTranscript()
+			content, regions := renderSteps(&m)
 			require.Len(t, regions, 1)
 			plain := xansi.Strip(content)
 			assert.Contains(t, plain, tt.header)
@@ -1162,7 +1157,7 @@ func TestRenderTranscriptFileWriteUsesDiffStyle(t *testing.T) {
 			}
 
 			assert.True(t, m.toggleDetailAt(regions[0].line))
-			content, _ = m.renderTranscript()
+			content, _ = renderSteps(&m)
 			plain = xansi.Strip(content)
 			assert.NotContains(t, plain, `"file_path"`)
 			for _, line := range tt.lines {
@@ -1172,10 +1167,9 @@ func TestRenderTranscriptFileWriteUsesDiffStyle(t *testing.T) {
 				assert.NotContains(t, plain, "@@")
 			}
 
-			m.refreshViewport(true)
-			_, regions = m.renderTranscript()
+			_, regions = renderSteps(&m)
 			assert.True(t, m.toggleDetailAt(regions[0].line))
-			content, _ = m.renderTranscript()
+			content, _ = renderSteps(&m)
 			for _, line := range tt.lines {
 				assert.NotContains(t, xansi.Strip(content), line)
 			}
@@ -1216,8 +1210,7 @@ func TestRenderTranscriptReloadResourcesHasDedicatedRow(t *testing.T) {
 			m := newSizedTestModel(t, Config{}, 100, 30)
 			m.entries = toolTranscript(test.tool)
 
-			m.refreshViewport(true)
-			content, regions := m.renderTranscript()
+			content, regions := renderSteps(&m)
 			plain := xansi.Strip(content)
 			assert.Contains(t, plain, test.header)
 			assert.NotContains(t, plain, "Ran 1 tool")
@@ -1228,7 +1221,7 @@ func TestRenderTranscriptReloadResourcesHasDedicatedRow(t *testing.T) {
 			assert.NotContains(t, plain, test.body, "details stay collapsed")
 			require.Len(t, regions, 1)
 			assert.True(t, m.toggleDetailAt(regions[0].line))
-			content, _ = m.renderTranscript()
+			content, _ = renderSteps(&m)
 			plain = xansi.Strip(content)
 			assert.Contains(t, plain, test.body)
 			assert.NotContains(t, plain, "Tool Result (reload_resources)")
@@ -1269,20 +1262,18 @@ func TestRenderTranscriptFailedFileEditCanBeCollapsed(t *testing.T) {
 		},
 	})
 
-	m.refreshViewport(true)
-	content, regions := m.renderTranscript()
+	content, regions := renderSteps(&m)
 	require.Len(t, regions, 1)
 	assert.NotContains(t, xansi.Strip(content), "failed to write file")
 
 	assert.True(t, m.toggleDetailAt(regions[0].line))
-	content, _ = m.renderTranscript()
+	content, _ = renderSteps(&m)
 	assert.Contains(t, xansi.Strip(content), "failed to write file")
 
-	m.refreshViewport(true)
-	_, regions = m.renderTranscript()
+	_, regions = renderSteps(&m)
 	require.Len(t, regions, 1)
 	assert.True(t, m.toggleDetailAt(regions[0].line))
-	content, _ = m.renderTranscript()
+	content, _ = renderSteps(&m)
 	assert.NotContains(t, xansi.Strip(content), "failed to write file")
 }
 

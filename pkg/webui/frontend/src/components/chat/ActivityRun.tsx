@@ -5,8 +5,8 @@ import { cn } from '../../utils';
 import { summarizeActivity } from './activitySummary';
 import ChatToolActivity, {
   ActivityRunContext,
+  EditCounts,
   groupToolCalls,
-  toolGroupRowCount,
   toolGroupStaysVisible,
 } from './ChatToolActivity';
 
@@ -66,8 +66,8 @@ interface ActivityRunProps {
 }
 
 /**
- * The thoughts and tool calls between two agent messages. Once more than one
- * step has finished, those steps fold behind a one-line summary. Live progress
+ * The thoughts and tool calls between two agent messages. Finished steps fold
+ * behind a one-line summary; a lone thought is its own summary. Live progress
  * and inline media stay visible below it.
  */
 const ActivityRun: React.FC<ActivityRunProps> = ({ blocks, isStreaming, renderThinking }) => {
@@ -75,20 +75,19 @@ const ActivityRun: React.FC<ActivityRunProps> = ({ blocks, isStreaming, renderTh
   const segments = activitySegments(blocks);
   const finishedTools: ChatRenderToolCall[] = [];
   let thoughts = 0;
-  let steps = 0;
+  let thoughtSteps = 0;
   for (const segment of segments) {
     if (segment.type === 'thoughts') {
       thoughts += segment.blocks.length;
-      steps++;
+      thoughtSteps++;
     } else if (segment.type === 'tools') {
       for (const group of groupToolCalls(segment.tools)) {
         if (toolGroupStaysVisible(group)) continue;
         finishedTools.push(...group);
-        steps += toolGroupRowCount(group);
       }
     }
   }
-  const foldable = steps > 1;
+  const foldable = finishedTools.length > 0 || thoughtSteps > 1;
   const folded = foldable && !expanded;
   // Keep a step the user opened on screen when its run would fold.
   const onStepToggle = React.useCallback(
@@ -111,6 +110,9 @@ const ActivityRun: React.FC<ActivityRunProps> = ({ blocks, isStreaming, renderTh
           aria-expanded={expanded}
           aria-label={[
             summary.label,
+            ...(summary.edits
+              ? [`${summary.edits.added} lines added, ${summary.edits.removed} removed`]
+              : []),
             ...outcomes.map(([outcome, count]) => `${count} ${outcome}`),
           ].join(', ')}
           onClick={() => setExpanded(!expanded)}
@@ -125,6 +127,11 @@ const ActivityRun: React.FC<ActivityRunProps> = ({ blocks, isStreaming, renderTh
                 <ChevronRight size={12} />
               </span>
             </span>
+            {summary.edits ? (
+              <span className="tool-summary-status">
+                <EditCounts {...summary.edits} />
+              </span>
+            ) : null}
             {outcomes.map(([outcome, count]) => (
               <span key={outcome} className={cn('tool-summary-status', outcomeClassNames[outcome])}>
                 {count} {outcome}

@@ -511,9 +511,9 @@ export const MixedActivitySpacing: Story = {
       canvasElement.querySelectorAll<HTMLDetailsElement>('.activity-stack > details')
     );
     expect(rows).toHaveLength(8);
-    const summary = within(canvasElement).getByRole('button', { name: /^Used / });
+    const summaries = within(canvasElement).getAllByRole('button', { name: /^Used / });
     expect(rows[0]).not.toBeVisible();
-    await userEvent.click(summary);
+    for (const summary of summaries) await userEvent.click(summary);
     expect(rows[0]).toBeVisible();
     const gap = Number.parseFloat(getComputedStyle(rows[0].parentElement as HTMLElement).rowGap);
     const assertActivityGaps = () => {
@@ -532,10 +532,9 @@ export const MixedActivitySpacing: Story = {
       paragraphGap,
       1
     );
-    expect(rows[7].getBoundingClientRect().top - prose.getBoundingClientRect().bottom).toBeCloseTo(
-      paragraphGap,
-      1
-    );
+    expect(
+      summaries[1].getBoundingClientRect().top - prose.getBoundingClientRect().bottom
+    ).toBeCloseTo(paragraphGap, 1);
     for (const row of [rows[1], rows[2], rows[3], rows[5]]) {
       const summary = row.querySelector('summary') as HTMLElement;
       await userEvent.click(summary);

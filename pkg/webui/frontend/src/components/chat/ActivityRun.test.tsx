@@ -67,9 +67,10 @@ describe('ActivityRun', () => {
     expect(summary()).toHaveAccessibleName('Used 2 tools · had 2 thoughts');
 
     stream({ kind: 'text-delta', delta: 'All good.' }, ...run('three', 'git push'));
-    expect(summary()).toHaveAccessibleName('Used 2 tools · had 2 thoughts');
+    expect(
+      screen.getAllByRole('button', { expanded: false }).map((button) => button.ariaLabel)
+    ).toEqual(['Used 2 tools · had 2 thoughts', 'Used 1 tool']);
     expect(screen.getByText('All good.')).toBeVisible();
-    expect(screen.getAllByText('Ran 1 command')[2]).toBeVisible();
   });
 
   it('keeps steps the user opened on screen and remembers the fold choice', async () => {
@@ -178,11 +179,12 @@ describe('ActivityRun', () => {
   });
 
   it('counts the calls made by code mode', () => {
-    const call = (toolName: string, status: string) => ({
+    const call = (toolName: string, status: string, result?: ToolResult) => ({
       callId: `${toolName}-${status}`,
       toolName,
       status,
       durationMs: 1,
+      result,
     });
     const script = (
       callId: string,
@@ -213,7 +215,14 @@ describe('ActivityRun', () => {
             thought,
             script('first', true, [
               call('bash', 'completed'),
-              call('file_edit', 'completed'),
+              call('file_edit', 'completed', {
+                toolName: 'file_edit',
+                success: true,
+                metadata: {
+                  filePath: 'a.go',
+                  unifiedDiff: '@@ -1 +1,2 @@\n-old\n+new\n+more\n',
+                },
+              }),
               call('web_search', 'completed'),
             ]),
             thought,
@@ -228,7 +237,9 @@ describe('ActivityRun', () => {
         },
       ])
     );
-    expect(summary()).toHaveAccessibleName('Used 7 tools · had 3 thoughts, 3 failed, 1 blocked');
+    expect(summary()).toHaveAccessibleName(
+      'Used 7 tools · had 3 thoughts, 2 lines added, 1 removed, 3 failed, 1 blocked'
+    );
   });
 
   it('keeps generated images visible while their run is folded', () => {

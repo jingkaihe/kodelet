@@ -2,6 +2,7 @@ package tui
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -20,6 +21,16 @@ func openActivityRuns(m *model) {
 			entry.blocks[index].setRunExpanded(true)
 		}
 	}
+}
+
+// renderSteps renders with every run unfolded and returns the steps' regions.
+func renderSteps(m *model) (string, []detailRegion) {
+	openActivityRuns(m)
+	m.refreshViewport(true)
+	content, regions := m.renderTranscript()
+	return content, slices.DeleteFunc(regions, func(region detailRegion) bool {
+		return region.kind == detailActivityRun
+	})
 }
 
 func renderPlainTranscript(m *model) string {
@@ -89,7 +100,7 @@ func TestActivityRunFoldsFinishedStepsWhileStreaming(t *testing.T) {
 	m.applyChatEvent(start)
 	m.applyChatEvent(finish)
 	assert.Equal(t,
-		"✓ Used 2 tools · had 2 thoughts ▸\n\nAll good.\n\n✓ Ran 1 command ▸\n",
+		"✓ Used 2 tools · had 2 thoughts ▸\n\nAll good.\n\n✓ Used 1 tool ▸\n",
 		renderPlainTranscript(&m), "agent text separates runs",
 	)
 }
@@ -258,7 +269,7 @@ func TestFoldChoicesSurviveHistoryReload(t *testing.T) {
 
 	clickTranscript(t, &m, "Had 1 Thought")
 	clickTranscript(t, &m, "Used 2 tools ▸")
-	clickTranscript(t, &m, "Used 1 tool ▸")
+	clickTranscript(t, &m, "Code execution ▸")
 	clickTranscript(t, &m, "Code ▸")
 	content = reload()
 	assert.Equal(t, 1, strings.Count(content, "Plan the change"), "a repeated thought keeps its own state")
@@ -337,7 +348,13 @@ func TestActivityRunSummaryCountsCodeModeCalls(t *testing.T) {
 		thought,
 		script(false,
 			tooltypes.CodeExecutionCall{ToolName: "bash", Status: "completed"},
-			tooltypes.CodeExecutionCall{ToolName: "file_edit", Status: "completed"},
+			tooltypes.CodeExecutionCall{
+				ToolName: "file_edit", Status: "completed",
+				Result: &tooltypes.StructuredToolResult{
+					ToolName: "file_edit", Success: true,
+					Metadata: tooltypes.FileEditMetadata{FilePath: "a.go", UnifiedDiff: "@@ -1 +1,2 @@\n-old\n+new\n+more\n"},
+				},
+			},
 			tooltypes.CodeExecutionCall{ToolName: "web_search", Status: "completed"},
 		),
 		thought,
@@ -350,7 +367,7 @@ func TestActivityRunSummaryCountsCodeModeCalls(t *testing.T) {
 		script(true),
 	}}}
 	assert.Equal(t,
-		"✓ Used 7 tools · had 3 thoughts ▸  3 failed · 1 blocked\n",
+		"✓ Used 7 tools · had 3 thoughts ▸  +2 -1 · 3 failed · 1 blocked\n",
 		renderPlainTranscript(&m), "a script without calls counts as one tool",
 	)
 }
