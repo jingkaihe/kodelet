@@ -145,6 +145,87 @@ func (block *assistantBlock) setRunExpanded(expanded bool) {
 	block.runExpanded = &expanded
 }
 
+// transcriptDetail locates a thought, tool call or compaction in a transcript.
+type transcriptDetail struct {
+	key   string // Stable between the live and saved transcript.
+	block *assistantBlock
+	run   *assistantBlock // First block of the enclosing activity run.
+	tool  *toolCall       // Nil unless the detail is a tool call.
+}
+
+// carryDetailState keeps what the user opened when saved history replaces the
+// live transcript at the end of a turn.
+func carryDetailState(history, current []chatEntry) {
+	live := map[string]transcriptDetail{}
+	for _, detail := range transcriptDetails(current) {
+		live[detail.key] = detail
+	}
+	runs := map[*assistantBlock]bool{}
+	for _, detail := range transcriptDetails(history) {
+		previous, ok := live[detail.key]
+		if !ok {
+			continue
+		}
+		detail.block.expanded = detail.block.expanded || previous.block.expanded
+		runs[detail.run] = runs[detail.run] || previous.run.runIsExpanded()
+		if detail.tool != nil {
+			detail.tool.expanded = previous.tool.expanded
+			detail.tool.expandedChanges = previous.tool.expandedChanges
+			detail.tool.expandedCode = previous.tool.expandedCode
+		}
+	}
+	for run, expanded := range runs {
+		run.setRunExpanded(expanded)
+	}
+}
+
+// transcriptDetails keys calls by ID and thoughts by their text, because saved
+// messages can split a live block in several.
+func transcriptDetails(entries []chatEntry) []transcriptDetail {
+	var details []transcriptDetail
+	thoughts := map[string]int{}
+	for _, entry := range entries {
+		blocks := entry.blocks
+		for start := 0; start < len(blocks); start++ {
+			run := &blocks[start]
+			switch run.kind {
+			case blockCompaction:
+				if run.compaction != nil {
+					details = append(details, transcriptDetail{
+						key: "compaction:" + run.compaction.ID, block: run, run: run,
+					})
+				}
+				continue
+			case blockThoughts, blockTools:
+			default:
+				continue
+			}
+			end := activityRunEnd(blocks, start)
+			for index := start; index < end; index++ {
+				block := &blocks[index]
+				for _, thought := range block.thoughts {
+					// Empty thoughts are not saved; repeated ones differ by order.
+					if text := strings.TrimSpace(thought.text); text != "" {
+						thoughts[text]++
+						details = append(details, transcriptDetail{
+							key: fmt.Sprintf("thought:%d:%s", thoughts[text], text), block: block, run: run,
+						})
+					}
+				}
+				for toolIndex := range block.tools {
+					if tool := &block.tools[toolIndex]; tool.id != "" {
+						details = append(details, transcriptDetail{
+							key: "tool:" + tool.id, block: block, run: run, tool: tool,
+						})
+					}
+				}
+			}
+			start = end - 1
+		}
+	}
+	return details
+}
+
 func hasActiveThought(block assistantBlock) bool {
 	return len(block.thoughts) > 0 && !block.thoughts[len(block.thoughts)-1].done
 }

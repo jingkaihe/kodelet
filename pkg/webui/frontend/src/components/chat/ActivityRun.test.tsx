@@ -1,7 +1,7 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { applyChatStreamEvent } from '../../features/chat/state';
+import { applyChatStreamEvent, conversationToChatMessages } from '../../features/chat/state';
 import type {
   ChatAssistantBlock,
   ChatRenderMessage,
@@ -95,6 +95,86 @@ describe('ActivityRun', () => {
     rerender(transcript(blocks(bash('one', 'pwd'), bash('two', 'ls')), true));
     expect(button).toHaveAccessibleName('Ran 2 commands · 1 thought');
     expect(button).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('keeps opened steps when saved history replaces the live transcript', async () => {
+    const user = userEvent.setup();
+    const calls = ['one', 'two', 'three'].map((id) => bash(id, `echo ${id}`, `${id} output`));
+    const live = (
+      [
+        { kind: 'user-message', content: 'Go' },
+        // Providers can stream a thought without its text, which is not saved.
+        { kind: 'thinking-start' },
+        { kind: 'thinking-end' },
+        { kind: 'text-delta', delta: 'Starting.' },
+        { kind: 'content-end' },
+        ...calls.flatMap((call, index): ChatStreamEvent[] => [
+          { kind: 'thinking-start' },
+          { kind: 'thinking-delta', delta: `Thought ${index}` },
+          { kind: 'thinking-end' },
+          { kind: 'text-delta', delta: `Step ${index}.` },
+          { kind: 'content-end' },
+          { kind: 'tool-use', tool_name: 'bash', tool_call_id: call.callId, input: call.input },
+          { kind: 'tool-result', tool_call_id: call.callId, tool_result: call.result },
+          {
+            kind: 'tool-use',
+            tool_name: 'bash',
+            tool_call_id: `${call.callId}-b`,
+            input: call.input,
+          },
+          { kind: 'tool-result', tool_call_id: `${call.callId}-b`, tool_result: call.result },
+        ]),
+      ] as ChatStreamEvent[]
+    ).reduce<ChatRenderMessage[]>(applyChatStreamEvent, []);
+    const toolCall = (id: string, input: string) => ({
+      id,
+      function: { name: 'bash', arguments: input },
+    });
+    const saved = conversationToChatMessages({
+      id: 'saved',
+      createdAt: '',
+      updatedAt: '',
+      messageCount: 8,
+      messages: [
+        { role: 'user', content: 'Go' },
+        { role: 'assistant', content: 'Starting.' },
+        ...calls.flatMap((call, index) => [
+          {
+            role: 'assistant' as const,
+            content: `Step ${index}.`,
+            thinkingTexts: [`Thought ${index}`],
+            toolCalls: [toolCall(call.callId, call.input)],
+          },
+          // A second provider message continues the same run.
+          {
+            role: 'assistant' as const,
+            content: '',
+            toolCalls: [toolCall(`${call.callId}-b`, call.input)],
+          },
+        ]),
+      ],
+      toolResults: Object.fromEntries(
+        calls.flatMap((call) => [
+          [call.callId, call.result as ToolResult],
+          [`${call.callId}-b`, call.result as ToolResult],
+        ])
+      ),
+    });
+
+    const { rerender } = render(transcript(live, true));
+    const runs = () => screen.getAllByRole('button', { name: 'Ran 2 commands · 1 thought' });
+    expect(runs()).toHaveLength(2);
+    await user.click(runs()[0]);
+    const opened = within(runs()[0].parentElement as HTMLElement);
+    await user.click(opened.getByText('Ran 2 commands'));
+    await user.click(opened.getByText('Had 1 thought'));
+    expect(screen.getAllByText('one output')[0]).toBeVisible();
+
+    rerender(transcript(saved));
+    expect(runs().map((run) => run.getAttribute('aria-expanded'))).toEqual(['true', 'false']);
+    expect(screen.getAllByText('one output')[0]).toBeVisible();
+    expect(screen.queryByText('two output')).not.toBeInTheDocument();
+    expect(screen.getByText('Thought 1')).toBeVisible();
   });
 
   it('counts the calls made by code mode', () => {

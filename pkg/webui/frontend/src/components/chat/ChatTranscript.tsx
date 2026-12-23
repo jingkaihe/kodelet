@@ -302,6 +302,7 @@ const TranscriptMessage = React.memo(
   }) => {
     const renderAssistantBlocks = (blocks: ChatAssistantBlock[]): React.ReactNode[] => {
       const renderedBlocks: React.ReactNode[] = [];
+      let runCount = 0;
 
       for (let blockIndex = 0; blockIndex < blocks.length; blockIndex += 1) {
         const block = blocks[blockIndex];
@@ -362,7 +363,7 @@ const TranscriptMessage = React.memo(
         }
 
         if (block.type === 'thinking' || block.type === 'tools') {
-          const runIndex = blockIndex;
+          const runStart = blockIndex;
           const run: ActivityBlock[] = [block];
           // Models can emit whitespace between calls; it does not end a run.
           for (; blockIndex + 1 < blocks.length; blockIndex += 1) {
@@ -370,9 +371,12 @@ const TranscriptMessage = React.memo(
             if (nextBlock.type === 'thinking' || nextBlock.type === 'tools') run.push(nextBlock);
             else if (!isBlankMessage(nextBlock)) break;
           }
+          // Saved history splits blocks differently than streaming and omits blank
+          // thoughts, so number the remaining runs to keep their fold choices.
+          const saved = run.some((item) => item.type === 'tools' || item.content.trim());
           renderedBlocks.push(
             <ActivityRun
-              key={`activity-${runIndex}`}
+              key={saved ? `activity-${runCount++}` : `blank-activity-${runStart}`}
               blocks={run}
               isStreaming={isStreaming}
               renderThinking={renderThinking}

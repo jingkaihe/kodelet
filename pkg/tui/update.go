@@ -448,6 +448,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 		state.clearActiveAssistantEntry()
+		carryDetailState(history.entries, state.entries)
 		state.entries = mergeAudioTranscript(history.entries, state.entries, msg.captionSeq)
 		state.usage = history.usage
 		state.applyHistoryMetadata(history)

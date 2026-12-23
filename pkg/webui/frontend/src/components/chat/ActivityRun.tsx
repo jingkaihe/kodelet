@@ -18,25 +18,34 @@ type ToolsBlock = Extract<ChatAssistantBlock, { type: 'tools' }>;
 export type ActivityBlock = ThinkingBlock | ToolsBlock;
 
 type Segment =
-  | { type: 'thoughts'; key: number; blocks: ThinkingBlock[] }
-  | { type: 'live-thought'; key: number; block: ThinkingBlock }
-  | { type: 'tools'; key: number; tools: ChatRenderToolCall[] };
+  | { type: 'thoughts'; key: string; blocks: ThinkingBlock[] }
+  | { type: 'live-thought'; key: string; block: ThinkingBlock }
+  | { type: 'tools'; key: string; tools: ChatRenderToolCall[] };
 
-/** Join consecutive blocks of one kind; saved provider messages can split them. */
+/**
+ * Join consecutive blocks of one kind. Saved provider messages can split them,
+ * so keys come from neighboring calls: positions would change, and close every
+ * opened step, when saved history replaces the live transcript.
+ */
 const activitySegments = (blocks: ActivityBlock[]): Segment[] => {
   const segments: Segment[] = [];
-  blocks.forEach((block, key) => {
+  let lastCall = '';
+  blocks.forEach((block, index) => {
     const previous = segments[segments.length - 1];
     if (block.type === 'tools') {
       if (block.tools.length === 0) return;
       if (previous?.type === 'tools') previous.tools = [...previous.tools, ...block.tools];
-      else segments.push({ type: 'tools', key, tools: block.tools });
+      else {
+        const key = `tools-${block.tools[0].callId || index}`;
+        segments.push({ type: 'tools', key, tools: block.tools });
+      }
+      lastCall = block.tools[block.tools.length - 1].callId || String(index);
     } else if (block.inProgress) {
-      segments.push({ type: 'live-thought', key, block });
+      segments.push({ type: 'live-thought', key: `live-thought-${index}`, block });
     } else if (previous?.type === 'thoughts') {
       previous.blocks.push(block);
     } else {
-      segments.push({ type: 'thoughts', key, blocks: [block] });
+      segments.push({ type: 'thoughts', key: `thoughts-${lastCall}`, blocks: [block] });
     }
   });
   return segments;
@@ -226,13 +235,9 @@ const ActivityRun: React.FC<ActivityRunProps> = ({ blocks, isStreaming, renderTh
         <div className="activity-run-steps">
           {segments.map((segment) =>
             segment.type === 'tools' ? (
-              <ChatToolActivity
-                key={`tools-${segment.key}`}
-                tools={segment.tools}
-                folded={folded}
-              />
+              <ChatToolActivity key={segment.key} tools={segment.tools} folded={folded} />
             ) : (
-              <React.Fragment key={`${segment.type}-${segment.key}`}>
+              <React.Fragment key={segment.key}>
                 {renderThinking(segment.type === 'thoughts' ? segment.blocks : [segment.block], {
                   hidden: folded && segment.type === 'thoughts',
                   isStreaming,

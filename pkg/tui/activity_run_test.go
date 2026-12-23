@@ -7,6 +7,7 @@ import (
 
 	xansi "github.com/charmbracelet/x/ansi"
 	chat "github.com/jingkaihe/kodelet/pkg/chat"
+	"github.com/jingkaihe/kodelet/pkg/conversations"
 	tooltypes "github.com/jingkaihe/kodelet/pkg/types/tools"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -128,6 +129,108 @@ func TestActivityRunKeepsFoldChoices(t *testing.T) {
 	m.toggleAllDetails()
 	m.toggleAllDetails()
 	assert.Equal(t, "✓ Ran 2 commands · 1 thought ▸\n", renderPlainTranscript(&m), "collapse-all folds runs again")
+}
+
+func TestFoldChoicesSurviveHistoryReload(t *testing.T) {
+	m := newSizedTestModel(t, Config{ConversationID: "conversation"}, 100, 80)
+	patch := &tooltypes.StructuredToolResult{
+		ToolName: "apply_patch", Success: true,
+		Metadata: tooltypes.ApplyPatchMetadata{Changes: []tooltypes.ApplyPatchChange{
+			{Path: "first.go", Operation: "update", UnifiedDiff: "@@ -1 +1 @@\n-old-first\n+new-first\n"},
+			{Path: "second.go", Operation: "update", UnifiedDiff: "@@ -1 +1 @@\n-old-second\n+new-second\n"},
+		}},
+	}
+	script := &tooltypes.StructuredToolResult{
+		ToolName: "code_execute", Success: true,
+		Metadata: tooltypes.CodeExecutionMetadata{Calls: []tooltypes.CodeExecutionCall{
+			{CallID: "child", ToolName: "file_read", Status: "completed"},
+		}},
+	}
+	oneStart, oneFinish := bashEvents("one", "git status", "clean tree")
+	twoStart, twoFinish := bashEvents("two", "go test", "all passed")
+	var saved []conversations.StreamableMessage
+	apply := func(events ...chat.ChatEvent) {
+		for _, event := range events {
+			m.applyChatEvent(event)
+			message := conversations.StreamableMessage{
+				Kind: event.Kind, Role: "assistant", Content: event.Delta,
+				ToolCallID: event.ToolCallID, ToolName: event.ToolName, Input: event.Input,
+			}
+			switch event.Kind {
+			case "thinking-delta":
+				message.Kind = "thinking"
+			case "text-delta":
+				message.Kind = "text"
+			case "tool-result":
+				payload, err := json.Marshal(event.ToolResult)
+				require.NoError(t, err)
+				message.Content = string(payload)
+			case "tool-use":
+			default:
+				continue
+			}
+			if message.Kind != "thinking" || strings.TrimSpace(message.Content) != "" {
+				saved = append(saved, message)
+			}
+		}
+	}
+	think := func(text string) {
+		apply(
+			chat.ChatEvent{Kind: "thinking-start"},
+			chat.ChatEvent{Kind: "thinking-delta", Delta: text},
+			chat.ChatEvent{Kind: "thinking-end"},
+		)
+	}
+	think("") // Providers can stream a thought without its text.
+	apply(oneStart, oneFinish)
+	think("Plan the change\n")
+	apply(
+		chat.ChatEvent{Kind: "tool-use", ToolCallID: "patch", ToolName: "apply_patch"},
+		chat.ChatEvent{Kind: "tool-result", ToolCallID: "patch", ToolResult: patch},
+		chat.ChatEvent{Kind: "text-delta", Delta: "Now the checks."},
+		twoStart, twoFinish,
+		chat.ChatEvent{Kind: "tool-use", ToolCallID: "script", ToolName: "code_execute", Input: `{"code":"return 42;"}`},
+		chat.ChatEvent{Kind: "tool-result", ToolCallID: "script", ToolResult: script},
+		chat.ChatEvent{Kind: "text-delta", Delta: "Once more."},
+	)
+	think("Plan the change")
+	apply(chat.ChatEvent{Kind: "tool-use", ToolCallID: "three", ToolName: "bash"})
+	apply(chat.ChatEvent{Kind: "tool-result", ToolCallID: "three", ToolResult: oneFinish.ToolResult})
+
+	reload := func() string {
+		m.streamRunID, m.streamTurn = 1, m.streamTurn+1
+		m.step(conversationHistoryRefreshMsg{
+			runID: 1, turn: m.streamTurn,
+			history: initialHistoryMsg{
+				conversationKey: m.activeConversationKey, conversationID: m.conversationID,
+				loaded: true, entries: entriesFromHistory(saved),
+			},
+		})
+		return renderPlainTranscript(&m)
+	}
+
+	clickTranscript(t, &m, "Edited 2 files")
+	clickTranscript(t, &m, "second.go")
+	content := reload()
+	assert.Contains(t, content, "✓ Edited 2 files · ran 1 command · 1 thought ▾")
+	assert.Contains(t, content, "new-second")
+	assert.NotContains(t, content, "new-first")
+	assert.Contains(t, content, "✓ Ran 1 command · used 1 tool ▸", "runs the user left folded stay folded")
+
+	clickTranscript(t, &m, "Had 1 Thought")
+	clickTranscript(t, &m, "Ran 1 command · used 1 tool")
+	clickTranscript(t, &m, "Code execution")
+	clickTranscript(t, &m, "Code ▸")
+	content = reload()
+	assert.Equal(t, 1, strings.Count(content, "Plan the change"), "a repeated thought keeps its own state")
+	assert.Contains(t, content, "return 42;")
+
+	clickTranscript(t, &m, "Edited 2 files")
+	assert.Contains(t, reload(), "✓ Edited 2 files · ran 1 command · 1 thought ▸")
+	m.toggleAllDetails()
+	expanded := renderPlainTranscript(&m)
+	assert.Contains(t, expanded, "all passed")
+	assert.Equal(t, expanded, reload(), "expand-all survives a reload")
 }
 
 func TestActivityRunSummaryCountsCodeModeCalls(t *testing.T) {
