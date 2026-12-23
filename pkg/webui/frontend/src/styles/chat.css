@@ -235,6 +235,23 @@
   margin-top: 0.25rem;
 }
 
+/* Without touch the button only shows on hover, so float it over the gap below
+   the message. Reserving its row would leave uneven space under agent text. */
+@media not all and (any-pointer: coarse) {
+  .chat-message-actions {
+    position: absolute;
+    top: 100%;
+    right: 0;
+    z-index: 1;
+    margin-top: 0;
+    pointer-events: none;
+  }
+
+  .chat-message-actions .copy-button {
+    background: var(--kodelet-light);
+  }
+}
+
 .chat-message-panel .chat-prose {
   font-family: var(--font-mono);
   font-size: 0.86rem;

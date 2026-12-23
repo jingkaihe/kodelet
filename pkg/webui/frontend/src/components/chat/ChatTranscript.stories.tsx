@@ -524,7 +524,7 @@ export const MixedActivitySpacing: Story = {
       }
     };
     assertActivityGaps();
-    const prose = canvasElement.querySelector('.group\\/message') as HTMLElement;
+    const prose = canvasElement.querySelector('.group\\/message .chat-prose') as HTMLElement;
     const paragraphGap = Number.parseFloat(
       getComputedStyle(canvasElement.ownerDocument.documentElement).fontSize
     );
