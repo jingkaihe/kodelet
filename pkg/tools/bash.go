@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strconv"
@@ -54,6 +55,7 @@ const (
 	bashApproxBytesPerToken = 4
 	bashMinTimeoutSeconds   = int(llmtypes.MinBashTimeout / time.Second)
 	bashToolUpdateInterval  = 100 * time.Millisecond
+	bashOutputDrainTimeout  = time.Second // Bounds reading output after a timeout or cancellation.
 )
 
 // BashTool executes bash commands with timeout support.
@@ -382,12 +384,7 @@ func (b *BashTool) executeForeground(
 		output.onWrite = emitter.markDirty
 	}
 
-	cmd.Stdout = output
-	cmd.Stderr = output
-	err := cmd.Start()
-	if err == nil {
-		err = cmd.Wait()
-	}
+	err := runWithOutput(commandCtx, cmd, output)
 	timedOut := commandCtx.Err() == context.DeadlineExceeded
 	executionTime := time.Since(startTime)
 	completedExecutionTime.Store(int64(executionTime))
@@ -434,6 +431,52 @@ func (b *BashTool) executeForeground(
 	}
 
 	return result
+}
+
+// runWithOutput runs cmd until it exits and its output closes, copying stdout
+// and stderr to output. cmd must come from exec.CommandContext with ctx.
+//
+// Background processes inherit the output pipe and can hold it open after the
+// shell exits. Waiting for them is deliberate, since they may still be writing,
+// but only until ctx ends. exec.Cmd cannot express that: it stops watching ctx
+// once the shell exits, and WaitDelay also cuts off commands that are not late.
+func runWithOutput(ctx context.Context, cmd *exec.Cmd, output io.Writer) error {
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		return errors.Wrap(err, "failed to create output pipe")
+	}
+	defer reader.Close()
+	cmd.Stdout, cmd.Stderr = writer, writer
+	err = cmd.Start()
+	_ = writer.Close()
+	if err != nil {
+		return err
+	}
+
+	copied := make(chan struct{})
+	go func() {
+		defer close(copied)
+		_, _ = io.Copy(output, reader)
+	}()
+	// Wait reaps the shell, which ends cancellation and frees its process group
+	// ID for reuse. Hold it off so ctx can still stop background processes.
+	select {
+	case <-copied:
+	case <-ctx.Done():
+	}
+	err = cmd.Wait()
+
+	// Canceling kills the process group, which closes the pipe. A process that
+	// left the group survives, so stop reading from it.
+	timer := time.NewTimer(bashOutputDrainTimeout)
+	defer timer.Stop()
+	select {
+	case <-copied:
+	case <-timer.C:
+		_ = reader.Close()
+		<-copied
+	}
+	return err
 }
 
 type bashOutputSnapshot struct {
