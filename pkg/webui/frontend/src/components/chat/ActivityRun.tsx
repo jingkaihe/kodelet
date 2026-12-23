@@ -2,7 +2,7 @@ import { Check, ChevronRight } from 'lucide-react';
 import React from 'react';
 import type { ChatAssistantBlock, ChatRenderToolCall } from '../../types';
 import { cn } from '../../utils';
-import { EditCounts, summarizeActivity } from './activitySummary';
+import { summarizeActivity } from './activitySummary';
 import ChatToolActivity, {
   ActivityRunContext,
   groupToolCalls,
@@ -111,9 +111,6 @@ const ActivityRun: React.FC<ActivityRunProps> = ({ blocks, isStreaming, renderTh
           aria-expanded={expanded}
           aria-label={[
             summary.label,
-            ...(summary.edited
-              ? [`${summary.edits.added} lines added, ${summary.edits.removed} removed`]
-              : []),
             ...outcomes.map(([outcome, count]) => `${count} ${outcome}`),
           ].join(', ')}
           onClick={() => setExpanded(!expanded)}
@@ -128,11 +125,6 @@ const ActivityRun: React.FC<ActivityRunProps> = ({ blocks, isStreaming, renderTh
                 <ChevronRight size={12} />
               </span>
             </span>
-            {summary.edited ? (
-              <span className="tool-summary-status">
-                <EditCounts {...summary.edits} />
-              </span>
-            ) : null}
             {outcomes.map(([outcome, count]) => (
               <span key={outcome} className={cn('tool-summary-status', outcomeClassNames[outcome])}>
                 {count} {outcome}

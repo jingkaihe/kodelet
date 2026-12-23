@@ -213,14 +213,12 @@ func (m *model) renderToolGroup(
 // activityCounts describes what a run did. Code mode is counted by the calls
 // its scripts made, so the summary reads the same with or without it.
 type activityCounts struct {
-	files                               map[string]bool
-	added, removed                      int
-	commands, scripts, others, thoughts int
-	outcomes                            renderers.CodeOutcomeCounts
+	tools, thoughts int
+	outcomes        renderers.CodeOutcomeCounts
 }
 
 func activityRunSummary(blocks []assistantBlock, steps []activityStep, open bool) toolRenderGroup {
-	counts := activityCounts{files: map[string]bool{}}
+	var counts activityCounts
 	previousBlock, previousTool := -1, -1
 	for _, step := range steps {
 		block := blocks[step.blockIndex]
@@ -240,12 +238,11 @@ func activityRunSummary(blocks []assistantBlock, steps []activityStep, open bool
 			counts.addTool(tool)
 		}
 	}
-	summary := toolRenderGroup{
+	return toolRenderGroup{
 		changeIndex: -1, codeParent: true, expanded: open,
 		label: counts.label(), hasUnknown: counts.outcomes.Unknown > 0,
+		statusParts: outcomeStatusParts(counts.outcomes),
 	}
-	summary.statusParts = append(counts.editStatusParts(), outcomeStatusParts(counts.outcomes)...)
-	return summary
 }
 
 func (counts *activityCounts) addTool(tool toolCall) {
@@ -253,88 +250,32 @@ func (counts *activityCounts) addTool(tool toolCall) {
 	if tool.structured != nil {
 		tooltypes.ExtractMetadata(tool.structured.Metadata, &meta)
 	}
+	counts.tools += max(1, len(meta.Calls))
 	childUnsuccessful := counts.outcomes.Add(meta.Calls)
-	for _, call := range meta.Calls {
-		counts.addAction(codeCallTool(call), call.Outcome())
-	}
-	outcome := toolOutcome(tool)
 	// A script that failed because of its child is one failure, not two.
-	if outcomeLabels[outcome] != "" || !childUnsuccessful {
+	if outcomeLabels[toolOutcome(tool)] != "" || !childUnsuccessful {
 		status := "completed"
 		if tool.failed {
 			status = "failed"
 		}
 		counts.outcomes.Add([]tooltypes.CodeExecutionCall{{Status: status, Result: tool.structured}})
 	}
-	if len(meta.Calls) == 0 {
-		counts.addAction(tool, outcome)
-	}
-}
-
-func (counts *activityCounts) addAction(tool toolCall, outcome tooltypes.ToolOutcome) {
-	if outcomeLabels[outcome] != "" {
-		return // Blocked, cancelled and unknown calls are only counted by outcome.
-	}
-	switch {
-	case isBashTool(tool):
-		counts.commands++
-	case isApplyPatchTool(tool), isFileChangeTool(tool):
-		if tool.failed {
-			return
-		}
-		summary := fileChangeSummary(tool)
-		if isApplyPatchTool(tool) {
-			summary = applyPatchSummary(tool)
-		}
-		for _, file := range summary.Files {
-			counts.files[file.Path] = true
-		}
-		if len(summary.Files) == 0 {
-			counts.files[stringField(toolInputFields(tool.input), "file_path")] = true
-		}
-		counts.added += summary.Added
-		counts.removed += summary.Removed
-	case normalizedToolName(tool) == "code_execute":
-		counts.scripts++
-	default:
-		counts.others++
-	}
-}
-
-// describesCalls reports whether the label says more about a script than how
-// many tools it called.
-func (counts activityCounts) describesCalls() bool {
-	return len(counts.files)+counts.commands > 0
-}
-
-func (counts activityCounts) editStatusParts() []string {
-	if counts.added+counts.removed == 0 {
-		return nil
-	}
-	return []string{
-		renderPersistentStyle(diffAddedStyle, fmt.Sprintf("+%d", counts.added)) +
-			renderPersistentStyle(mutedStyle, " ") +
-			renderPersistentStyle(diffRemovedStyle, fmt.Sprintf("-%d", counts.removed)),
-	}
 }
 
 func (counts activityCounts) label() string {
-	var parts []string
-	add := func(count int, verb, singular, plural string) {
-		if count > 0 {
-			parts = append(parts, fmt.Sprintf("%s%d %s", verb, count, pluralize(count, singular, plural)))
-		}
+	thoughts := fmt.Sprintf("had %d %s", counts.thoughts, pluralize(counts.thoughts, "thought", "thoughts"))
+	switch {
+	case counts.tools == 0:
+		return "H" + thoughts[1:]
+	case counts.thoughts == 0:
+		return usedToolsLabel(counts.tools)
+	default:
+		return usedToolsLabel(counts.tools) + " · " + thoughts
 	}
-	add(len(counts.files), "edited ", "file", "files")
-	add(counts.commands, "ran ", "command", "commands")
-	add(counts.others, "used ", "tool", "tools")
-	add(counts.scripts, "", "code execution", "code executions")
-	add(counts.thoughts, "", "thought", "thoughts")
-	if len(parts) == 0 {
-		add(counts.outcomes.Total, "", "tool call", "tool calls")
-	}
-	label := strings.Join(parts, " · ")
-	return strings.ToUpper(label[:1]) + label[1:]
+}
+
+func usedToolsLabel(count int) string {
+	return fmt.Sprintf("Used %d %s", count, pluralize(count, "tool", "tools"))
 }
 
 func outcomeStatusParts(counts renderers.CodeOutcomeCounts) []string {

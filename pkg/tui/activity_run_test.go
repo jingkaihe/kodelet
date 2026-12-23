@@ -69,11 +69,11 @@ func TestActivityRunFoldsFinishedStepsWhileStreaming(t *testing.T) {
 	assert.Contains(t, content, "$ git status")
 
 	m.applyChatEvent(finish)
-	assert.Equal(t, "✓ Ran 1 command · 1 thought ▸\n", renderPlainTranscript(&m))
+	assert.Equal(t, "✓ Used 1 tool · had 1 thought ▸\n", renderPlainTranscript(&m))
 
 	think("Now run the tests")
 	content = renderPlainTranscript(&m)
-	assert.True(t, strings.HasPrefix(content, "✓ Ran 1 command · 1 thought ▸\n\n"))
+	assert.True(t, strings.HasPrefix(content, "✓ Used 1 tool · had 1 thought ▸\n\n"))
 	assert.Contains(t, content, "Thinking… ▾")
 	assert.Contains(t, content, "Now run the tests", "live progress stays visible")
 
@@ -82,23 +82,23 @@ func TestActivityRunFoldsFinishedStepsWhileStreaming(t *testing.T) {
 	start, finish = bashEvents("two", "go test", "ok")
 	m.applyChatEvent(start)
 	m.applyChatEvent(finish)
-	assert.Equal(t, "✓ Ran 2 commands · 2 thoughts ▸\n", renderPlainTranscript(&m), "blank text does not split a run")
+	assert.Equal(t, "✓ Used 2 tools · had 2 thoughts ▸\n", renderPlainTranscript(&m), "blank text does not split a run")
 
 	m.applyChatEvent(chat.ChatEvent{Kind: "text-delta", Delta: "All good."})
 	start, finish = bashEvents("three", "git push", "done")
 	m.applyChatEvent(start)
 	m.applyChatEvent(finish)
 	assert.Equal(t,
-		"✓ Ran 2 commands · 2 thoughts ▸\n\nAll good.\n\n✓ Ran 1 command ▸\n",
+		"✓ Used 2 tools · had 2 thoughts ▸\n\nAll good.\n\n✓ Ran 1 command ▸\n",
 		renderPlainTranscript(&m), "agent text separates runs",
 	)
 }
 
 func TestRunningCallDoesNotHoldFinishedNeighborsOpen(t *testing.T) {
 	for _, tool := range []struct{ name, running, folded string }{
-		{"code_execute", "Code execution ▾", "✓ Ran 2 commands · 1 thought ▸\n"},
-		{"bash", "Running 1 command… ▾", "✓ Ran 2 commands · 1 thought ▸\n"},
-		{"grep_tool", "Running 1 tool… ▾", "✓ Used 2 tools · 1 thought ▸\n"},
+		{"code_execute", "Code execution ▾", "✓ Used 2 tools · had 1 thought ▸\n"},
+		{"bash", "Running 1 command… ▾", "✓ Used 2 tools · had 1 thought ▸\n"},
+		{"grep_tool", "Running 1 tool… ▾", "✓ Used 2 tools · had 1 thought ▸\n"},
 	} {
 		t.Run(tool.name, func(t *testing.T) {
 			m := newSizedTestModel(t, Config{}, 100, 60)
@@ -120,7 +120,7 @@ func TestRunningCallDoesNotHoldFinishedNeighborsOpen(t *testing.T) {
 			start("one")
 			finish("one")
 			folded := renderPlainTranscript(&m)
-			assert.Contains(t, folded, " · 1 thought ▸\n")
+			assert.Contains(t, folded, " · had 1 thought ▸\n")
 
 			start("two")
 			content := renderPlainTranscript(&m)
@@ -143,7 +143,7 @@ func TestActivityRunKeepsFoldChoices(t *testing.T) {
 	m.applyChatEvent(start)
 	m.applyChatEvent(finish)
 	content := renderPlainTranscript(&m)
-	assert.Contains(t, content, "✓ Ran 1 command · 1 thought ▾")
+	assert.Contains(t, content, "✓ Used 1 tool · had 1 thought ▾")
 	assert.Contains(t, content, "Reading this", "folding must not hide a step the user opened")
 
 	clickTranscript(t, &m, "Had 1 Thought")
@@ -151,12 +151,12 @@ func TestActivityRunKeepsFoldChoices(t *testing.T) {
 	assert.NotContains(t, content, "Reading this")
 	assert.Contains(t, content, "  ✓ Ran 1 command ▸", "closing one step leaves its run open")
 
-	clickTranscript(t, &m, "1 thought")
-	assert.Equal(t, "✓ Ran 1 command · 1 thought ▸\n", renderPlainTranscript(&m))
+	clickTranscript(t, &m, "had 1 thought")
+	assert.Equal(t, "✓ Used 1 tool · had 1 thought ▸\n", renderPlainTranscript(&m))
 	start, finish = bashEvents("two", "ls", "file.go")
 	m.applyChatEvent(start)
 	m.applyChatEvent(finish)
-	assert.Equal(t, "✓ Ran 2 commands · 1 thought ▸\n", renderPlainTranscript(&m))
+	assert.Equal(t, "✓ Used 2 tools · had 1 thought ▸\n", renderPlainTranscript(&m))
 
 	m.toggleAllDetails()
 	content = renderPlainTranscript(&m)
@@ -167,7 +167,7 @@ func TestActivityRunKeepsFoldChoices(t *testing.T) {
 	assert.Contains(t, renderPlainTranscript(&m), "$ pwd", "closing the first step keeps an expanded run open")
 	m.toggleAllDetails()
 	m.toggleAllDetails()
-	assert.Equal(t, "✓ Ran 2 commands · 1 thought ▸\n", renderPlainTranscript(&m), "collapse-all folds runs again")
+	assert.Equal(t, "✓ Used 2 tools · had 1 thought ▸\n", renderPlainTranscript(&m), "collapse-all folds runs again")
 }
 
 func TestFoldChoicesSurviveHistoryReload(t *testing.T) {
@@ -248,24 +248,24 @@ func TestFoldChoicesSurviveHistoryReload(t *testing.T) {
 		return renderPlainTranscript(&m)
 	}
 
-	clickTranscript(t, &m, "Edited 2 files")
+	clickTranscript(t, &m, "Used 2 tools · had 2 thoughts")
 	clickTranscript(t, &m, "second.go")
 	content := reload()
-	assert.Contains(t, content, "✓ Edited 2 files · ran 1 command · 1 thought ▾")
+	assert.Contains(t, content, "✓ Used 2 tools · had 1 thought ▾")
 	assert.Contains(t, content, "new-second")
 	assert.NotContains(t, content, "new-first")
-	assert.Contains(t, content, "✓ Ran 1 command · used 1 tool ▸", "runs the user left folded stay folded")
+	assert.Contains(t, content, "✓ Used 2 tools ▸", "runs the user left folded stay folded")
 
 	clickTranscript(t, &m, "Had 1 Thought")
-	clickTranscript(t, &m, "Ran 1 command · used 1 tool")
-	clickTranscript(t, &m, "Code execution")
+	clickTranscript(t, &m, "Used 2 tools ▸")
+	clickTranscript(t, &m, "Used 1 tool ▸")
 	clickTranscript(t, &m, "Code ▸")
 	content = reload()
 	assert.Equal(t, 1, strings.Count(content, "Plan the change"), "a repeated thought keeps its own state")
 	assert.Contains(t, content, "return 42;")
 
-	clickTranscript(t, &m, "Edited 2 files")
-	assert.Contains(t, reload(), "✓ Edited 2 files · ran 1 command · 1 thought ▸")
+	clickTranscript(t, &m, "Used 2 tools · had 1 thought")
+	assert.Contains(t, reload(), "✓ Used 2 tools · had 1 thought ▸")
 	m.toggleAllDetails()
 	expanded := renderPlainTranscript(&m)
 	assert.Contains(t, expanded, "all passed")
@@ -299,11 +299,11 @@ func TestJoiningRunningTurnContinuesItsActivityRun(t *testing.T) {
 			})
 			m.applyChatEvent(start)
 			content := renderPlainTranscript(&m)
-			assert.Contains(t, content, "✓ Ran 1 command · 1 thought ▸")
+			assert.Contains(t, content, "✓ Used 1 tool · had 1 thought ▸")
 			assert.Contains(t, content, "Running 1 command… ▾")
 			m.applyChatEvent(finish)
 			content = renderPlainTranscript(&m)
-			assert.True(t, strings.HasSuffix(content, "Looking.\n\n✓ Ran 2 commands · 1 thought ▸\n"), content)
+			assert.True(t, strings.HasSuffix(content, "Looking.\n\n✓ Used 2 tools · had 1 thought ▸\n"), content)
 
 			m.applyChatEvent(chat.ChatEvent{Kind: "text-delta", Delta: "Fixed."})
 			m.applyChatEvent(chat.ChatEvent{Kind: "user-message", Content: "Thanks"})
@@ -323,12 +323,6 @@ func TestJoiningRunningTurnContinuesItsActivityRun(t *testing.T) {
 
 func TestActivityRunSummaryCountsCodeModeCalls(t *testing.T) {
 	m := newSizedTestModel(t, Config{}, 100, 60)
-	edit := func(path string) *tooltypes.StructuredToolResult {
-		return &tooltypes.StructuredToolResult{
-			ToolName: "file_edit", Success: true,
-			Metadata: tooltypes.FileEditMetadata{FilePath: path, UnifiedDiff: "@@ -1 +1,2 @@\n-old\n+new\n+more\n"},
-		}
-	}
 	script := func(failed bool, calls ...tooltypes.CodeExecutionCall) assistantBlock {
 		return assistantBlock{kind: blockTools, tools: []toolCall{{
 			name: "code_execute", done: true, failed: failed,
@@ -343,29 +337,36 @@ func TestActivityRunSummaryCountsCodeModeCalls(t *testing.T) {
 		thought,
 		script(false,
 			tooltypes.CodeExecutionCall{ToolName: "bash", Status: "completed"},
-			tooltypes.CodeExecutionCall{ToolName: "file_edit", Status: "completed", Result: edit("a.go")},
-			tooltypes.CodeExecutionCall{ToolName: "file_edit", Status: "completed", Result: edit("a.go")},
+			tooltypes.CodeExecutionCall{ToolName: "file_edit", Status: "completed"},
 			tooltypes.CodeExecutionCall{ToolName: "web_search", Status: "completed"},
 		),
 		thought,
 		script(true,
 			tooltypes.CodeExecutionCall{ToolName: "bash", Status: "failed"},
-			tooltypes.CodeExecutionCall{
-				ToolName: "file_edit", Status: "failed", Input: json.RawMessage(`{"file_path":"b.go"}`),
-			},
+			tooltypes.CodeExecutionCall{ToolName: "file_edit", Status: "failed"},
 			tooltypes.CodeExecutionCall{ToolName: "bash", Status: "blocked"},
 		),
 		thought,
 		script(true),
 	}}}
 	assert.Equal(t,
-		"✓ Edited 1 file · ran 2 commands · used 1 tool · 1 code execution · 3 thoughts ▸  +4 -2 · 3\nfailed · 1 blocked\n",
-		renderPlainTranscript(&m), "long summaries wrap between words",
+		"✓ Used 7 tools · had 3 thoughts ▸  3 failed · 1 blocked\n",
+		renderPlainTranscript(&m), "a script without calls counts as one tool",
 	)
 }
 
 func TestActivityRunFitsNarrowTranscript(t *testing.T) {
 	m := newSizedTestModel(t, Config{}, 40, 60)
+	m.applyChatEvent(chat.ChatEvent{Kind: "thinking-start"})
+	m.applyChatEvent(chat.ChatEvent{Kind: "thinking-delta", Delta: strings.Repeat("plan ", 20)})
+	m.applyChatEvent(chat.ChatEvent{Kind: "thinking-end"})
+	for _, id := range []string{"one", "two"} {
+		m.applyChatEvent(chat.ChatEvent{Kind: "tool-result", ToolCallID: id, ToolResult: &tooltypes.StructuredToolResult{
+			ToolName: "bash", Outcome: tooltypes.OutcomeUnknown,
+		}})
+	}
+	assert.Equal(t, "! Used 2 tools · had 1 thought ▸  2\nunknown\n", renderPlainTranscript(&m), "long summaries wrap between words")
+
 	m.entries = toolTranscript(
 		toolCall{name: "bash", input: `{"command":"printf '%s' a-long-command-that-must-wrap-somewhere"}`, done: true, result: strings.Repeat("output ", 20)},
 		toolCall{name: "grep_tool", done: true, result: strings.Repeat("match ", 20)},

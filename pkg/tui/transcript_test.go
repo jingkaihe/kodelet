@@ -34,14 +34,14 @@ func TestRenderTranscriptDetailsAndMouseToggle(t *testing.T) {
 	m.refreshViewport(true)
 	content, regions := m.renderTranscript()
 	require.Len(t, regions, 1)
-	assert.Equal(t, "✓ Ran 1 command · 1 thought ▸\n", xansi.Strip(content))
+	assert.Equal(t, "✓ Used 1 tool · had 1 thought ▸\n", xansi.Strip(content))
 
 	assert.True(t, m.toggleDetailAt(regions[0].line))
 	m.refreshViewport(true)
 	content, regions = m.renderTranscript()
 	require.Len(t, regions, 3)
 	assert.Equal(t,
-		"✓ Ran 1 command · 1 thought ▾\n\n  ✓ Had 1 Thought ▸\n\n  ✓ Ran 1 command ▸\n",
+		"✓ Used 1 tool · had 1 thought ▾\n\n  ✓ Had 1 Thought ▸\n\n  ✓ Ran 1 command ▸\n",
 		xansi.Strip(content),
 	)
 
@@ -352,7 +352,7 @@ func TestRenderTranscriptGroupsToolBlocksByType(t *testing.T) {
 	)
 
 	content, _ := m.renderTranscript()
-	assert.Equal(t, "✓ Edited 4 files · ran 2 commands · used 3 tools ▸  +2 -1\n", xansi.Strip(content))
+	assert.Equal(t, "✓ Used 7 tools ▸\n", xansi.Strip(content))
 	openActivityRuns(&m)
 	content, regions := m.renderTranscript()
 

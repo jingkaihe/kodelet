@@ -114,7 +114,7 @@ func TestCancelActiveRunFinishesActiveBlocks(t *testing.T) {
 	assert.Equal(t, "cancelling", m.status)
 	assert.False(t, hasActiveThought(m.entries[1].blocks[0]))
 	assert.True(t, m.entries[1].blocks[1].tools[0].done)
-	assert.Contains(t, content, "Ran 1 command · 1 thought")
+	assert.Contains(t, content, "Used 1 tool · had 1 thought")
 	assert.NotContains(t, content, "Thinking")
 }
 

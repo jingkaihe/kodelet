@@ -107,7 +107,7 @@ func TestStreamToolOutcomeHeaders(t *testing.T) {
 		})
 	}
 	content, _ := m.renderTranscript()
-	assert.Equal(t, "! 6 tool calls ▸  1 failed · 2 blocked · 2 cancelled · 1 unknown\n", xansi.Strip(content))
+	assert.Equal(t, "! Used 6 tools ▸  1 failed · 2 blocked · 2 cancelled · 1 unknown\n", xansi.Strip(content))
 	openActivityRuns(m)
 	content, _ = m.renderTranscript()
 	plain := xansi.Strip(content)

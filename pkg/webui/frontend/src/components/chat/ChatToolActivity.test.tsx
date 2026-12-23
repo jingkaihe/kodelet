@@ -1,12 +1,7 @@
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import type {
-  BrowserMetadata,
-  ChatRenderToolCall,
-  CodeExecutionMetadata,
-  ToolResult,
-} from '../../types';
+import type { BrowserMetadata, ChatRenderToolCall, ToolResult } from '../../types';
 import ChatToolActivity, {
   ActivityDetails,
   formatToolInputPreview,
@@ -140,7 +135,7 @@ describe('ChatToolActivity', () => {
     const summaries = Array.from(container.querySelectorAll('summary'));
     expect(summaries).toHaveLength(2);
     for (const summary of summaries) {
-      expect(summary).toHaveTextContent(/^Ran 1 command12ms$/);
+      expect(summary).toHaveTextContent(/^Used 1 tool12ms$/);
       expect(summary.closest('details')).not.toHaveAttribute('open');
       expect(summary.querySelector('.lucide-check')).toBeInTheDocument();
       expect(within(summary).getByText('12ms')).toHaveClass('code-execution-duration');
@@ -185,7 +180,7 @@ describe('ChatToolActivity', () => {
     const cards = () => Array.from(container.querySelectorAll('.activity-code-group'));
     const [done, active] = cards();
     expect(done).not.toHaveAttribute('open');
-    expect(done.querySelector('summary')).toHaveTextContent(/^Ran 1 command12ms$/);
+    expect(done.querySelector('summary')).toHaveTextContent(/^Used 1 tool12ms$/);
     expect(active).toHaveAttribute('open');
     expect(active.querySelector('summary .spinner-glyph')).toBeInTheDocument();
     expect(active.querySelector('summary')).toHaveTextContent(
@@ -198,9 +193,7 @@ describe('ChatToolActivity', () => {
       />
     );
     expect(cards()).toEqual([done, active]);
-    expect(active.querySelector('summary')).toHaveTextContent(
-      /^Ran 2 commands2\.400s · 1 blocked$/
-    );
+    expect(active.querySelector('summary')).toHaveTextContent(/^Used 3 tools2\.400s · 1 blocked$/);
     expect(active).not.toHaveAttribute('open');
   });
 
@@ -208,49 +201,21 @@ describe('ChatToolActivity', () => {
     const { container } = render(
       <ChatToolActivity tools={[codeTool('untimed', ['completed'], -1)]} />
     );
-    expect(container.querySelector('summary')).toHaveTextContent(/^Ran 1 command$/);
+    expect(container.querySelector('summary')).toHaveTextContent(/^Used 1 tool$/);
     expect(container.querySelector('.code-execution-duration')).not.toBeInTheDocument();
   });
 
-  it('names what a finished script edited and ran', () => {
-    const script = (calls: CodeExecutionMetadata['calls'], inProgress = false) => (
-      <ChatToolActivity
-        tools={[
-          {
-            callId: 'script',
-            name: 'code_execute',
-            input: '{}',
-            inProgress,
-            result: {
-              toolName: 'code_execute',
-              success: true,
-              metadata: { status: 'completed', durationMs: 12, calls } as CodeExecutionMetadata,
-            },
-          },
-        ]}
-      />
+  it('names a finished script by how many tools it used', () => {
+    const calls = codeTool('script', ['completed', 'completed']);
+    const { container, rerender } = render(
+      <ChatToolActivity tools={[{ ...calls, inProgress: true }]} />
     );
-    const call = (toolName: string, status: string, result?: ToolResult) => ({
-      callId: `${toolName}-${status}`,
-      toolName,
-      status,
-      durationMs: 1,
-      result,
-    });
-    const edit = call('file_edit', 'completed', {
-      toolName: 'file_edit',
-      success: true,
-      metadata: { filePath: 'main.go', unifiedDiff: '@@ -1 +1,2 @@\n-old\n+new\n+more\n' },
-    });
-    const { container, rerender } = render(script([edit, call('web_search', 'completed')], true));
     const summary = () => container.querySelector('summary');
     expect(summary()).toHaveTextContent('Code execution12ms · 2 tool calls');
-    rerender(script([edit, call('web_search', 'completed')]));
-    expect(summary()).toHaveTextContent(/^Edited 1 file · used 1 tool12ms · \+2 -1$/);
-    rerender(script([call('bash', 'completed'), call('file_edit', 'failed')]));
-    expect(summary()).toHaveTextContent(/^Ran 1 command12ms · 1 failed$/);
-    rerender(script([call('web_search', 'completed')]));
-    expect(summary()).toHaveTextContent('Code execution12ms · 1 tool call');
+    rerender(<ChatToolActivity tools={[calls]} />);
+    expect(summary()).toHaveTextContent(/^Used 2 tools12ms$/);
+    rerender(<ChatToolActivity tools={[codeTool('script', [])]} />);
+    expect(summary()).toHaveTextContent('Code execution12ms');
   });
 
   it('retains automatically opened bodies even when closed before the toggle event', () => {

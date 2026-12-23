@@ -35,7 +35,7 @@ import ToolImageAttachments, {
   imageAttachmentURL,
 } from '../tool-renderers/ToolImageAttachments';
 import { codeCallStatus, isClockTool, toolLabel, toolOutcome } from '../tool-renderers/toolOutcome';
-import { EditCounts, summarizeActivity } from './activitySummary';
+import { usedToolsLabel } from './activitySummary';
 
 interface ChatToolActivityProps {
   tools: ChatRenderToolCall[];
@@ -733,10 +733,12 @@ const ChatToolActivity: React.FC<ChatToolActivityProps> = ({
         const builtin = commands || kind === 'tools';
         const statuses = group.map(getToolActivityStatus);
         const running = statuses.includes('running');
-        // Once finished, say what the script did instead of counting its calls.
-        const activity = codeExecution && !running ? summarizeActivity(group) : undefined;
-        const codeActivity = activity?.describesCalls ? activity : undefined;
-        const codeDetails = codeActivity ? codeSummary?.details.slice(1) : codeSummary?.details;
+        // Once finished, name a script the way its activity run does.
+        const callCount =
+          (toolCall.result?.metadata as CodeExecutionMetadata | undefined)?.calls?.length ?? 0;
+        const codeLabel =
+          codeExecution && !running && callCount > 0 ? usedToolsLabel(callCount) : undefined;
+        const codeDetails = codeLabel ? codeSummary?.details.slice(1) : codeSummary?.details;
         const failedCount = statuses.filter((status) => status === 'failed').length;
         // A script that caught its child's failure still succeeded.
         const failed = codeExecution
@@ -746,7 +748,7 @@ const ChatToolActivity: React.FC<ChatToolActivityProps> = ({
         const description =
           commands && getStringField(parseToolInput(toolCall.input), 'description');
         const summaryText = codeExecution
-          ? codeActivity?.label || 'Code execution'
+          ? codeLabel || 'Code execution'
           : nested
             ? commands && description
               ? `bash · ${collapseWhitespace(description)}`
@@ -803,15 +805,9 @@ const ChatToolActivity: React.FC<ChatToolActivityProps> = ({
                           {codeSummary.duration}
                         </span>
                       ) : null}
-                      {codeActivity?.edited ? (
-                        <>
-                          {codeSummary.duration ? ' · ' : null}
-                          <EditCounts {...codeActivity.edits} />
-                        </>
-                      ) : null}
                       {codeDetails?.map((detail, index) => (
                         <React.Fragment key={detail.text}>
-                          {codeSummary.duration || codeActivity?.edited || index > 0 ? ' · ' : null}
+                          {codeSummary.duration || index > 0 ? ' · ' : null}
                           <span
                             className={cn(
                               detail.status === 'failed' && 'code-execution-failure',

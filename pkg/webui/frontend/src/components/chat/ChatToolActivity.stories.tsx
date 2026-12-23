@@ -241,7 +241,7 @@ return "Tests passed and patch applied.";`,
   },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await userEvent.click(canvas.getByText(/ran 1 command/));
+    await userEvent.click(canvas.getByText('Used 2 tools'));
     await userEvent.click(canvas.getByText('Code', { exact: true }));
     await userEvent.click(canvas.getByText('bash · Run focused component tests'));
   },

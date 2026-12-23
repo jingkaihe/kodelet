@@ -50,12 +50,12 @@ describe('ActivityRun', () => {
     expect(screen.getByText('$ git status')).toBeVisible();
 
     stream(finish);
-    expect(summary()).toHaveAccessibleName('Ran 1 command · 1 thought');
+    expect(summary()).toHaveAccessibleName('Used 1 tool · had 1 thought');
     expect(screen.getByText('Had 1 thought')).not.toBeVisible();
     expect(screen.getByText('Ran 1 command')).not.toBeVisible();
 
     stream({ kind: 'thinking-start' }, { kind: 'thinking-delta', delta: 'Now run the tests' });
-    expect(summary()).toHaveAccessibleName('Ran 1 command · 1 thought');
+    expect(summary()).toHaveAccessibleName('Used 1 tool · had 1 thought');
     expect(screen.getByText('Now run the tests')).toBeVisible();
 
     stream(
@@ -64,10 +64,10 @@ describe('ActivityRun', () => {
       { kind: 'content-end' },
       ...run('two', 'go test')
     );
-    expect(summary()).toHaveAccessibleName('Ran 2 commands · 2 thoughts');
+    expect(summary()).toHaveAccessibleName('Used 2 tools · had 2 thoughts');
 
     stream({ kind: 'text-delta', delta: 'All good.' }, ...run('three', 'git push'));
-    expect(summary()).toHaveAccessibleName('Ran 2 commands · 2 thoughts');
+    expect(summary()).toHaveAccessibleName('Used 2 tools · had 2 thoughts');
     expect(screen.getByText('All good.')).toBeVisible();
     expect(screen.getAllByText('Ran 1 command')[2]).toBeVisible();
   });
@@ -82,7 +82,7 @@ describe('ActivityRun', () => {
     await user.click(screen.getByText('Had 1 thought'));
 
     rerender(transcript(blocks(bash('one', 'pwd')), true));
-    const button = screen.getByRole('button', { name: 'Ran 1 command · 1 thought' });
+    const button = screen.getByRole('button', { name: 'Used 1 tool · had 1 thought' });
     expect(button).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByText('Reading this')).toBeVisible();
 
@@ -93,7 +93,7 @@ describe('ActivityRun', () => {
     await user.click(button);
     expect(screen.getByText('Ran 1 command')).not.toBeVisible();
     rerender(transcript(blocks(bash('one', 'pwd'), bash('two', 'ls')), true));
-    expect(button).toHaveAccessibleName('Ran 2 commands · 1 thought');
+    expect(button).toHaveAccessibleName('Used 2 tools · had 1 thought');
     expect(button).toHaveAttribute('aria-expanded', 'false');
   });
 
@@ -162,7 +162,7 @@ describe('ActivityRun', () => {
     });
 
     const { rerender } = render(transcript(live, true));
-    const runs = () => screen.getAllByRole('button', { name: 'Ran 2 commands · 1 thought' });
+    const runs = () => screen.getAllByRole('button', { name: 'Used 2 tools · had 1 thought' });
     expect(runs()).toHaveLength(2);
     await user.click(runs()[0]);
     const opened = within(runs()[0].parentElement as HTMLElement);
@@ -178,18 +178,11 @@ describe('ActivityRun', () => {
   });
 
   it('counts the calls made by code mode', () => {
-    const edit = (path: string): ToolResult => ({
-      toolName: 'file_edit',
-      success: true,
-      metadataType: 'file_edit',
-      metadata: { filePath: path, unifiedDiff: '@@ -1 +1,2 @@\n-old\n+new\n+more\n' },
-    });
-    const call = (toolName: string, status: string, extra = {}) => ({
-      callId: `${toolName}-${status}-${JSON.stringify(extra).length}`,
+    const call = (toolName: string, status: string) => ({
+      callId: `${toolName}-${status}`,
       toolName,
       status,
       durationMs: 1,
-      ...extra,
     });
     const script = (
       callId: string,
@@ -220,14 +213,13 @@ describe('ActivityRun', () => {
             thought,
             script('first', true, [
               call('bash', 'completed'),
-              call('file_edit', 'completed', { result: edit('a.go') }),
-              call('file_edit', 'completed', { result: edit('a.go'), input: {} }),
+              call('file_edit', 'completed'),
               call('web_search', 'completed'),
             ]),
             thought,
             script('second', false, [
               call('bash', 'failed'),
-              call('file_edit', 'failed', { input: { file_path: 'b.go' } }),
+              call('file_edit', 'failed'),
               call('bash', 'blocked'),
             ]),
             thought,
@@ -236,9 +228,7 @@ describe('ActivityRun', () => {
         },
       ])
     );
-    expect(summary()).toHaveAccessibleName(
-      'Edited 1 file · ran 2 commands · used 1 tool · 1 code execution · 3 thoughts, 4 lines added, 2 removed, 3 failed, 1 blocked'
-    );
+    expect(summary()).toHaveAccessibleName('Used 7 tools · had 3 thoughts, 3 failed, 1 blocked');
   });
 
   it('keeps generated images visible while their run is folded', () => {
@@ -276,7 +266,7 @@ describe('ActivityRun', () => {
         },
       ])
     );
-    expect(summary()).toHaveAccessibleName('Ran 1 command · 1 thought');
+    expect(summary()).toHaveAccessibleName('Used 1 tool · had 1 thought');
     expect(screen.getByText('Ran 1 command')).not.toBeVisible();
     expect(screen.getByRole('img', { name: 'chart.png' })).toBeVisible();
   });

@@ -135,12 +135,10 @@ func (m *model) buildCodeExecutionGroups(block assistantBlock, idx int) []toolRe
 		parent.body, parent.wrapBody = sanitizeExtensionTranscriptText(fileChangeErrorText(tool)), true
 	}
 	outcome := toolOutcome(tool)
-	activity := activityCounts{files: map[string]bool{}}
-	activity.addTool(tool)
-	// Once finished, say what the script did instead of counting its calls.
-	described := tool.done && outcomeLabels[outcome] == "" && activity.describesCalls()
-	if described {
-		parent.label = activity.label()
+	// Once finished, name a script the way its activity run does.
+	named := tool.done && outcomeLabels[outcome] == "" && len(meta.Calls) > 0
+	if named {
+		parent.label = usedToolsLabel(len(meta.Calls))
 	}
 	addStatus := func(style lipgloss.Style, text string) {
 		parent.statusParts = append(parent.statusParts, renderPersistentStyle(style, text))
@@ -155,9 +153,7 @@ func (m *model) buildCodeExecutionGroups(block assistantBlock, idx int) []toolRe
 	var counts renderers.CodeOutcomeCounts
 	childFailure := counts.Add(meta.Calls)
 	parent.hasUnknown = counts.Unknown > 0
-	if described {
-		parent.statusParts = append(parent.statusParts, activity.editStatusParts()...)
-	} else if meta.Calls != nil {
+	if !named && meta.Calls != nil {
 		addStatus(mutedStyle, fmt.Sprintf("%d tool %s", counts.Total, pluralize(counts.Total, "call", "calls")))
 	}
 	parent.statusParts = append(parent.statusParts, outcomeStatusParts(counts)...)

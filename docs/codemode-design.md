@@ -320,7 +320,7 @@ Persist ordered typed `items`: `{type: "json", value}`, `{type: "image", artifac
 Example expanded card:
 
 ```text
-▾ Edited 1 file · ran 1 command                1.4s · +3 -1
+▾ Used 2 tools                                 1.4s
     ▸ Code                                     JavaScript and selected output
     ▸ Command                                  completed
     ▸ Edit file: src/example.ts                (+3 -1)

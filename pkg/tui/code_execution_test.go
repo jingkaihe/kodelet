@@ -26,8 +26,8 @@ func TestCodeExecutionParentCard(t *testing.T) {
 	}}
 	groups := m.toolRenderGroups(block)
 	require.Len(t, groups, 2, "code execution must not be folded into adjacent tools")
-	assert.Equal(t, "Code execution", groups[1].label)
-	assert.Contains(t, xansi.Strip(m.renderToolGroupHeader(groups[1])), "✓ Code execution ▸  12ms · 2 tool calls · 1 blocked")
+	assert.Equal(t, "Used 2 tools", groups[1].label)
+	assert.Contains(t, xansi.Strip(m.renderToolGroupHeader(groups[1])), "✓ Used 2 tools ▸  12ms · 1 blocked")
 	assert.Empty(t, groups[1].body)
 	assert.False(t, groups[1].active)
 	block.tools[1].expanded = true
@@ -108,12 +108,12 @@ func TestCodeExecutionNestedFoldsFromHistory(t *testing.T) {
 		t.Fatalf("missing fold %q", key)
 	}
 	assert.NotContains(t, render(), "Run first command")
-	assert.Contains(t, render(), "! Edited 2 files · ran 2 commands · 1 code execution ▸  +2 -2 · 1 unknown")
+	assert.Contains(t, render(), "! Used 5 tools ▸  1 unknown")
 	assert.NotContains(t, render(), "Check for side effects before retrying.")
 	openActivityRuns(&m)
 	toggle("")
 	content := render()
-	assert.Contains(t, content, "! Edited 2 files · ran 2 commands ▾  <1ms · +2 -2 · 1 unknown")
+	assert.Contains(t, content, "! Used 4 tools ▾  <1ms · 1 unknown")
 	assert.Contains(t, content, "✓ Code execution ▸  12ms · 0 tool calls")
 	assert.Contains(t, content, "  ✓ Code ▸")
 	assert.Contains(t, content, "  ✓ bash · Run first command ▸")
@@ -160,9 +160,9 @@ func TestCodeExecutionFailureStatus(t *testing.T) {
 		failed            bool
 		want              string
 	}{
-		{name: "caught child failure", childStatus: "failed", want: "✓ Code execution ▸  12ms · 1 tool call · 1 failed"},
-		{name: "child failure", childStatus: "failed", failed: true, want: "✗ Code execution ▸  12ms · 1 tool call · 1 failed"},
-		{name: "script error", childStatus: "completed", failed: true, want: "✗ Code execution ▸  12ms · 1 tool call · execution failed"},
+		{name: "caught child failure", childStatus: "failed", want: "✓ Used 1 tool ▸  12ms · 1 failed"},
+		{name: "child failure", childStatus: "failed", failed: true, want: "✗ Used 1 tool ▸  12ms · 1 failed"},
+		{name: "script error", childStatus: "completed", failed: true, want: "✗ Used 1 tool ▸  12ms · execution failed"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := newSizedTestModel(t, Config{}, 120, 40)
@@ -184,54 +184,35 @@ func TestCodeExecutionFailureStatus(t *testing.T) {
 	}
 }
 
-func TestCodeExecutionLabelNamesEditsAndCommands(t *testing.T) {
-	bash := tooltypes.CodeExecutionCall{ToolName: "bash", Status: "completed"}
-	edit := tooltypes.CodeExecutionCall{
-		ToolName: "file_edit", Status: "completed",
-		Result: &tooltypes.StructuredToolResult{
-			ToolName: "file_edit", Success: true,
-			Metadata: tooltypes.FileEditMetadata{FilePath: "main.go", UnifiedDiff: "@@ -1 +1,2 @@\n-old\n+new\n+more\n"},
-		},
+func TestCodeExecutionLabel(t *testing.T) {
+	calls := []tooltypes.CodeExecutionCall{
+		{ToolName: "bash", Status: "completed"},
+		{ToolName: "file_edit", Status: "completed"},
 	}
-	failedEdit := tooltypes.CodeExecutionCall{ToolName: "file_edit", Status: "failed"}
-	search := tooltypes.CodeExecutionCall{ToolName: "web_search", Status: "completed"}
 	for _, test := range []struct {
 		name    string
 		active  bool
 		outcome tooltypes.ToolOutcome
-		scripts [][]tooltypes.CodeExecutionCall
+		calls   []tooltypes.CodeExecutionCall
 		want    string
 	}{
-		{name: "command", scripts: [][]tooltypes.CodeExecutionCall{{bash}}, want: "✓ Ran 1 command ▸  12ms"},
+		{name: "finished", calls: calls, want: "✓ Used 2 tools ▸  12ms"},
+		{name: "without calls", want: "✓ Code execution ▸  12ms"},
+		{name: "running", active: true, calls: calls, want: "Code execution ▾  12ms · 2 tool calls"},
 		{
-			name: "edit and search", scripts: [][]tooltypes.CodeExecutionCall{{edit, search}},
-			want: "✓ Edited 1 file · used 1 tool ▸  12ms · +2 -1",
-		},
-		{
-			name: "consecutive scripts", scripts: [][]tooltypes.CodeExecutionCall{{edit}, {bash, failedEdit}},
-			want: "✓ Edited 1 file · ran 1 command ▸  +2 -1 · 1 failed",
-		},
-		{name: "other tools", scripts: [][]tooltypes.CodeExecutionCall{{search}}, want: "✓ Code execution ▸  12ms · 1 tool call"},
-		{name: "failed edit", scripts: [][]tooltypes.CodeExecutionCall{{failedEdit}}, want: "✓ Code execution ▸  12ms · 1 tool call · 1 failed"},
-		{name: "running", active: true, scripts: [][]tooltypes.CodeExecutionCall{{bash}}, want: "Code execution ▾  12ms · 1 tool call"},
-		{
-			name: "cancelled", outcome: tooltypes.OutcomeCancelled, scripts: [][]tooltypes.CodeExecutionCall{{bash}},
-			want: "– Run code · Cancelled ▸  12ms · 1 tool call",
+			name: "cancelled", outcome: tooltypes.OutcomeCancelled, calls: calls,
+			want: "– Run code · Cancelled ▸  12ms · 2 tool calls",
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			m := newSizedTestModel(t, Config{}, 120, 40)
-			var tools []toolCall
-			for _, calls := range test.scripts {
-				tools = append(tools, toolCall{
-					name: "code_execute", done: !test.active,
-					structured: &tooltypes.StructuredToolResult{
-						ToolName: "code_execute", Success: test.outcome == "", Outcome: test.outcome,
-						Metadata: tooltypes.CodeExecutionMetadata{DurationMs: 12, Calls: calls},
-					},
-				})
-			}
-			m.entries = toolTranscript(tools...)
+			m.entries = toolTranscript(toolCall{
+				name: "code_execute", done: !test.active,
+				structured: &tooltypes.StructuredToolResult{
+					ToolName: "code_execute", Success: test.outcome == "", Outcome: test.outcome,
+					Metadata: tooltypes.CodeExecutionMetadata{DurationMs: 12, Calls: test.calls},
+				},
+			})
 			header, _, _ := strings.Cut(renderPlainTranscript(&m), "\n")
 			assert.Equal(t, test.want, strings.TrimPrefix(header, m.spinnerGlyph()+" "))
 		})

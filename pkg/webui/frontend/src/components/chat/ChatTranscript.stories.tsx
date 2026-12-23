@@ -511,7 +511,7 @@ export const MixedActivitySpacing: Story = {
       canvasElement.querySelectorAll<HTMLDetailsElement>('.activity-stack > details')
     );
     expect(rows).toHaveLength(8);
-    const summary = within(canvasElement).getByRole('button', { name: /^Edited 1 file/ });
+    const summary = within(canvasElement).getByRole('button', { name: /^Used / });
     expect(rows[0]).not.toBeVisible();
     await userEvent.click(summary);
     expect(rows[0]).toBeVisible();
