@@ -246,14 +246,7 @@ func activityRunSummary(blocks []assistantBlock, steps []activityStep, open bool
 		changeIndex: -1, codeParent: true, expanded: open,
 		label: counts.label(), hasUnknown: counts.outcomes.Unknown > 0,
 	}
-	if counts.added+counts.removed > 0 {
-		summary.statusParts = append(summary.statusParts,
-			renderPersistentStyle(diffAddedStyle, fmt.Sprintf("+%d", counts.added))+
-				renderPersistentStyle(mutedStyle, " ")+
-				renderPersistentStyle(diffRemovedStyle, fmt.Sprintf("-%d", counts.removed)),
-		)
-	}
-	summary.statusParts = append(summary.statusParts, outcomeStatusParts(counts.outcomes)...)
+	summary.statusParts = append(counts.editStatusParts(), outcomeStatusParts(counts.outcomes)...)
 	return summary
 }
 
@@ -307,6 +300,23 @@ func (counts *activityCounts) addAction(tool toolCall, outcome tooltypes.ToolOut
 		counts.scripts++
 	default:
 		counts.others++
+	}
+}
+
+// describesCalls reports whether the label says more about a script than how
+// many tools it called.
+func (counts activityCounts) describesCalls() bool {
+	return len(counts.files)+counts.commands > 0
+}
+
+func (counts activityCounts) editStatusParts() []string {
+	if counts.added+counts.removed == 0 {
+		return nil
+	}
+	return []string{
+		renderPersistentStyle(diffAddedStyle, fmt.Sprintf("+%d", counts.added)) +
+			renderPersistentStyle(mutedStyle, " ") +
+			renderPersistentStyle(diffRemovedStyle, fmt.Sprintf("-%d", counts.removed)),
 	}
 }
 

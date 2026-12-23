@@ -352,7 +352,7 @@ describe('CodeExecutionRenderer', () => {
     };
     const { container } = render(<ChatToolActivity tools={[tool]} />);
     expect(screen.queryByText('Show raw data')).not.toBeInTheDocument();
-    await user.click(screen.getByText('Code execution'));
+    await user.click(screen.getByText('Edited 1 file · ran 3 commands'));
     expect(screen.queryByText('Selected')).not.toBeInTheDocument();
     await user.click(screen.getByText('Code'));
     expect(container.querySelector('code.language-javascript')).toHaveTextContent(code);
@@ -441,7 +441,7 @@ describe('CodeExecutionRenderer', () => {
     expect(parent).not.toHaveAttribute('open');
     expect(tests).not.toHaveAttribute('open');
     expect(extension).toHaveAttribute('open');
-    await user.click(screen.getByText('Code execution'));
+    await user.click(screen.getByText('Ran 1 command · used 1 tool'));
     expect(parent).toHaveAttribute('open');
     expect(screen.getByText('partial extension')).toBeVisible();
     expect(screen.getByText('tests finished')).not.toBeVisible();

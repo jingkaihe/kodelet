@@ -1,5 +1,6 @@
 import { Copy, ExternalLink as ExternalLinkIcon } from 'lucide-react';
 import type React from 'react';
+import type { ToolResult } from '../../types';
 import { copyToClipboard, escapeUrl } from '../../utils';
 
 // Shared components for tool renderers
@@ -43,6 +44,11 @@ export const parseToolInput = (input?: string): Record<string, unknown> | null =
   } catch {
     return null;
   }
+};
+
+export const getMetadataRecord = (toolResult?: ToolResult): Record<string, unknown> | null => {
+  const metadata = toolResult?.metadata;
+  return metadata && typeof metadata === 'object' ? (metadata as Record<string, unknown>) : null;
 };
 
 export const getStringField = (

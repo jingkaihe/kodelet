@@ -125,6 +125,7 @@ func (m *model) buildCodeExecutionRun(block assistantBlock, start, end int) []to
 		label: fmt.Sprintf("%d code executions", end-start), failed: true,
 	}
 	var counts renderers.CodeOutcomeCounts
+	activity := activityCounts{files: map[string]bool{}}
 	var executionFailures int
 	var durationMs int64
 	timed, hasCalls, hasMedia := true, false, false
@@ -142,12 +143,18 @@ func (m *model) buildCodeExecutionRun(block assistantBlock, start, end int) []to
 				hasMedia = hasMedia || item.Type == "image" || item.Type == "artifact"
 			}
 		}
+		activity.addTool(tool)
 		childFailure := counts.Add(meta.Calls)
 		if tool.failed && toolOutcome(tool) == "" && !childFailure {
 			executionFailures++
 		}
 	}
 	parent.hasUnknown = counts.Unknown > 0
+	// Once finished, say what the scripts did instead of counting their calls.
+	described := !parent.active && activity.describesCalls() && outcomeLabels[toolOutcome(block.tools[start])] == ""
+	if described {
+		parent.label = activity.label()
+	}
 	addStatus := func(style lipgloss.Style, text string) {
 		parent.statusParts = append(parent.statusParts, renderPersistentStyle(style, text))
 	}
@@ -158,7 +165,9 @@ func (m *model) buildCodeExecutionRun(block assistantBlock, start, end int) []to
 		}
 		addStatus(mutedStyle, duration)
 	}
-	if hasCalls {
+	if described {
+		parent.statusParts = append(parent.statusParts, activity.editStatusParts()...)
+	} else if hasCalls {
 		addStatus(mutedStyle, fmt.Sprintf("%d tool %s", counts.Total, pluralize(counts.Total, "call", "calls")))
 	}
 	parent.statusParts = append(parent.statusParts, outcomeStatusParts(counts)...)
@@ -169,6 +178,9 @@ func (m *model) buildCodeExecutionRun(block assistantBlock, start, end int) []to
 		groups := m.buildCodeExecutionToolGroups(block, start, false)
 		groups[0].statusParts = parent.statusParts
 		groups[0].hasUnknown = parent.hasUnknown
+		if described {
+			groups[0].label = parent.label
+		}
 		return groups
 	}
 	first := block.tools[start]

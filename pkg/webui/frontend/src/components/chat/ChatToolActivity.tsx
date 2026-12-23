@@ -1,11 +1,6 @@
 import { Check, ChevronRight, Minus, X } from 'lucide-react';
 import React from 'react';
-import type {
-  ApplyPatchChange,
-  ChatRenderToolCall,
-  CodeExecutionMetadata,
-  ToolResult,
-} from '../../types';
+import type { ApplyPatchChange, ChatRenderToolCall, CodeExecutionMetadata } from '../../types';
 import { cn, formatDuration } from '../../utils';
 import Spinner from '../Spinner';
 import ToolRenderer from '../ToolRenderer';
@@ -16,6 +11,11 @@ import CodeExecutionRenderer, {
   codeExecutionSummary,
 } from '../tool-renderers/CodeExecutionRenderer';
 import {
+  fileToolChanges,
+  getApplyPatchChanges,
+  parseApplyPatchInput,
+} from '../tool-renderers/fileChanges';
+import {
   getExtensionToolPresentation,
   normalizeToolName,
   ReferenceCodeBlock,
@@ -23,13 +23,19 @@ import {
   ReferenceToolKVGrid,
   ReferenceToolNote,
 } from '../tool-renderers/reference';
-import { getStringField, parseToolInput, stringItems } from '../tool-renderers/shared';
+import {
+  getMetadataRecord,
+  getStringField,
+  parseToolInput,
+  stringItems,
+} from '../tool-renderers/shared';
 import { formatTaskRunElapsed, getTaskRunSnapshot } from '../tool-renderers/TaskRunRenderer';
 import ToolImageAttachments, {
   galleryImages,
   imageAttachmentURL,
 } from '../tool-renderers/ToolImageAttachments';
 import { codeCallStatus, isClockTool, toolLabel, toolOutcome } from '../tool-renderers/toolOutcome';
+import { EditCounts, summarizeActivity } from './activitySummary';
 
 interface ChatToolActivityProps {
   tools: ChatRenderToolCall[];
@@ -103,11 +109,6 @@ export const formatToolInputPreview = (input: string): string => {
   return `${formattedInput.slice(0, TOOL_INPUT_PREVIEW_LIMIT).trimEnd()}\n… (${formattedInput.length - TOOL_INPUT_PREVIEW_LIMIT} more characters)`;
 };
 
-const getMetadataRecord = (toolResult?: ToolResult): Record<string, unknown> | null => {
-  const metadata = toolResult?.metadata;
-  return metadata && typeof metadata === 'object' ? (metadata as Record<string, unknown>) : null;
-};
-
 const finiteNumber = (value: unknown) =>
   typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 
@@ -125,41 +126,6 @@ const summarizeList = (items: string[]): string | undefined => {
   }
 
   return `${values[0]} (+${values.length - 1} more)`;
-};
-
-const parseApplyPatchInput = (patchInput: string): ApplyPatchChange[] => {
-  const changes: ApplyPatchChange[] = [];
-
-  patchInput.split('\n').forEach((line) => {
-    const trimmedLine = line.trim();
-
-    const header = /^\*\*\* (Add|Update|Delete) File: /.exec(trimmedLine);
-    if (header) {
-      changes.push({
-        operation: header[1].toLowerCase(),
-        path: trimmedLine.slice(header[0].length).trim(),
-      });
-    } else if (trimmedLine.startsWith('*** Move to: ') && changes.length > 0) {
-      changes[changes.length - 1].movePath = trimmedLine.slice('*** Move to: '.length).trim();
-    }
-  });
-
-  return changes;
-};
-
-const getApplyPatchChanges = (metadata: Record<string, unknown> | null): ApplyPatchChange[] => {
-  const changes = metadata?.changes;
-  if (!Array.isArray(changes) || changes.length === 0) {
-    return [
-      ...stringItems(metadata?.added).map((path) => ({ operation: 'add', path })),
-      ...stringItems(metadata?.modified).map((path) => ({ operation: 'update', path })),
-      ...stringItems(metadata?.deleted).map((path) => ({ operation: 'delete', path })),
-    ];
-  }
-
-  return changes.filter((change): change is ApplyPatchChange =>
-    Boolean(change && typeof change === 'object' && typeof change.path === 'string')
-  );
 };
 
 const summarizePatchChanges = (changes: ApplyPatchChange[]): string | undefined =>
@@ -437,28 +403,6 @@ const ActivitySummaryText: React.FC<{
       ) : null}
     </span>
   );
-};
-
-export const fileToolChanges = (tool: ChatRenderToolCall): ApplyPatchChange[] => {
-  const name = normalizeToolName(tool.name);
-  const input = parseToolInput(tool.input);
-  const metadata = getMetadataRecord(tool.result);
-  if (name === 'apply_patch') {
-    const changes = getApplyPatchChanges(metadata);
-    return changes.length === 0 && (!tool.result?.success || !Array.isArray(metadata?.changes))
-      ? parseApplyPatchInput(getStringField(input, 'input') || tool.input)
-      : changes;
-  }
-  const path = getStringField(metadata, 'filePath') || getStringField(input, 'file_path');
-  return path
-    ? [
-        {
-          path,
-          operation: name === 'file_read' ? 'read' : name === 'file_write' ? 'write' : 'update',
-          unifiedDiff: typeof metadata?.unifiedDiff === 'string' ? metadata.unifiedDiff : undefined,
-        },
-      ]
-    : [];
 };
 
 const FileToolActivity: React.FC<{
@@ -800,6 +744,10 @@ const ChatToolActivity: React.FC<ChatToolActivityProps> = ({
         const builtin = commands || kind === 'tools';
         const statuses = group.map(getToolActivityStatus);
         const running = statuses.includes('running');
+        // Once finished, say what the scripts did instead of counting their calls.
+        const activity = codeExecution && !running ? summarizeActivity(group) : undefined;
+        const codeActivity = activity?.describesCalls ? activity : undefined;
+        const codeDetails = codeActivity ? codeSummary?.details.slice(1) : codeSummary?.details;
         const failedCount = statuses.filter((status) => status === 'failed').length;
         // The group check indicates completion; only wholly failed executions get a cross.
         const failed = codeExecution
@@ -809,9 +757,11 @@ const ChatToolActivity: React.FC<ChatToolActivityProps> = ({
         const description =
           commands && getStringField(parseToolInput(toolCall.input), 'description');
         const summaryText = codeExecution
-          ? codeGroup
-            ? `${group.length} code executions`
-            : 'Code execution'
+          ? codeActivity
+            ? codeActivity.label
+            : codeGroup
+              ? `${group.length} code executions`
+              : 'Code execution'
           : nested
             ? commands && description
               ? `bash · ${collapseWhitespace(description)}`
@@ -868,9 +818,15 @@ const ChatToolActivity: React.FC<ChatToolActivityProps> = ({
                           {codeSummary.duration}
                         </span>
                       ) : null}
-                      {codeSummary.details.map((detail, index) => (
+                      {codeActivity?.edited ? (
+                        <>
+                          {codeSummary.duration ? ' · ' : null}
+                          <EditCounts {...codeActivity.edits} />
+                        </>
+                      ) : null}
+                      {codeDetails?.map((detail, index) => (
                         <React.Fragment key={detail.text}>
-                          {codeSummary.duration || index > 0 ? ' · ' : null}
+                          {codeSummary.duration || codeActivity?.edited || index > 0 ? ' · ' : null}
                           <span
                             className={cn(
                               detail.status === 'failed' && 'code-execution-failure',

@@ -1,13 +1,10 @@
 import { Check, ChevronRight } from 'lucide-react';
 import React from 'react';
-import type { ChatAssistantBlock, ChatRenderToolCall, CodeExecutionMetadata } from '../../types';
+import type { ChatAssistantBlock, ChatRenderToolCall } from '../../types';
 import { cn } from '../../utils';
-import { getFileChangeSummary } from '../tool-renderers/ApplyPatchRenderer';
-import { normalizeToolName } from '../tool-renderers/reference';
-import { codeCallDetails, codeCallStatus, toolOutcome } from '../tool-renderers/toolOutcome';
+import { EditCounts, summarizeActivity } from './activitySummary';
 import ChatToolActivity, {
   ActivityRunContext,
-  fileToolChanges,
   groupToolCalls,
   toolGroupRowCount,
   toolGroupStaysVisible,
@@ -49,91 +46,6 @@ const activitySegments = (blocks: ActivityBlock[]): Segment[] => {
     }
   });
   return segments;
-};
-
-type Outcome = 'failed' | 'blocked' | 'cancelled' | 'unknown';
-
-/**
- * Describe what the finished steps did. Code mode is counted by the calls its
- * scripts made, so the summary reads the same with or without it.
- */
-const summarizeActivity = (tools: ChatRenderToolCall[], thoughts: number) => {
-  const files = new Set<string>();
-  const edits = { added: 0, removed: 0 };
-  const actions = { commands: 0, others: 0, scripts: 0 };
-  const outcomes: Record<Outcome, number> = { failed: 0, blocked: 0, cancelled: 0, unknown: 0 };
-  let total = 0;
-
-  const addAction = (tool: ChatRenderToolCall, failed: boolean) => {
-    // Blocked, cancelled and unknown calls are only counted by outcome.
-    if (toolOutcome(tool.result)) return;
-    const name = normalizeToolName(tool.name);
-    if (name === 'bash') {
-      actions.commands++;
-    } else if (name === 'apply_patch' || name === 'file_edit' || name === 'file_write') {
-      if (failed) return;
-      const changes = fileToolChanges(tool);
-      for (const change of changes) {
-        const { counts } = getFileChangeSummary(change);
-        files.add(change.path);
-        edits.added += counts.added;
-        edits.removed += counts.removed;
-      }
-      if (changes.length === 0) files.add('');
-    } else if (name === 'code_execute') {
-      actions.scripts++;
-    } else {
-      actions.others++;
-    }
-  };
-
-  for (const tool of tools) {
-    const calls =
-      tool.result?.metadataType === 'code_execute' ||
-      normalizeToolName(tool.name) === 'code_execute'
-        ? ((tool.result?.metadata as CodeExecutionMetadata | undefined)?.calls ?? [])
-        : [];
-    let childUnsuccessful = false;
-    for (const call of calls) {
-      total++;
-      const status = codeCallStatus(call);
-      if (status !== 'done' && status !== 'running') {
-        outcomes[status]++;
-        childUnsuccessful = true;
-      }
-      addAction(
-        {
-          callId: call.callId,
-          name: call.toolName,
-          input: JSON.stringify(call.input ?? {}),
-          result: codeCallDetails(call).result,
-        },
-        status === 'failed'
-      );
-    }
-    const outcome = toolOutcome(tool.result);
-    const failed = tool.result?.success === false;
-    // A script that failed because of its child is one failure, not two.
-    if (outcome || !childUnsuccessful) {
-      total++;
-      if (outcome) outcomes[outcome.status]++;
-      else if (failed) outcomes.failed++;
-    }
-    if (calls.length === 0) addAction(tool, failed);
-  }
-
-  const parts: string[] = [];
-  const add = (count: number, verb: string, noun: string) => {
-    if (count > 0) parts.push(`${verb}${count} ${noun}${count === 1 ? '' : 's'}`);
-  };
-  add(files.size, 'edited ', 'file');
-  add(actions.commands, 'ran ', 'command');
-  add(actions.others, 'used ', 'tool');
-  add(actions.scripts, '', 'code execution');
-  add(thoughts, '', 'thought');
-  if (parts.length === 0) add(total, '', 'tool call');
-  const label = parts.join(' · ');
-  return { label: label.charAt(0).toUpperCase() + label.slice(1), edits, outcomes };
 };
 
 const outcomeClassNames: Partial<Record<string, string>> = {
@@ -186,7 +98,6 @@ const ActivityRun: React.FC<ActivityRunProps> = ({ blocks, isStreaming, renderTh
   if (segments.length === 0) return null;
   const summary = foldable ? summarizeActivity(finishedTools, thoughts) : undefined;
   const outcomes = Object.entries(summary?.outcomes ?? {}).filter(([, count]) => count > 0);
-  const edited = summary && summary.edits.added + summary.edits.removed > 0;
 
   return (
     <div className={cn('activity-run', foldable && expanded && 'is-open')}>
@@ -200,7 +111,7 @@ const ActivityRun: React.FC<ActivityRunProps> = ({ blocks, isStreaming, renderTh
           aria-expanded={expanded}
           aria-label={[
             summary.label,
-            ...(edited
+            ...(summary.edited
               ? [`${summary.edits.added} lines added, ${summary.edits.removed} removed`]
               : []),
             ...outcomes.map(([outcome, count]) => `${count} ${outcome}`),
@@ -217,10 +128,9 @@ const ActivityRun: React.FC<ActivityRunProps> = ({ blocks, isStreaming, renderTh
                 <ChevronRight size={12} />
               </span>
             </span>
-            {edited ? (
+            {summary.edited ? (
               <span className="tool-summary-status">
-                <span className="apply-patch-count-added">+{summary.edits.added}</span>{' '}
-                <span className="apply-patch-count-removed">-{summary.edits.removed}</span>
+                <EditCounts {...summary.edits} />
               </span>
             ) : null}
             {outcomes.map(([outcome, count]) => (
