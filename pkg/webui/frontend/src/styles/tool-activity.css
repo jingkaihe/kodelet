@@ -49,6 +49,14 @@
   --activity-color: var(--kodelet-warning);
 }
 
+.activity-run-thoughts {
+  color: var(--kodelet-warning);
+}
+
+.activity-run-summary:hover .activity-run-thoughts {
+  color: color-mix(in srgb, var(--kodelet-warning) 80%, var(--kodelet-dark));
+}
+
 .activity-run-summary[aria-expanded="true"] .tool-summary-chevron {
   transform: rotate(90deg);
 }

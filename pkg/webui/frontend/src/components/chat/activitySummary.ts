@@ -50,8 +50,11 @@ export const summarizeActivity = (tools: ChatRenderToolCall[], thoughts: number)
     if (outcome) outcomes[outcome.status]++;
     else if (!childUnsuccessful && tool.result?.success === false) outcomes.failed++;
   }
-  const used = `Used ${plural(toolCount, 'tool')}`;
-  const had = `had ${plural(thoughts, 'thought')}`;
-  const label = toolCount === 0 ? `H${had.slice(1)}` : thoughts === 0 ? used : `${used} · ${had}`;
-  return { label, outcomes, edits: edits.added + edits.removed > 0 ? edits : undefined };
+  const used = toolCount > 0 ? `Used ${plural(toolCount, 'tool')}` : '';
+  const had = !used
+    ? `Had ${plural(thoughts, 'thought')}`
+    : thoughts > 0
+      ? ` · had ${plural(thoughts, 'thought')}`
+      : '';
+  return { used, had, outcomes, edits: edits.added + edits.removed > 0 ? edits : undefined };
 };

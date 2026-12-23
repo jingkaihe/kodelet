@@ -231,10 +231,12 @@ func (m model) renderThoughtHeader(block assistantBlock) string {
 
 func (m model) renderToolGroupHeader(group toolRenderGroup) string {
 	if !group.plainHeader && (group.codeParent || group.clock || group.outcome != "") {
-		style, glyph := toolHeaderStyle, "✓ "
+		style, thoughtsStyle, glyph := toolHeaderStyle, thoughtHeaderStyle, "✓ "
 		switch {
 		case group.hasUnknown || group.outcome == tooltypes.OutcomeUnknown:
-			style, glyph = uiNotificationWarningTitleStyle, "! "
+			style, thoughtsStyle, glyph = uiNotificationWarningTitleStyle, uiNotificationWarningTitleStyle, "! "
+		case group.label == "":
+			style = thoughtsStyle // The run only has thoughts.
 		case group.active:
 			glyph = m.spinnerGlyph() + " "
 			if group.clock {
@@ -250,6 +252,11 @@ func (m model) renderToolGroupHeader(group toolRenderGroup) string {
 			chevron = " ▾"
 		}
 		header := renderPersistentStyle(style, glyph+group.label+chevron)
+		if group.thoughtsLabel != "" {
+			header = renderPersistentStyle(style, glyph+group.label) +
+				renderPersistentStyle(thoughtsStyle, group.thoughtsLabel) +
+				renderPersistentStyle(style, chevron)
+		}
 		for index, part := range group.statusParts {
 			separator := " · "
 			if index == 0 {

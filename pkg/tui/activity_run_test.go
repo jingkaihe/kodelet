@@ -242,3 +242,26 @@ func TestActivityRunFitsNarrowTranscript(t *testing.T) {
 		assert.LessOrEqual(t, xansi.StringWidth(line), m.transcriptTextWidth(), line)
 	}
 }
+
+func TestActivityRunSummaryColorsThoughtsLikeTheirRows(t *testing.T) {
+	m := newSizedTestModel(t, Config{}, 100, 60)
+	thoughts := assistantBlock{kind: blockThoughts, thoughts: []thoughtBlock{{text: "Plan", done: true}}}
+	bash := func(outcome tooltypes.ToolOutcome) assistantBlock {
+		return assistantBlock{kind: blockTools, tools: []toolCall{{
+			name: "bash", done: true,
+			structured: &tooltypes.StructuredToolResult{ToolName: "bash", Success: outcome == "", Outcome: outcome},
+		}}}
+	}
+	summary := func(blocks ...assistantBlock) string {
+		return m.renderToolGroupHeader(activityRunSummary(blocks, m.activitySteps(blocks, 0, len(blocks)), false))
+	}
+	tool, _ := styleSequences(toolHeaderStyle)
+	thought, _ := styleSequences(thoughtHeaderStyle)
+	warning, _ := styleSequences(uiNotificationWarningTitleStyle)
+
+	mixed := summary(thoughts, bash(""))
+	assert.Contains(t, mixed, tool+"✓ Used 1 tool")
+	assert.Contains(t, mixed, thought+" · had 1 thought")
+	assert.Contains(t, summary(thoughts), thought+"✓ ")
+	assert.Contains(t, summary(thoughts, bash(tooltypes.OutcomeUnknown)), warning+" · had 1 thought", "a warning keeps one color")
+}

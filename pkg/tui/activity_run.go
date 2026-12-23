@@ -218,8 +218,9 @@ func activityRunSummary(blocks []assistantBlock, steps []activityStep, open bool
 	}
 	summary := toolRenderGroup{
 		changeIndex: -1, codeParent: true, expanded: open,
-		label: counts.label(), hasUnknown: counts.outcomes.Unknown > 0,
+		hasUnknown: counts.outcomes.Unknown > 0,
 	}
+	summary.label, summary.thoughtsLabel = counts.labels()
 	if counts.added+counts.removed > 0 {
 		summary.statusParts = append(summary.statusParts,
 			renderPersistentStyle(diffAddedStyle, fmt.Sprintf("+%d", counts.added))+
@@ -259,17 +260,16 @@ func (counts *activityCounts) addTool(tool toolCall) {
 	}
 }
 
-func (counts activityCounts) label() string {
-	tools := fmt.Sprintf("Used %d %s", counts.tools, pluralize(counts.tools, "tool", "tools"))
-	thoughts := fmt.Sprintf("had %d %s", counts.thoughts, pluralize(counts.thoughts, "thought", "thoughts"))
-	switch {
-	case counts.tools == 0:
-		return "H" + thoughts[1:]
-	case counts.thoughts == 0:
-		return tools
-	default:
-		return tools + " · " + thoughts
+func (counts activityCounts) labels() (tools, thoughts string) {
+	thoughts = fmt.Sprintf("%d %s", counts.thoughts, pluralize(counts.thoughts, "thought", "thoughts"))
+	if counts.tools == 0 {
+		return "", "Had " + thoughts
 	}
+	tools = fmt.Sprintf("Used %d %s", counts.tools, pluralize(counts.tools, "tool", "tools"))
+	if counts.thoughts == 0 {
+		return tools, ""
+	}
+	return tools, " · had " + thoughts
 }
 
 func toolEdits(tool toolCall) diffview.Summary {

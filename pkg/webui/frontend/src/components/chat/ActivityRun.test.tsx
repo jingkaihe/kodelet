@@ -40,6 +40,7 @@ describe('ActivityRun', () => {
 
     rerender(transcript([plan, calls(bash('pwd')), thought('Now run the tests', true)], true));
     expect(summaries()[0]).toHaveAccessibleName('Used 1 tool · had 1 thought');
+    expect(screen.getByText('· had 1 thought')).toHaveClass('activity-run-thoughts');
     expect(screen.getByText('Ran 1 command')).not.toBeVisible();
     expect(screen.getByText('Now run the tests')).toBeVisible();
 

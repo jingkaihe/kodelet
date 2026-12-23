@@ -34,6 +34,8 @@ type toolRenderGroup struct {
 	plainHeader  bool
 	codeKey      string
 	codeParent   bool
+	// Follows the label of an activity run's summary, in the color of thoughts.
+	thoughtsLabel string
 	// Image previews follow the header, or the body when expanded, wherever
 	// the group shows the images' links.
 	headerImages []tooltypes.ToolAttachment

@@ -98,11 +98,12 @@ const ActivityRun: React.FC<ActivityRunProps> = ({ blocks, isStreaming, renderTh
           type="button"
           className={cn(
             'tool-summary activity-summary activity-run-summary',
+            !summary.used && 'activity-card-thinking',
             summary.outcomes.unknown > 0 && 'activity-card-warning'
           )}
           aria-expanded={expanded}
           aria-label={[
-            summary.label,
+            summary.used + summary.had,
             ...(summary.edits
               ? [`${summary.edits.added} lines added, ${summary.edits.removed} removed`]
               : []),
@@ -115,7 +116,10 @@ const ActivityRun: React.FC<ActivityRunProps> = ({ blocks, isStreaming, renderTh
           </span>
           <span className="activity-run-label">
             <span className="tool-summary-text">
-              <span>{summary.label}</span>
+              <span>
+                {summary.used}
+                <span className="activity-run-thoughts">{summary.had}</span>
+              </span>
               <span className="tool-summary-chevron" aria-hidden="true">
                 <ChevronRight size={12} />
               </span>
