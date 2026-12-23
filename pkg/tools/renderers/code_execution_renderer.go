@@ -44,7 +44,7 @@ func (counts *CodeOutcomeCounts) Add(calls []tools.CodeExecutionCall) (unsuccess
 	return unsuccessful
 }
 
-// CodeExecutionSummary returns a compact label shared by CLI and TUI.
+// CodeExecutionSummary returns a compact label for CLI output.
 func CodeExecutionSummary(meta tools.CodeExecutionMetadata) string {
 	var counts CodeOutcomeCounts
 	counts.Add(meta.Calls)

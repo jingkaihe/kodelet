@@ -53,13 +53,8 @@ func (m *model) toolRenderGroups(block assistantBlock) []toolRenderGroup {
 		outcome := toolOutcome(tool)
 		switch {
 		case normalizedToolName(tool) == "code_execute":
-			end := idx + 1
-			for outcome == "" && end < len(block.tools) &&
-				normalizedToolName(block.tools[end]) == "code_execute" && toolOutcome(block.tools[end]) == "" {
-				end++
-			}
-			groups = append(groups, m.buildCodeExecutionRun(block, idx, end)...)
-			idx = end
+			groups = append(groups, m.buildCodeExecutionGroups(block, idx)...)
+			idx++
 
 		case outcomeLabels[outcome] != "" || isClockTool(tool):
 			group := buildOutcomeGroup(tool, outcome)
@@ -78,7 +73,8 @@ func (m *model) toolRenderGroups(block assistantBlock) []toolRenderGroup {
 
 		case isBashTool(tool):
 			end := idx + 1
-			for end < len(block.tools) && isBashTool(block.tools[end]) &&
+			// Finished calls fold away, so a running neighbor must not hold them open.
+			for end < len(block.tools) && isBashTool(block.tools[end]) && block.tools[end].done == tool.done &&
 				!isImageAttachmentTool(block.tools[end]) && toolOutcome(block.tools[end]) == "" {
 				end++
 			}
@@ -108,7 +104,7 @@ func (m *model) toolRenderGroups(block assistantBlock) []toolRenderGroup {
 
 		default:
 			end := idx + 1
-			for end < len(block.tools) && isFallbackAggregateTool(block.tools[end]) {
+			for end < len(block.tools) && isFallbackAggregateTool(block.tools[end]) && block.tools[end].done == tool.done {
 				end++
 			}
 			groups = append(groups, buildFallbackToolGroup(block, idx, end))
@@ -119,101 +115,10 @@ func (m *model) toolRenderGroups(block assistantBlock) []toolRenderGroup {
 	return groups
 }
 
-func (m *model) buildCodeExecutionRun(block assistantBlock, start, end int) []toolRenderGroup {
-	parent := toolRenderGroup{
-		toolStart: start, toolEnd: end - 1, changeIndex: -1, codeParent: true,
-		label: fmt.Sprintf("%d code executions", end-start), failed: true,
-	}
-	var counts renderers.CodeOutcomeCounts
-	activity := activityCounts{files: map[string]bool{}}
-	var executionFailures int
-	var durationMs int64
-	timed, hasCalls, hasMedia := true, false, false
-	for _, tool := range block.tools[start:end] {
-		parent.active = parent.active || !tool.done
-		parent.failed = parent.failed && tool.done && tool.failed
-		var meta tooltypes.CodeExecutionMetadata
-		if tool.structured == nil || !tooltypes.ExtractMetadata(tool.structured.Metadata, &meta) {
-			timed = false
-		} else {
-			durationMs += meta.DurationMs
-			timed = timed && meta.DurationMs >= 0
-			hasCalls = hasCalls || meta.Calls != nil
-			for _, item := range meta.Items {
-				hasMedia = hasMedia || item.Type == "image" || item.Type == "artifact"
-			}
-		}
-		activity.addTool(tool)
-		childFailure := counts.Add(meta.Calls)
-		if tool.failed && toolOutcome(tool) == "" && !childFailure {
-			executionFailures++
-		}
-	}
-	parent.hasUnknown = counts.Unknown > 0
-	// Once finished, say what the scripts did instead of counting their calls.
-	described := !parent.active && activity.describesCalls() && outcomeLabels[toolOutcome(block.tools[start])] == ""
-	if described {
-		parent.label = activity.label()
-	}
-	addStatus := func(style lipgloss.Style, text string) {
-		parent.statusParts = append(parent.statusParts, renderPersistentStyle(style, text))
-	}
-	if timed {
-		duration := (time.Duration(durationMs) * time.Millisecond).String()
-		if durationMs == 0 {
-			duration = "<1ms"
-		}
-		addStatus(mutedStyle, duration)
-	}
-	if described {
-		parent.statusParts = append(parent.statusParts, activity.editStatusParts()...)
-	} else if hasCalls {
-		addStatus(mutedStyle, fmt.Sprintf("%d tool %s", counts.Total, pluralize(counts.Total, "call", "calls")))
-	}
-	parent.statusParts = append(parent.statusParts, outcomeStatusParts(counts)...)
-	if executionFailures > 0 {
-		addStatus(steeringErrorStyle, fmt.Sprintf("%d %s failed", executionFailures, pluralize(executionFailures, "execution", "executions")))
-	}
-	if end-start == 1 {
-		groups := m.buildCodeExecutionToolGroups(block, start, false)
-		groups[0].statusParts = parent.statusParts
-		groups[0].hasUnknown = parent.hasUnknown
-		if described {
-			groups[0].label = parent.label
-		}
-		return groups
-	}
-	first := block.tools[start]
-	parent.expanded = block.expanded || first.expanded || parent.active || hasMedia
-	if expanded, ok := first.expandedCode[""]; ok {
-		parent.expanded = expanded
-	}
-	groups := []toolRenderGroup{parent}
-	if parent.expanded {
-		nested := *m
-		nested.width = max(1, m.width-2)
-		nested.viewport.SetWidth(max(1, m.viewport.Width()-2))
-		for idx := start; idx < end; idx++ {
-			for _, child := range nested.buildCodeExecutionToolGroups(block, idx, true) {
-				child.indent += 2
-				groups = append(groups, child)
-			}
-		}
-		m.transcriptElapsedClocks = nested.transcriptElapsedClocks
-	}
-	return groups
-}
-
-func (m *model) buildCodeExecutionToolGroups(block assistantBlock, idx int, grouped bool) []toolRenderGroup {
+func (m *model) buildCodeExecutionGroups(block assistantBlock, idx int) []toolRenderGroup {
 	tool := block.tools[idx]
 	var meta tooltypes.CodeExecutionMetadata
-	if tool.structured != nil {
-		tooltypes.ExtractMetadata(tool.structured.Metadata, &meta)
-	}
-	label := "Code execution"
-	if grouped {
-		label = renderers.CodeExecutionSummary(meta)
-	}
+	hasMeta := tool.structured != nil && tooltypes.ExtractMetadata(tool.structured.Metadata, &meta)
 	expanded := func(key string) bool {
 		if value, exists := tool.expandedCode[key]; exists {
 			return value
@@ -223,14 +128,43 @@ func (m *model) buildCodeExecutionToolGroups(block assistantBlock, idx int, grou
 	parent := toolRenderGroup{
 		toolStart: idx, toolEnd: idx, changeIndex: -1,
 		codeParent: true,
-		label:      label, runningLabel: label,
-		expanded: grouped || expanded(""), plainHeader: grouped,
-		active: !tool.done, failed: tool.failed,
+		label:      "Code execution", runningLabel: "Code execution",
+		expanded: expanded(""), active: !tool.done, failed: tool.failed,
 	}
 	if tool.failed {
 		parent.body, parent.wrapBody = sanitizeExtensionTranscriptText(fileChangeErrorText(tool)), true
 	}
-	if outcome := toolOutcome(tool); outcomeLabels[outcome] != "" {
+	outcome := toolOutcome(tool)
+	activity := activityCounts{files: map[string]bool{}}
+	activity.addTool(tool)
+	// Once finished, say what the script did instead of counting its calls.
+	described := tool.done && outcomeLabels[outcome] == "" && activity.describesCalls()
+	if described {
+		parent.label = activity.label()
+	}
+	addStatus := func(style lipgloss.Style, text string) {
+		parent.statusParts = append(parent.statusParts, renderPersistentStyle(style, text))
+	}
+	if hasMeta && meta.DurationMs >= 0 {
+		duration := (time.Duration(meta.DurationMs) * time.Millisecond).String()
+		if meta.DurationMs == 0 {
+			duration = "<1ms"
+		}
+		addStatus(mutedStyle, duration)
+	}
+	var counts renderers.CodeOutcomeCounts
+	childFailure := counts.Add(meta.Calls)
+	parent.hasUnknown = counts.Unknown > 0
+	if described {
+		parent.statusParts = append(parent.statusParts, activity.editStatusParts()...)
+	} else if meta.Calls != nil {
+		addStatus(mutedStyle, fmt.Sprintf("%d tool %s", counts.Total, pluralize(counts.Total, "call", "calls")))
+	}
+	parent.statusParts = append(parent.statusParts, outcomeStatusParts(counts)...)
+	if tool.failed && outcome == "" && !childFailure {
+		addStatus(steeringErrorStyle, "execution failed")
+	}
+	if outcomeLabels[outcome] != "" {
 		group := buildOutcomeGroup(tool, outcome)
 		parent.outcome, parent.label, parent.failed = group.outcome, group.label, group.failed
 		if len(meta.Calls) == 0 && len(meta.Items) == 0 && len(meta.Outputs) == 0 {

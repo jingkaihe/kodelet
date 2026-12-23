@@ -262,11 +262,7 @@ func (m model) renderToolGroupHeader(group toolRenderGroup) string {
 	if group.plainHeader {
 		lines := strings.Split(wrapPreservingWhitespace(group.label, m.transcriptTextWidth()-group.indent), "\n")
 		for index, line := range lines {
-			style := toolHeaderStyle
-			if group.codeParent && group.failed {
-				style = steeringErrorStyle
-			}
-			lines[index] = renderPersistentStyle(style, line)
+			lines[index] = renderPersistentStyle(toolHeaderStyle, line)
 		}
 		return strings.Join(lines, "\n")
 	}

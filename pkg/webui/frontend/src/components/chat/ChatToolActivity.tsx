@@ -609,51 +609,39 @@ const toolGroupKind = (tool: ChatRenderToolCall) => {
   return builtinToolNames.has(name) ? 'tools' : 'extension';
 };
 
-const codeExecutionGroupSummary = (tools: ChatRenderToolCall[]) => {
-  const metadata = tools.map((tool) => tool.result?.metadata as CodeExecutionMetadata | undefined);
-  const calls = metadata.flatMap((meta) => meta?.calls ?? []);
-  // Sum parent durations, not child durations: children may execute in parallel.
-  // Omit an incomplete total rather than presenting missing timings as zero.
-  const duration = metadata.every(
-    (meta) => meta && Number.isFinite(meta.durationMs) && meta.durationMs >= 0
-  )
-    ? formatDuration(
-        metadata.reduce((total, meta) => total + (meta?.durationMs ?? 0), 0) * 1_000_000
-      )
-    : '';
-  // A script can fail without a failed child (e.g. a syntax error). Keep those
-  // failures visible without counting them as additional failed tool calls.
-  const executionFailures = tools.filter(
-    (tool, index) =>
-      tool.result?.success === false &&
-      !toolOutcome(tool.result) &&
-      !metadata[index]?.calls?.some((call) => !['done', 'running'].includes(codeCallStatus(call)))
-  ).length;
-  const { details, unknown } = metadata.some((meta) => Array.isArray(meta?.calls))
-    ? codeExecutionCallDetails(calls)
+const codeExecutionStatus = (tool: ChatRenderToolCall) => {
+  const meta = tool.result?.metadata as CodeExecutionMetadata | undefined;
+  const duration =
+    meta && Number.isFinite(meta.durationMs) && meta.durationMs >= 0
+      ? formatDuration(meta.durationMs * 1_000_000)
+      : '';
+  const { details, unknown } = Array.isArray(meta?.calls)
+    ? codeExecutionCallDetails(meta.calls)
     : { details: [], unknown: false };
-  if (executionFailures) {
-    details.push({
-      text: `${executionFailures} ${executionFailures === 1 ? 'execution' : 'executions'} failed`,
-      status: 'failed',
-    });
+  // A script can fail without a failed child, e.g. with a syntax error.
+  if (
+    tool.result?.success === false &&
+    !toolOutcome(tool.result) &&
+    !meta?.calls?.some((call) => !['done', 'running'].includes(codeCallStatus(call)))
+  ) {
+    details.push({ text: 'execution failed', status: 'failed' });
   }
   return { duration, details, unknown };
 };
 
-const hasCodeMedia = (tools: ChatRenderToolCall[]): boolean =>
-  tools.some((tool) =>
-    (tool.result?.metadata as CodeExecutionMetadata | undefined)?.items?.some(
-      (item) => item.type === 'image' || item.type === 'artifact'
-    )
+const hasCodeMedia = (tool: ChatRenderToolCall): boolean =>
+  !!(tool.result?.metadata as CodeExecutionMetadata | undefined)?.items?.some(
+    (item) => item.type === 'image' || item.type === 'artifact'
   );
+
+const isRunning = (tool: ChatRenderToolCall): boolean => !!tool.inProgress || !tool.result;
 
 /** Live progress and inline media stay on screen while their activity run is folded. */
 export const toolGroupStaysVisible = (tools: ChatRenderToolCall[]): boolean => {
   const kind = toolGroupKind(tools[0]);
   return (
-    tools.some((tool) => tool.inProgress || !tool.result) ||
-    (kind === 'code' && hasCodeMedia(tools)) ||
+    tools.some(isRunning) ||
+    (kind === 'code' && hasCodeMedia(tools[0])) ||
     (kind !== 'browser' &&
       kind !== 'image' &&
       tools.some((tool) => galleryImages(tool.result).length > 0))
@@ -664,6 +652,7 @@ export const toolGroupRowCount = (tools: ChatRenderToolCall[]): number =>
   toolGroupKind(tools[0]) === 'file' ? Math.max(1, fileToolChanges(tools[0]).length) : 1;
 
 // Preserve transcript order; only aggregate consecutive calls of the same kind.
+// Finished calls fold away, so a running neighbor must not hold them open.
 export const groupToolCalls = (
   tools: ChatRenderToolCall[],
   nested = false
@@ -674,9 +663,10 @@ export const groupToolCalls = (
     const kind = toolGroupKind(tool);
     if (
       !nested &&
-      (kind === 'commands' || kind === 'tools' || kind === 'code') &&
+      (kind === 'commands' || kind === 'tools') &&
       previous &&
-      toolGroupKind(previous[0]) === kind
+      toolGroupKind(previous[0]) === kind &&
+      isRunning(previous[0]) === isRunning(tool)
     ) {
       previous.push(tool);
     } else {
@@ -733,35 +723,30 @@ const ChatToolActivity: React.FC<ChatToolActivityProps> = ({
           outcome && normalizeToolName(toolCall.name) === 'code_execute'
             ? (toolCall.result?.metadata as CodeExecutionMetadata | undefined)
             : undefined;
-        const codeGroup = codeExecution && group.length > 1;
         const codeSummary =
           codeExecution || script?.calls?.length || script?.items?.length || script?.outputs?.length
-            ? codeExecutionGroupSummary(group)
+            ? codeExecutionStatus(toolCall)
             : undefined;
         // Code media stays inline with selected text, not in an outside gallery.
         // Open these cards initially so previews remain visible on completion.
-        const codeMedia = codeExecution && hasCodeMedia(group);
+        const codeMedia = codeExecution && hasCodeMedia(toolCall);
         const builtin = commands || kind === 'tools';
         const statuses = group.map(getToolActivityStatus);
         const running = statuses.includes('running');
-        // Once finished, say what the scripts did instead of counting their calls.
+        // Once finished, say what the script did instead of counting its calls.
         const activity = codeExecution && !running ? summarizeActivity(group) : undefined;
         const codeActivity = activity?.describesCalls ? activity : undefined;
         const codeDetails = codeActivity ? codeSummary?.details.slice(1) : codeSummary?.details;
         const failedCount = statuses.filter((status) => status === 'failed').length;
-        // The group check indicates completion; only wholly failed executions get a cross.
+        // A script that caught its child's failure still succeeded.
         const failed = codeExecution
-          ? group.every((tool) => !tool.inProgress && tool.result?.success === false)
+          ? !running && toolCall.result?.success === false
           : failedCount > 0;
         const noun = commands ? 'command' : 'tool';
         const description =
           commands && getStringField(parseToolInput(toolCall.input), 'description');
         const summaryText = codeExecution
-          ? codeActivity
-            ? codeActivity.label
-            : codeGroup
-              ? `${group.length} code executions`
-              : 'Code execution'
+          ? codeActivity?.label || 'Code execution'
           : nested
             ? commands && description
               ? `bash · ${collapseWhitespace(description)}`
@@ -813,7 +798,7 @@ const ChatToolActivity: React.FC<ChatToolActivityProps> = ({
                       {codeSummary.duration ? (
                         <span
                           className="code-execution-duration"
-                          title="Total recorded execution time (excluding model time)"
+                          title="Recorded execution time (excluding model time)"
                         >
                           {codeSummary.duration}
                         </span>
@@ -870,7 +855,7 @@ const ChatToolActivity: React.FC<ChatToolActivityProps> = ({
                         className={commands ? 'command-activity' : 'tool-activity'}
                         key={tool.callId || toolIndex}
                       >
-                        {builtin || codeGroup ? (
+                        {builtin ? (
                           <div className="command-activity-header">
                             {commands ? (
                               <code className="command-activity-command">
@@ -880,14 +865,7 @@ const ChatToolActivity: React.FC<ChatToolActivityProps> = ({
                               <ActivitySummaryText summaryText={getToolSummary(tool)} />
                             )}
                             {!(commands && tool.result?.metadata && status === 'failed') ? (
-                              <output
-                                className={
-                                  codeExecution && status === 'done'
-                                    ? 'sr-only'
-                                    : 'tool-summary-status'
-                                }
-                                aria-label={`Tool ${status}`}
-                              >
+                              <output className="tool-summary-status" aria-label={`Tool ${status}`}>
                                 {status}
                               </output>
                             ) : null}

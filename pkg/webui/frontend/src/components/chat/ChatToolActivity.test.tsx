@@ -133,131 +133,82 @@ describe('ChatToolActivity', () => {
     }
   });
 
-  it('folds consecutive code executions into one row with ordered details on click', async () => {
+  it('keeps each code execution in its own row with its own details', async () => {
     const user = userEvent.setup();
-    const tools = Array.from({ length: 6 }, (_, index) => codeTool(`code-${index}`));
+    const tools = [codeTool('first'), { ...codeTool('second'), name: 'Code_execute' }];
     const { container } = render(<ChatToolActivity tools={tools} />);
-    const summary = screen.getByText('Ran 6 commands');
-    expect(container.querySelectorAll('details')).toHaveLength(1);
-    expect(summary.closest('details')).not.toHaveAttribute('open');
-    expect(summary.closest('summary')?.querySelector('.lucide-check')).toBeInTheDocument();
-    expect(summary.closest('summary')?.querySelector('.tool-summary-status')).toHaveTextContent(
-      /^72ms$/
-    );
-    expect(screen.queryByText('Code execution · 1 tool call')).not.toBeInTheDocument();
-
-    await user.click(summary);
-    expect(screen.getAllByText('Code execution · 1 tool call')).toHaveLength(6);
-    expect(
-      screen.getAllByLabelText('Tool done').every((status) => status.classList.contains('sr-only'))
-    ).toBe(true);
-    for (const code of screen.getAllByText('Code', { exact: true })) await user.click(code);
-    expect(
-      Array.from(container.querySelectorAll('code.language-javascript'), (code) => code.textContent)
-    ).toEqual(tools.map((tool) => JSON.parse(tool.input).code));
-    await user.click(summary);
-    expect(screen.getByText('Output code-0')).not.toBeVisible();
-  });
-
-  it('keeps single and nested executions separate and does not group across other tools', () => {
-    const first = codeTool('first');
-    const second = { ...codeTool('second'), name: 'Code_execute' };
-    const { container, rerender } = render(
-      <ChatToolActivity tools={[first, bashTool('pwd'), second]} />
-    );
-    expect(screen.getAllByText('Ran 1 command')).toHaveLength(3);
-    for (const duration of screen.getAllByText('12ms')) {
-      expect(duration).toHaveClass('code-execution-duration');
-      expect(duration.closest('summary')).toHaveTextContent(/^Ran 1 command12ms$/);
+    const summaries = Array.from(container.querySelectorAll('summary'));
+    expect(summaries).toHaveLength(2);
+    for (const summary of summaries) {
+      expect(summary).toHaveTextContent(/^Ran 1 command12ms$/);
+      expect(summary.closest('details')).not.toHaveAttribute('open');
+      expect(summary.querySelector('.lucide-check')).toBeInTheDocument();
+      expect(within(summary).getByText('12ms')).toHaveClass('code-execution-duration');
     }
-    expect(screen.queryByText('Ran 2 commands')).not.toBeInTheDocument();
-    rerender(<ChatToolActivity nested tools={[first, second]} />);
-    expect(container.querySelectorAll('details')).toHaveLength(2);
-    rerender(<ChatToolActivity tools={[first, second]} />);
-    expect(screen.getByText('Ran 2 commands')).toBeVisible();
-  });
 
-  it('keeps execution errors and blocked children visible in a folded group', () => {
-    const failed = codeTool('failed');
-    if (!failed.result) throw new Error('Missing test result');
-    failed.result.success = false;
-    failed.result.error = 'Script failed';
-    const { container } = render(
-      <ChatToolActivity
-        tools={[codeTool('ok'), failed, codeTool('caught', ['completed', 'blocked'])]}
-      />
+    await user.click(summaries[1]);
+    await user.click(screen.getByText('Code', { exact: true }));
+    expect(container.querySelector('code.language-javascript')).toHaveTextContent(
+      'return "second";'
     );
-    expect(screen.getByText('Ran 3 commands')).toBeVisible();
-    expect(container.querySelector('summary > .tool-summary-status')).toHaveTextContent(
-      '36ms · 1 blocked · 1 execution failed'
-    );
-    expect(screen.getByText('36ms')).toHaveClass('code-execution-duration');
-    expect(container.querySelector('details')).not.toHaveAttribute('open');
-    expect(container.querySelector('details')).not.toHaveClass('activity-card-error');
-    expect(container.querySelector('summary .lucide-check')).toBeInTheDocument();
-    expect(screen.getByText('1 blocked')).not.toHaveClass('code-execution-failure');
-    expect(screen.getByText('1 execution failed')).toHaveClass('code-execution-failure');
+    expect(screen.getByText('Output second')).toBeVisible();
+    expect(screen.queryByText('Output first')).not.toBeInTheDocument();
   });
 
   it.each([
-    false,
-    true,
-  ])('distinguishes failed scripts from caught child failures (caught: %s)', (caught) => {
-    const tools = ['first', 'second'].map((id) => {
-      const tool = codeTool(id, ['completed', 'failed'], 2100);
-      if (!tool.result) throw new Error('Missing test result');
-      return { ...tool, result: { ...tool.result, success: caught } };
-    });
-    const { container } = render(<ChatToolActivity tools={tools} />);
-    const group = container.querySelector('.activity-code-group');
-    expect(group?.classList.contains('activity-card-error')).toBe(!caught);
-    expect(group?.querySelector(`summary .lucide-${caught ? 'check' : 'x'}`)).toBeInTheDocument();
-    expect(container.querySelector('summary > .tool-summary-status')).toHaveTextContent(
-      '4.200s · 2 failed'
+    ['a script error', false, ['completed'], '12ms · execution failed', 'x'],
+    ['a blocked child', true, ['completed', 'blocked'], '12ms · 1 blocked', 'check'],
+    ['a failed child', false, ['completed', 'failed'], '12ms · 1 failed', 'x'],
+    ['a caught child failure', true, ['completed', 'failed'], '12ms · 1 failed', 'check'],
+  ])('reports %s on a folded script', (_, success, statuses, status, marker) => {
+    const tool = codeTool('script', statuses);
+    const { container } = render(
+      <ChatToolActivity tools={[{ ...tool, result: { ...tool.result, success } as ToolResult }]} />
     );
-    expect(container.querySelector('summary')).not.toHaveTextContent('execution failed');
+    const card = container.querySelector('details');
+    expect(card).not.toHaveAttribute('open');
+    expect(card?.classList.contains('activity-card-error')).toBe(!success);
+    expect(card?.querySelector(`summary .lucide-${marker}`)).toBeInTheDocument();
+    expect(card?.querySelector('summary > .tool-summary-status')).toHaveTextContent(status);
+    const detail = screen.getByText(status.split(' · ')[1]);
+    expect(detail.classList.contains('code-execution-failure')).toBe(status.includes('failed'));
   });
 
-  it('updates a growing execution group without resetting its fold choice', async () => {
+  it('folds a finished script while the next one runs', async () => {
     const user = userEvent.setup();
     const first = codeTool('first');
     const running = {
       ...codeTool('second', ['blocked', 'running', 'queued'], 1200),
       inProgress: true,
     };
-    const { container, rerender } = render(<ChatToolActivity tools={[first]} />);
-    const details = container.querySelector('details');
-    rerender(<ChatToolActivity tools={[first, running]} />);
-    expect(container.querySelector('details')).toBe(details);
-    expect(details).toHaveAttribute('open');
-    expect(details?.querySelector('summary .spinner-glyph')).toBeInTheDocument();
-    expect(container.querySelector('summary > .tool-summary-status')).toHaveTextContent(
-      '1.212s · 4 tool calls · 1 blocked · 2 running'
+    const { container, rerender } = render(<ChatToolActivity tools={[first, running]} />);
+    const cards = () => Array.from(container.querySelectorAll('.activity-code-group'));
+    const [done, active] = cards();
+    expect(done).not.toHaveAttribute('open');
+    expect(done.querySelector('summary')).toHaveTextContent(/^Ran 1 command12ms$/);
+    expect(active).toHaveAttribute('open');
+    expect(active.querySelector('summary .spinner-glyph')).toBeInTheDocument();
+    expect(active.querySelector('summary')).toHaveTextContent(
+      'Code execution1.200s · 3 tool calls · 1 blocked · 2 running'
     );
-    await user.click(screen.getByText('2 code executions'));
+    await user.click(screen.getByText('Code execution'));
     rerender(
       <ChatToolActivity
         tools={[first, codeTool('second', ['blocked', 'completed', 'completed'], 2400)]}
       />
     );
-    expect(container.querySelector('summary > .tool-summary-status')).toHaveTextContent(
-      '2.412s · 1 blocked'
+    expect(cards()).toEqual([done, active]);
+    expect(active.querySelector('summary')).toHaveTextContent(
+      /^Ran 2 commands2\.400s · 1 blocked$/
     );
-    expect(screen.getByText('Ran 3 commands')).toBeVisible();
-    expect(container.querySelector('summary')).not.toHaveTextContent('running');
-    expect(container.querySelector('details')).toBe(details);
-    expect(details).not.toHaveAttribute('open');
+    expect(active).not.toHaveAttribute('open');
   });
 
-  it('omits unavailable timing while retaining known activity', () => {
-    const untimed: ChatRenderToolCall = {
-      callId: 'untimed',
-      name: 'code_execute',
-      input: '{}',
-      result: { toolName: 'code_execute', success: true },
-    };
-    const { container } = render(<ChatToolActivity tools={[codeTool('ok'), untimed]} />);
-    expect(screen.getByText('Ran 1 command · 1 code execution')).toBeVisible();
+  it('omits unavailable timing', () => {
+    const { container } = render(
+      <ChatToolActivity tools={[codeTool('untimed', ['completed'], -1)]} />
+    );
+    expect(container.querySelector('summary')).toHaveTextContent(/^Ran 1 command$/);
     expect(container.querySelector('.code-execution-duration')).not.toBeInTheDocument();
   });
 
@@ -992,7 +943,7 @@ describe('ChatToolActivity', () => {
     expect(screen.getByText('pwd output')).not.toBeVisible();
   });
 
-  it('shows every command in a mixed live group and collapses only after the last command completes', async () => {
+  it('keeps running commands open apart from finished ones', async () => {
     const user = userEvent.setup();
     const completed = bashTool('pwd');
     const streaming = bashTool('npm test', { inProgress: true });
@@ -1001,37 +952,32 @@ describe('ChatToolActivity', () => {
       <ChatToolActivity tools={[completed, streaming, pending]} />
     );
 
-    expect(screen.getByText('Running 3 commands')).toBeVisible();
-    expect(container.querySelectorAll('details')).toHaveLength(1);
-    expect(container.querySelector('.activity-command-group')).toHaveAttribute('open');
-    expect(screen.getByLabelText('Tool 119ms')).toBeVisible();
+    expect(screen.getByText('Ran 1 command').closest('details')).not.toHaveAttribute('open');
+    expect(screen.queryByText('pwd output')).not.toBeInTheDocument();
+    expect(screen.getByText('Running 2 commands').closest('details')).toHaveAttribute('open');
     expect(screen.getAllByLabelText('Tool running')).toHaveLength(2);
-    for (const command of ['pwd', 'npm test', 'npm run lint']) {
-      expect(screen.getByText(`$ ${command}`)).toBeVisible();
-    }
-    expect(screen.getByText('pwd output')).toBeVisible();
+    expect(screen.getByText('$ npm test')).toBeVisible();
     expect(screen.getByText('npm test output')).toBeVisible();
+    expect(screen.getByText('$ npm run lint')).toBeVisible();
     expect(container.querySelector('.running-tool-input-preview')).not.toBeInTheDocument();
 
     rerender(
       <ChatToolActivity tools={[completed, { ...streaming, inProgress: false }, pending]} />
     );
 
-    expect(screen.getByText('Running 3 commands')).toBeVisible();
-    expect(container.querySelector('.activity-command-group')).toHaveAttribute('open');
-    expect(screen.getAllByLabelText('Tool 119ms')).toHaveLength(2);
-    expect(screen.getByLabelText('Tool running')).toBeVisible();
-    expect(screen.getByText('npm test output')).toBeVisible();
+    expect(screen.getByText('Ran 2 commands').closest('details')).not.toHaveAttribute('open');
+    expect(screen.queryByText('npm test output')).not.toBeInTheDocument();
+    expect(screen.getByText('Running 1 command').closest('details')).toHaveAttribute('open');
+    expect(screen.getByText('$ npm run lint')).toBeVisible();
 
     rerender(
       <ChatToolActivity tools={[completed, bashTool('npm test'), bashTool('npm run lint')]} />
     );
 
-    expect(screen.getByText('Ran 3 commands')).toBeVisible();
+    expect(container.querySelectorAll('details')).toHaveLength(1);
     expect(container.querySelector('.activity-command-group')).not.toHaveAttribute('open');
     expect(screen.queryByLabelText('Tool running')).not.toBeInTheDocument();
     expect(container.querySelector('.spinner-glyph')).not.toBeInTheDocument();
-    expect(screen.getByText('npm run lint output')).not.toBeVisible();
 
     await user.click(screen.getByText('Ran 3 commands'));
     for (const command of ['pwd', 'npm test', 'npm run lint']) {
@@ -1040,17 +986,16 @@ describe('ChatToolActivity', () => {
     }
   });
 
-  it('collapses failed groups only after their last running command finishes', async () => {
+  it('collapses failed commands while others run', async () => {
     const user = userEvent.setup();
 
     const { container, rerender } = render(
       <ChatToolActivity tools={[failedCommand, bashTool('pwd', { result: undefined })]} />
     );
 
-    expect(screen.getByText('Running 2 commands')).toBeVisible();
-    expect(container.querySelector('summary')).toHaveTextContent('1 failed');
-    expect(screen.getByText('exit 1')).toBeVisible();
-    expect(screen.getByText('failure output')).toBeVisible();
+    expect(screen.getByText('Running 1 command')).toBeVisible();
+    expect(container.querySelector('summary')).toHaveTextContent('Ran 1 command1 failed');
+    expect(screen.queryByText('failure output')).not.toBeInTheDocument();
 
     rerender(<ChatToolActivity tools={[failedCommand, bashTool('pwd')]} />);
 
@@ -1058,8 +1003,8 @@ describe('ChatToolActivity', () => {
     expect(container.querySelector('.activity-command-group')).not.toHaveAttribute('open');
     expect(container.querySelector('summary .lucide-x')).toBeInTheDocument();
     expect(container.querySelector('summary')).toHaveTextContent('1 failed');
-    expect(screen.getByText('exit 1')).not.toBeVisible();
-    expect(screen.getByText('$ pwd')).not.toBeVisible();
+    expect(screen.queryByText('exit 1')).not.toBeInTheDocument();
+    expect(screen.queryByText('$ pwd')).not.toBeInTheDocument();
 
     await user.click(screen.getByText('Ran 2 commands'));
 
@@ -1556,11 +1501,10 @@ describe('ChatToolActivity', () => {
     };
     const { container, rerender } = render(<ChatToolActivity tools={[completed, pending]} />);
 
-    expect(screen.getByText('Running 2 tools')).toBeVisible();
-    expect(container.querySelector('.activity-tool-group')).toHaveAttribute('open');
-    expect(screen.getByText('Fetch URL: https://example.com/news')).toBeVisible();
+    expect(screen.getByText('Ran 1 tool').closest('details')).not.toHaveAttribute('open');
+    expect(screen.getByText('Running 1 tool').closest('details')).toHaveAttribute('open');
+    expect(screen.queryByText('Fetch URL: https://example.com/news')).not.toBeInTheDocument();
     expect(screen.getByText('Fetch URL: https://example.com/docs')).toBeVisible();
-    expect(screen.getByLabelText('Tool done')).toBeVisible();
     expect(screen.getByLabelText('Tool running')).toBeVisible();
     expect(container.querySelector('details details')).not.toBeInTheDocument();
 
@@ -1572,8 +1516,8 @@ describe('ChatToolActivity', () => {
 
     expect(screen.getByText('Ran 2 tools')).toBeVisible();
     expect(container.querySelector('.activity-tool-group')).not.toHaveAttribute('open');
-    expect(screen.getByText('Fetch URL: https://example.com/news')).not.toBeVisible();
-    expect(screen.getByText('Fetch URL: https://example.com/docs')).not.toBeVisible();
+    expect(screen.queryByText('Fetch URL: https://example.com/news')).not.toBeInTheDocument();
+    expect(screen.queryByText('Fetch URL: https://example.com/docs')).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Tool running')).not.toBeInTheDocument();
   });
 

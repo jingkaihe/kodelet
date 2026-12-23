@@ -94,6 +94,45 @@ func TestActivityRunFoldsFinishedStepsWhileStreaming(t *testing.T) {
 	)
 }
 
+func TestRunningCallDoesNotHoldFinishedNeighborsOpen(t *testing.T) {
+	for _, tool := range []struct{ name, running, folded string }{
+		{"code_execute", "Code execution ▾", "✓ Ran 2 commands · 1 thought ▸\n"},
+		{"bash", "Running 1 command… ▾", "✓ Ran 2 commands · 1 thought ▸\n"},
+		{"grep_tool", "Running 1 tool… ▾", "✓ Used 2 tools · 1 thought ▸\n"},
+	} {
+		t.Run(tool.name, func(t *testing.T) {
+			m := newSizedTestModel(t, Config{}, 100, 60)
+			start := func(id string) {
+				m.applyChatEvent(chat.ChatEvent{Kind: "tool-use", ToolCallID: id, ToolName: tool.name, Input: "{}"})
+			}
+			finish := func(id string) {
+				result := &tooltypes.StructuredToolResult{ToolName: tool.name, Success: true}
+				if tool.name == "code_execute" {
+					result.Metadata = tooltypes.CodeExecutionMetadata{
+						Calls: []tooltypes.CodeExecutionCall{{CallID: id, ToolName: "bash", Status: "completed"}},
+					}
+				}
+				m.applyChatEvent(chat.ChatEvent{Kind: "tool-result", ToolCallID: id, ToolResult: result})
+			}
+			m.applyChatEvent(chat.ChatEvent{Kind: "thinking-start"})
+			m.applyChatEvent(chat.ChatEvent{Kind: "thinking-delta", Delta: "Plan"})
+			m.applyChatEvent(chat.ChatEvent{Kind: "thinking-end"})
+			start("one")
+			finish("one")
+			folded := renderPlainTranscript(&m)
+			assert.Contains(t, folded, " · 1 thought ▸\n")
+
+			start("two")
+			content := renderPlainTranscript(&m)
+			assert.True(t, strings.HasPrefix(content, folded+"\n"), "the next call leaves finished steps folded:\n%s", content)
+			assert.Contains(t, content, tool.running)
+
+			finish("two")
+			assert.Equal(t, tool.folded, renderPlainTranscript(&m))
+		})
+	}
+}
+
 func TestActivityRunKeepsFoldChoices(t *testing.T) {
 	m := newSizedTestModel(t, Config{}, 100, 60)
 	m.applyChatEvent(chat.ChatEvent{Kind: "thinking-start"})

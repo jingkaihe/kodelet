@@ -289,14 +289,16 @@ describe('CodeExecutionRenderer', () => {
   it.each([
     false,
     true,
-  ])('keeps a single inline gallery when code cards are toggled (grouped: %s)', async (grouped) => {
+  ])('keeps a single inline gallery when code cards are toggled (after another script: %s)', async (consecutive) => {
     const user = userEvent.setup();
     const current = { ...invocation, result: typedResult };
     const { container } = render(
-      <ChatToolActivity tools={grouped ? [previous, current] : [current]} />
+      <ChatToolActivity tools={consecutive ? [previous, current] : [current]} />
     );
-    const details = container.querySelector('details');
-    const summary = container.querySelector('summary');
+    const cards = Array.from(container.querySelectorAll('.activity-code-group'));
+    const details = cards.pop();
+    for (const card of cards) expect(card).not.toHaveAttribute('open');
+    const summary = details?.querySelector('summary');
     expect(details).toHaveAttribute('open');
     expect(container.querySelectorAll('img')).toHaveLength(2);
     const preview = screen.getByRole('img', { name: 'retained' });

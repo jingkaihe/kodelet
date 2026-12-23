@@ -857,7 +857,7 @@ describe('ChatTranscript', () => {
     expect(container.querySelector('.chat-streaming-spinner')).not.toBeInTheDocument();
   });
 
-  it('groups code executions across saved provider messages without crossing thoughts, messages or turns', () => {
+  it('folds code executions across saved provider messages without crossing text or turns', () => {
     const execution = (id: string) => ({
       role: 'assistant' as const,
       content: '',
@@ -885,8 +885,8 @@ describe('ChatTranscript', () => {
       ),
     });
     render(<ChatTranscript messages={messages} isStreaming={false} />);
-    expect(screen.getAllByText('2 code executions')).toHaveLength(2);
-    expect(screen.getAllByText('Code execution', { exact: true })).toHaveLength(2);
+    expect(screen.getAllByText('Code execution', { exact: true })).toHaveLength(6);
+    expect(screen.getByRole('button', { name: '2 code executions' })).toBeVisible();
     expect(screen.getByRole('button', { name: '3 code executions · 1 thought' })).toBeVisible();
     expect(screen.getByText('Had 1 thought')).not.toBeVisible();
     expect(screen.getByText('Now run the tests')).toBeVisible();

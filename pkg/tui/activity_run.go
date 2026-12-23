@@ -170,13 +170,11 @@ func (m *model) renderToolGroup(
 	header = indent + strings.ReplaceAll(header, "\n", "\n"+indent)
 	b.WriteString(header)
 	b.WriteString("\n")
-	if !group.plainHeader || !group.codeParent {
-		region.kind, region.line = detailTools, *line
-		region.toolStart, region.toolEnd = group.toolStart, group.toolEnd
-		region.changeIndex, region.codeKey = group.changeIndex, group.codeKey
-		region.expanded = group.expanded
-		*regions = append(*regions, region)
-	}
+	region.kind, region.line = detailTools, *line
+	region.toolStart, region.toolEnd = group.toolStart, group.toolEnd
+	region.changeIndex, region.codeKey = group.changeIndex, group.codeKey
+	region.expanded = group.expanded
+	*regions = append(*regions, region)
 	*line += lineCount(header)
 	m.renderTranscriptImages(b, line, group.headerImages, indent)
 	if !group.expanded && (!group.active || group.clock || group.codeParent || group.codeKey != "") {

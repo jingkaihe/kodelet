@@ -99,7 +99,7 @@ func TestCodeExecutionNestedFoldsFromHistory(t *testing.T) {
 		t.Helper()
 		render()
 		for _, region := range m.detailRegions {
-			if region.codeKey == key {
+			if region.kind == detailTools && region.codeKey == key {
 				m.viewport.SetYOffset(max(0, region.line-2))
 				require.True(t, m.toggleDetailAt(region.line-m.viewport.YOffset()))
 				return
@@ -108,11 +108,13 @@ func TestCodeExecutionNestedFoldsFromHistory(t *testing.T) {
 		t.Fatalf("missing fold %q", key)
 	}
 	assert.NotContains(t, render(), "Run first command")
-	assert.Contains(t, render(), "! Edited 2 files · ran 2 commands · 1 code execution ▸  12ms · +2 -2 · 1 unknown")
+	assert.Contains(t, render(), "! Edited 2 files · ran 2 commands · 1 code execution ▸  +2 -2 · 1 unknown")
 	assert.NotContains(t, render(), "Check for side effects before retrying.")
+	openActivityRuns(&m)
 	toggle("")
 	content := render()
-	assert.Contains(t, content, "Code execution · 4 tool calls · 1 unknown")
+	assert.Contains(t, content, "! Edited 2 files · ran 2 commands ▾  <1ms · +2 -2 · 1 unknown")
+	assert.Contains(t, content, "✓ Code execution ▸  12ms · 0 tool calls")
 	assert.Contains(t, content, "  ✓ Code ▸")
 	assert.Contains(t, content, "  ✓ bash · Run first command ▸")
 	assert.Contains(t, content, "  ! Bash · Outcome unknown ▸", "host uncertainty wins over a previous child result")
@@ -126,6 +128,8 @@ func TestCodeExecutionNestedFoldsFromHistory(t *testing.T) {
 	toggle("code")
 	assert.Contains(t, render(), "const value = 42;")
 	assert.Contains(t, render(), "script output")
+	clickTranscript(t, &m, "Code execution")
+	render()
 	for _, region := range m.detailRegions {
 		if region.toolStart == 1 && region.codeKey == "code" {
 			m.viewport.SetYOffset(max(0, region.line-2))
@@ -150,46 +154,31 @@ func TestCodeExecutionNestedFoldsFromHistory(t *testing.T) {
 	assert.NotContains(t, render(), "Run first command")
 }
 
-func TestCodeExecutionRunSummary(t *testing.T) {
+func TestCodeExecutionFailureStatus(t *testing.T) {
 	for _, tc := range []struct {
-		name                                      string
-		firstFailed, secondFailed, active, caught bool
-		want                                      string
+		name, childStatus string
+		failed            bool
+		want              string
 	}{
-		{name: "mixed", secondFailed: true, want: "✓ 2 code executions ▸  24ms · 2 tool calls · 1 failed"},
-		{name: "all failed", firstFailed: true, secondFailed: true, want: "✗ 2 code executions ▸  24ms · 2 tool calls · 2 failed"},
-		{name: "caught failure", caught: true, want: "✓ 2 code executions ▸  24ms · 2 tool calls · 1 failed"},
-		{name: "running", firstFailed: true, active: true, want: "2 code executions ▾  24ms · 2 tool calls · 1 failed · 1 running"},
+		{name: "caught child failure", childStatus: "failed", want: "✓ Code execution ▸  12ms · 1 tool call · 1 failed"},
+		{name: "child failure", childStatus: "failed", failed: true, want: "✗ Code execution ▸  12ms · 1 tool call · 1 failed"},
+		{name: "script error", childStatus: "completed", failed: true, want: "✗ Code execution ▸  12ms · 1 tool call · execution failed"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			m := newTestModel(t, Config{})
-			m.width = 120
-			m.resize()
-			block := assistantBlock{kind: blockTools}
-			for index, failed := range []bool{tc.firstFailed, tc.secondFailed} {
-				status := "completed"
-				active := index == 1 && tc.active
-				if failed || (index == 1 && tc.caught) {
-					status = "failed"
-				}
-				if active {
-					status = "running"
-				}
-				block.tools = append(block.tools, toolCall{
-					name: "code_execute", done: !active, failed: failed,
-					structured: &tooltypes.StructuredToolResult{
-						ToolName: "code_execute", Success: !failed,
-						Metadata: tooltypes.CodeExecutionMetadata{DurationMs: 12, Calls: []tooltypes.CodeExecutionCall{{Status: status}}},
-					},
-				})
-			}
-			group := m.toolRenderGroups(block)[0]
+			m := newSizedTestModel(t, Config{}, 120, 40)
+			group := m.toolRenderGroups(assistantBlock{kind: blockTools, tools: []toolCall{{
+				name: "code_execute", done: true, failed: tc.failed,
+				structured: &tooltypes.StructuredToolResult{
+					ToolName: "code_execute", Success: !tc.failed,
+					Metadata: tooltypes.CodeExecutionMetadata{DurationMs: 12, Calls: []tooltypes.CodeExecutionCall{{Status: tc.childStatus}}},
+				},
+			}}})[0]
 			header := m.renderToolGroupHeader(group)
-			assert.Contains(t, xansi.Strip(header), tc.want)
-			assert.Equal(t, tc.firstFailed && tc.secondFailed, group.failed)
+			assert.Equal(t, tc.want, xansi.Strip(header))
+			assert.Equal(t, tc.failed, group.failed)
 			muted, _ := styleSequences(mutedStyle)
 			errorColor, _ := styleSequences(steeringErrorStyle)
-			assert.Contains(t, header, muted+"24ms")
+			assert.Contains(t, header, muted+"12ms")
 			assert.Contains(t, header, errorColor)
 		})
 	}
@@ -220,7 +209,7 @@ func TestCodeExecutionLabelNamesEditsAndCommands(t *testing.T) {
 		},
 		{
 			name: "consecutive scripts", scripts: [][]tooltypes.CodeExecutionCall{{edit}, {bash, failedEdit}},
-			want: "✓ Edited 1 file · ran 1 command ▸  24ms · +2 -1 · 1 failed",
+			want: "✓ Edited 1 file · ran 1 command ▸  +2 -1 · 1 failed",
 		},
 		{name: "other tools", scripts: [][]tooltypes.CodeExecutionCall{{search}}, want: "✓ Code execution ▸  12ms · 1 tool call"},
 		{name: "failed edit", scripts: [][]tooltypes.CodeExecutionCall{{failedEdit}}, want: "✓ Code execution ▸  12ms · 1 tool call · 1 failed"},
