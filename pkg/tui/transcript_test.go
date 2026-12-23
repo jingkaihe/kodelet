@@ -33,12 +33,19 @@ func TestRenderTranscriptDetailsAndMouseToggle(t *testing.T) {
 
 	m.refreshViewport(true)
 	content, regions := m.renderTranscript()
-	require.Len(t, regions, 2)
-	assert.Contains(t, content, "Had 1 Thought")
-	assert.Contains(t, content, "Ran 1 command")
-	assert.NotContains(t, content, "hidden thought")
+	require.Len(t, regions, 1)
+	assert.Equal(t, "✓ Ran 1 command · 1 thought ▸\n", xansi.Strip(content))
 
 	assert.True(t, m.toggleDetailAt(regions[0].line))
+	m.refreshViewport(true)
+	content, regions = m.renderTranscript()
+	require.Len(t, regions, 3)
+	assert.Equal(t,
+		"✓ Ran 1 command · 1 thought ▾\n\n  ✓ Had 1 Thought ▸\n\n  ✓ Ran 1 command ▸\n",
+		xansi.Strip(content),
+	)
+
+	assert.True(t, m.toggleDetailAt(regions[1].line))
 	content, _ = m.renderTranscript()
 	assert.Contains(t, content, "hidden thought")
 
@@ -159,12 +166,22 @@ func TestRenderTranscriptImageAttachments(t *testing.T) {
 		},
 	)
 
+	content, _ := m.renderTranscript()
+	assert.Equal(t,
+		"✓ Used 3 tools ▸\n\nGenerated image - https://images.example/i/public\nGenerated image - https://connected.example/kodelet/i/second\n",
+		xansi.Strip(content), "generated images stay visible while their run is folded",
+	)
+	openActivityRuns(&m)
 	m.refreshViewport(true)
-	content, regions := m.renderTranscript()
+	render := func() (string, []detailRegion) {
+		content, regions := m.renderTranscript()
+		require.Len(t, regions, 5)
+		return content, regions[1:]
+	}
+	content, regions := render()
 	plain := xansi.Strip(content)
-	require.Len(t, regions, 4)
 	assert.Contains(t, plain,
-		"\nGenerated image - https://images.example/i/public\nGenerated image - https://connected.example/kodelet/i/second\n",
+		"\n  Generated image - https://images.example/i/public\n  Generated image - https://connected.example/kodelet/i/second\n",
 	)
 	assert.NotContains(t, plain, "/i/inspected")
 	assert.NotContains(t, plain, "internal-artifact")
@@ -172,30 +189,30 @@ func TestRenderTranscriptImageAttachments(t *testing.T) {
 	assert.NotContains(t, plain, "chart.png")
 	assert.NotContains(t, plain, "1536")
 	assert.NotContains(t, plain, "20 measurements")
-	assert.Equal(t, "✓ Viewed image /tmp/screenshot.png ▸", strings.Split(plain, "\n")[regions[2].line])
+	assert.Equal(t, "  ✓ Viewed image /tmp/screenshot.png ▸", strings.Split(plain, "\n")[regions[2].line])
 
 	assert.True(t, m.toggleDetailAt(regions[1].line))
 	m.refreshViewport(false)
-	content, regions = m.renderTranscript()
+	content, regions = render()
 	assert.Contains(t, xansi.Strip(content), "20 measurements")
 
 	assert.True(t, m.toggleDetailAt(regions[2].line))
 	m.refreshViewport(false)
-	content, regions = m.renderTranscript()
+	content, regions = render()
 	lines := strings.Split(xansi.Strip(content), "\n")
-	assert.Equal(t, "✓ Viewed image /tmp/screenshot.png ▾\n  https://connected.example/kodelet/i/inspected",
+	assert.Equal(t, "✓ Viewed image /tmp/screenshot.png ▾\n    https://connected.example/kodelet/i/inspected",
 		strings.TrimSpace(strings.Join(lines[regions[2].line:regions[3].line], "\n")),
 	)
 	assert.True(t, m.toggleDetailAt(regions[2].line))
 	content, _ = m.renderTranscript()
 	assert.NotContains(t, xansi.Strip(content), "/i/inspected")
 
-	m.width = 32
+	m.width = 34
 	m.resize()
-	content, regions = m.renderTranscript()
+	content, regions = render()
 	plain = xansi.Strip(content)
-	assert.Contains(t, strings.ReplaceAll(plain, "\n", ""), "https://connected.example/kodelet/i/second")
-	assert.True(t, strings.HasPrefix(strings.Split(plain, "\n")[regions[2].line], "✓ Viewed image /tmp/screenshot.png"))
+	assert.Contains(t, strings.ReplaceAll(plain, "\n  ", ""), "https://connected.example/kodelet/i/second")
+	assert.True(t, strings.HasPrefix(strings.Split(plain, "\n")[regions[2].line], "  ✓ Viewed image /tmp/screenshot.png"))
 }
 
 func TestRenderTranscriptImageAttachmentErrors(t *testing.T) {
@@ -261,6 +278,7 @@ func TestRenderTranscriptAddsSpacingBetweenAssistantBlocks(t *testing.T) {
 		},
 	}}
 
+	openActivityRuns(&m)
 	content, _ := m.renderTranscript()
 	plain := xansi.Strip(content)
 
@@ -333,9 +351,12 @@ func TestRenderTranscriptGroupsToolBlocksByType(t *testing.T) {
 		toolCall{name: "glob_tool", done: true},
 	)
 
+	content, _ := m.renderTranscript()
+	assert.Equal(t, "✓ Edited 4 files · ran 2 commands · used 3 tools ▸  +2 -1\n", xansi.Strip(content))
+	openActivityRuns(&m)
 	content, regions := m.renderTranscript()
 
-	assert.Contains(t, content, "Ran 2 commands")
+	assert.Contains(t, content, "✓ Ran 2 commands")
 	assert.Contains(t, content, "Edit edit.go")
 	assert.Contains(t, content, "Write new.go")
 	assert.Contains(t, content, "Delete old.go")
@@ -343,7 +364,7 @@ func TestRenderTranscriptGroupsToolBlocksByType(t *testing.T) {
 	assert.Contains(t, content, "Write written.go")
 	assert.Equal(t, 2, strings.Count(content, "Ran 1 tool"))
 	assert.NotContains(t, content, "Ran 2 tools")
-	require.Len(t, regions, 8)
+	require.Len(t, regions, 9)
 }
 
 func TestBrowserDetailsRetainJavaScriptOutputAndFailures(t *testing.T) {
@@ -419,15 +440,16 @@ func TestBrowserScreenshotKeepsItsActionAndOneImageURL(t *testing.T) {
 		toolCall{name: "browser", input: `{"action":"open"}`, done: true, structured: &tooltypes.StructuredToolResult{ToolName: "browser", Success: true, Metadata: tooltypes.BrowserMetadata{Action: "open"}}},
 		toolCall{name: "glob_tool", done: true},
 	)
+	openActivityRuns(&m)
 	m.refreshViewport(true)
 	content, regions := m.renderTranscript()
 	plain := xansi.Strip(content)
-	require.Len(t, regions, 4)
+	require.Len(t, regions, 5)
 	assert.Contains(t, plain, "✓ Browser: Screenshot /workspace/page.png ▸")
 	assert.Contains(t, plain, "✓ Browser: Open ▸")
 	assert.Equal(t, 2, strings.Count(plain, "Ran 1 tool"))
 	assert.NotContains(t, plain, "/i/screenshot")
-	assert.True(t, m.toggleDetailAt(regions[1].line))
+	assert.True(t, m.toggleDetailAt(regions[2].line))
 	content, _ = m.renderTranscript()
 	plain = xansi.Strip(content)
 	assert.Equal(t, 1, strings.Count(plain, "https://connected.example/kodelet/i/screenshot"))
@@ -495,6 +517,7 @@ func TestRenderTranscriptUsesGenericExtensionPresentation(t *testing.T) {
 		),
 	)
 
+	openActivityRuns(&m)
 	content, regions := m.renderTranscript()
 	plain := xansi.Strip(content)
 
@@ -509,7 +532,7 @@ func TestRenderTranscriptUsesGenericExtensionPresentation(t *testing.T) {
 	assert.NotContains(t, plain, "agt_123")
 	assert.NotContains(t, plain, "run_456")
 	assert.NotContains(t, plain, "Ran 5 tools")
-	require.Len(t, regions, 5)
+	require.Len(t, regions, 6)
 
 	m.entries[0].blocks[0].tools[2].expanded = true
 	content, _ = m.renderTranscript()

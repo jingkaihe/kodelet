@@ -506,10 +506,15 @@ export const MixedActivitySpacing: Story = {
   },
   play: async ({ canvasElement }) => {
     await canvasElement.ownerDocument.fonts.ready;
+    // Finished steps fold into one summary; unfold them to measure their spacing.
     const rows = Array.from(
       canvasElement.querySelectorAll<HTMLDetailsElement>('.activity-stack > details')
     );
     expect(rows).toHaveLength(8);
+    const summary = within(canvasElement).getByRole('button', { name: /^Edited 1 file/ });
+    expect(rows[0]).not.toBeVisible();
+    await userEvent.click(summary);
+    expect(rows[0]).toBeVisible();
     const gap = Number.parseFloat(getComputedStyle(rows[0].parentElement as HTMLElement).rowGap);
     const assertActivityGaps = () => {
       for (let index = 1; index < rows.length - 1; index += 1) {

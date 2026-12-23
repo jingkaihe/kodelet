@@ -59,9 +59,11 @@ func TestToolOutcomesFromHistory(t *testing.T) {
 		{Kind: "tool-result", ToolCallID: "five", Content: `{"toolName":"file_edit","success":false,"outcome":"blocked_by_recipe"}`},
 		{Kind: "tool-result", ToolCallID: "six", Content: `{"toolName":"clock_now","success":true,"data":"2026-03-02T20:00:00Z"}`},
 	})
+	openActivityRuns(m)
 	content, regions := m.renderTranscript()
 	plain := xansi.Strip(content)
-	require.Len(t, regions, 6)
+	require.Len(t, regions, 7)
+	regions = regions[1:]
 	assert.Contains(t, plain, "Ran 1 command")
 	assert.Contains(t, plain, "– Bash · Cancelled before execution ▸")
 	assert.Contains(t, plain, "Ran 1 tool")
@@ -105,6 +107,9 @@ func TestStreamToolOutcomeHeaders(t *testing.T) {
 		})
 	}
 	content, _ := m.renderTranscript()
+	assert.Equal(t, "! 6 tool calls ▸  1 failed · 2 blocked · 2 cancelled · 1 unknown\n", xansi.Strip(content))
+	openActivityRuns(m)
+	content, _ = m.renderTranscript()
 	plain := xansi.Strip(content)
 	for _, test := range cases {
 		assert.Contains(t, plain, test.header+" ▸")
@@ -149,6 +154,7 @@ func TestClockSleepStream(t *testing.T) {
 				ToolName: "clock_sleep", Success: true, Data: "2026-01-01T00:00:00Z", Outcome: test.outcome,
 			},
 		})
+		openActivityRuns(m)
 		content, _ = m.renderTranscript()
 		assert.Contains(t, xansi.Strip(content), "✓ "+test.complete+" ▸")
 		assert.NotContains(t, content, "2026-")

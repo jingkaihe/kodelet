@@ -84,17 +84,22 @@ export const ImageAttachment: React.FC<{ attachment: ToolAttachment; viewed: boo
   );
 };
 
-const ToolImageAttachments: React.FC<{ toolResult: ToolResult }> = ({ toolResult }) => {
+export const galleryImages = (toolResult?: ToolResult): ToolAttachment[] => {
   // Typed code outputs own their inline media order; a second gallery would
   // duplicate previews and lose the image-versus-retained-artifact distinction.
   if (
-    (normalizeToolName(toolResult.toolName) === 'code_execute' ||
+    !toolResult ||
+    ((normalizeToolName(toolResult.toolName) === 'code_execute' ||
       toolResult.metadataType === 'code_execute') &&
-    Array.isArray((toolResult.metadata as CodeExecutionMetadata | undefined)?.items)
+      Array.isArray((toolResult.metadata as CodeExecutionMetadata | undefined)?.items))
   ) {
-    return null;
+    return [];
   }
-  const images = toolResult.attachments?.filter((attachment) => attachment.type === 'image') || [];
+  return toolResult.attachments?.filter((attachment) => attachment.type === 'image') || [];
+};
+
+const ToolImageAttachments: React.FC<{ toolResult: ToolResult }> = ({ toolResult }) => {
+  const images = galleryImages(toolResult);
   if (images.length === 0) return null;
 
   return (

@@ -39,8 +39,12 @@ func (m *model) toggleAllDetails() {
 		for blockIdx := range m.entries[i].blocks {
 			if isDetailBlock(m.entries[i].blocks[blockIdx]) {
 				m.entries[i].blocks[blockIdx].expanded = shouldExpand
+				m.entries[i].blocks[blockIdx].runExpanded = nil
 				for toolIdx := range m.entries[i].blocks[blockIdx].tools {
 					tool := &m.entries[i].blocks[blockIdx].tools[toolIdx]
+					if !shouldExpand {
+						tool.expanded, tool.expandedChanges = false, nil
+					}
 					if normalizedToolName(*tool) == "code_execute" {
 						tool.expandedCode = map[string]bool{"": shouldExpand}
 					}
@@ -80,44 +84,65 @@ func (m *model) toggleDetailAt(screenY int) bool {
 		if region.line != contentLine || region.entryIndex < 0 || region.entryIndex >= len(m.entries) || region.blockIndex < 0 || region.blockIndex >= len(m.entries[region.entryIndex].blocks) {
 			continue
 		}
-		block := &m.entries[region.entryIndex].blocks[region.blockIndex]
-		if region.kind == detailTools && region.toolStart >= 0 && region.toolStart < len(block.tools) {
-			if normalizedToolName(block.tools[region.toolStart]) == "code_execute" {
-				tool := &block.tools[region.toolStart]
-				if tool.expandedCode == nil {
-					tool.expandedCode = map[string]bool{}
-				}
-				tool.expandedCode[region.codeKey] = !region.expanded
-				return true
-			}
-			if region.changeIndex >= 0 {
-				tool := &block.tools[region.toolStart]
-				if tool.expandedChanges == nil {
-					tool.expandedChanges = map[int]bool{}
-				}
-				tool.expandedChanges[region.changeIndex] = !tool.expandedChanges[region.changeIndex]
-				return true
-			}
-
-			shouldExpand := true
-			end := min(region.toolEnd, len(block.tools)-1)
-			for toolIdx := region.toolStart; toolIdx <= end; toolIdx++ {
-				if !block.tools[toolIdx].expanded {
-					shouldExpand = true
-					break
-				}
-				shouldExpand = false
-			}
-			for toolIdx := region.toolStart; toolIdx <= end; toolIdx++ {
-				block.tools[toolIdx].expanded = shouldExpand
-			}
+		blocks := m.entries[region.entryIndex].blocks
+		if region.kind == detailActivityRun {
+			blocks[region.runIndex].setRunExpanded(!region.expanded)
 			return true
 		}
-
-		block.expanded = !block.expanded
+		opened := blocks[region.blockIndex].toggleDetail(region)
+		if region.kind != detailCompaction {
+			// Keep a step the user opened on screen when its run would fold.
+			blocks[region.runIndex].setRunExpanded(region.runOpen || opened)
+		}
 		return true
 	}
 	return false
+}
+
+// toggleDetail flips the detail at region and reports whether it is now open.
+func (block *assistantBlock) toggleDetail(region detailRegion) bool {
+	if region.kind != detailTools || region.toolStart < 0 || region.toolStart >= len(block.tools) {
+		block.expanded = !block.expanded
+		return block.expanded
+	}
+	tool := &block.tools[region.toolStart]
+	if normalizedToolName(*tool) == "code_execute" {
+		if tool.expandedCode == nil {
+			tool.expandedCode = map[string]bool{}
+		}
+		tool.expandedCode[region.codeKey] = !region.expanded
+		return !region.expanded
+	}
+	if region.changeIndex >= 0 {
+		if tool.expandedChanges == nil {
+			tool.expandedChanges = map[int]bool{}
+		}
+		tool.expandedChanges[region.changeIndex] = !tool.expandedChanges[region.changeIndex]
+		return tool.expandedChanges[region.changeIndex]
+	}
+
+	tools := block.tools[region.toolStart:min(region.toolEnd+1, len(block.tools))]
+	shouldExpand := false
+	for _, tool := range tools {
+		shouldExpand = shouldExpand || !tool.expanded
+	}
+	for index := range tools {
+		tools[index].expanded = shouldExpand
+	}
+	return shouldExpand
+}
+
+// runIsExpanded reports the fold state of the activity run starting at block.
+// Without an explicit choice it follows the expand-all state.
+func (block assistantBlock) runIsExpanded() bool {
+	if block.runExpanded != nil {
+		return *block.runExpanded
+	}
+	return block.expanded
+}
+
+func (block *assistantBlock) setRunExpanded(expanded bool) {
+	block.runExpanded = &expanded
 }
 
 func hasActiveThought(block assistantBlock) bool {

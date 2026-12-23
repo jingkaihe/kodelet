@@ -46,7 +46,8 @@ func (m *model) renderTranscript() (string, []detailRegion) {
 			line += lineCount(block)
 		case entryAssistant:
 			renderedAssistantBlock := false
-			for blockIdx, block := range entry.blocks {
+			for blockIdx := 0; blockIdx < len(entry.blocks); blockIdx++ {
+				block := entry.blocks[blockIdx]
 				switch block.kind {
 				case blockResourcesReloaded:
 					m.renderAssistantBlockSeparator(&b, &line, &renderedAssistantBlock)
@@ -85,78 +86,10 @@ func (m *model) renderTranscript() (string, []detailRegion) {
 						b.WriteString("\n")
 						line += lineCount(rendered)
 					}
-				case blockThoughts:
-					if len(block.thoughts) == 0 {
-						continue
-					}
-					m.renderAssistantBlockSeparator(&b, &line, &renderedAssistantBlock)
-					header := m.renderThoughtHeader(block)
-					b.WriteString(header)
-					b.WriteString("\n")
-					regions = append(regions, detailRegion{entryIndex: i, blockIndex: blockIdx, kind: detailThoughts, line: line})
-					line++
-					if block.expanded || hasActiveThought(block) {
-						body := indentText(m.renderMarkdown(joinThoughts(block.thoughts), m.transcriptTextWidth()-2, markdownThought))
-						if strings.TrimSpace(body) != "" {
-							b.WriteString("\n")
-							line++
-							rendered := renderPersistentStyle(thoughtBodyStyle, body)
-							b.WriteString(rendered)
-							b.WriteString("\n")
-							line += lineCount(rendered)
-						}
-					}
-				case blockTools:
-					if len(block.tools) == 0 {
-						continue
-					}
-					for _, group := range m.toolRenderGroups(block) {
-						m.renderAssistantBlockSeparator(&b, &line, &renderedAssistantBlock)
-						indent := strings.Repeat(" ", group.indent)
-						header := m.renderToolGroupHeader(group)
-						header = indent + strings.ReplaceAll(header, "\n", "\n"+indent)
-						b.WriteString(header)
-						b.WriteString("\n")
-						if !group.plainHeader || !group.codeParent {
-							regions = append(regions, detailRegion{
-								entryIndex: i, blockIndex: blockIdx, kind: detailTools, line: line,
-								toolStart: group.toolStart, toolEnd: group.toolEnd, changeIndex: group.changeIndex,
-								codeKey: group.codeKey, expanded: group.expanded,
-							})
-						}
-						line += lineCount(header)
-						m.renderTranscriptImages(&b, &line, group.headerImages, indent)
-						if group.expanded || (group.active && !group.clock && !group.codeParent && group.codeKey == "") {
-							body := group.body
-							if group.markdownBody {
-								body = m.renderMarkdown(body, m.transcriptTextWidth()-2-len(indent), markdownAssistant)
-							}
-							if group.wrapBody {
-								body = wrapPreservingWhitespace(body, m.transcriptTextWidth()-2-len(indent))
-							}
-							if len(group.bodyLines) > 0 {
-								indentedLines := make([]diffview.RenderedLine, 0, len(group.bodyLines))
-								for _, line := range group.bodyLines {
-									line.Text = indent + "  " + line.Text
-									indentedLines = append(indentedLines, line)
-								}
-								rendered := renderDiffRenderedLines(indentedLines)
-								b.WriteString(rendered)
-								b.WriteString("\n")
-								line += lineCount(rendered)
-								continue
-							}
-							body = indentText(body)
-							body = indent + strings.ReplaceAll(body, "\n", "\n"+indent)
-							if strings.TrimSpace(body) != "" {
-								rendered := renderPersistentStyle(toolBodyStyle, body)
-								b.WriteString(rendered)
-								b.WriteString("\n")
-								line += lineCount(rendered)
-							}
-							m.renderTranscriptImages(&b, &line, group.bodyImages, indent)
-						}
-					}
+				case blockThoughts, blockTools:
+					end := activityRunEnd(entry.blocks, blockIdx)
+					m.renderActivityRun(&b, &line, &regions, &renderedAssistantBlock, i, blockIdx, end)
+					blockIdx = end - 1
 				case blockText:
 					trimmed := strings.TrimSpace(block.text)
 					if trimmed != "" {
@@ -324,10 +257,10 @@ func (m model) renderToolGroupHeader(group toolRenderGroup) string {
 			}
 			header += renderPersistentStyle(mutedStyle, separator) + part
 		}
-		return wrapPreservingWhitespace(header, m.transcriptTextWidth()-group.indent)
+		return lipgloss.Wrap(header, max(10, m.transcriptTextWidth()-group.indent), "")
 	}
 	if group.plainHeader {
-		lines := strings.Split(wrapPreservingWhitespace(group.label, m.transcriptTextWidth()), "\n")
+		lines := strings.Split(wrapPreservingWhitespace(group.label, m.transcriptTextWidth()-group.indent), "\n")
 		for index, line := range lines {
 			style := toolHeaderStyle
 			if group.codeParent && group.failed {

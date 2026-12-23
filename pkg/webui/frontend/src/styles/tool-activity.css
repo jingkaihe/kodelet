@@ -10,8 +10,51 @@
   margin-top: 1rem;
 }
 
-.chat-assistant-blocks > .activity-stack + .activity-stack {
+.chat-assistant-blocks > :is(.activity-stack, .activity-run) + :is(.activity-stack, .activity-run) {
   margin-top: 0.3rem;
+}
+
+.activity-run,
+.activity-run-steps {
+  display: grid;
+  min-width: 0;
+  gap: 0.3rem;
+}
+
+.activity-run-summary {
+  --activity-color: var(--kodelet-link);
+  text-align: left;
+}
+
+/* Status wraps below the label on narrow screens; the chevron stays with the label. */
+.activity-run-label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 0.5rem;
+  min-width: 0;
+}
+
+.activity-run-label > .tool-summary-text {
+  align-items: center;
+  gap: 0.5rem;
+  white-space: normal;
+}
+
+.activity-run-label > .tool-summary-status {
+  line-height: 1.6;
+}
+
+.activity-run-summary.activity-card-warning {
+  --activity-color: var(--kodelet-warning);
+}
+
+.activity-run-summary[aria-expanded="true"] .tool-summary-chevron {
+  transform: rotate(90deg);
+}
+
+.activity-run.is-open > .activity-run-steps {
+  margin-left: 1.5rem;
 }
 
 .tool-image-attachments {

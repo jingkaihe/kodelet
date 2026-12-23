@@ -75,6 +75,7 @@ describe('ChatTranscript', () => {
     });
     for (const messages of [live, saved]) {
       const { unmount } = render(<ChatTranscript isStreaming={false} messages={messages} />);
+      await userEvent.click(screen.getByRole('button', { name: 'Used 1 tool, 1 blocked' }));
       for (const title of [
         'Wait interrupted by user message',
         'Read file · Not permitted for this turn',
@@ -235,6 +236,7 @@ describe('ChatTranscript', () => {
       },
     });
     const { container } = render(<ChatTranscript isStreaming={false} messages={messages} />);
+    await user.click(screen.getByRole('button', { name: 'Used 2 tools' }));
     const labels = screen.getAllByText(`Viewed image ${filename}`);
     expect(labels).toHaveLength(2);
     expect(screen.queryByText('Generated image')).not.toBeInTheDocument();
@@ -885,7 +887,8 @@ describe('ChatTranscript', () => {
     render(<ChatTranscript messages={messages} isStreaming={false} />);
     expect(screen.getAllByText('2 code executions')).toHaveLength(2);
     expect(screen.getAllByText('Code execution', { exact: true })).toHaveLength(2);
-    expect(screen.getByText('Had 1 thought')).toBeVisible();
+    expect(screen.getByRole('button', { name: '3 code executions · 1 thought' })).toBeVisible();
+    expect(screen.getByText('Had 1 thought')).not.toBeVisible();
     expect(screen.getByText('Now run the tests')).toBeVisible();
   });
 
@@ -1117,7 +1120,7 @@ describe('ChatTranscript', () => {
   it.each([
     'message',
     'thinking',
-  ] as const)('does not merge command or builtin groups across a %s block', (type) => {
+  ] as const)('does not merge command or builtin groups across a %s block', async (type) => {
     const toolsBlock = (suffix: string, name: string): ChatAssistantBlock => ({
       type: 'tools',
       tools: [
@@ -1141,6 +1144,7 @@ describe('ChatTranscript', () => {
         toolsBlock('second', 'file_read'),
       ])
     );
+    await userEvent.click(screen.getByRole('button', { expanded: false }));
 
     expect(screen.getAllByText('Ran 1 command')).toHaveLength(2);
     expect(screen.getByText('Read file: first.md')).toBeVisible();
@@ -1176,6 +1180,7 @@ describe('ChatTranscript', () => {
       />
     );
 
+    expect(screen.getAllByRole('button', { name: 'Ran 1 command · 1 thought' })).toHaveLength(2);
     expect(screen.getAllByText('Ran 1 command')).toHaveLength(2);
     expect(screen.getAllByText('Had 1 thought')).toHaveLength(2);
     expect(container.querySelectorAll('.activity-command-group')).toHaveLength(2);

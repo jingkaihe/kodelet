@@ -64,6 +64,7 @@ const (
 	detailThoughts detailKind = iota
 	detailTools
 	detailCompaction
+	detailActivityRun
 )
 
 type thoughtBlock struct {
@@ -108,6 +109,7 @@ type assistantBlock struct {
 	thoughts         []thoughtBlock
 	tools            []toolCall
 	expanded         bool
+	runExpanded      *bool // Fold choice for the activity run starting at this block.
 	compaction       *llmtypes.CompactionMarker
 	resourceReloadID string
 	// resourceReloadRefused marks a reload that kept the previous environment.
@@ -160,6 +162,8 @@ type detailRegion struct {
 	changeIndex int
 	codeKey     string
 	expanded    bool
+	runIndex    int  // First block of the enclosing activity run.
+	runOpen     bool // The enclosing run is unfolded.
 }
 
 // conversationState contains the presentation and execution state owned by one

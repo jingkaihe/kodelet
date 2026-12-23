@@ -25,13 +25,21 @@ import {
 } from '../tool-renderers/reference';
 import { getStringField, parseToolInput, stringItems } from '../tool-renderers/shared';
 import { formatTaskRunElapsed, getTaskRunSnapshot } from '../tool-renderers/TaskRunRenderer';
-import ToolImageAttachments, { imageAttachmentURL } from '../tool-renderers/ToolImageAttachments';
+import ToolImageAttachments, {
+  galleryImages,
+  imageAttachmentURL,
+} from '../tool-renderers/ToolImageAttachments';
 import { codeCallStatus, isClockTool, toolLabel, toolOutcome } from '../tool-renderers/toolOutcome';
 
 interface ChatToolActivityProps {
   tools: ChatRenderToolCall[];
   nested?: boolean;
+  /** Hide finished steps that the enclosing activity run already summarizes. */
+  folded?: boolean;
 }
+
+/** Tells the enclosing activity run that the user opened or closed one of its steps. */
+export const ActivityRunContext = React.createContext<(open: boolean) => void>(() => {});
 
 // Ordinary cards reset when their execution phase changes; nested streaming
 // rows and their parent keep the user's fold choice through completion, and
@@ -44,6 +52,7 @@ export const ActivityDetails: React.FC<
     children: () => React.ReactNode;
   }
 > = ({ open, status, preserveOpen = false, summary, children, ...props }) => {
+  const onStepToggle = React.useContext(ActivityRunContext);
   const phase = status === 'running' || status === 'failed' ? status : 'settled';
   const [userExpanded, setUserExpanded] = React.useState<{ phase: string; open: boolean }>();
   const expanded =
@@ -65,6 +74,7 @@ export const ActivityDetails: React.FC<
         // Programmatic updates already match expanded; only a mismatch is a user toggle.
         if (event.currentTarget.open !== expanded) {
           setUserExpanded({ phase, open: event.currentTarget.open });
+          onStepToggle(event.currentTarget.open);
         }
       }}
     >
@@ -429,35 +439,38 @@ const ActivitySummaryText: React.FC<{
   );
 };
 
-const FileToolActivity: React.FC<{ tool: ChatRenderToolCall; nested?: boolean }> = ({
-  tool,
-  nested,
-}) => {
+export const fileToolChanges = (tool: ChatRenderToolCall): ApplyPatchChange[] => {
   const name = normalizeToolName(tool.name);
   const input = parseToolInput(tool.input);
   const metadata = getMetadataRecord(tool.result);
+  if (name === 'apply_patch') {
+    const changes = getApplyPatchChanges(metadata);
+    return changes.length === 0 && (!tool.result?.success || !Array.isArray(metadata?.changes))
+      ? parseApplyPatchInput(getStringField(input, 'input') || tool.input)
+      : changes;
+  }
+  const path = getStringField(metadata, 'filePath') || getStringField(input, 'file_path');
+  return path
+    ? [
+        {
+          path,
+          operation: name === 'file_read' ? 'read' : name === 'file_write' ? 'write' : 'update',
+          unifiedDiff: typeof metadata?.unifiedDiff === 'string' ? metadata.unifiedDiff : undefined,
+        },
+      ]
+    : [];
+};
+
+const FileToolActivity: React.FC<{
+  tool: ChatRenderToolCall;
+  nested?: boolean;
+  hidden?: boolean;
+}> = ({ tool, nested, hidden }) => {
+  const name = normalizeToolName(tool.name);
   const status = getToolActivityStatus(tool);
   const running = status === 'running';
   const failed = status === 'failed';
-  let changes: ApplyPatchChange[];
-  if (name === 'apply_patch') {
-    changes = getApplyPatchChanges(metadata);
-    if (changes.length === 0 && (!tool.result?.success || !Array.isArray(metadata?.changes))) {
-      changes = parseApplyPatchInput(getStringField(input, 'input') || tool.input);
-    }
-  } else {
-    const path = getStringField(metadata, 'filePath') || getStringField(input, 'file_path');
-    changes = path
-      ? [
-          {
-            path,
-            operation: name === 'file_read' ? 'read' : name === 'file_write' ? 'write' : 'update',
-            unifiedDiff:
-              typeof metadata?.unifiedDiff === 'string' ? metadata.unifiedDiff : undefined,
-          },
-        ]
-      : [];
-  }
+  const changes = fileToolChanges(tool);
 
   return (
     <>
@@ -476,6 +489,7 @@ const FileToolActivity: React.FC<{ tool: ChatRenderToolCall; nested?: boolean }>
               failed && 'activity-card-error'
             )}
             key={`${change?.path || ''}-${index}`}
+            hidden={hidden}
             status={status}
             preserveOpen={nested}
             open={!nested && running ? true : undefined}
@@ -538,10 +552,11 @@ const FileToolActivity: React.FC<{ tool: ChatRenderToolCall; nested?: boolean }>
   );
 };
 
-const ImageToolActivity: React.FC<{ tool: ChatRenderToolCall; nested?: boolean }> = ({
-  tool,
-  nested,
-}) => {
+const ImageToolActivity: React.FC<{
+  tool: ChatRenderToolCall;
+  nested?: boolean;
+  hidden?: boolean;
+}> = ({ tool, nested, hidden }) => {
   const status = getToolActivityStatus(tool);
   const running = status === 'running';
   const failed = status === 'failed';
@@ -555,6 +570,7 @@ const ImageToolActivity: React.FC<{ tool: ChatRenderToolCall; nested?: boolean }
         running && 'activity-card-live',
         failed && 'activity-card-error'
       )}
+      hidden={hidden}
       status={status}
       preserveOpen={nested}
       open={!nested && (running || failed) ? true : undefined}
@@ -681,12 +697,33 @@ const codeExecutionGroupSummary = (tools: ChatRenderToolCall[]) => {
   return { duration, details, unknown };
 };
 
-const ChatToolActivity: React.FC<ChatToolActivityProps> = ({ tools, nested = false }) => {
-  if (tools.length === 0) {
-    return null;
-  }
+const hasCodeMedia = (tools: ChatRenderToolCall[]): boolean =>
+  tools.some((tool) =>
+    (tool.result?.metadata as CodeExecutionMetadata | undefined)?.items?.some(
+      (item) => item.type === 'image' || item.type === 'artifact'
+    )
+  );
 
-  // Preserve transcript order; only aggregate consecutive calls of the same kind.
+/** Live progress and inline media stay on screen while their activity run is folded. */
+export const toolGroupStaysVisible = (tools: ChatRenderToolCall[]): boolean => {
+  const kind = toolGroupKind(tools[0]);
+  return (
+    tools.some((tool) => tool.inProgress || !tool.result) ||
+    (kind === 'code' && hasCodeMedia(tools)) ||
+    (kind !== 'browser' &&
+      kind !== 'image' &&
+      tools.some((tool) => galleryImages(tool.result).length > 0))
+  );
+};
+
+export const toolGroupRowCount = (tools: ChatRenderToolCall[]): number =>
+  toolGroupKind(tools[0]) === 'file' ? Math.max(1, fileToolChanges(tools[0]).length) : 1;
+
+// Preserve transcript order; only aggregate consecutive calls of the same kind.
+export const groupToolCalls = (
+  tools: ChatRenderToolCall[],
+  nested = false
+): ChatRenderToolCall[][] => {
   const groups: ChatRenderToolCall[][] = [];
   for (const tool of tools) {
     const previous = groups[groups.length - 1];
@@ -702,16 +739,32 @@ const ChatToolActivity: React.FC<ChatToolActivityProps> = ({ tools, nested = fal
       groups.push([tool]);
     }
   }
+  return groups;
+};
+
+const ChatToolActivity: React.FC<ChatToolActivityProps> = ({
+  tools,
+  nested = false,
+  folded = false,
+}) => {
+  if (tools.length === 0) {
+    return null;
+  }
+
+  const groups = groupToolCalls(tools, nested);
+  const hiddenGroups = groups.map((group) => folded && !toolGroupStaysVisible(group));
 
   return (
-    <div className="activity-stack">
+    <div className="activity-stack" hidden={hiddenGroups.every(Boolean)}>
       {groups.map((group, groupIndex) => {
+        const hidden = hiddenGroups[groupIndex];
         const toolCall = group[0];
         const kind = toolGroupKind(toolCall);
         if (kind === 'file') {
           return (
             <FileToolActivity
               key={toolCall.callId || `${toolCall.name}-${groupIndex}`}
+              hidden={hidden}
               tool={toolCall}
               nested={nested}
             />
@@ -721,6 +774,7 @@ const ChatToolActivity: React.FC<ChatToolActivityProps> = ({ tools, nested = fal
           return (
             <ImageToolActivity
               key={toolCall.callId || `${toolCall.name}-${groupIndex}`}
+              hidden={hidden}
               tool={toolCall}
               nested={nested}
             />
@@ -742,13 +796,7 @@ const ChatToolActivity: React.FC<ChatToolActivityProps> = ({ tools, nested = fal
             : undefined;
         // Code media stays inline with selected text, not in an outside gallery.
         // Open these cards initially so previews remain visible on completion.
-        const codeMedia =
-          codeExecution &&
-          group.some((tool) =>
-            (tool.result?.metadata as CodeExecutionMetadata | undefined)?.items?.some(
-              (item) => item.type === 'image' || item.type === 'artifact'
-            )
-          );
+        const codeMedia = codeExecution && hasCodeMedia(group);
         const builtin = commands || kind === 'tools';
         const statuses = group.map(getToolActivityStatus);
         const running = statuses.includes('running');
@@ -779,6 +827,7 @@ const ChatToolActivity: React.FC<ChatToolActivityProps> = ({ tools, nested = fal
         return (
           <React.Fragment key={toolCall.callId || `${toolCall.name}-${groupIndex}`}>
             <ActivityDetails
+              hidden={hidden}
               status={activityStatus}
               preserveOpen={nested || !!codeSummary}
               className={cn(

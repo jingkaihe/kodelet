@@ -161,16 +161,7 @@ func (m *model) buildCodeExecutionRun(block assistantBlock, start, end int) []to
 	if hasCalls {
 		addStatus(mutedStyle, fmt.Sprintf("%d tool %s", counts.Total, pluralize(counts.Total, "call", "calls")))
 	}
-	addCount := func(style lipgloss.Style, count int, label string) {
-		if count > 0 {
-			addStatus(style, fmt.Sprintf("%d %s", count, label))
-		}
-	}
-	addCount(steeringErrorStyle, counts.Failed, "failed")
-	addCount(mutedStyle, counts.Blocked, "blocked")
-	addCount(mutedStyle, counts.Cancelled, "cancelled")
-	addCount(uiNotificationWarningTitleStyle, counts.Unknown, "unknown")
-	addCount(mutedStyle, counts.Running, "running")
+	parent.statusParts = append(parent.statusParts, outcomeStatusParts(counts)...)
 	if executionFailures > 0 {
 		addStatus(steeringErrorStyle, fmt.Sprintf("%d %s failed", executionFailures, pluralize(executionFailures, "execution", "executions")))
 	}
@@ -283,12 +274,17 @@ func (m *model) buildCodeExecutionToolGroups(block assistantBlock, idx int, grou
 	return groups
 }
 
-func (m *model) codeExecutionChildGroups(call tooltypes.CodeExecutionCall, parentDone bool) []toolRenderGroup {
+// codeCallTool presents a code-mode child call as an ordinary tool call.
+func codeCallTool(call tooltypes.CodeExecutionCall) toolCall {
 	active := call.Status == "running" || call.Status == "queued"
-	tool := toolCall{
+	return toolCall{
 		id: call.CallID, name: call.ToolName, input: string(call.Input), structured: call.Result,
 		done: !active, failed: !active && (call.Status != "completed" || (call.Result != nil && !call.Result.Success)),
 	}
+}
+
+func (m *model) codeExecutionChildGroups(call tooltypes.CodeExecutionCall, parentDone bool) []toolRenderGroup {
+	tool := codeCallTool(call)
 	var group toolRenderGroup
 	outcome := call.Outcome()
 	switch {
@@ -314,7 +310,7 @@ func (m *model) codeExecutionChildGroups(call tooltypes.CodeExecutionCall, paren
 		label := sanitizeExtensionUIText(call.ToolName + " · " + call.Status)
 		group = toolRenderGroup{
 			label: label, runningLabel: label, wrapBody: true, changeIndex: -1,
-			active: active, failed: tool.failed,
+			active: !tool.done, failed: tool.failed,
 		}
 	}
 	if call.Result == nil && (group.body == "" || call.DetailsOmitted) {

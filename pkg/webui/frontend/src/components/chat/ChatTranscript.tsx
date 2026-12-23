@@ -17,9 +17,9 @@ import { escapeHtml } from '../../utils';
 import Spinner from '../Spinner';
 import { renderSafeMarkdown } from '../tool-renderers/reference';
 import { CopyButton } from '../tool-renderers/shared';
+import ActivityRun, { type ActivityBlock, type ThinkingRenderOptions } from './ActivityRun';
 import ChatMessageFrame from './ChatMessageFrame';
 import ChatStreamingIndicator from './ChatStreamingIndicator';
-import ChatToolActivity from './ChatToolActivity';
 import ChatWelcome from './ChatWelcome';
 
 // Highlight only changed message HTML, never the entire document during streaming.
@@ -170,15 +170,42 @@ const renderThinkingContent = (content: string, isStreaming = false) => {
   return <MarkdownContent content={normalizeThinkingMarkdown(content)} isStreaming={isStreaming} />;
 };
 
-const renderCompletedThinkingGroup = (
+const renderThinking = (
   thinkingBlocks: Array<Extract<ChatAssistantBlock, { type: 'thinking' }>>,
-  key: string
+  { hidden, isStreaming, onToggle }: ThinkingRenderOptions
 ) => {
+  if (thinkingBlocks[0].inProgress) {
+    const { content } = thinkingBlocks[0];
+    return (
+      <div className="activity-stack activity-stack-thinking">
+        <output
+          className="activity-card activity-card-thinking activity-card-live block"
+          aria-live="polite"
+        >
+          <div className="tool-summary activity-summary activity-summary-static">
+            <Spinner className="chat-streaming-spinner activity-marker" />
+            <span className="tool-summary-text" title="Thinking">
+              <span className="tool-summary-label">Thinking</span>
+            </span>
+          </div>
+          {content.trim() ? (
+            <div className="activity-detail-content activity-detail-content-live">
+              {renderThinkingContent(content, isStreaming)}
+            </div>
+          ) : null}
+        </output>
+      </div>
+    );
+  }
+
   const summaryText = `Had ${thinkingBlocks.length} ${thinkingBlocks.length === 1 ? 'thought' : 'thoughts'}`;
 
   return (
-    <div key={key} className="activity-stack activity-stack-thinking">
-      <details className="activity-card activity-card-thinking">
+    <div className="activity-stack activity-stack-thinking" hidden={hidden}>
+      <details
+        className="activity-card activity-card-thinking"
+        onToggle={(event) => onToggle(event.currentTarget.open)}
+      >
         <summary className="tool-summary activity-summary" title={summaryText}>
           <span className="activity-marker" aria-hidden="true">
             <Check size={14} />
@@ -202,6 +229,9 @@ const renderCompletedThinkingGroup = (
     </div>
   );
 };
+
+const isBlankMessage = (block: ChatAssistantBlock): boolean =>
+  block.type === 'message' && typeof block.content === 'string' && !block.content.trim();
 
 const getMessageBlockCopyText = (content: string | ContentBlock[] | undefined): string => {
   if (!content || typeof content === 'string') return content || '';
@@ -331,71 +361,23 @@ const TranscriptMessage = React.memo(
           continue;
         }
 
-        if (block.type === 'thinking') {
-          if (!block.inProgress) {
-            const thinkingBlocks: Array<Extract<ChatAssistantBlock, { type: 'thinking' }>> = [
-              block,
-            ];
-            let lookaheadIndex = blockIndex + 1;
-
-            while (lookaheadIndex < blocks.length) {
-              const nextBlock = blocks[lookaheadIndex];
-              if (nextBlock.type !== 'thinking' || nextBlock.inProgress) {
-                break;
-              }
-
-              thinkingBlocks.push(nextBlock);
-              lookaheadIndex += 1;
-            }
-
-            renderedBlocks.push(
-              renderCompletedThinkingGroup(thinkingBlocks, `thinking-${blockIndex}`)
-            );
-            blockIndex = lookaheadIndex - 1;
-            continue;
+        if (block.type === 'thinking' || block.type === 'tools') {
+          const runIndex = blockIndex;
+          const run: ActivityBlock[] = [block];
+          // Models can emit whitespace between calls; it does not end a run.
+          for (; blockIndex + 1 < blocks.length; blockIndex += 1) {
+            const nextBlock = blocks[blockIndex + 1];
+            if (nextBlock.type === 'thinking' || nextBlock.type === 'tools') run.push(nextBlock);
+            else if (!isBlankMessage(nextBlock)) break;
           }
-
           renderedBlocks.push(
-            <div key={`thinking-${blockIndex}`} className="activity-stack activity-stack-thinking">
-              <output
-                className="activity-card activity-card-thinking activity-card-live block"
-                aria-live="polite"
-              >
-                <div className="tool-summary activity-summary activity-summary-static">
-                  <Spinner className="chat-streaming-spinner activity-marker" />
-                  <span className="tool-summary-text" title="Thinking">
-                    <span className="tool-summary-label">Thinking</span>
-                  </span>
-                </div>
-                {block.content.trim() ? (
-                  <div className="activity-detail-content activity-detail-content-live">
-                    {renderThinkingContent(block.content, isStreaming)}
-                  </div>
-                ) : null}
-              </output>
-            </div>
+            <ActivityRun
+              key={`activity-${runIndex}`}
+              blocks={run}
+              isStreaming={isStreaming}
+              renderThinking={renderThinking}
+            />
           );
-          continue;
-        }
-
-        if (block.type === 'tools') {
-          // Saved provider messages can split an uninterrupted run into separate blocks.
-          let tools = block.tools;
-          let lookaheadIndex = blockIndex + 1;
-          while (lookaheadIndex < blocks.length) {
-            const nextBlock = blocks[lookaheadIndex];
-            if (nextBlock.type !== 'tools') break;
-            tools = [...tools, ...nextBlock.tools];
-            lookaheadIndex += 1;
-          }
-
-          if (tools.length === 0) {
-            blockIndex = lookaheadIndex - 1;
-            continue;
-          }
-
-          renderedBlocks.push(<ChatToolActivity key={`tools-${blockIndex}`} tools={tools} />);
-          blockIndex = lookaheadIndex - 1;
           continue;
         }
 
