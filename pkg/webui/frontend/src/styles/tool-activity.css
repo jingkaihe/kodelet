@@ -156,8 +156,7 @@
 .activity-detail-content {
   min-width: 0;
   margin: 0.35rem 0 0.8rem 1.5rem;
-  padding: 0.1rem 0 0.1rem 0.85rem;
-  border-left: 1px solid color-mix(in srgb, var(--activity-color) 20%, transparent);
+  padding: 0.1rem 0;
 }
 
 .activity-detail-content-live {
