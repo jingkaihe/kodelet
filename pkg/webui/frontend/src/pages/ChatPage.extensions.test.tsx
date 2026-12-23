@@ -214,18 +214,17 @@ describe('ChatPage extension widgets and UI requests', () => {
     });
 
     render(<ChatPage />);
-    await waitFor(() => expect(mockGetConversation).toHaveBeenCalledWith('conv-123'));
+    // The page follows the conversation once it loads, and again once the turn ends.
+    await waitFor(() => expect(streams).toHaveLength(1));
     sendChatMessage('delegate this task');
+    await waitFor(() => expect(streams).toHaveLength(2));
+    const observer = streams[1];
 
-    await waitFor(() => expect(mockStreamChat).toHaveBeenCalled());
-    await waitFor(() =>
-      expect(screen.getByTestId('extension-widgets-aboveComposer')).toHaveTextContent(
-        'Background agents 1 active'
-      )
-    );
+    expect(mockStreamChat).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole('button', { name: 'Stop' })).not.toBeInTheDocument();
-    await waitFor(() => expect(streams.length).toBeGreaterThanOrEqual(2));
-    const observer = streams[streams.length - 1];
+    expect(screen.getByTestId('extension-widgets-aboveComposer')).toHaveTextContent(
+      'Background agents 1 active'
+    );
     const clearWidgets = (revision: string) =>
       act(async () => {
         observer.onEvent({
