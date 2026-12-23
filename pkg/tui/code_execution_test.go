@@ -27,7 +27,7 @@ func TestCodeExecutionParentCard(t *testing.T) {
 	groups := m.toolRenderGroups(block)
 	require.Len(t, groups, 2, "code execution must not be folded into adjacent tools")
 	assert.Equal(t, "Code execution", groups[1].label)
-	assert.Contains(t, xansi.Strip(m.renderToolGroupHeader(groups[1])), "✓ Code execution ▸  12ms · 1 blocked")
+	assert.Contains(t, xansi.Strip(m.renderToolGroupHeader(groups[1])), "✓ Code execution ▸  12ms · 2 tool calls · 1 blocked")
 	assert.Empty(t, groups[1].body)
 	assert.False(t, groups[1].active)
 	block.tools[1].expanded = true
@@ -113,8 +113,8 @@ func TestCodeExecutionNestedFoldsFromHistory(t *testing.T) {
 	openActivityRuns(&m)
 	toggle("")
 	content := render()
-	assert.Contains(t, content, "! Code execution ▾  <1ms · 1 unknown")
-	assert.Contains(t, content, "✓ Code execution ▸  12ms\n")
+	assert.Contains(t, content, "! Code execution ▾  <1ms · 4 tool calls · 1 unknown")
+	assert.Contains(t, content, "✓ Code execution ▸  12ms · 0 tool calls")
 	assert.Contains(t, content, "  ✓ Code ▸")
 	assert.Contains(t, content, "  ✓ bash · Run first command ▸")
 	assert.Contains(t, content, "  ! Bash · Outcome unknown ▸", "host uncertainty wins over a previous child result")
@@ -167,15 +167,15 @@ func TestCodeExecutionHeader(t *testing.T) {
 	}{
 		{
 			name: "finished", calls: []tooltypes.CodeExecutionCall{bash},
-			want: "✓ Code execution ▸  12ms",
+			want: "✓ Code execution ▸  12ms · 1 tool call",
 		},
 		{
 			name: "caught child failure", calls: []tooltypes.CodeExecutionCall{failed},
-			want: "✓ Code execution ▸  12ms · 1 failed",
+			want: "✓ Code execution ▸  12ms · 1 tool call · 1 failed",
 		},
 		{
 			name: "script error", failed: true, calls: []tooltypes.CodeExecutionCall{bash},
-			want: "✗ Code execution ▸  12ms · execution failed",
+			want: "✗ Code execution ▸  12ms · 1 tool call · execution failed",
 		},
 		{
 			name: "running", active: true, calls: []tooltypes.CodeExecutionCall{bash},
@@ -183,7 +183,7 @@ func TestCodeExecutionHeader(t *testing.T) {
 		},
 		{
 			name: "cancelled", outcome: tooltypes.OutcomeCancelled, calls: []tooltypes.CodeExecutionCall{bash},
-			want: "– Run code · Cancelled ▸  12ms",
+			want: "– Run code · Cancelled ▸  12ms · 1 tool call",
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {

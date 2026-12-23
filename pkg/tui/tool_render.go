@@ -148,7 +148,7 @@ func (m *model) buildCodeExecutionGroups(block assistantBlock, idx int) []toolRe
 	var counts renderers.CodeOutcomeCounts
 	childFailure := counts.Add(meta.Calls)
 	parent.hasUnknown = counts.Unknown > 0
-	if !tool.done && meta.Calls != nil {
+	if meta.Calls != nil {
 		addStatus(mutedStyle, fmt.Sprintf("%d tool %s", counts.Total, pluralize(counts.Total, "call", "calls")))
 	}
 	parent.statusParts = append(parent.statusParts, outcomeStatusParts(counts)...)

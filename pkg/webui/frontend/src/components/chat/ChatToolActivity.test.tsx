@@ -129,8 +129,8 @@ describe('ChatToolActivity', () => {
   });
 
   it.each([
-    ['a script error', false, ['completed'], '12ms · execution failed'],
-    ['a caught child failure', true, ['completed', 'failed'], '12ms · 1 failed'],
+    ['a script error', false, ['completed'], '12ms · 1 tool call · execution failed'],
+    ['a caught child failure', true, ['completed', 'failed'], '12ms · 2 tool calls · 1 failed'],
   ])('reports %s on a folded script', (_, success, statuses, status) => {
     const tool = codeTool('script', statuses);
     const { container } = render(
@@ -154,7 +154,7 @@ describe('ChatToolActivity', () => {
     const cards = () => Array.from(container.querySelectorAll('.activity-code-group'));
     const [done, active] = cards();
     expect(done).not.toHaveAttribute('open');
-    expect(done.querySelector('summary')).toHaveTextContent(/^Code execution12ms$/);
+    expect(done.querySelector('summary')).toHaveTextContent(/^Code execution12ms · 1 tool call$/);
     expect(done.querySelector('.code-execution-duration')).toHaveTextContent('12ms');
     expect(active).toHaveAttribute('open');
     expect(active.querySelector('summary .spinner-glyph')).toBeInTheDocument();
@@ -169,7 +169,7 @@ describe('ChatToolActivity', () => {
     );
     expect(cards()).toEqual([done, active]);
     expect(active.querySelector('summary')).toHaveTextContent(
-      /^Code execution2\.400s · 1 blocked$/
+      /^Code execution2\.400s · 3 tool calls · 1 blocked$/
     );
     expect(active).not.toHaveAttribute('open');
   });
@@ -178,7 +178,7 @@ describe('ChatToolActivity', () => {
     const { container } = render(
       <ChatToolActivity tools={[codeTool('untimed', ['completed'], -1)]} />
     );
-    expect(container.querySelector('summary')).toHaveTextContent(/^Code execution$/);
+    expect(container.querySelector('summary')).toHaveTextContent(/^Code execution1 tool call$/);
     expect(container.querySelector('.code-execution-duration')).not.toBeInTheDocument();
   });
 

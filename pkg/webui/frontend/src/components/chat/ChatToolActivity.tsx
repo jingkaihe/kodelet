@@ -613,11 +613,9 @@ const codeExecutionStatus = (tool: ChatRenderToolCall) => {
       ? formatDuration(meta.durationMs * 1_000_000)
       : '';
   const calls = Array.isArray(meta?.calls) ? meta.calls : undefined;
-  const { details: counts, unknown } = calls
+  const { details, unknown } = calls
     ? codeExecutionCallDetails(calls)
     : { details: [], unknown: false };
-  // The number of calls only shows progress, so drop it once finished.
-  const details = isRunning(tool) ? counts : counts.slice(1);
   // A script can fail without a failed child, e.g. with a syntax error.
   if (
     tool.result?.success === false &&
