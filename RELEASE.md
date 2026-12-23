@@ -1,5 +1,15 @@
 # Kodelet
 
+## 0.9.6
+
+The TUI and Web UI now fold finished thoughts and tool calls between agent messages into one summary, such as `Used 5 tools · had 2 thoughts`, with line changes and any failed, blocked, cancelled, or unknown calls. Running steps and generated images stay visible, and steps you open stay open when the conversation reloads.
+
+Fixed `bash` ignoring its timeout and cancellation when a background process kept the command's output open after the shell exited.
+
+Fixed reloaded conversations showing agent text after the tool calls it introduced.
+
+Updated `jsdom` to fix a high-severity `parse5` security issue in the Web UI development tools. Released builds were not affected.
+
 ## 0.9.5
 
 Added `gemini-helium` with `minimal` thinking support and changed the default Google Gemini model from `gemini-3.8-flash` to `gemini-4-neon`. Built-in Google models without `minimal` fall back to `low` when `reasoning_effort: minimal` is requested; other models receive it unchanged.
