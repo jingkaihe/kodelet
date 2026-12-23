@@ -318,8 +318,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				state.reasoningPickerOpen = false
 			}
 			if len(state.entries) == 0 && len(msg.entries) > 0 {
-				state.clearActiveAssistantEntry()
 				state.entries = msg.entries
+				state.resumeAssistantEntry()
 				state.usage = msg.usage
 				state.status = fmt.Sprintf("resumed %s", shortID(state.conversationID))
 				state.prependMessageHistoryTexts(userMessagesFromEntries(msg.entries))
@@ -447,9 +447,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				state.status = "ready"
 			}
 		}
-		state.clearActiveAssistantEntry()
 		carryDetailState(history.entries, state.entries)
 		state.entries = mergeAudioTranscript(history.entries, state.entries, msg.captionSeq)
+		state.resumeAssistantEntry()
 		state.usage = history.usage
 		state.applyHistoryMetadata(history)
 		if strings.TrimSpace(history.profile) != "" {

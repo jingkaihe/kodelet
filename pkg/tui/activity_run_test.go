@@ -272,6 +272,55 @@ func TestFoldChoicesSurviveHistoryReload(t *testing.T) {
 	assert.Equal(t, expanded, reload(), "expand-all survives a reload")
 }
 
+func TestJoiningRunningTurnContinuesItsActivityRun(t *testing.T) {
+	saved := []conversations.StreamableMessage{
+		{Kind: "text", Role: "user", Content: "Fix the tests"},
+		{Kind: "text", Role: "assistant", Content: "Looking."},
+		{Kind: "tool-use", Role: "assistant", ToolCallID: "one", ToolName: "bash", Input: `{"command":"ls"}`},
+		{Kind: "tool-result", ToolCallID: "one", ToolName: "bash", Content: "main.go"},
+		{Kind: "thinking", Role: "assistant", Content: "Run the tests next"},
+	}
+	start, finish := bashEvents("two", "go test", "ok")
+	for _, test := range []struct {
+		name string
+		load func(*model, initialHistoryMsg)
+	}{
+		{"opened mid-turn", func(m *model, history initialHistoryMsg) { m.step(history) }},
+		{"reconnected mid-turn", func(m *model, history initialHistoryMsg) {
+			m.streamRunID = 1
+			m.step(conversationHistoryRefreshMsg{runID: 1, turn: m.streamTurn, history: history})
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			m := newSizedTestModel(t, Config{ConversationID: "conversation"}, 100, 60)
+			test.load(&m, initialHistoryMsg{
+				conversationKey: m.activeConversationKey, conversationID: m.conversationID,
+				loaded: true, entries: entriesFromHistory(saved),
+			})
+			m.applyChatEvent(start)
+			content := renderPlainTranscript(&m)
+			assert.Contains(t, content, "✓ Ran 1 command · 1 thought ▸")
+			assert.Contains(t, content, "Running 1 command… ▾")
+			m.applyChatEvent(finish)
+			content = renderPlainTranscript(&m)
+			assert.True(t, strings.HasSuffix(content, "Looking.\n\n✓ Ran 2 commands · 1 thought ▸\n"), content)
+
+			m.applyChatEvent(chat.ChatEvent{Kind: "text-delta", Delta: "Fixed."})
+			m.applyChatEvent(chat.ChatEvent{Kind: "user-message", Content: "Thanks"})
+			m.applyChatEvent(chat.ChatEvent{Kind: "text-delta", Delta: "Any time."})
+			assert.Contains(t, renderPlainTranscript(&m), "Fixed.\n\n┃ Thanks\n\nAny time.")
+		})
+	}
+
+	m := newSizedTestModel(t, Config{ConversationID: "conversation"}, 100, 60)
+	m.step(initialHistoryMsg{
+		conversationKey: m.activeConversationKey, conversationID: m.conversationID,
+		loaded: true, entries: entriesFromHistory(saved[:2]),
+	})
+	m.applyChatEvent(chat.ChatEvent{Kind: "text-delta", Delta: "Next reply."})
+	assert.Contains(t, renderPlainTranscript(&m), "Looking.\n\nNext reply.", "a finished reply stays separate")
+}
+
 func TestActivityRunSummaryCountsCodeModeCalls(t *testing.T) {
 	m := newSizedTestModel(t, Config{}, 100, 60)
 	edit := func(path string) *tooltypes.StructuredToolResult {
