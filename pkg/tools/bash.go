@@ -462,11 +462,9 @@ func runWithOutput(ctx context.Context, cmd *exec.Cmd, output io.Writer) error {
 	err = cmd.Wait()
 
 	// A process that left the group survives the kill and may hold the pipe.
-	timer := time.NewTimer(bashOutputDrainTimeout)
-	defer timer.Stop()
 	select {
 	case <-copied:
-	case <-timer.C:
+	case <-time.After(bashOutputDrainTimeout):
 		_ = reader.Close()
 		<-copied
 	}

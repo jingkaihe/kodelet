@@ -142,6 +142,10 @@ func indentText(text string) string {
 	return strings.Join(lines, "\n")
 }
 
+func prefixLines(text, prefix string) string {
+	return prefix + strings.ReplaceAll(text, "\n", "\n"+prefix)
+}
+
 func lineCount(text string) int {
 	if text == "" {
 		return 0

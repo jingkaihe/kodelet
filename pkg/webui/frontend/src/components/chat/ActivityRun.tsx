@@ -15,8 +15,7 @@ type ToolsBlock = Extract<ChatAssistantBlock, { type: 'tools' }>;
 export type ActivityBlock = ThinkingBlock | ToolsBlock;
 
 type Segment =
-  | { type: 'thoughts'; key: string; blocks: ThinkingBlock[] }
-  | { type: 'live-thought'; key: string; block: ThinkingBlock }
+  | { type: 'thoughts'; key: string; live: boolean; blocks: ThinkingBlock[] }
   | { type: 'tools'; key: string; tools: ChatRenderToolCall[] };
 
 // Saved messages split blocks differently than streaming, so key segments by call
@@ -35,11 +34,13 @@ const activitySegments = (blocks: ActivityBlock[]): Segment[] => {
       }
       lastCall = block.tools[block.tools.length - 1].callId || String(index);
     } else if (block.inProgress) {
-      segments.push({ type: 'live-thought', key: `live-thought-${index}`, block });
-    } else if (previous?.type === 'thoughts') {
+      const key = `live-thought-${index}`;
+      segments.push({ type: 'thoughts', key, live: true, blocks: [block] });
+    } else if (previous?.type === 'thoughts' && !previous.live) {
       previous.blocks.push(block);
     } else {
-      segments.push({ type: 'thoughts', key: `thoughts-${lastCall}`, blocks: [block] });
+      const key = `thoughts-${lastCall}`;
+      segments.push({ type: 'thoughts', key, live: false, blocks: [block] });
     }
   });
   return segments;
@@ -70,14 +71,13 @@ const ActivityRun: React.FC<ActivityRunProps> = ({ blocks, isStreaming, renderTh
   let thoughts = 0;
   let thoughtSteps = 0;
   for (const segment of segments) {
-    if (segment.type === 'thoughts') {
+    if (segment.type === 'tools') {
+      for (const group of groupToolCalls(segment.tools)) {
+        if (!toolGroupStaysVisible(group)) finishedTools.push(...group);
+      }
+    } else if (!segment.live) {
       thoughts += segment.blocks.length;
       thoughtSteps++;
-    } else if (segment.type === 'tools') {
-      for (const group of groupToolCalls(segment.tools)) {
-        if (toolGroupStaysVisible(group)) continue;
-        finishedTools.push(...group);
-      }
     }
   }
   const foldable = finishedTools.length > 0 || thoughtSteps > 1;
@@ -140,8 +140,8 @@ const ActivityRun: React.FC<ActivityRunProps> = ({ blocks, isStreaming, renderTh
               <ChatToolActivity key={segment.key} tools={segment.tools} folded={folded} />
             ) : (
               <React.Fragment key={segment.key}>
-                {renderThinking(segment.type === 'thoughts' ? segment.blocks : [segment.block], {
-                  hidden: folded && segment.type === 'thoughts',
+                {renderThinking(segment.blocks, {
+                  hidden: folded && !segment.live,
                   isStreaming,
                   onToggle: onStepToggle,
                 })}

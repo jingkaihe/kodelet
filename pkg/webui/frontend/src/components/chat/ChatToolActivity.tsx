@@ -35,7 +35,7 @@ import ToolImageAttachments, {
   imageAttachmentURL,
 } from '../tool-renderers/ToolImageAttachments';
 import { codeCallStatus, isClockTool, toolLabel, toolOutcome } from '../tool-renderers/toolOutcome';
-import { callKinds } from './activitySummary';
+import { callKinds, type LineCounts } from './activitySummary';
 
 interface ChatToolActivityProps {
   tools: ChatRenderToolCall[];
@@ -404,11 +404,13 @@ const ActivitySummaryText: React.FC<{
   );
 };
 
-const FileToolActivity: React.FC<{
+interface ToolCardProps {
   tool: ChatRenderToolCall;
-  nested?: boolean;
-  hidden?: boolean;
-}> = ({ tool, nested, hidden }) => {
+  nested: boolean;
+  hidden: boolean;
+}
+
+const FileToolActivity: React.FC<ToolCardProps> = ({ tool, nested, hidden }) => {
   const name = normalizeToolName(tool.name);
   const status = getToolActivityStatus(tool);
   const running = status === 'running';
@@ -444,8 +446,7 @@ const FileToolActivity: React.FC<{
                 <ActivitySummaryText summaryText={summaryText} />
                 {showCounts && file ? (
                   <span className="file-activity-counts">
-                    (<span className="apply-patch-count-added">+{file.counts.added}</span>{' '}
-                    <span className="apply-patch-count-removed">-{file.counts.removed}</span>)
+                    (<EditCounts {...file.counts} />)
                   </span>
                 ) : null}
                 <span className="tool-summary-chevron" aria-hidden="true">
@@ -495,11 +496,7 @@ const FileToolActivity: React.FC<{
   );
 };
 
-const ImageToolActivity: React.FC<{
-  tool: ChatRenderToolCall;
-  nested?: boolean;
-  hidden?: boolean;
-}> = ({ tool, nested, hidden }) => {
+const ImageToolActivity: React.FC<ToolCardProps> = ({ tool, nested, hidden }) => {
   const status = getToolActivityStatus(tool);
   const running = status === 'running';
   const failed = status === 'failed';
@@ -621,7 +618,7 @@ const codeExecutionStatus = (tool: ChatRenderToolCall) => {
     ? codeExecutionCallDetails(calls)
     : { details: [], unknown: false };
   const kinds = calls && !isRunning(tool) && !toolOutcome(tool.result) ? callKinds(calls) : [];
-  const details: Array<(typeof counts)[number] & ReturnType<typeof callKinds>[number]> =
+  const details: Array<{ text: string; status?: string; edits?: LineCounts }> =
     kinds.length > 0 ? [...kinds, ...counts.slice(1)] : [...counts];
   // A script can fail without a failed child, e.g. with a syntax error.
   if (
@@ -634,7 +631,7 @@ const codeExecutionStatus = (tool: ChatRenderToolCall) => {
   return { duration, details, unknown };
 };
 
-export const EditCounts: React.FC<{ added: number; removed: number }> = ({ added, removed }) => (
+export const EditCounts: React.FC<LineCounts> = ({ added, removed }) => (
   <>
     <span className="apply-patch-count-added">+{added}</span>{' '}
     <span className="apply-patch-count-removed">-{removed}</span>
@@ -700,25 +697,10 @@ const ChatToolActivity: React.FC<ChatToolActivityProps> = ({
         const hidden = hiddenGroups[groupIndex];
         const toolCall = group[0];
         const kind = toolGroupKind(toolCall);
-        if (kind === 'file') {
-          return (
-            <FileToolActivity
-              key={toolCall.callId || `${toolCall.name}-${groupIndex}`}
-              hidden={hidden}
-              tool={toolCall}
-              nested={nested}
-            />
-          );
-        }
-        if (kind === 'image') {
-          return (
-            <ImageToolActivity
-              key={toolCall.callId || `${toolCall.name}-${groupIndex}`}
-              hidden={hidden}
-              tool={toolCall}
-              nested={nested}
-            />
-          );
+        const key = toolCall.callId || `${toolCall.name}-${groupIndex}`;
+        if (kind === 'file' || kind === 'image') {
+          const ToolCard = kind === 'file' ? FileToolActivity : ImageToolActivity;
+          return <ToolCard key={key} hidden={hidden} tool={toolCall} nested={nested} />;
         }
         const commands = kind === 'commands';
         const browser = kind === 'browser';
@@ -761,7 +743,7 @@ const ChatToolActivity: React.FC<ChatToolActivityProps> = ({
         const Marker = failed ? X : neutral ? Minus : Check;
 
         return (
-          <React.Fragment key={toolCall.callId || `${toolCall.name}-${groupIndex}`}>
+          <React.Fragment key={key}>
             <ActivityDetails
               hidden={hidden}
               status={activityStatus}
@@ -830,11 +812,7 @@ const ChatToolActivity: React.FC<ChatToolActivityProps> = ({
                     ) : null
                   ) : (
                     <output
-                      className={
-                        kind === 'skill' || (codeExecution && activityStatus === 'done')
-                          ? 'sr-only'
-                          : 'tool-summary-status'
-                      }
+                      className={kind === 'skill' ? 'sr-only' : 'tool-summary-status'}
                       aria-label={`Tool ${activityStatus}`}
                     >
                       {activityStatus}

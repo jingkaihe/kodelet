@@ -6,23 +6,30 @@ import { codeCallDetails, codeCallStatus, toolOutcome } from '../tool-renderers/
 
 type Outcome = 'failed' | 'blocked' | 'cancelled' | 'unknown';
 
+export interface LineCounts {
+  added: number;
+  removed: number;
+}
+
 const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`;
 
 const editTools = new Set(['apply_patch', 'file_edit', 'file_write']);
 
-const addEdits = (
-  tool: ChatRenderToolCall,
-  edits: { added: number; removed: number },
-  files?: Set<string>
-) => {
-  const changes = fileToolChanges(tool);
-  for (const change of changes) {
-    const { counts } = getFileChangeSummary(change);
-    files?.add(change.path);
-    edits.added += counts.added;
-    edits.removed += counts.removed;
+/** Adds up the files and lines that successful edits changed. */
+const sumEdits = (tools: ChatRenderToolCall[]) => {
+  const files = new Set<string>();
+  const lines: LineCounts = { added: 0, removed: 0 };
+  for (const tool of tools) {
+    const changes = fileToolChanges(tool);
+    if (changes.length === 0) files.add('');
+    for (const change of changes) {
+      const { counts } = getFileChangeSummary(change);
+      files.add(change.path);
+      lines.added += counts.added;
+      lines.removed += counts.removed;
+    }
   }
-  if (changes.length === 0) files?.add('');
+  return { files: files.size, lines: lines.added + lines.removed > 0 ? lines : undefined };
 };
 
 const callTool = (call: CodeExecutionMetadata['calls'][number]): ChatRenderToolCall => ({
@@ -35,7 +42,7 @@ const callTool = (call: CodeExecutionMetadata['calls'][number]): ChatRenderToolC
 /** Counts code mode by the calls its scripts made. */
 export const summarizeActivity = (tools: ChatRenderToolCall[], thoughts: number) => {
   const outcomes: Record<Outcome, number> = { failed: 0, blocked: 0, cancelled: 0, unknown: 0 };
-  const edits = { added: 0, removed: 0 };
+  const edited: ChatRenderToolCall[] = [];
   let toolCount = 0;
   for (const tool of tools) {
     const calls =
@@ -51,29 +58,24 @@ export const summarizeActivity = (tools: ChatRenderToolCall[], thoughts: number)
         outcomes[status]++;
         childUnsuccessful = true;
       } else if (editTools.has(call.toolName)) {
-        addEdits(callTool(call), edits);
+        edited.push(callTool(call));
       }
     }
-    if (editTools.has(tool.name) && tool.result?.success) addEdits(tool, edits);
+    if (editTools.has(tool.name) && tool.result?.success) edited.push(tool);
     // A script that failed because of its child is one failure, not two.
     const outcome = toolOutcome(tool.result);
     if (outcome) outcomes[outcome.status]++;
     else if (!childUnsuccessful && tool.result?.success === false) outcomes.failed++;
   }
   const used = `Used ${plural(toolCount, 'tool')}`;
-  const label =
-    toolCount === 0
-      ? `Had ${plural(thoughts, 'thought')}`
-      : thoughts === 0
-        ? used
-        : `${used} · had ${plural(thoughts, 'thought')}`;
-  return { label, outcomes, edits: edits.added + edits.removed > 0 ? edits : undefined };
+  const had = `had ${plural(thoughts, 'thought')}`;
+  const label = toolCount === 0 ? `H${had.slice(1)}` : thoughts === 0 ? used : `${used} · ${had}`;
+  return { label, outcomes, edits: sumEdits(edited).lines };
 };
 
 /** Lists what a script's calls did, leaving failures to the outcome counts. */
 export const callKinds = (calls: CodeExecutionMetadata['calls']) => {
-  const files = new Set<string>();
-  const edits = { added: 0, removed: 0 };
+  const edited: ChatRenderToolCall[] = [];
   let commands = 0;
   let others = 0;
   for (const call of calls) {
@@ -82,18 +84,14 @@ export const callKinds = (calls: CodeExecutionMetadata['calls']) => {
     if (call.toolName === 'bash') {
       commands++;
     } else if (editTools.has(call.toolName)) {
-      if (codeCallStatus(call) !== 'failed') addEdits(tool, edits, files);
+      if (codeCallStatus(call) !== 'failed') edited.push(tool);
     } else {
       others++;
     }
   }
-  const kinds: Array<{ text: string; edits?: { added: number; removed: number } }> = [];
-  if (files.size > 0) {
-    kinds.push({
-      text: `edited ${plural(files.size, 'file')}`,
-      edits: edits.added + edits.removed > 0 ? edits : undefined,
-    });
-  }
+  const kinds: Array<{ text: string; edits?: LineCounts }> = [];
+  const { files, lines } = sumEdits(edited);
+  if (files > 0) kinds.push({ text: `edited ${plural(files, 'file')}`, edits: lines });
   if (commands > 0) kinds.push({ text: `ran ${plural(commands, 'command')}` });
   if (others > 0) kinds.push({ text: `used ${plural(others, 'tool')}` });
   return kinds;

@@ -85,21 +85,16 @@ func (m *model) renderActivityRun(
 	indent := 0
 	if foldable {
 		m.renderAssistantBlockSeparator(b, line, renderedBlock)
-		header := m.renderToolGroupHeader(activityRunSummary(blocks, steps, open))
-		b.WriteString(header)
-		b.WriteString("\n")
 		*regions = append(*regions, detailRegion{
 			entryIndex: entryIndex, blockIndex: start, runIndex: start,
 			kind: detailActivityRun, line: *line, expanded: open,
 		})
-		*line += lineCount(header)
+		writeTranscriptLines(b, line, m.renderToolGroupHeader(activityRunSummary(blocks, steps, open)))
 	}
 	if foldable && open {
 		// Lay out again at the indented width.
 		indent = activityRunIndent
-		nested := *m
-		nested.width = max(1, m.width-indent)
-		nested.viewport.SetWidth(max(1, m.viewport.Width()-indent))
+		nested := m.indented(indent)
 		nested.transcriptElapsedClocks = clocks
 		steps = nested.activitySteps(blocks, start, end)
 		m.transcriptElapsedClocks = nested.transcriptElapsedClocks
@@ -134,25 +129,19 @@ func (m *model) renderThoughtStep(
 	indent int,
 ) {
 	prefix := strings.Repeat(" ", indent)
-	b.WriteString(prefix + m.renderThoughtHeader(block))
-	b.WriteString("\n")
 	region.kind, region.line, region.expanded = detailThoughts, *line, block.expanded
 	*regions = append(*regions, region)
-	*line++
+	writeTranscriptLines(b, line, prefix+m.renderThoughtHeader(block))
 	if !block.expanded && !hasActiveThought(block) {
 		return
 	}
 	body := indentText(m.renderMarkdown(joinThoughts(block.thoughts), m.transcriptTextWidth()-2-indent, markdownThought))
-	if strings.TrimSpace(body) == "" {
+	if body == "" {
 		return
 	}
-	body = prefix + strings.ReplaceAll(body, "\n", "\n"+prefix)
 	b.WriteString("\n")
 	*line++
-	rendered := renderPersistentStyle(thoughtBodyStyle, body)
-	b.WriteString(rendered)
-	b.WriteString("\n")
-	*line += lineCount(rendered)
+	writeTranscriptLines(b, line, renderPersistentStyle(thoughtBodyStyle, prefixLines(body, prefix)))
 }
 
 func (m *model) renderToolGroup(
@@ -163,16 +152,12 @@ func (m *model) renderToolGroup(
 	group toolRenderGroup,
 ) {
 	indent := strings.Repeat(" ", group.indent)
-	header := m.renderToolGroupHeader(group)
-	header = indent + strings.ReplaceAll(header, "\n", "\n"+indent)
-	b.WriteString(header)
-	b.WriteString("\n")
 	region.kind, region.line = detailTools, *line
 	region.toolStart, region.toolEnd = group.toolStart, group.toolEnd
 	region.changeIndex, region.codeKey = group.changeIndex, group.codeKey
 	region.expanded = group.expanded
 	*regions = append(*regions, region)
-	*line += lineCount(header)
+	writeTranscriptLines(b, line, prefixLines(m.renderToolGroupHeader(group), indent))
 	m.renderTranscriptImages(b, line, group.headerImages, indent)
 	if !group.expanded && (!group.active || group.clock || group.codeParent || group.codeKey != "") {
 		return
@@ -183,10 +168,7 @@ func (m *model) renderToolGroup(
 			bodyLine.Text = indent + "  " + bodyLine.Text
 			indentedLines = append(indentedLines, bodyLine)
 		}
-		rendered := renderDiffRenderedLines(indentedLines)
-		b.WriteString(rendered)
-		b.WriteString("\n")
-		*line += lineCount(rendered)
+		writeTranscriptLines(b, line, renderDiffRenderedLines(indentedLines))
 		return
 	}
 	body := group.body
@@ -196,15 +178,16 @@ func (m *model) renderToolGroup(
 	if group.wrapBody {
 		body = wrapPreservingWhitespace(body, m.transcriptTextWidth()-2-len(indent))
 	}
-	body = indentText(body)
-	body = indent + strings.ReplaceAll(body, "\n", "\n"+indent)
-	if strings.TrimSpace(body) != "" {
-		rendered := renderPersistentStyle(toolBodyStyle, body)
-		b.WriteString(rendered)
-		b.WriteString("\n")
-		*line += lineCount(rendered)
+	if body = indentText(body); body != "" {
+		writeTranscriptLines(b, line, renderPersistentStyle(toolBodyStyle, prefixLines(body, indent)))
 	}
 	m.renderTranscriptImages(b, line, group.bodyImages, indent)
+}
+
+func writeTranscriptLines(b *strings.Builder, line *int, text string) {
+	b.WriteString(text)
+	b.WriteString("\n")
+	*line += lineCount(text)
 }
 
 // activityCounts counts code mode by the calls its scripts made.
@@ -216,7 +199,6 @@ type activityCounts struct {
 
 func activityRunSummary(blocks []assistantBlock, steps []activityStep, open bool) toolRenderGroup {
 	var counts activityCounts
-	previousBlock, previousTool := -1, -1
 	for _, step := range steps {
 		block := blocks[step.blockIndex]
 		if step.visible {
@@ -227,10 +209,9 @@ func activityRunSummary(blocks []assistantBlock, steps []activityStep, open bool
 			continue
 		}
 		group := step.groups[0]
-		if step.blockIndex == previousBlock && group.toolStart == previousTool {
+		if group.changeIndex > 0 {
 			continue // Another file from the same patch.
 		}
-		previousBlock, previousTool = step.blockIndex, group.toolStart
 		for _, tool := range block.tools[group.toolStart : group.toolEnd+1] {
 			counts.addTool(tool)
 		}
@@ -290,15 +271,12 @@ func (counts activityCounts) label() string {
 
 func toolEdits(tool toolCall) diffview.Summary {
 	switch {
-	case tool.failed:
-		return diffview.Summary{}
-	case isApplyPatchTool(tool):
+	case !tool.failed && isApplyPatchTool(tool):
 		return applyPatchSummary(tool)
-	case isFileChangeTool(tool):
+	case !tool.failed && isFileChangeTool(tool):
 		return fileChangeSummary(tool)
-	default:
-		return diffview.Summary{}
 	}
+	return diffview.Summary{}
 }
 
 func renderEditCounts(added, removed int) string {

@@ -184,16 +184,13 @@ func transcriptDetails(entries []chatEntry) []transcriptDetail {
 		blocks := entry.blocks
 		for start := 0; start < len(blocks); start++ {
 			run := &blocks[start]
-			switch run.kind {
-			case blockCompaction:
-				if run.compaction != nil {
-					details = append(details, transcriptDetail{
-						key: "compaction:" + run.compaction.ID, block: run, run: run,
-					})
-				}
-				continue
-			case blockThoughts, blockTools:
-			default:
+			add := func(key string, block *assistantBlock, tool *toolCall) {
+				details = append(details, transcriptDetail{key: key, block: block, run: run, tool: tool})
+			}
+			if run.compaction != nil {
+				add("compaction:"+run.compaction.ID, run, nil)
+			}
+			if run.kind != blockThoughts && run.kind != blockTools {
 				continue
 			}
 			end := activityRunEnd(blocks, start)
@@ -203,16 +200,12 @@ func transcriptDetails(entries []chatEntry) []transcriptDetail {
 					// Empty thoughts are not saved.
 					if text := strings.TrimSpace(thought.text); text != "" {
 						thoughts[text]++
-						details = append(details, transcriptDetail{
-							key: fmt.Sprintf("thought:%d:%s", thoughts[text], text), block: block, run: run,
-						})
+						add(fmt.Sprintf("thought:%d:%s", thoughts[text], text), block, nil)
 					}
 				}
 				for toolIndex := range block.tools {
 					if tool := &block.tools[toolIndex]; tool.id != "" {
-						details = append(details, transcriptDetail{
-							key: "tool:" + tool.id, block: block, run: run, tool: tool,
-						})
+						add("tool:"+tool.id, block, tool)
 					}
 				}
 			}

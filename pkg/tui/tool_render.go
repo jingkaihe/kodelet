@@ -201,9 +201,7 @@ func (m *model) buildCodeExecutionGroups(block assistantBlock, idx int) []toolRe
 	})
 	// Reuse normal tool bodies and per-file rendering at the nested width. Keep
 	// commands separate so parallel output is only shown for expanded children.
-	nested := *m
-	nested.width = max(1, m.width-2)
-	nested.viewport.SetWidth(max(1, m.viewport.Width()-2))
+	nested := m.indented(2)
 	for callIndex, call := range meta.Calls {
 		for _, child := range nested.codeExecutionChildGroups(call, tool.done) {
 			child.codeKey = fmt.Sprintf("%s:%d:%d", call.CallID, callIndex, child.changeIndex)
@@ -215,6 +213,14 @@ func (m *model) buildCodeExecutionGroups(block assistantBlock, idx int) []toolRe
 	}
 	m.transcriptElapsedClocks = nested.transcriptElapsedClocks
 	return groups
+}
+
+// indented returns a copy of m that lays out content indent columns narrower.
+func (m *model) indented(indent int) model {
+	nested := *m
+	nested.width = max(1, m.width-indent)
+	nested.viewport.SetWidth(max(1, m.viewport.Width()-indent))
+	return nested
 }
 
 func codeCallTool(call tooltypes.CodeExecutionCall) toolCall {
