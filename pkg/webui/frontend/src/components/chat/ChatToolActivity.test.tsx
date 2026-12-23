@@ -129,8 +129,8 @@ describe('ChatToolActivity', () => {
   });
 
   it.each([
-    ['a script error', false, ['completed'], '12ms · ran 1 command · execution failed'],
-    ['a caught child failure', true, ['completed', 'failed'], '12ms · ran 2 commands · 1 failed'],
+    ['a script error', false, ['completed'], '12ms · execution failed'],
+    ['a caught child failure', true, ['completed', 'failed'], '12ms · 1 failed'],
   ])('reports %s on a folded script', (_, success, statuses, status) => {
     const tool = codeTool('script', statuses);
     const { container } = render(
@@ -154,7 +154,7 @@ describe('ChatToolActivity', () => {
     const cards = () => Array.from(container.querySelectorAll('.activity-code-group'));
     const [done, active] = cards();
     expect(done).not.toHaveAttribute('open');
-    expect(done.querySelector('summary')).toHaveTextContent(/^Code execution12ms · ran 1 command$/);
+    expect(done.querySelector('summary')).toHaveTextContent(/^Code execution12ms$/);
     expect(done.querySelector('.code-execution-duration')).toHaveTextContent('12ms');
     expect(active).toHaveAttribute('open');
     expect(active.querySelector('summary .spinner-glyph')).toBeInTheDocument();
@@ -169,7 +169,7 @@ describe('ChatToolActivity', () => {
     );
     expect(cards()).toEqual([done, active]);
     expect(active.querySelector('summary')).toHaveTextContent(
-      /^Code execution2\.400s · ran 2 commands · 1 blocked$/
+      /^Code execution2\.400s · 1 blocked$/
     );
     expect(active).not.toHaveAttribute('open');
   });
@@ -178,31 +178,8 @@ describe('ChatToolActivity', () => {
     const { container } = render(
       <ChatToolActivity tools={[codeTool('untimed', ['completed'], -1)]} />
     );
-    expect(container.querySelector('summary')).toHaveTextContent(/^Code executionran 1 command$/);
+    expect(container.querySelector('summary')).toHaveTextContent(/^Code execution$/);
     expect(container.querySelector('.code-execution-duration')).not.toBeInTheDocument();
-  });
-
-  it('lists what a finished script did by kind', () => {
-    const tool = codeTool('script');
-    const edit = {
-      toolName: 'file_edit',
-      success: true,
-      metadata: { filePath: 'main.go', unifiedDiff: '@@ -1 +1,2 @@\n-old\n+new\n+more\n' },
-    };
-    const metadata = {
-      durationMs: 12,
-      calls: [
-        { callId: 'a', toolName: 'file_edit', status: 'completed', result: edit },
-        { callId: 'b', toolName: 'bash', status: 'completed' },
-        { callId: 'c', toolName: 'web_search', status: 'completed' },
-      ],
-    };
-    const { container } = render(
-      <ChatToolActivity tools={[{ ...tool, result: { ...tool.result, metadata } as ToolResult }]} />
-    );
-    expect(container.querySelector('summary')).toHaveTextContent(
-      /^Code execution12ms · edited 1 file \+2 -1 · ran 1 command · used 1 tool$/
-    );
   });
 
   it('retains automatically opened bodies even when closed before the toggle event', () => {

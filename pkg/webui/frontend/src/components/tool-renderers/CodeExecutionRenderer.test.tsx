@@ -90,9 +90,7 @@ describe('CodeExecutionRenderer', () => {
     const group = title.closest('details');
     expect(group).not.toHaveAttribute('open');
     expect(group).not.toHaveClass('activity-card-error');
-    expect(group).toHaveTextContent(
-      '5 tool calls · 1 failed · 2 blocked · 1 cancelled · 1 unknown'
-    );
+    expect(group).toHaveTextContent('12ms · 1 failed · 2 blocked · 1 cancelled · 1 unknown');
     expect(group).not.toHaveTextContent('execution failed');
     expect(screen.getByText('1 unknown')).toHaveClass('code-execution-warning');
     expect(group?.querySelector('.activity-marker')).toHaveTextContent('!');

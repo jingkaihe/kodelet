@@ -27,7 +27,7 @@ func TestCodeExecutionParentCard(t *testing.T) {
 	groups := m.toolRenderGroups(block)
 	require.Len(t, groups, 2, "code execution must not be folded into adjacent tools")
 	assert.Equal(t, "Code execution", groups[1].label)
-	assert.Contains(t, xansi.Strip(m.renderToolGroupHeader(groups[1])), "✓ Code execution ▸  12ms · used 1 tool · 1 blocked")
+	assert.Contains(t, xansi.Strip(m.renderToolGroupHeader(groups[1])), "✓ Code execution ▸  12ms · 1 blocked")
 	assert.Empty(t, groups[1].body)
 	assert.False(t, groups[1].active)
 	block.tools[1].expanded = true
@@ -113,8 +113,8 @@ func TestCodeExecutionNestedFoldsFromHistory(t *testing.T) {
 	openActivityRuns(&m)
 	toggle("")
 	content := render()
-	assert.Contains(t, content, "! Code execution ▾  <1ms · edited 2 files +2 -2 · ran 2 commands · 1 unknown")
-	assert.Contains(t, content, "✓ Code execution ▸  12ms · 0 tool calls")
+	assert.Contains(t, content, "! Code execution ▾  <1ms · 1 unknown")
+	assert.Contains(t, content, "✓ Code execution ▸  12ms\n")
 	assert.Contains(t, content, "  ✓ Code ▸")
 	assert.Contains(t, content, "  ✓ bash · Run first command ▸")
 	assert.Contains(t, content, "  ! Bash · Outcome unknown ▸", "host uncertainty wins over a previous child result")
@@ -128,7 +128,7 @@ func TestCodeExecutionNestedFoldsFromHistory(t *testing.T) {
 	toggle("code")
 	assert.Contains(t, render(), "const value = 42;")
 	assert.Contains(t, render(), "script output")
-	clickTranscript(t, &m, "0 tool calls")
+	clickTranscript(t, &m, "Code execution ▸")
 	render()
 	for _, region := range m.detailRegions {
 		if region.toolStart == 1 && region.codeKey == "code" {
@@ -156,15 +156,7 @@ func TestCodeExecutionNestedFoldsFromHistory(t *testing.T) {
 
 func TestCodeExecutionHeader(t *testing.T) {
 	bash := tooltypes.CodeExecutionCall{ToolName: "bash", Status: "completed"}
-	search := tooltypes.CodeExecutionCall{ToolName: "web_search", Status: "completed"}
-	failedEdit := tooltypes.CodeExecutionCall{ToolName: "file_edit", Status: "failed"}
-	edit := tooltypes.CodeExecutionCall{
-		ToolName: "file_edit", Status: "completed",
-		Result: &tooltypes.StructuredToolResult{
-			ToolName: "file_edit", Success: true,
-			Metadata: tooltypes.FileEditMetadata{FilePath: "main.go", UnifiedDiff: "@@ -1 +1,2 @@\n-old\n+new\n+more\n"},
-		},
-	}
+	failed := tooltypes.CodeExecutionCall{ToolName: "file_edit", Status: "failed"}
 	muted, _ := styleSequences(mutedStyle)
 	errorColor, _ := styleSequences(steeringErrorStyle)
 	for _, test := range []struct {
@@ -174,16 +166,16 @@ func TestCodeExecutionHeader(t *testing.T) {
 		calls          []tooltypes.CodeExecutionCall
 	}{
 		{
-			name: "calls by kind", calls: []tooltypes.CodeExecutionCall{edit, bash, edit, search, bash},
-			want: "✓ Code execution ▸  12ms · edited 1 file +4 -2 · ran 2 commands · used 1 tool",
+			name: "finished", calls: []tooltypes.CodeExecutionCall{bash},
+			want: "✓ Code execution ▸  12ms",
 		},
 		{
-			name: "caught child failure", calls: []tooltypes.CodeExecutionCall{failedEdit},
-			want: "✓ Code execution ▸  12ms · 1 tool call · 1 failed",
+			name: "caught child failure", calls: []tooltypes.CodeExecutionCall{failed},
+			want: "✓ Code execution ▸  12ms · 1 failed",
 		},
 		{
 			name: "script error", failed: true, calls: []tooltypes.CodeExecutionCall{bash},
-			want: "✗ Code execution ▸  12ms · ran 1 command · execution failed",
+			want: "✗ Code execution ▸  12ms · execution failed",
 		},
 		{
 			name: "running", active: true, calls: []tooltypes.CodeExecutionCall{bash},
@@ -191,7 +183,7 @@ func TestCodeExecutionHeader(t *testing.T) {
 		},
 		{
 			name: "cancelled", outcome: tooltypes.OutcomeCancelled, calls: []tooltypes.CodeExecutionCall{bash},
-			want: "– Run code · Cancelled ▸  12ms · 1 tool call",
+			want: "– Run code · Cancelled ▸  12ms",
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {

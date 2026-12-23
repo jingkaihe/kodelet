@@ -221,7 +221,10 @@ func activityRunSummary(blocks []assistantBlock, steps []activityStep, open bool
 		label: counts.label(), hasUnknown: counts.outcomes.Unknown > 0,
 	}
 	if counts.added+counts.removed > 0 {
-		summary.statusParts = append(summary.statusParts, renderEditCounts(counts.added, counts.removed))
+		summary.statusParts = append(summary.statusParts,
+			renderPersistentStyle(diffAddedStyle, fmt.Sprintf("+%d", counts.added))+
+				renderPersistentStyle(mutedStyle, " ")+
+				renderPersistentStyle(diffRemovedStyle, fmt.Sprintf("-%d", counts.removed)))
 	}
 	summary.statusParts = append(summary.statusParts, outcomeStatusParts(counts.outcomes)...)
 	return summary
@@ -277,57 +280,6 @@ func toolEdits(tool toolCall) diffview.Summary {
 		return fileChangeSummary(tool)
 	}
 	return diffview.Summary{}
-}
-
-func renderEditCounts(added, removed int) string {
-	return renderPersistentStyle(diffAddedStyle, fmt.Sprintf("+%d", added)) +
-		renderPersistentStyle(mutedStyle, " ") +
-		renderPersistentStyle(diffRemovedStyle, fmt.Sprintf("-%d", removed))
-}
-
-// callKindParts lists what a script's calls did, leaving failures to the outcome counts.
-func callKindParts(calls []tooltypes.CodeExecutionCall) []string {
-	files := map[string]bool{}
-	var added, removed, commands, others int
-	for _, call := range calls {
-		if outcomeLabels[call.Outcome()] != "" {
-			continue
-		}
-		tool := codeCallTool(call)
-		switch {
-		case isBashTool(tool):
-			commands++
-		case isApplyPatchTool(tool), isFileChangeTool(tool):
-			if tool.failed {
-				continue
-			}
-			edits := toolEdits(tool)
-			for _, file := range edits.Files {
-				files[file.Path] = true
-			}
-			if len(edits.Files) == 0 {
-				files[stringField(toolInputFields(tool.input), "file_path")] = true
-			}
-			added += edits.Added
-			removed += edits.Removed
-		default:
-			others++
-		}
-	}
-	var parts []string
-	add := func(count int, verb, singular, plural string) {
-		if count > 0 {
-			text := fmt.Sprintf("%s %d %s", verb, count, pluralize(count, singular, plural))
-			parts = append(parts, renderPersistentStyle(mutedStyle, text))
-		}
-	}
-	add(len(files), "edited", "file", "files")
-	if added+removed > 0 {
-		parts[0] += renderPersistentStyle(mutedStyle, " ") + renderEditCounts(added, removed)
-	}
-	add(commands, "ran", "command", "commands")
-	add(others, "used", "tool", "tools")
-	return parts
 }
 
 func outcomeStatusParts(counts renderers.CodeOutcomeCounts) []string {

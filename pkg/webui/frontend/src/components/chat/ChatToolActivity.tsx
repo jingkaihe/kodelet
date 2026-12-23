@@ -35,7 +35,6 @@ import ToolImageAttachments, {
   imageAttachmentURL,
 } from '../tool-renderers/ToolImageAttachments';
 import { codeCallStatus, isClockTool, toolLabel, toolOutcome } from '../tool-renderers/toolOutcome';
-import { callKinds, type LineCounts } from './activitySummary';
 
 interface ChatToolActivityProps {
   tools: ChatRenderToolCall[];
@@ -617,9 +616,8 @@ const codeExecutionStatus = (tool: ChatRenderToolCall) => {
   const { details: counts, unknown } = calls
     ? codeExecutionCallDetails(calls)
     : { details: [], unknown: false };
-  const kinds = calls && !isRunning(tool) && !toolOutcome(tool.result) ? callKinds(calls) : [];
-  const details: Array<{ text: string; status?: string; edits?: LineCounts }> =
-    kinds.length > 0 ? [...kinds, ...counts.slice(1)] : [...counts];
+  // The number of calls only shows progress, so drop it once finished.
+  const details = isRunning(tool) ? counts : counts.slice(1);
   // A script can fail without a failed child, e.g. with a syntax error.
   if (
     tool.result?.success === false &&
@@ -631,7 +629,7 @@ const codeExecutionStatus = (tool: ChatRenderToolCall) => {
   return { duration, details, unknown };
 };
 
-export const EditCounts: React.FC<LineCounts> = ({ added, removed }) => (
+export const EditCounts: React.FC<{ added: number; removed: number }> = ({ added, removed }) => (
   <>
     <span className="apply-patch-count-added">+{added}</span>{' '}
     <span className="apply-patch-count-removed">-{removed}</span>
@@ -796,12 +794,6 @@ const ChatToolActivity: React.FC<ChatToolActivityProps> = ({
                             )}
                           >
                             {detail.text}
-                            {detail.edits ? (
-                              <>
-                                {' '}
-                                <EditCounts {...detail.edits} />
-                              </>
-                            ) : null}
                           </span>
                         </React.Fragment>
                       ))}
