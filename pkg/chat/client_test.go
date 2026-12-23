@@ -43,6 +43,25 @@ func TestNormalizeExtensionTranscriptSource(t *testing.T) {
 	assert.Equal(t, entries[0].Content, entries[1].Content)
 }
 
+func TestNormalizeTranscriptKeepsTextBeforeItsToolCalls(t *testing.T) {
+	entries, err := normalizeControlPlaneConversationMessages([]controlPlaneConversationMessage{{
+		Role:          "assistant",
+		Content:       json.RawMessage(`"Let me run the tests."`),
+		ThinkingTexts: []string{"Check the tests"},
+		ToolCalls: []controlPlaneToolCall{
+			{ID: "one", Function: controlPlaneToolCallFunction{Name: "bash"}},
+			{ID: "two", Function: controlPlaneToolCallFunction{Name: "bash"}},
+		},
+	}}, map[string]tooltypes.StructuredToolResult{"one": {ToolName: "bash", Success: true}})
+	require.NoError(t, err)
+	kinds := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		kinds = append(kinds, entry.Kind)
+		assert.Equal(t, 0, *entry.Anchor)
+	}
+	assert.Equal(t, []string{"thinking", "text", "tool-use", "tool-result", "tool-use"}, kinds)
+}
+
 func TestClientRunTraceLifetimeAndParentage(t *testing.T) {
 	recorder, _ := telemetrytest.NewRecorder(t, false)
 

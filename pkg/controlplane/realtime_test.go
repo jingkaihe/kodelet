@@ -388,10 +388,10 @@ func TestRealtimeProjectionIdentityAndCompaction(t *testing.T) {
 	assert.Equal(t, "voice:assistant", history.Messages[4].ID)
 	assert.Equal(t, "spoken answer", history.Messages[4].Content)
 	assert.Equal(t, new(2), history.Messages[4].Anchor)
-	assert.Equal(t, "tool-use", history.Messages[5].Kind)
-	assert.Equal(t, "tool-result", history.Messages[6].Kind)
-	assert.Contains(t, history.Messages[6].Content, `"success":true`)
-	assert.Equal(t, "more coding text", history.Messages[7].Content)
+	assert.Equal(t, "more coding text", history.Messages[5].Content)
+	assert.Equal(t, "tool-use", history.Messages[6].Kind)
+	assert.Equal(t, "tool-result", history.Messages[7].Kind)
+	assert.Contains(t, history.Messages[7].Content, `"success":true`)
 }
 
 func TestRealtimeUsesExistingApprovalOwner(t *testing.T) {

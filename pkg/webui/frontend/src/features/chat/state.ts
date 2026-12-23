@@ -326,6 +326,16 @@ export const conversationToChatMessages = (
       });
     });
 
+    // A saved message groups its parts by type. Models introduce their calls
+    // with text, so keep that order to match the live transcript.
+    if (hasRenderableContent(message.content)) {
+      blocks.push({
+        type: 'message',
+        content: message.content,
+        inProgress: false,
+      });
+    }
+
     const toolCalls = message.toolCalls || message.tool_calls || [];
     if (toolCalls.length > 0) {
       blocks.push({
@@ -341,14 +351,6 @@ export const conversationToChatMessages = (
           input: toolCall.function?.arguments || '{}',
           result: conversation.toolResults?.[toolCall.id],
         })),
-      });
-    }
-
-    if (hasRenderableContent(message.content)) {
-      blocks.push({
-        type: 'message',
-        content: message.content,
-        inProgress: false,
       });
     }
 

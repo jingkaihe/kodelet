@@ -837,6 +837,11 @@ func normalizeControlPlaneConversationMessages(messages []controlPlaneConversati
 				result = append(result, conversations.StreamableMessage{Kind: "thinking", Role: "assistant", Content: thinking})
 			}
 		}
+		// A saved message groups its parts by type. Models introduce their calls
+		// with text, so keep that order to match the live transcript.
+		if strings.TrimSpace(content) != "" {
+			result = append(result, conversations.StreamableMessage{Kind: "text", Role: "assistant", Content: content})
+		}
 		for _, toolCall := range message.ToolCalls {
 			toolCallID := strings.TrimSpace(toolCall.ID)
 			toolName := strings.TrimSpace(toolCall.Function.Name)
@@ -861,9 +866,6 @@ func normalizeControlPlaneConversationMessages(messages []controlPlaneConversati
 					ToolName:   firstNonEmptyString(toolResult.ToolName, toolName),
 				})
 			}
-		}
-		if strings.TrimSpace(content) != "" {
-			result = append(result, conversations.StreamableMessage{Kind: "text", Role: "assistant", Content: content})
 		}
 		for i := start; i < len(result); i++ {
 			result[i].ID, result[i].Anchor = message.ID, anchor

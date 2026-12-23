@@ -164,7 +164,7 @@ describe('conversationToChatMessages', () => {
     expect(conversation.messages?.[0].toolCalls?.[0].function.name).toBe('CustomTool');
   });
 
-  it('converts assistant thinking, tool calls, and content into ordered blocks', () => {
+  it('orders saved thinking, content, and tool calls as they streamed', () => {
     const conversation: Conversation = {
       id: 'conv-123',
       createdAt: '2026-03-08T00:00:00Z',
@@ -177,7 +177,7 @@ describe('conversationToChatMessages', () => {
         },
         {
           role: 'assistant',
-          content: 'done',
+          content: 'Let me check.',
           thinkingText: 'thinking',
           toolCalls: [
             {
@@ -213,6 +213,11 @@ describe('conversationToChatMessages', () => {
         inProgress: false,
       },
       {
+        type: 'message',
+        content: 'Let me check.',
+        inProgress: false,
+      },
+      {
         type: 'tools',
         tools: [
           {
@@ -227,12 +232,25 @@ describe('conversationToChatMessages', () => {
           },
         ],
       },
-      {
-        type: 'message',
-        content: 'done',
-        inProgress: false,
-      },
     ]);
+
+    const events: ChatStreamEvent[] = [
+      { kind: 'thinking-start' },
+      { kind: 'thinking-delta', delta: 'thinking' },
+      { kind: 'thinking-end' },
+      { kind: 'text-delta', delta: 'Let me check.' },
+      { kind: 'content-end' },
+      { kind: 'tool-use', tool_name: 'bash', tool_call_id: 'tool-1', input: '{"command":"pwd"}' },
+      {
+        kind: 'tool-result',
+        tool_call_id: 'tool-1',
+        tool_result: conversation.toolResults?.['tool-1'],
+      },
+    ];
+    const live = events.reduce(applyChatStreamEvent, messages.slice(0, 1));
+    expect(live[1].blocks?.map((block) => block.type)).toEqual(
+      messages[1].blocks?.map((block) => block.type)
+    );
   });
 
   it('groups assistant fragments while keeping their boundaries for voice insertion', () => {
