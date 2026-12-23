@@ -35,10 +35,9 @@ export const codeExecutionSummary = (result?: ToolResult): string => {
 
 const Section: React.FC<{
   title: string;
-  open?: boolean;
   status?: string;
   children: () => React.ReactNode;
-}> = ({ title, open, status, children }) => {
+}> = ({ title, status, children }) => {
   const running = status === 'queued' || status === 'running';
   const failed = status !== undefined && status !== 'completed' && !running;
   return (
@@ -48,7 +47,6 @@ const Section: React.FC<{
         running && 'activity-card-live',
         failed && 'activity-card-error'
       )}
-      open={open}
       status={running ? 'running' : failed ? 'failed' : 'done'}
       preserveOpen
       summary={
@@ -130,14 +128,12 @@ const CodeExecutionOutput = ({ toolResult, toolInput, isPartial }: ToolRenderPro
                   </span>
                   <code className="quiet-tool-muted">{item.artifactId}</code>
                 </div>
-                {!isPartial ? (
-                  attachment ? (
-                    <div className="tool-image-attachments">
-                      <ImageAttachment attachment={attachment} viewed={item.type === 'image'} />
-                    </div>
-                  ) : (
-                    <p className="quiet-tool-warning">Image preview unavailable.</p>
-                  )
+                {isPartial ? null : !attachment ? (
+                  <p className="quiet-tool-warning">Image preview unavailable.</p>
+                ) : item.type === 'image' ? (
+                  <div className="tool-image-attachments">
+                    <ImageAttachment attachment={attachment} viewed />
+                  </div>
                 ) : null}
               </div>
             );
@@ -154,10 +150,9 @@ export default function CodeExecutionRenderer({
   isPartial,
 }: ToolRenderProps) {
   const meta = toolResult.metadata as CodeExecutionMetadata | undefined;
-  const hasMedia = meta?.items?.some((item) => item.type === 'image' || item.type === 'artifact');
   return (
     <div className="activity-stack">
-      <Section title="Code" open={hasMedia || undefined}>
+      <Section title="Code">
         {() => (
           <CodeExecutionOutput
             toolResult={toolResult}

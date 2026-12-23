@@ -251,11 +251,13 @@ describe('CodeExecutionRenderer', () => {
     expect(screen.getByText('Output withheld by policy')).toBeInTheDocument();
   });
 
-  it('renders ordered typed outputs once, without interpreting ordinary JSON as media', () => {
+  it('renders ordered typed outputs once, without interpreting ordinary JSON as media', async () => {
+    const user = userEvent.setup();
     const restored = JSON.parse(
       JSON.stringify({ ...typedResult, toolName: 'Code_execute', metadataType: undefined })
     );
     const { container } = render(<ToolRenderer toolResult={restored} />);
+    await user.click(screen.getByText('Code'));
 
     expect(
       Array.from(container.querySelectorAll('pre, img'), (node) =>
@@ -265,8 +267,8 @@ describe('CodeExecutionRenderer', () => {
       'Before',
       '/i/viewed',
       JSON.stringify(imageShapedJSON, null, 2),
-      '/i/retained',
       'After',
+      '/i/retained',
     ]);
     expect(screen.getByText('Image sent to model · Original detail')).toBeVisible();
     expect(screen.getByText('Retained artifact (not sent to model)')).toBeVisible();
@@ -277,8 +279,10 @@ describe('CodeExecutionRenderer', () => {
     expect(screen.queryByText('Selected output', { selector: 'code' })).not.toBeInTheDocument();
   });
 
-  it('requires matching authorized attachments and hides transient image previews', () => {
+  it('requires matching authorized attachments and hides transient image previews', async () => {
+    const user = userEvent.setup();
     const { rerender } = render(<ToolRenderer toolResult={typedResult} isPartial />);
+    await user.click(screen.getByText('Code'));
     expect(screen.queryByRole('img')).not.toBeInTheDocument();
     rerender(<ToolRenderer toolResult={{ ...typedResult, attachments: [] }} />);
     expect(screen.queryByRole('img')).not.toBeInTheDocument();
@@ -286,32 +290,21 @@ describe('CodeExecutionRenderer', () => {
     expect(screen.getAllByText('Image preview unavailable.')).toHaveLength(2);
   });
 
-  it.each([
-    false,
-    true,
-  ])('keeps a single inline gallery when code cards are toggled (after another script: %s)', async (consecutive) => {
+  it('folds images sent to the model but keeps retained artifacts below the card', async () => {
     const user = userEvent.setup();
-    const current = { ...invocation, result: typedResult };
     const { container } = render(
-      <ChatToolActivity tools={consecutive ? [previous, current] : [current]} />
+      <ChatToolActivity tools={[{ ...invocation, result: typedResult }]} />
     );
-    const cards = Array.from(container.querySelectorAll('.activity-code-group'));
-    const details = cards.pop();
-    for (const card of cards) expect(card).not.toHaveAttribute('open');
-    const summary = details?.querySelector('summary');
-    expect(details).toHaveAttribute('open');
-    expect(container.querySelectorAll('img')).toHaveLength(2);
-    const preview = screen.getByRole('img', { name: 'retained' });
-    expect(preview.closest('details')?.querySelector('summary')).toHaveTextContent('Code');
-    expect(preview).toBeVisible();
-    if (!summary) throw new Error('Expected a code execution card');
-    await user.click(summary);
-    expect(details).not.toHaveAttribute('open');
-    expect(preview).not.toBeVisible();
-    expect(container.querySelectorAll('img')).toHaveLength(2);
-    await user.click(summary);
-    expect(preview).toBeVisible();
-    expect(container.querySelectorAll('img')).toHaveLength(2);
+    expect(container.querySelector('.activity-code-group')).not.toHaveAttribute('open');
+    const retained = screen.getByRole('img', { name: 'retained' });
+    expect(retained).toBeVisible();
+    expect(retained.closest('details')).toBeNull();
+    expect(screen.queryByRole('img', { name: 'viewed' })).not.toBeInTheDocument();
+
+    await user.click(screen.getByText('Code execution'));
+    await user.click(screen.getByText('Code'));
+    expect(screen.getByRole('img', { name: 'viewed' })).toBeVisible();
+    expect(screen.getAllByRole('img')).toHaveLength(2);
   });
 
   it('nests highlighted code and ordinary child visuals without expanding text output', async () => {

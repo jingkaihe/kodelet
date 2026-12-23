@@ -634,16 +634,10 @@ export const EditCounts: React.FC<{ added: number; removed: number }> = ({ added
   </>
 );
 
-const hasCodeMedia = (tool: ChatRenderToolCall): boolean =>
-  !!(tool.result?.metadata as CodeExecutionMetadata | undefined)?.items?.some(
-    (item) => item.type === 'image' || item.type === 'artifact'
-  );
-
 export const toolGroupStaysVisible = (tools: ChatRenderToolCall[]): boolean => {
   const kind = toolGroupKind(tools[0]);
   return (
     tools.some(isRunning) ||
-    (kind === 'code' && hasCodeMedia(tools[0])) ||
     (kind !== 'browser' &&
       kind !== 'image' &&
       tools.some((tool) => galleryImages(tool.result).length > 0))
@@ -711,9 +705,6 @@ const ChatToolActivity: React.FC<ChatToolActivityProps> = ({
           codeExecution || script?.calls?.length || script?.items?.length || script?.outputs?.length
             ? codeExecutionStatus(toolCall)
             : undefined;
-        // Code media stays inline with selected text, not in an outside gallery.
-        // Open these cards initially so previews remain visible on completion.
-        const codeMedia = codeExecution && hasCodeMedia(toolCall);
         const builtin = commands || kind === 'tools';
         const statuses = group.map(getToolActivityStatus);
         const running = statuses.includes('running');
@@ -759,7 +750,7 @@ const ChatToolActivity: React.FC<ChatToolActivityProps> = ({
               open={
                 !nested &&
                 !outcome &&
-                (running || codeMedia || ((browser || kind === 'skill') && failedCount > 0))
+                (running || ((browser || kind === 'skill') && failedCount > 0))
                   ? true
                   : undefined
               }

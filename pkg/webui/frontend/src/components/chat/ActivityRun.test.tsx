@@ -145,4 +145,22 @@ describe('ActivityRun', () => {
     expect(screen.getByText('Ran 1 command')).not.toBeVisible();
     expect(screen.getByRole('img', { name: 'chart.png' })).toBeVisible();
   });
+
+  it.each([
+    ['image', 'Used 2 tools', false],
+    ['artifact', 'Used 1 tool', true],
+  ])('folds a script that emits an %s unless it is for the user', (type, label, visible) => {
+    const script = tool('script', 'code_execute', {
+      metadata: { status: 'completed', calls: [], items: [{ type, artifactId: 'art_page' }] },
+      attachments: [
+        { type: 'image', artifactId: 'art_page', shortCode: 'page', mimeType: 'image/png' },
+      ],
+    });
+    render(transcript([calls(bash('pwd'), script)]));
+    expect(summaries()[0]).toHaveAccessibleName(label);
+    const card = screen.getByText('Code execution').closest('details');
+    expect(card?.hidden).toBe(!visible);
+    expect(card).not.toHaveAttribute('open');
+    expect(screen.queryAllByRole('img')).toHaveLength(visible ? 1 : 0);
+  });
 });

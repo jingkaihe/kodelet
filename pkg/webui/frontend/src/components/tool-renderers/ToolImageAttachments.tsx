@@ -85,17 +85,20 @@ export const ImageAttachment: React.FC<{ attachment: ToolAttachment; viewed: boo
 };
 
 export const galleryImages = (toolResult?: ToolResult): ToolAttachment[] => {
-  // Typed code outputs own their inline media order; a second gallery would
-  // duplicate previews and lose the image-versus-retained-artifact distinction.
-  if (
-    !toolResult ||
-    ((normalizeToolName(toolResult.toolName) === 'code_execute' ||
-      toolResult.metadataType === 'code_execute') &&
-      Array.isArray((toolResult.metadata as CodeExecutionMetadata | undefined)?.items))
-  ) {
-    return [];
-  }
-  return toolResult.attachments?.filter((attachment) => attachment.type === 'image') || [];
+  if (!toolResult) return [];
+  const images = toolResult.attachments?.filter(({ type }) => type === 'image') || [];
+  const script =
+    normalizeToolName(toolResult.toolName) === 'code_execute' ||
+    toolResult.metadataType === 'code_execute';
+  const items = (toolResult.metadata as CodeExecutionMetadata | undefined)?.items;
+  if (!script || !Array.isArray(items)) return images;
+  // Scripts retain artifacts for the user; images sent to the model stay with the script's output.
+  const retained = new Set(
+    items.flatMap((item) => (item.type === 'artifact' ? [item.artifactId] : []))
+  );
+  return images.filter(
+    ({ artifactId, error }) => !!artifactId && !error && retained.has(artifactId)
+  );
 };
 
 const ToolImageAttachments: React.FC<{ toolResult: ToolResult }> = ({ toolResult }) => {
