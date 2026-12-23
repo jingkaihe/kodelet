@@ -219,9 +219,8 @@ func (state *conversationState) ensureAssistantEntry() int {
 	return state.activeAssistantEntry
 }
 
-// resumeAssistantEntry lets live events continue a reply that loaded history
-// ends in the middle of. Otherwise joining a running turn would split its steps
-// into two entries, and so into two folds. A reply ending in text is complete.
+// resumeAssistantEntry continues a reply that loaded history stops in the middle
+// of, so that joining a running turn does not split its fold.
 func (state *conversationState) resumeAssistantEntry() {
 	state.clearActiveAssistantEntry()
 	for index := len(state.entries) - 1; index >= 0; index-- {

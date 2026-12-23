@@ -11,22 +11,18 @@ import (
 )
 
 // An activity run is the thoughts and tool calls between two agent messages.
-// Its finished steps fold behind a summary; a lone thought is its own summary.
+// Its finished steps fold behind a summary.
 
 const activityRunIndent = 2
 
-// activityStep is one row of a run: a thought group, or a tool group followed
-// by its nested rows.
+// activityStep is one row of a run, with any rows nested under it.
 type activityStep struct {
 	blockIndex int
 	groups     []toolRenderGroup // Empty for thoughts.
-	// visible steps stay on screen while the run is folded: live progress and
-	// images generated for the user.
-	visible bool
+	visible    bool              // Shown even when folded: live progress and generated images.
 }
 
-// activityRunEnd returns the index after the run starting at start. Blank text
-// is never rendered, so it does not split a run.
+// activityRunEnd skips blank text, which is never rendered.
 func activityRunEnd(blocks []assistantBlock, start int) int {
 	end := start
 	for end < len(blocks) {
@@ -99,7 +95,7 @@ func (m *model) renderActivityRun(
 		*line += lineCount(header)
 	}
 	if foldable && open {
-		// Lay the steps out again at the width left by their indentation.
+		// Lay out again at the indented width.
 		indent = activityRunIndent
 		nested := *m
 		nested.width = max(1, m.width-indent)
@@ -211,11 +207,10 @@ func (m *model) renderToolGroup(
 	m.renderTranscriptImages(b, line, group.bodyImages, indent)
 }
 
-// activityCounts describes what a run did. Code mode is counted by the calls
-// its scripts made, so the summary reads the same with or without it.
+// activityCounts counts code mode by the calls its scripts made.
 type activityCounts struct {
 	tools, thoughts int
-	added, removed  int // Lines changed by successful edits.
+	added, removed  int
 	outcomes        renderers.CodeOutcomeCounts
 }
 
@@ -293,7 +288,6 @@ func (counts activityCounts) label() string {
 	}
 }
 
-// toolEdits returns the file changes a call made, if any.
 func toolEdits(tool toolCall) diffview.Summary {
 	switch {
 	case tool.failed:
@@ -313,8 +307,7 @@ func renderEditCounts(added, removed int) string {
 		renderPersistentStyle(diffRemovedStyle, fmt.Sprintf("-%d", removed))
 }
 
-// callKindParts breaks a finished script's calls down by kind. Failed edits and
-// calls that did not run are left to the outcome counts.
+// callKindParts lists what a script's calls did, leaving failures to the outcome counts.
 func callKindParts(calls []tooltypes.CodeExecutionCall) []string {
 	files := map[string]bool{}
 	var added, removed, commands, others int

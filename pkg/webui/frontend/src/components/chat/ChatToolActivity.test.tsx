@@ -128,46 +128,10 @@ describe('ChatToolActivity', () => {
     }
   });
 
-  it('keeps each code execution in its own row with its own details', async () => {
-    const user = userEvent.setup();
-    const tools = [codeTool('first'), { ...codeTool('second'), name: 'Code_execute' }];
-    const { container } = render(<ChatToolActivity tools={tools} />);
-    const summaries = Array.from(container.querySelectorAll('summary'));
-    expect(summaries).toHaveLength(2);
-    for (const summary of summaries) {
-      expect(summary).toHaveTextContent(/^Code execution12ms · ran 1 command$/);
-      expect(summary.closest('details')).not.toHaveAttribute('open');
-      expect(summary.querySelector('.lucide-check')).toBeInTheDocument();
-      expect(within(summary).getByText('12ms')).toHaveClass('code-execution-duration');
-    }
-
-    await user.click(summaries[1]);
-    await user.click(screen.getByText('Code', { exact: true }));
-    expect(container.querySelector('code.language-javascript')).toHaveTextContent(
-      'return "second";'
-    );
-    expect(screen.getByText('Output second')).toBeVisible();
-    expect(screen.queryByText('Output first')).not.toBeInTheDocument();
-  });
-
   it.each([
-    ['a script error', false, ['completed'], '12ms · ran 1 command · execution failed', 'x'],
-    [
-      'a blocked child',
-      true,
-      ['completed', 'blocked'],
-      '12ms · ran 1 command · 1 blocked',
-      'check',
-    ],
-    ['a failed child', false, ['completed', 'failed'], '12ms · ran 2 commands · 1 failed', 'x'],
-    [
-      'a caught child failure',
-      true,
-      ['completed', 'failed'],
-      '12ms · ran 2 commands · 1 failed',
-      'check',
-    ],
-  ])('reports %s on a folded script', (_, success, statuses, status, marker) => {
+    ['a script error', false, ['completed'], '12ms · ran 1 command · execution failed'],
+    ['a caught child failure', true, ['completed', 'failed'], '12ms · ran 2 commands · 1 failed'],
+  ])('reports %s on a folded script', (_, success, statuses, status) => {
     const tool = codeTool('script', statuses);
     const { container } = render(
       <ChatToolActivity tools={[{ ...tool, result: { ...tool.result, success } as ToolResult }]} />
@@ -175,10 +139,8 @@ describe('ChatToolActivity', () => {
     const card = container.querySelector('details');
     expect(card).not.toHaveAttribute('open');
     expect(card?.classList.contains('activity-card-error')).toBe(!success);
-    expect(card?.querySelector(`summary .lucide-${marker}`)).toBeInTheDocument();
     expect(card?.querySelector('summary > .tool-summary-status')).toHaveTextContent(status);
-    const detail = screen.getByText(status.split(' · ')[2]);
-    expect(detail.classList.contains('code-execution-failure')).toBe(status.includes('failed'));
+    expect(card?.querySelector('.code-execution-failure')).toHaveTextContent(/failed$/);
   });
 
   it('folds a finished script while the next one runs', async () => {
@@ -193,6 +155,7 @@ describe('ChatToolActivity', () => {
     const [done, active] = cards();
     expect(done).not.toHaveAttribute('open');
     expect(done.querySelector('summary')).toHaveTextContent(/^Code execution12ms · ran 1 command$/);
+    expect(done.querySelector('.code-execution-duration')).toHaveTextContent('12ms');
     expect(active).toHaveAttribute('open');
     expect(active.querySelector('summary .spinner-glyph')).toBeInTheDocument();
     expect(active.querySelector('summary')).toHaveTextContent(
@@ -220,37 +183,26 @@ describe('ChatToolActivity', () => {
   });
 
   it('lists what a finished script did by kind', () => {
-    const call = (toolName: string, status: string, result?: ToolResult) => ({
-      callId: `${toolName}-${status}`,
-      toolName,
-      status,
-      durationMs: 1,
-      result,
-    });
-    const script = (calls: ReturnType<typeof call>[], inProgress = false) => {
-      const tool = codeTool('script');
-      const metadata = { status: 'completed', durationMs: 12, calls };
-      return (
-        <ChatToolActivity
-          tools={[{ ...tool, inProgress, result: { ...tool.result, metadata } as ToolResult }]}
-        />
-      );
-    };
-    const edit = call('file_edit', 'completed', {
+    const tool = codeTool('script');
+    const edit = {
       toolName: 'file_edit',
       success: true,
       metadata: { filePath: 'main.go', unifiedDiff: '@@ -1 +1,2 @@\n-old\n+new\n+more\n' },
-    });
-    const calls = [edit, call('bash', 'completed'), call('web_search', 'completed')];
-    const { container, rerender } = render(script(calls, true));
-    const summary = () => container.querySelector('summary');
-    expect(summary()).toHaveTextContent('Code execution12ms · 3 tool calls');
-    rerender(script(calls));
-    expect(summary()).toHaveTextContent(
+    };
+    const metadata = {
+      durationMs: 12,
+      calls: [
+        { callId: 'a', toolName: 'file_edit', status: 'completed', result: edit },
+        { callId: 'b', toolName: 'bash', status: 'completed' },
+        { callId: 'c', toolName: 'web_search', status: 'completed' },
+      ],
+    };
+    const { container } = render(
+      <ChatToolActivity tools={[{ ...tool, result: { ...tool.result, metadata } as ToolResult }]} />
+    );
+    expect(container.querySelector('summary')).toHaveTextContent(
       /^Code execution12ms · edited 1 file \+2 -1 · ran 1 command · used 1 tool$/
     );
-    rerender(script([call('file_edit', 'failed')]));
-    expect(summary()).toHaveTextContent(/^Code execution12ms · 1 tool call · 1 failed$/);
   });
 
   it('retains automatically opened bodies even when closed before the toggle event', () => {

@@ -10,7 +10,6 @@ const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ?
 
 const editTools = new Set(['apply_patch', 'file_edit', 'file_write']);
 
-/** Collect the files a successful edit changed, and its line counts. */
 const addEdits = (
   tool: ChatRenderToolCall,
   edits: { added: number; removed: number },
@@ -33,10 +32,7 @@ const callTool = (call: CodeExecutionMetadata['calls'][number]): ChatRenderToolC
   result: codeCallDetails(call).result,
 });
 
-/**
- * Describe what the finished steps did. Code mode is counted by the calls its
- * scripts made, so the summary reads the same with or without it.
- */
+/** Counts code mode by the calls its scripts made. */
 export const summarizeActivity = (tools: ChatRenderToolCall[], thoughts: number) => {
   const outcomes: Record<Outcome, number> = { failed: 0, blocked: 0, cancelled: 0, unknown: 0 };
   const edits = { added: 0, removed: 0 };
@@ -74,10 +70,7 @@ export const summarizeActivity = (tools: ChatRenderToolCall[], thoughts: number)
   return { label, outcomes, edits: edits.added + edits.removed > 0 ? edits : undefined };
 };
 
-/**
- * Break a finished script's calls down by kind. Failed edits and calls that did
- * not run are left to the outcome counts.
- */
+/** Lists what a script's calls did, leaving failures to the outcome counts. */
 export const callKinds = (calls: CodeExecutionMetadata['calls']) => {
   const files = new Set<string>();
   const edits = { added: 0, removed: 0 };

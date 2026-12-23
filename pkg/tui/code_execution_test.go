@@ -154,38 +154,10 @@ func TestCodeExecutionNestedFoldsFromHistory(t *testing.T) {
 	assert.NotContains(t, render(), "Run first command")
 }
 
-func TestCodeExecutionFailureStatus(t *testing.T) {
-	for _, tc := range []struct {
-		name, childStatus string
-		failed            bool
-		want              string
-	}{
-		{name: "caught child failure", childStatus: "failed", want: "✓ Code execution ▸  12ms · used 1 tool · 1 failed"},
-		{name: "child failure", childStatus: "failed", failed: true, want: "✗ Code execution ▸  12ms · used 1 tool · 1 failed"},
-		{name: "script error", childStatus: "completed", failed: true, want: "✗ Code execution ▸  12ms · used 1 tool · execution failed"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			m := newSizedTestModel(t, Config{}, 120, 40)
-			group := m.toolRenderGroups(assistantBlock{kind: blockTools, tools: []toolCall{{
-				name: "code_execute", done: true, failed: tc.failed,
-				structured: &tooltypes.StructuredToolResult{
-					ToolName: "code_execute", Success: !tc.failed,
-					Metadata: tooltypes.CodeExecutionMetadata{DurationMs: 12, Calls: []tooltypes.CodeExecutionCall{{Status: tc.childStatus}}},
-				},
-			}}})[0]
-			header := m.renderToolGroupHeader(group)
-			assert.Equal(t, tc.want, xansi.Strip(header))
-			assert.Equal(t, tc.failed, group.failed)
-			muted, _ := styleSequences(mutedStyle)
-			errorColor, _ := styleSequences(steeringErrorStyle)
-			assert.Contains(t, header, muted+"12ms")
-			assert.Contains(t, header, errorColor)
-		})
-	}
-}
-
-func TestCodeExecutionListsCallsByKind(t *testing.T) {
+func TestCodeExecutionHeader(t *testing.T) {
 	bash := tooltypes.CodeExecutionCall{ToolName: "bash", Status: "completed"}
+	search := tooltypes.CodeExecutionCall{ToolName: "web_search", Status: "completed"}
+	failedEdit := tooltypes.CodeExecutionCall{ToolName: "file_edit", Status: "failed"}
 	edit := tooltypes.CodeExecutionCall{
 		ToolName: "file_edit", Status: "completed",
 		Result: &tooltypes.StructuredToolResult{
@@ -193,24 +165,30 @@ func TestCodeExecutionListsCallsByKind(t *testing.T) {
 			Metadata: tooltypes.FileEditMetadata{FilePath: "main.go", UnifiedDiff: "@@ -1 +1,2 @@\n-old\n+new\n+more\n"},
 		},
 	}
-	failedEdit := tooltypes.CodeExecutionCall{ToolName: "file_edit", Status: "failed"}
-	search := tooltypes.CodeExecutionCall{ToolName: "web_search", Status: "completed"}
+	muted, _ := styleSequences(mutedStyle)
+	errorColor, _ := styleSequences(steeringErrorStyle)
 	for _, test := range []struct {
-		name    string
-		active  bool
-		outcome tooltypes.ToolOutcome
-		calls   []tooltypes.CodeExecutionCall
-		want    string
+		name, want     string
+		active, failed bool
+		outcome        tooltypes.ToolOutcome
+		calls          []tooltypes.CodeExecutionCall
 	}{
 		{
-			name: "mixed", calls: []tooltypes.CodeExecutionCall{edit, bash, edit, search, bash},
+			name: "calls by kind", calls: []tooltypes.CodeExecutionCall{edit, bash, edit, search, bash},
 			want: "✓ Code execution ▸  12ms · edited 1 file +4 -2 · ran 2 commands · used 1 tool",
 		},
 		{
-			name: "failed edit", calls: []tooltypes.CodeExecutionCall{failedEdit},
+			name: "caught child failure", calls: []tooltypes.CodeExecutionCall{failedEdit},
 			want: "✓ Code execution ▸  12ms · 1 tool call · 1 failed",
 		},
-		{name: "running", active: true, calls: []tooltypes.CodeExecutionCall{bash}, want: "Code execution ▾  12ms · 1 tool call"},
+		{
+			name: "script error", failed: true, calls: []tooltypes.CodeExecutionCall{bash},
+			want: "✗ Code execution ▸  12ms · ran 1 command · execution failed",
+		},
+		{
+			name: "running", active: true, calls: []tooltypes.CodeExecutionCall{bash},
+			want: "Code execution ▾  12ms · 1 tool call",
+		},
 		{
 			name: "cancelled", outcome: tooltypes.OutcomeCancelled, calls: []tooltypes.CodeExecutionCall{bash},
 			want: "– Run code · Cancelled ▸  12ms · 1 tool call",
@@ -219,14 +197,18 @@ func TestCodeExecutionListsCallsByKind(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			m := newSizedTestModel(t, Config{}, 120, 40)
 			group := m.toolRenderGroups(assistantBlock{kind: blockTools, tools: []toolCall{{
-				name: "code_execute", done: !test.active,
+				name: "code_execute", done: !test.active, failed: test.failed,
 				structured: &tooltypes.StructuredToolResult{
-					ToolName: "code_execute", Success: test.outcome == "", Outcome: test.outcome,
+					ToolName: "code_execute", Success: !test.failed && test.outcome == "", Outcome: test.outcome,
 					Metadata: tooltypes.CodeExecutionMetadata{DurationMs: 12, Calls: test.calls},
 				},
 			}}})[0]
-			header := xansi.Strip(m.renderToolGroupHeader(group))
-			assert.Equal(t, test.want, strings.TrimPrefix(header, m.spinnerGlyph()+" "))
+			header := m.renderToolGroupHeader(group)
+			assert.Equal(t, test.want, strings.TrimPrefix(xansi.Strip(header), m.spinnerGlyph()+" "))
+			assert.Contains(t, header, muted+"12ms")
+			if strings.Contains(test.want, "failed") {
+				assert.Contains(t, header, errorColor)
+			}
 		})
 	}
 }

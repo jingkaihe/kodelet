@@ -217,7 +217,6 @@ func (m *model) buildCodeExecutionGroups(block assistantBlock, idx int) []toolRe
 	return groups
 }
 
-// codeCallTool presents a code-mode child call as an ordinary tool call.
 func codeCallTool(call tooltypes.CodeExecutionCall) toolCall {
 	active := call.Status == "running" || call.Status == "queued"
 	return toolCall{

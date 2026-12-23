@@ -371,8 +371,7 @@ const TranscriptMessage = React.memo(
             if (nextBlock.type === 'thinking' || nextBlock.type === 'tools') run.push(nextBlock);
             else if (!isBlankMessage(nextBlock)) break;
           }
-          // Saved history splits blocks differently than streaming and omits blank
-          // thoughts, so number the remaining runs to keep their fold choices.
+          // Count runs, not blocks: saved history splits blocks and omits blank thoughts.
           const saved = run.some((item) => item.type === 'tools' || item.content.trim());
           renderedBlocks.push(
             <ActivityRun

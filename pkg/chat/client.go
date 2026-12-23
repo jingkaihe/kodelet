@@ -837,8 +837,7 @@ func normalizeControlPlaneConversationMessages(messages []controlPlaneConversati
 				result = append(result, conversations.StreamableMessage{Kind: "thinking", Role: "assistant", Content: thinking})
 			}
 		}
-		// A saved message groups its parts by type. Models introduce their calls
-		// with text, so keep that order to match the live transcript.
+		// Text introduces the calls after it, as in the live transcript.
 		if strings.TrimSpace(content) != "" {
 			result = append(result, conversations.StreamableMessage{Kind: "text", Role: "assistant", Content: content})
 		}

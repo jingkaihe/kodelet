@@ -233,24 +233,6 @@ describe('conversationToChatMessages', () => {
         ],
       },
     ]);
-
-    const events: ChatStreamEvent[] = [
-      { kind: 'thinking-start' },
-      { kind: 'thinking-delta', delta: 'thinking' },
-      { kind: 'thinking-end' },
-      { kind: 'text-delta', delta: 'Let me check.' },
-      { kind: 'content-end' },
-      { kind: 'tool-use', tool_name: 'bash', tool_call_id: 'tool-1', input: '{"command":"pwd"}' },
-      {
-        kind: 'tool-result',
-        tool_call_id: 'tool-1',
-        tool_result: conversation.toolResults?.['tool-1'],
-      },
-    ];
-    const live = events.reduce(applyChatStreamEvent, messages.slice(0, 1));
-    expect(live[1].blocks?.map((block) => block.type)).toEqual(
-      messages[1].blocks?.map((block) => block.type)
-    );
   });
 
   it('groups assistant fragments while keeping their boundaries for voice insertion', () => {

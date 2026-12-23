@@ -55,7 +55,7 @@ const (
 	bashApproxBytesPerToken = 4
 	bashMinTimeoutSeconds   = int(llmtypes.MinBashTimeout / time.Second)
 	bashToolUpdateInterval  = 100 * time.Millisecond
-	bashOutputDrainTimeout  = time.Second // Bounds reading output after a timeout or cancellation.
+	bashOutputDrainTimeout  = time.Second
 )
 
 // BashTool executes bash commands with timeout support.
@@ -433,13 +433,9 @@ func (b *BashTool) executeForeground(
 	return result
 }
 
-// runWithOutput runs cmd until it exits and its output closes, copying stdout
-// and stderr to output. cmd must come from exec.CommandContext with ctx.
-//
-// Background processes inherit the output pipe and can hold it open after the
-// shell exits. Waiting for them is deliberate, since they may still be writing,
-// but only until ctx ends. exec.Cmd cannot express that: it stops watching ctx
-// once the shell exits, and WaitDelay also cuts off commands that are not late.
+// runWithOutput waits for cmd and for background processes that still hold its
+// output, but not past ctx, which cmd must be created with. exec.Cmd ignores ctx
+// once the shell exits, and its WaitDelay would cut off output that is not late.
 func runWithOutput(ctx context.Context, cmd *exec.Cmd, output io.Writer) error {
 	reader, writer, err := os.Pipe()
 	if err != nil {
@@ -458,16 +454,14 @@ func runWithOutput(ctx context.Context, cmd *exec.Cmd, output io.Writer) error {
 		defer close(copied)
 		_, _ = io.Copy(output, reader)
 	}()
-	// Wait reaps the shell, which ends cancellation and frees its process group
-	// ID for reuse. Hold it off so ctx can still stop background processes.
+	// Until Wait reaps the shell, ctx can still kill its process group.
 	select {
 	case <-copied:
 	case <-ctx.Done():
 	}
 	err = cmd.Wait()
 
-	// Canceling kills the process group, which closes the pipe. A process that
-	// left the group survives, so stop reading from it.
+	// A process that left the group survives the kill and may hold the pipe.
 	timer := time.NewTimer(bashOutputDrainTimeout)
 	defer timer.Stop()
 	select {

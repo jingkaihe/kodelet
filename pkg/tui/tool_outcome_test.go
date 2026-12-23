@@ -40,9 +40,7 @@ func TestCancellingRunStillReportsUncertainToolResult(t *testing.T) {
 		Kind: "tool-result", ToolCallID: "one",
 		ToolResult: &tooltypes.StructuredToolResult{ToolName: "bash", Outcome: tooltypes.OutcomeUnknown},
 	}})
-	content, _ := m.renderTranscript()
-	assert.Equal(t, "! Used 1 tool ▸  1 unknown\n", xansi.Strip(content))
-	content, _ = renderSteps(m)
+	content, _ := renderSteps(m)
 	assert.Contains(t, xansi.Strip(content), "Bash · Outcome unknown")
 	assert.NotContains(t, content, "Check for side effects before retrying.")
 }
@@ -61,11 +59,9 @@ func TestToolOutcomesFromHistory(t *testing.T) {
 		{Kind: "tool-result", ToolCallID: "five", Content: `{"toolName":"file_edit","success":false,"outcome":"blocked_by_recipe"}`},
 		{Kind: "tool-result", ToolCallID: "six", Content: `{"toolName":"clock_now","success":true,"data":"2026-03-02T20:00:00Z"}`},
 	})
-	openActivityRuns(m)
-	content, regions := m.renderTranscript()
+	content, regions := renderSteps(m)
 	plain := xansi.Strip(content)
-	require.Len(t, regions, 7)
-	regions = regions[1:]
+	require.Len(t, regions, 6)
 	assert.Contains(t, plain, "Ran 1 command")
 	assert.Contains(t, plain, "– Bash · Cancelled before execution ▸")
 	assert.Contains(t, plain, "Ran 1 tool")

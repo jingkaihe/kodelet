@@ -506,7 +506,6 @@ export const MixedActivitySpacing: Story = {
   },
   play: async ({ canvasElement }) => {
     await canvasElement.ownerDocument.fonts.ready;
-    // Finished steps fold into one summary; unfold them to measure their spacing.
     const rows = Array.from(
       canvasElement.querySelectorAll<HTMLDetailsElement>('.activity-stack > details')
     );

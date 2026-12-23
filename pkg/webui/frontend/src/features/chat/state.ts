@@ -326,8 +326,7 @@ export const conversationToChatMessages = (
       });
     });
 
-    // A saved message groups its parts by type. Models introduce their calls
-    // with text, so keep that order to match the live transcript.
+    // Text introduces the calls after it, as in the live transcript.
     if (hasRenderableContent(message.content)) {
       blocks.push({
         type: 'message',

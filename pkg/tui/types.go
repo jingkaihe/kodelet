@@ -162,8 +162,8 @@ type detailRegion struct {
 	changeIndex int
 	codeKey     string
 	expanded    bool
-	runIndex    int  // First block of the enclosing activity run.
-	runOpen     bool // The enclosing run is unfolded.
+	runIndex    int // First block of the enclosing activity run.
+	runOpen     bool
 }
 
 // conversationState contains the presentation and execution state owned by one

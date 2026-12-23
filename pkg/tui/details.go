@@ -132,8 +132,7 @@ func (block *assistantBlock) toggleDetail(region detailRegion) bool {
 	return shouldExpand
 }
 
-// runIsExpanded reports the fold state of the activity run starting at block.
-// Without an explicit choice it follows the expand-all state.
+// runIsExpanded follows expand-all until the user folds or unfolds the run.
 func (block assistantBlock) runIsExpanded() bool {
 	if block.runExpanded != nil {
 		return *block.runExpanded
@@ -145,16 +144,14 @@ func (block *assistantBlock) setRunExpanded(expanded bool) {
 	block.runExpanded = &expanded
 }
 
-// transcriptDetail locates a thought, tool call or compaction in a transcript.
 type transcriptDetail struct {
-	key   string // Stable between the live and saved transcript.
+	key   string
 	block *assistantBlock
 	run   *assistantBlock // First block of the enclosing activity run.
-	tool  *toolCall       // Nil unless the detail is a tool call.
+	tool  *toolCall
 }
 
-// carryDetailState keeps what the user opened when saved history replaces the
-// live transcript at the end of a turn.
+// carryDetailState keeps details open when saved history replaces the live transcript.
 func carryDetailState(history, current []chatEntry) {
 	live := map[string]transcriptDetail{}
 	for _, detail := range transcriptDetails(current) {
@@ -179,8 +176,7 @@ func carryDetailState(history, current []chatEntry) {
 	}
 }
 
-// transcriptDetails keys calls by ID and thoughts by their text, because saved
-// messages can split a live block in several.
+// transcriptDetails keys calls by ID and thoughts by text, since saved blocks can be split differently.
 func transcriptDetails(entries []chatEntry) []transcriptDetail {
 	var details []transcriptDetail
 	thoughts := map[string]int{}
@@ -204,7 +200,7 @@ func transcriptDetails(entries []chatEntry) []transcriptDetail {
 			for index := start; index < end; index++ {
 				block := &blocks[index]
 				for _, thought := range block.thoughts {
-					// Empty thoughts are not saved; repeated ones differ by order.
+					// Empty thoughts are not saved.
 					if text := strings.TrimSpace(thought.text); text != "" {
 						thoughts[text]++
 						details = append(details, transcriptDetail{

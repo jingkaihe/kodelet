@@ -19,11 +19,8 @@ type Segment =
   | { type: 'live-thought'; key: string; block: ThinkingBlock }
   | { type: 'tools'; key: string; tools: ChatRenderToolCall[] };
 
-/**
- * Join consecutive blocks of one kind. Saved provider messages can split them,
- * so keys come from neighboring calls: positions would change, and close every
- * opened step, when saved history replaces the live transcript.
- */
+// Saved messages split blocks differently than streaming, so key segments by call
+// rather than position to keep opened steps open when history reloads.
 const activitySegments = (blocks: ActivityBlock[]): Segment[] => {
   const segments: Segment[] = [];
   let lastCall = '';
@@ -65,11 +62,7 @@ interface ActivityRunProps {
   renderThinking: (blocks: ThinkingBlock[], options: ThinkingRenderOptions) => React.ReactNode;
 }
 
-/**
- * The thoughts and tool calls between two agent messages. Finished steps fold
- * behind a one-line summary; a lone thought is its own summary. Live progress
- * and inline media stay visible below it.
- */
+/** The thoughts and tool calls between two agent messages, folded behind a summary once finished. */
 const ActivityRun: React.FC<ActivityRunProps> = ({ blocks, isStreaming, renderThinking }) => {
   const [expanded, setExpanded] = React.useState(false);
   const segments = activitySegments(blocks);

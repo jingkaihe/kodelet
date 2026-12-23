@@ -40,11 +40,10 @@ import { callKinds } from './activitySummary';
 interface ChatToolActivityProps {
   tools: ChatRenderToolCall[];
   nested?: boolean;
-  /** Hide finished steps that the enclosing activity run already summarizes. */
   folded?: boolean;
 }
 
-/** Tells the enclosing activity run that the user opened or closed one of its steps. */
+/** Reports a step the user opened or closed to its activity run. */
 export const ActivityRunContext = React.createContext<(open: boolean) => void>(() => {});
 
 // Ordinary cards reset when their execution phase changes; nested streaming
@@ -647,7 +646,6 @@ const hasCodeMedia = (tool: ChatRenderToolCall): boolean =>
     (item) => item.type === 'image' || item.type === 'artifact'
   );
 
-/** Live progress and inline media stay on screen while their activity run is folded. */
 export const toolGroupStaysVisible = (tools: ChatRenderToolCall[]): boolean => {
   const kind = toolGroupKind(tools[0]);
   return (
@@ -742,7 +740,6 @@ const ChatToolActivity: React.FC<ChatToolActivityProps> = ({
         const statuses = group.map(getToolActivityStatus);
         const running = statuses.includes('running');
         const failedCount = statuses.filter((status) => status === 'failed').length;
-        // A script that caught its child's failure still succeeded.
         const failed = codeExecution
           ? !running && toolCall.result?.success === false
           : failedCount > 0;
