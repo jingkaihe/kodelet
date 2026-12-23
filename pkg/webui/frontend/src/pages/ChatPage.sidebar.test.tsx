@@ -350,7 +350,7 @@ describe('ChatPage sidebar polling and conversation management', () => {
     });
 
     expect(container.querySelectorAll('.conversation-group')).toHaveLength(1);
-    expect(screen.getByRole('button', { name: /\/runner\/kodelet 2/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /\/runner\/kodelet ?2/i })).toBeInTheDocument();
   });
 
   it('forks a conversation from the sidebar menu', async () => {
@@ -389,14 +389,14 @@ describe('ChatPage sidebar polling and conversation management', () => {
     render(<ChatPage />);
 
     await waitFor(() => expect(mockGetConversations).toHaveBeenCalled());
-    expect(screen.getByRole('button', { name: /\/workspace\/a 6/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /\/workspace\/b 4/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /\/workspace\/c 2/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /\/workspace\/a ?6/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /\/workspace\/b ?4/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /\/workspace\/c ?2/i })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /\/workspace\/a 6/i }));
+    fireEvent.click(screen.getByRole('button', { name: /\/workspace\/a ?6/i }));
     await waitFor(() => expect(screen.getByText('Conversation 1')).toBeInTheDocument());
 
-    fireEvent.click(screen.getByRole('button', { name: /\/workspace\/b 4/i }));
+    fireEvent.click(screen.getByRole('button', { name: /\/workspace\/b ?4/i }));
     await waitFor(() => expect(screen.getByText('Conversation 7')).toBeInTheDocument());
 
     fireEvent.click(screen.getByRole('button', { name: /\/workspace\/b/i }));
@@ -420,7 +420,7 @@ describe('ChatPage sidebar polling and conversation management', () => {
     render(<ChatPage />);
 
     expect(
-      await screen.findByRole('button', { name: /~\/workspace\/kodelet 1/i })
+      await screen.findByRole('button', { name: /~\/workspace\/kodelet ?1/i })
     ).toBeInTheDocument();
     expect(screen.queryByText(/^ID:/)).not.toBeInTheDocument();
     expect(screen.queryByText(/^Mode:/)).not.toBeInTheDocument();

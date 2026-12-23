@@ -45,7 +45,7 @@
     "@vitest/coverage-v8": "^4.1.12",
     "@vitest/ui": "^4.1.12",
     "daisyui": "^5.7.47",
-    "jsdom": "^26.1.0",
+    "jsdom": "^28.1.0",
     "postcss": "^8.5.12",
     "storybook": "^10.4.4",
     "tailwindcss": "^4.3.3",

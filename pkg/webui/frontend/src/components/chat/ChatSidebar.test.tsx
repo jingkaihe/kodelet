@@ -149,7 +149,7 @@ describe('ChatSidebar hierarchy', () => {
     expect(child.querySelector('.conversation-branch')).toHaveClass('last-child');
     const indicator = within(child).getByTestId('conversation-running-indicator-child');
     expect(indicator.querySelector('.spinner-glyph')).toHaveTextContent('⣾');
-    fireEvent.click(within(child).getByRole('button', { name: 'child Running' }));
+    fireEvent.click(within(child).getByRole('button', { name: /^child ?Running$/ }));
     expect(props.onSelectConversation).toHaveBeenCalledWith('child');
     fireEvent.click(within(child).getByRole('button', { name: 'More actions for child' }));
     expect(screen.getByRole('menuitem', { name: 'Delete' })).toBeDisabled();

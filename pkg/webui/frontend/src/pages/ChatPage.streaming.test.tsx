@@ -845,7 +845,7 @@ describe('ChatPage streaming, steering, and navigation', () => {
     expect(screen.queryByTestId('chat-sidebar-shell')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId('sidebar-attached-toggle'));
-    fireEvent.click(screen.getByRole('button', { name: /No directory 1/i }));
+    fireEvent.click(screen.getByRole('button', { name: /No directory ?1/i }));
     fireEvent.click(screen.getAllByRole('button', { name: /Other conversation/i })[0]);
 
     expect(mockNavigate).toHaveBeenCalledWith('/c/conv-456');

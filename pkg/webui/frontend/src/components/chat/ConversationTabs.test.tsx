@@ -87,11 +87,11 @@ describe('ConversationTabs', () => {
 
     expect(screen.getAllByRole('tab')).toHaveLength(5);
     for (const name of [
-      'Alpha',
-      'Running: Beta',
-      'New activity: Gamma',
-      'Needs input: Delta',
-      'Failed: Epsilon',
+      /^Alpha$/,
+      /^Running: ?Beta$/,
+      /^New activity: ?Gamma$/,
+      /^Needs input: ?Delta$/,
+      /^Failed: ?Epsilon$/,
     ]) {
       expect(screen.getByRole('tab', { name })).toBeInTheDocument();
     }

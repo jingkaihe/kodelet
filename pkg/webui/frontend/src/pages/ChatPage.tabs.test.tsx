@@ -163,13 +163,13 @@ describe('ChatPage conversation tabs', () => {
   });
 
   it.each([
-    [{ kind: 'done' }, 'New activity: Alpha task'],
-    [{ kind: 'error', error: 'Provider overloaded' }, 'Failed: Alpha task'],
+    [{ kind: 'done' }, /^New activity: ?Alpha task$/],
+    [{ kind: 'error', error: 'Provider overloaded' }, /^Failed: ?Alpha task$/],
   ] as const)('flags a run that finishes in a background tab: %o', async (event, name) => {
     useConversations(['conv-a']);
     const listeners = streamListeners();
     const { rerender } = await visit('conv-a', 'conv-b');
-    expect(screen.getByRole('tab', { name: 'Running: Alpha task' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /^Running: ?Alpha task$/ })).toBeInTheDocument();
     await waitFor(() =>
       expect(
         mockStreamConversation.mock.calls.filter(([id]) => id === 'conv-a').length
@@ -209,7 +209,7 @@ describe('ChatPage conversation tabs', () => {
 
     expect(screen.getByTestId('ui-input-dialog')).toBeInTheDocument();
     expect(
-      screen.getByRole('tab', { name: 'Needs input: Alpha task', hidden: true })
+      screen.getByRole('tab', { name: /^Needs input: ?Alpha task$/, hidden: true })
     ).toBeInTheDocument();
   });
 
@@ -350,7 +350,7 @@ describe('ChatPage conversation tabs', () => {
     await revisit(rerender, conversationId);
 
     expect(screen.getAllByRole('tab')).toHaveLength(1);
-    expect(getActiveTab()).toHaveAccessibleName('Running: Build the feature');
+    expect(getActiveTab()).toHaveAccessibleName(/^Running: ?Build the feature$/);
   });
 
   it('closes the tab of a deleted conversation and shows its neighbour', async () => {
