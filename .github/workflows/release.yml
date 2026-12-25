@@ -21,7 +21,7 @@ jobs:
         name: Read release platforms from GoReleaser
         run: |
           ruby -ryaml -rjson -e '
-            config = YAML.load_file(".goreleaser.yaml")
+            config = YAML.load_file(".goreleaser.yaml", aliases: true)
             build = config.fetch("builds").find { |entry| entry["id"] == "kodelet" }
             matrix = build.slice("goos", "goarch")
             # Intel macOS is not built in CI; build it from source instead.
