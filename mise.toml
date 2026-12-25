@@ -13,7 +13,7 @@ fd = "10.3.0"
 golangci-lint = "2.15.0"
 air = "latest"
 gh = "latest"
-goreleaser = "latest"
+goreleaser = "2.20.7" # Pinned: the release runner caches tools, so "latest" goes stale
 
 "go:github.com/isaacphi/mcp-language-server" = "latest"
 "go:golang.org/x/tools/gopls" = "latest"

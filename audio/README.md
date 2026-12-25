@@ -6,7 +6,7 @@ Local microphone capture and realtime audio for Kodelet's TUI voice support. The
 
 The release workflow reads the supported platforms from `.goreleaser.yaml` and runs `mise run audio-build` on native runners, excluding Intel macOS. GoReleaser publishes `kodelet-audio-linux-{amd64,arm64}` and `kodelet-audio-darwin-arm64` alongside `checksums.txt`. Verify the matching asset's SHA-256, then install it as `kodelet-audio` on your `PATH`; the existing Kodelet installer does not install this optional helper.
 
-These binaries require the system libraries below; they are not self-contained bundles. Linux builds target Ubuntu 24.04. macOS builds target Apple Silicon on macOS 15 and Homebrew's standard prefix (`/opt/homebrew`), without Developer ID signing or notarization. Build from source for older systems or custom library locations.
+These binaries require the system libraries below; they are not self-contained bundles. Linux builds target Ubuntu 24.04. macOS builds target Apple Silicon on macOS 15 and Homebrew's standard prefix (`/opt/homebrew`), and are signed with a Developer ID certificate and notarized. Build from source for older systems or custom library locations.
 
 ## Prerequisites
 

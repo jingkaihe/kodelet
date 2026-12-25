@@ -96,6 +96,34 @@ builds:
     ldflags:
       - -s -w -X main.version={{ .Version }}
 
+# Skipped unless the signing certificate is set, so local snapshots need no
+# credentials. scripts/sign-macos-audio.sh signs the separately built helper.
+notarize:
+  macos:
+    - enabled: '{{ isEnvSet "MACOS_SIGN_P12" }}'
+      ids:
+        - kodelet
+      sign:
+        certificate: "{{ .Env.MACOS_SIGN_P12 }}"
+        password: "{{ .Env.MACOS_SIGN_PASSWORD }}"
+        entitlements: packaging/macos/kodelet.entitlements
+      notarize: &macos-notary
+        issuer_id: "{{ .Env.MACOS_NOTARY_ISSUER_ID }}"
+        key_id: "{{ .Env.MACOS_NOTARY_KEY_ID }}"
+        key: "{{ .Env.MACOS_NOTARY_KEY }}"
+        wait: true
+        timeout: 10m
+    - enabled: '{{ isEnvSet "MACOS_SIGN_P12" }}'
+      ids:
+        - kodelet-extension-mcp
+        - kodelet-extension-schedule
+        - kodelet-extension-memory
+        - kodelet-clipboard
+      sign:
+        certificate: "{{ .Env.MACOS_SIGN_P12 }}"
+        password: "{{ .Env.MACOS_SIGN_PASSWORD }}"
+      notarize: *macos-notary
+
 archives:
   - id: raw-binaries
     ids:

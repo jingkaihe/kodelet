@@ -95,6 +95,17 @@ jobs:
           bin/kodelet-audio --version
           mv bin/kodelet-audio "bin/kodelet-audio-$AUDIO_TARGET"
 
+      - name: Sign and notarize audio binary
+        if: runner.os == 'macOS' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        env:
+          AUDIO_TARGET: ${{ matrix.goos }}-${{ matrix.goarch }}
+          MACOS_SIGN_P12: ${{ secrets.MACOS_SIGN_P12 }}
+          MACOS_SIGN_PASSWORD: ${{ secrets.MACOS_SIGN_PASSWORD }}
+          MACOS_NOTARY_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
+          MACOS_NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+          MACOS_NOTARY_ISSUER_ID: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
+        run: ./scripts/sign-macos-audio.sh "bin/kodelet-audio-$AUDIO_TARGET"
+
       - name: Upload audio binary
         uses: actions/upload-artifact@v4
         with:
@@ -134,6 +145,11 @@ jobs:
         run: mise run github-release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MACOS_SIGN_P12: ${{ secrets.MACOS_SIGN_P12 }}
+          MACOS_SIGN_PASSWORD: ${{ secrets.MACOS_SIGN_PASSWORD }}
+          MACOS_NOTARY_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
+          MACOS_NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+          MACOS_NOTARY_ISSUER_ID: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
 
   npm-release:
     name: Publish TypeScript SDK to npm
