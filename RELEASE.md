@@ -1,5 +1,11 @@
 # Kodelet
 
+## 0.9.7
+
+macOS release binaries are now signed with a Developer ID certificate and notarized by Apple, so macOS no longer blocks browser downloads as unverified software. This covers `kodelet`, the MCP, schedule, and memory extensions, `kodelet-clipboard`, and the Apple silicon `kodelet-audio` helper.
+
+The `kodelet pr` command and the built-in `github/pr` recipe have been removed; ask the agent instead, for example `kodelet run "create a draft pull request against main"`.
+
 ## 0.9.6
 
 The TUI and Web UI now fold finished thoughts and tool calls between agent messages into one summary, such as `Used 5 tools · had 2 thoughts`, with line changes and any failed, blocked, cancelled, or unknown calls. Running steps and generated images stay visible, and steps you open stay open when the conversation reloads.
