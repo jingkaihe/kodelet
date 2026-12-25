@@ -182,7 +182,7 @@ func TestDaemonDefaultCLIAndRemovedFlagsWithoutLocalState(t *testing.T) {
 		assert.Equal(t, "daemon result\n", string(output))
 	}
 	before := calls.Load()
-	for _, args := range [][]string{{"run", "--no-save", "hello"}, {"run", "--no-save=false", "hello"}, {"pr", "--no-save"}, {"commit", "--save"}} {
+	for _, args := range [][]string{{"run", "--no-save", "hello"}, {"run", "--no-save=false", "hello"}, {"commit", "--save"}} {
 		output, err := daemonCLIProcess(ctx, t, root, env, args...).CombinedOutput()
 		require.Error(t, err)
 		assert.Contains(t, string(output), "unknown flag")

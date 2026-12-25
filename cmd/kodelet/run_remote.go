@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -133,16 +132,13 @@ func remoteRunImage(input string) (chat.ChatContentBlock, error) {
 	return chat.ChatContentBlock{Type: "image", ImageURL: &chat.ChatImageURLSource{URL: data}}, nil
 }
 
-func remoteRunExecutionOptions(cmd *cobra.Command, ignoredFlags ...string) (*llmtypes.ExecutionOptions, error) {
+func remoteRunExecutionOptions(cmd *cobra.Command) (*llmtypes.ExecutionOptions, error) {
 	options := &llmtypes.ExecutionOptions{}
 	for flag, target := range map[string]**string{
 		"provider": &options.Provider, "model": &options.Model,
 		"weak-model": &options.WeakModel, "reasoning-effort": &options.ReasoningEffort,
 		"code-mode": &options.CodeMode,
 	} {
-		if slices.Contains(ignoredFlags, flag) {
-			continue
-		}
 		if cmd.Flags().Changed(flag) {
 			value, err := cmd.Flags().GetString(flag)
 			if err != nil {

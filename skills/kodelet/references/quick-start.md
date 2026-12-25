@@ -159,11 +159,6 @@ kodelet commit --prefix TICKET-123
 
 # Interactive commit message flow
 kodelet commit
-
-# Pull requests
-kodelet pr
-kodelet pr --target main
-kodelet pr --draft
 ```
 
 ## Image input

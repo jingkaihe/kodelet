@@ -298,7 +298,7 @@ func TestNonDaemonCommandsDoNotInitializeConversationStore(t *testing.T) {
 	invalid := filepath.Join(home, "not-a-directory")
 	require.NoError(t, os.WriteFile(invalid, []byte("no local conversation store"), 0o600))
 	t.Setenv("KODELET_BASE_PATH", invalid)
-	for _, name := range []string{"kodelet", "run", "chat", "acp", "commit", "pr", "steer", "usage", "version", "setup", "list", "inspect", "show", "status"} {
+	for _, name := range []string{"kodelet", "run", "chat", "acp", "commit", "steer", "usage", "version", "setup", "list", "inspect", "show", "status"} {
 		t.Run(name, func(t *testing.T) {
 			require.NoError(t, initializeCommandResources(&cobra.Command{Use: name}, nil))
 		})

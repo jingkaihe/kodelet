@@ -717,7 +717,6 @@ func TestDaemonFirstRunAcrossProcessBoundary(t *testing.T) {
 		{"extraction", testDaemonExtraction},
 		{"delegation", testDaemonDelegation},
 		{"commit", testDaemonCommit},
-		{"pull-request", testDaemonPullRequest},
 		{"workspace-selection", testDaemonWorkspaceSelection},
 	}
 	for _, placement := range []string{"standalone", "embedded"} {
@@ -733,7 +732,7 @@ func TestDaemonFirstRunAcrossProcessBoundary(t *testing.T) {
 }
 
 // Each scenario gets its own daemon, runner and history. A failed delegation
-// must not suppress unrelated commit, PR or workspace checks.
+// must not suppress unrelated commit or workspace checks.
 type daemonRunFixture struct {
 	ctx          context.Context
 	root         string
@@ -1157,48 +1156,6 @@ func testDaemonCommit(t *testing.T, f *daemonRunFixture) {
 	assert.Empty(t, f.git(t, "diff", "--cached"))
 }
 
-func testDaemonPullRequest(t *testing.T, f *daemonRunFixture) {
-	// Seed the repository directly: PR coverage must not depend on the commit CLI.
-	f.stageCommit(t)
-	f.git(t, "commit", "-m", "feat: commit runner snapshot")
-	templatePath := filepath.Join(f.workspace, "custom-pr-template.md")
-	require.NoError(t, os.WriteFile(templatePath, []byte("RUNNER_ONLY_PR_TEMPLATE"), 0o600))
-	// Only the external GitHub mutation is replaced; recipe expansion and shell
-	// execution still use the real runner and its relative template path.
-	const gh = `#!/bin/sh
-printf '%s\n' "$PWD" "$@" >> gh-invocations
-printf '%s\n' 'https://github.example/fixture/pull/1'
-`
-	require.NoError(t, os.WriteFile(filepath.Join(f.workspace, "fixture-gh"), []byte(gh), 0o700))
-	pr := f.command(t, "pr",
-		"--provider=github",
-		"--target=fixture-target",
-		"--draft",
-		"--template-file=custom-pr-template.md",
-		"--result-only",
-	)
-	pr.Env = append(pr.Env, "PATH="+f.root)
-	output, err := pr.CombinedOutput()
-	require.NoError(t, err, "%s", output)
-	assert.Equal(t, "https://github.example/fixture/pull/1\n", string(output))
-	invocations, err := os.ReadFile(filepath.Join(f.workspace, "gh-invocations"))
-	require.NoError(t, err)
-	physicalWorkspace, err := filepath.EvalSymlinks(f.workspace)
-	require.NoError(t, err)
-	wantInvocation := physicalWorkspace + `
-pr
-create
---base
-fixture-target
---draft
---title
-Runner PR
---body
-RUNNER_ONLY_PR_TEMPLATE
-`
-	assert.Equal(t, wantInvocation, string(invocations), "one runner-host mutation with the requested target and template")
-}
-
 func testDaemonWorkspaceSelection(t *testing.T, f *daemonRunFixture) {
 	// Warm the original workspace before switching, so stale execution context
 	// or extension caches cannot make a fresh-directory-only test pass.
@@ -1510,7 +1467,7 @@ func daemonTestProvider(
 		text := "tool-free answer"
 		var delta map[string]any
 		finish := "stop"
-		var helper, extraction, delegated, child, pullRequest, alternate bool
+		var helper, extraction, delegated, child, alternate bool
 		lastUser := 0
 		pending := map[string]bool{}
 		for index, message := range request.Messages {
@@ -1529,11 +1486,6 @@ func daemonTestProvider(
 			delegated = delegated || (message.Role == "user" && strings.Contains(string(message.Content), "delegate code search"))
 			child = child || (message.Role == "user" && strings.Contains(string(message.Content), "child code search"))
 			alternate = alternate || (message.Role == "user" && strings.Contains(string(message.Content), "alternate directory configuration"))
-			if message.Role == "user" && strings.Contains(string(message.Content), "Create a **DRAFT** pull request") {
-				pullRequest = true
-				assert.Contains(t, string(message.Content), "RUNNER_ONLY_PR_TEMPLATE", "recipe template must be read from the runner CWD")
-				assert.Contains(t, string(message.Content), "fixture-target")
-			}
 			if message.Role == "user" && strings.Contains(string(message.Content), "sdk typed options") {
 				assert.Equal(t, "gpt-4o-mini", request.Model)
 				assert.Empty(t, request.Tools)
@@ -1589,10 +1541,6 @@ func daemonTestProvider(
 					if extraction {
 						expected = "runner-page-evidence"
 					}
-					if pullRequest {
-						expected = "https://github.example/fixture/pull/1"
-						assert.Contains(t, string(message.Content), "feat: commit runner snapshot", "Git inspection must use the selected runner repository")
-					}
 					if alternate {
 						expected = "alternate-directory-evidence"
 					}
@@ -1605,9 +1553,6 @@ func daemonTestProvider(
 				text = "runner-file-evidence"
 				if extraction {
 					text = "runner-page-evidence"
-				}
-				if pullRequest {
-					text = "https://github.example/fixture/pull/1"
 				}
 				if alternate {
 					text = "alternate-directory-evidence"
@@ -1625,18 +1570,6 @@ func daemonTestProvider(
 				if delegated {
 					name = "code_search"
 					input = map[string]any{}
-				}
-				if pullRequest {
-					name = "bash"
-					command := fmt.Sprintf(`git status --porcelain &&
-git log -1 --format=%%s &&
-%q pr create --base fixture-target --draft --title 'Runner PR' --body 'RUNNER_ONLY_PR_TEMPLATE'`,
-						filepath.Join(filepath.Dir(filePath), "fixture-gh"))
-					input = map[string]any{
-						"command":     command,
-						"description": "Inspect runner repository and create draft request",
-						"timeout":     10,
-					}
 				}
 				arguments, _ := json.Marshal(input)
 				delta = map[string]any{

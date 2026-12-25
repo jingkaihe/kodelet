@@ -622,15 +622,6 @@ Options:
 
 Commits use the runner's staged changes; review and edit the message in your terminal. Large diffs may be summarized, but all staged changes are committed. If staging or HEAD changes during review, start again. After a connection failure, check Git history before retrying. The conversation is saved automatically.
 
-Create pull requests:
-
-```bash
-kodelet pr
-kodelet pr --server https://kodelet.example --runner workstation --target main
-```
-
-PRs run in the runner's repository, which needs GitHub authentication and any template files. The conversation is saved automatically. `--provider` selects the Git host (`github`); `--profile` selects model settings.
-
 ### Image Input Support
 
 Kodelet supports image inputs for vision-enabled models (currently Anthropic Claude models only). You can provide images through local file paths or HTTPS URLs.

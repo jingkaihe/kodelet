@@ -471,7 +471,7 @@ Unique content`
 	fragments, err := processor.ListFragmentsWithMetadata()
 	require.NoError(t, err)
 
-	assert.Len(t, fragments, 6)
+	assert.Len(t, fragments, 5)
 
 	var withMeta, withoutMeta, unique *Fragment
 	for _, f := range fragments {

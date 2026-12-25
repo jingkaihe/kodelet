@@ -49,7 +49,6 @@ func TestRunFlagsRejectNoSave(t *testing.T) {
 	addRunFlags(cmd)
 	assert.Nil(t, cmd.Flags().Lookup("no-save"))
 	require.ErrorContains(t, cmd.ParseFlags([]string{"--no-save"}), "unknown flag: --no-save")
-	assert.Nil(t, prCmd.Flags().Lookup("no-save"))
 	assert.Nil(t, commitCmd.Flags().Lookup("save"))
 }
 
