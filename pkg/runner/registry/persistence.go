@@ -437,6 +437,14 @@ func (s *SQLitePersistence) RemoveRunner(ctx context.Context, runnerID string, f
 	}
 	result.RemovedConversationAffinities = int(count)
 
+	// A folder and environment profile mean nothing without their runner, and
+	// must not be applied to whichever runner a new conversation uses instead.
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE projects SET runner_id = NULL, cwd = '', environment_profile = '' WHERE runner_id = ?
+	`, runnerID); err != nil {
+		return RemovalResult{}, errors.Wrap(err, "failed to clear the runner from projects")
+	}
+
 	removedRuns, err := tx.ExecContext(ctx, "DELETE FROM runner_runs WHERE runner_id = ?", runnerID)
 	if err != nil {
 		return RemovalResult{}, errors.Wrap(err, "failed to delete runner run history")

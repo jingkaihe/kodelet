@@ -15,7 +15,7 @@ import (
 
 func TestAll(t *testing.T) {
 	migrations := All()
-	require.Len(t, migrations, 24)
+	require.Len(t, migrations, 25)
 
 	versions := make([]int64, 0, len(migrations))
 	for _, migration := range migrations {
@@ -49,6 +49,7 @@ func TestAll(t *testing.T) {
 		20261201130000,
 		20261201140000,
 		20261212120000,
+		20261226120000,
 	}, versions)
 }
 
@@ -79,6 +80,9 @@ func TestMigrationsCreateExpectedSchema(t *testing.T) {
 	assertTableExists(t, database.Writer.DB, "runner_registrations")
 	assertTableExists(t, database.Writer.DB, "runner_runs")
 	assertTableExists(t, database.Writer.DB, "conversation_runner_affinity")
+	assertTableExists(t, database.Writer.DB, "projects")
+	assertTableExists(t, database.Writer.DB, "conversation_projects")
+	assertIndexExists(t, database.Writer.DB, "idx_conversation_projects_project")
 	assertTableExists(t, database.Writer.DB, "web_auth_sessions")
 	assertTableExists(t, database.Writer.DB, "oidc_login_transactions")
 	assertTableExists(t, database.Writer.DB, "runner_credentials")
@@ -161,6 +165,7 @@ func TestMigrationsCreateExpectedSchema(t *testing.T) {
 		20261201130000,
 		20261201140000,
 		20261212120000,
+		20261226120000,
 	}, versions)
 }
 
@@ -463,6 +468,8 @@ func TestMigrationFunctionsReturnTransactionErrors(t *testing.T) {
 		{"conversation messages down", Migration20261201140000CreateConversationMessages().Down},
 		{"turn error code up", Migration20261212120000AddTurnErrorCode().Up},
 		{"turn error code down", Migration20261212120000AddTurnErrorCode().Down},
+		{"projects up", Migration20261226120000CreateProjects().Up},
+		{"projects down", Migration20261226120000CreateProjects().Down},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			err := tt.run(closedTx(t))
@@ -477,6 +484,11 @@ func TestMigrationsDownFunctions(t *testing.T) {
 	database := openMigrationsTestDB(t)
 	runner := db.NewMigrationRunner(database)
 	require.NoError(t, runner.Run(ctx, All()))
+
+	require.NoError(t, runner.Rollback(ctx, All()))
+	assertTableMissing(t, database.Writer.DB, "conversation_projects")
+	assertTableMissing(t, database.Writer.DB, "projects")
+	assertTableExists(t, database.Writer.DB, "conversations")
 
 	// Error-code rollback leaves existing receipt diagnostics intact.
 	require.NoError(t, runner.Rollback(ctx, All()))

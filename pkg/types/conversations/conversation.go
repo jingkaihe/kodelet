@@ -163,6 +163,7 @@ type QueryOptions struct {
 	Provider      string
 	CWD           string // Filter by canonical working directory
 	RunnerID      string // Filter by durable runner affinity
+	ProjectID     string // Filter by project; projects.Unassigned selects conversations in none
 	Limit         int
 	Offset        int
 	SortBy        string // Field to sort by; "relevance" requires a search term
@@ -190,6 +191,7 @@ type ConversationRecord struct {
 type ConversationSummary struct {
 	ID                   string                    `json:"id"`
 	ParentConversationID string                    `json:"parentConversationId,omitempty"`
+	ProjectID            string                    `json:"projectId,omitempty"`
 	CWD                  string                    `json:"cwd,omitempty"`
 	MessageCount         int                       `json:"messageCount"`
 	FirstMessage         string                    `json:"firstMessage"`

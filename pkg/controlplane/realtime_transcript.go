@@ -34,6 +34,11 @@ func (s *Server) createRealtimeConversation(ctx context.Context, req *chat.ChatR
 	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
+	projectID, projectDefaults, err := s.newConversationProject(ctx, *req)
+	if err != nil {
+		return err
+	}
+	applyProjectDefaults(req, projectDefaults)
 	req.RunnerID = strings.TrimSpace(req.RunnerID)
 	if req.RunnerID == "" {
 		status := s.EmbeddedRunnerStatus()
@@ -80,7 +85,11 @@ func (s *Server) createRealtimeConversation(ctx context.Context, req *chat.ChatR
 	if err := thread.SaveConversation(ctx); err != nil {
 		return err
 	}
-	if err := s.runnerRegistry.BindConversationWithEnvironmentProfile(ctx, req.ConversationID, req.RunnerID, req.EnvironmentProfile); err != nil {
+	err = s.runnerRegistry.BindConversationWithEnvironmentProfile(ctx, req.ConversationID, req.RunnerID, req.EnvironmentProfile)
+	if err == nil && projectID != "" {
+		err = s.projects.Assign(ctx, req.ConversationID, projectID)
+	}
+	if err != nil {
 		// Do not leave an unusable saved conversation if binding fails.
 		cleanup, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer stop()

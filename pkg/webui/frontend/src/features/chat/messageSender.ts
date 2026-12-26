@@ -13,6 +13,7 @@ import {
   buildConversationPreview,
   type DraftWorkspace,
   mergeConversationUsage,
+  newChatTarget,
   normalizeConversation,
   type OptimisticRemoteConversation,
   reconcileStreamCWDForDisplay,
@@ -36,6 +37,7 @@ export interface MessageSenderOptions {
   draftConversationId: string;
 
   // Settings a new conversation starts with.
+  selectedProjectID: string;
   selectedRunnerID: string;
   selectedEnvironmentProfile: string;
   selectedCWD: string;
@@ -101,6 +103,7 @@ export interface MessageSenderOptions {
 export const createMessageSender = ({
   conversationId,
   draftConversationId,
+  selectedProjectID,
   selectedRunnerID,
   selectedEnvironmentProfile,
   selectedCWD,
@@ -170,24 +173,27 @@ export const createMessageSender = ({
       optimisticRemoteConversationRef.current?.conversationId === conversationId
         ? optimisticRemoteConversationRef.current
         : null;
-    const requestRunnerID = existingOptimisticRemoteConversation?.runnerId || selectedRunnerID;
-    const requestEnvironmentProfile =
-      existingOptimisticRemoteConversation?.environmentProfile || selectedEnvironmentProfile;
-    const requestCWD = existingOptimisticRemoteConversation
-      ? existingOptimisticRemoteConversation.cwd
-      : isNewConversation
-        ? selectedCWD.trim() || undefined
-        : undefined;
+    // A saved conversation keeps its own project and workspace, so its turns name neither.
+    const target =
+      existingOptimisticRemoteConversation ??
+      (isNewConversation
+        ? newChatTarget({
+            projectId: selectedProjectID,
+            runnerId: selectedRunnerID,
+            environmentProfile: selectedEnvironmentProfile,
+            cwd: selectedCWD,
+            runner: currentRunner,
+          })
+        : undefined);
     if (isNewConversation) {
       if (draftWorkspaceRef.current?.conversationId === targetConversationId) {
         draftWorkspaceRef.current.submitted = true;
       }
-      optimisticRemoteConversationRef.current = requestRunnerID
+      optimisticRemoteConversationRef.current = target?.runnerId
         ? {
+            ...target,
             conversationId: targetConversationId,
-            runnerId: requestRunnerID,
-            environmentProfile: requestEnvironmentProfile || undefined,
-            cwd: requestCWD,
+            runnerId: target.runnerId,
             confirmed: false,
           }
         : null;
@@ -218,9 +224,10 @@ export const createMessageSender = ({
         summary: userPreview,
         preview: userPreview,
         cwd: currentCWDLabel,
-        runnerId: requestRunnerID || undefined,
-        environmentProfile: requestRunnerID ? requestEnvironmentProfile || undefined : undefined,
-        runner: requestRunnerID ? currentRunner : undefined,
+        projectId: selectedProjectID || undefined,
+        runnerId: selectedRunnerID || undefined,
+        environmentProfile: selectedRunnerID ? selectedEnvironmentProfile || undefined : undefined,
+        runner: selectedRunnerID ? currentRunner : undefined,
         profile: selectedProfile,
         model: selectedModel || undefined,
         reasoningEffort: chatSettingsLoaded ? selectedReasoningEffort : undefined,
@@ -254,15 +261,9 @@ export const createMessageSender = ({
           message: prompt,
           content: initialUserContent,
           conversationId: targetConversationId,
-          runnerId: existingOptimisticRemoteConversation
-            ? existingOptimisticRemoteConversation.runnerId
-            : isNewConversation
-              ? requestRunnerID || undefined
-              : undefined,
-          environmentProfile:
-            existingOptimisticRemoteConversation || (isNewConversation && requestRunnerID)
-              ? requestEnvironmentProfile || undefined
-              : undefined,
+          projectId: target?.projectId,
+          runnerId: target?.runnerId,
+          environmentProfile: target?.runnerId ? target.environmentProfile : undefined,
           profile:
             !isNewConversation && !existingOptimisticRemoteConversation
               ? undefined
@@ -282,7 +283,7 @@ export const createMessageSender = ({
             persistentWidgets: true,
             persistentSurfaces: false,
           },
-          cwd: requestCWD,
+          cwd: target?.cwd,
         },
         {
           signal: controller.signal,
@@ -361,6 +362,7 @@ export const createMessageSender = ({
                       summary: userPreview,
                       preview: userPreview,
                       cwd: effectiveCWD,
+                      projectId: selectedProjectID || undefined,
                       runnerId: selectedRunnerID || undefined,
                       environmentProfile: selectedRunnerID
                         ? selectedEnvironmentProfile || undefined

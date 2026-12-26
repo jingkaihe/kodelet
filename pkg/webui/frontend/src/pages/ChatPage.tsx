@@ -16,6 +16,7 @@ import ChatComposer from '../components/chat/ChatComposer';
 import ChatSidebar, {
   ChatSidebarCollapsedRail,
   ConversationSearchDialog,
+  folderName,
   previewConversation,
 } from '../components/chat/ChatSidebar';
 import ChatTranscript from '../components/chat/ChatTranscript';
@@ -30,12 +31,14 @@ import ExtensionWidgets from '../components/chat/ExtensionWidgets';
 import KeyboardShortcutsDialog from '../components/chat/KeyboardShortcutsDialog';
 import NewChatContextDialog from '../components/chat/NewChatContextDialog';
 import PendingSteerList from '../components/chat/PendingSteerList';
+import ProjectDialogs, { type ProjectDialogRequest } from '../components/chat/ProjectDialogs';
 import ProviderSettingsDialog from '../components/chat/ProviderSettingsDialog';
 import UIInputDialog from '../components/chat/UIInputDialog';
 import { discardTerminalPopOuts } from '../components/workspace/terminalPopOut';
 import {
   type DraftWorkspace,
   generateConversationId,
+  newChatTarget,
   normalizeConversation,
   type OptimisticRemoteConversation,
 } from '../features/chat/conversationModel';
@@ -54,7 +57,11 @@ import {
   MIN_SIDEBAR_WIDTH,
   useChatLayout,
 } from '../features/chat/useChatLayout';
-import { type ChatContextSeed, useChatSettings } from '../features/chat/useChatSettings';
+import {
+  type ChatContextSeed,
+  projectChatSeed,
+  useChatSettings,
+} from '../features/chat/useChatSettings';
 import {
   SIDEBAR_CONVERSATION_LIMIT,
   upsertConversationSummary,
@@ -173,6 +180,7 @@ const ChatPage: React.FC = () => {
   const [gitDiffError, setGitDiffError] = useState<string | null>(null);
   const [gitDiff, setGitDiff] = useState<GitDiffResponse | null>(null);
   const [providerSettingsOpen, setProviderSettingsOpen] = useState(false);
+  const [projectDialog, setProjectDialog] = useState<ProjectDialogRequest | null>(null);
   const [infoDialog, setInfoDialog] = useState<'about' | 'shortcuts' | null>(null);
   const [composerFocusRequested, setComposerFocusRequested] = useState(false);
   const loadedConversationId = conversation?.id ?? null;
@@ -183,12 +191,31 @@ const ChatPage: React.FC = () => {
   const gitDiffRequestRef = useRef(0);
   const workspaceTargetKeyRef = useRef('');
   const viewedConversationIdRef = useRef<string | null>(conversationId);
-  const contextSettings = useChatSettings({ conversationId, viewedConversationIdRef, runners });
+  const optimisticRemoteConversationRef = useRef<OptimisticRemoteConversation | null>(null);
+  const {
+    conversations,
+    setConversations,
+    projects,
+    loadOlderProjectConversations,
+    total: conversationTotal,
+    cwdOptions: conversationCWDOptions,
+    setCWDOptions: setConversationCWDOptions,
+    loading: sidebarLoading,
+    refresh: refreshConversations,
+    setRunning,
+  } = useConversationList({ isSending, optimisticRemoteConversationRef });
+  const contextSettings = useChatSettings({
+    conversationId,
+    viewedConversationIdRef,
+    runners,
+    projects,
+  });
   const {
     settings: chatSettings,
     loaded: chatSettingsLoaded,
     dialogOpen: newChatDialogOpen,
     selected: {
+      projectId: selectedContextProjectID,
       profile: selectedProfile,
       model: selectedModel,
       reasoningEffort: selectedReasoningEffort,
@@ -197,8 +224,11 @@ const ChatPage: React.FC = () => {
       cwd: selectedCWD,
     },
   } = contextSettings;
+  // The project may have been deleted since this chat's settings were chosen.
+  const selectedProjectID = projects.some((project) => project.id === selectedContextProjectID)
+    ? selectedContextProjectID
+    : '';
   const conversationPathOverrideRef = useRef<string | null>(null);
-  const optimisticRemoteConversationRef = useRef<OptimisticRemoteConversation | null>(null);
   const routerConversationIdRef = useRef<string | null>(conversationId);
   const conversationTabs = useConversationTabs(conversationId);
   const tabKey = conversationTabs.activeId;
@@ -255,16 +285,6 @@ const ChatPage: React.FC = () => {
       tabComposerRef.current.delete(key);
     }
   };
-  const {
-    conversations,
-    setConversations,
-    total: conversationTotal,
-    cwdOptions: conversationCWDOptions,
-    setCWDOptions: setConversationCWDOptions,
-    loading: sidebarLoading,
-    refresh: refreshConversations,
-    setRunning,
-  } = useConversationList({ isSending, optimisticRemoteConversationRef });
   const conversationSearch = useConversationSearch({
     conversations,
     total: conversationTotal,
@@ -285,6 +305,7 @@ const ChatPage: React.FC = () => {
     uiRequestDialog !== null ||
     newChatDialogOpen ||
     providerSettingsOpen ||
+    projectDialog !== null ||
     infoDialog !== null ||
     sidebarSearchOpen;
 
@@ -721,7 +742,10 @@ const ChatPage: React.FC = () => {
           ? conversation
           : normalizeConversation(await apiService.getConversation(sourceConversationId));
       if (requestId !== startFreshChatRequestRef.current) return;
+      // The list is newer than an open conversation, whose project may have changed since.
+      const listed = conversations.find((item) => item.id === sourceConversationId);
       setNewChatSeed({
+        projectId: (listed ?? source).projectId,
         runnerId: source.runnerId,
         environmentProfile: source.environmentProfile,
         cwd: source.cwd,
@@ -1118,6 +1142,7 @@ const ChatPage: React.FC = () => {
   const { sendMessage, runNextQueuedCommand } = createMessageSender({
     conversationId,
     draftConversationId,
+    selectedProjectID,
     selectedRunnerID,
     selectedEnvironmentProfile,
     selectedCWD,
@@ -1258,9 +1283,13 @@ const ChatPage: React.FC = () => {
       // Voice turns honour a saved conversation's unsent effort pick, like typed turns.
       reasoningEffort: conversationId ? reasoningEffortChoices[conversationId] : undefined,
       ...(!conversationId && {
-        runnerId: selectedRunnerID || undefined,
-        environmentProfile: selectedEnvironmentProfile || undefined,
-        cwd: selectedCWD.trim() || undefined,
+        ...newChatTarget({
+          projectId: selectedProjectID,
+          runnerId: selectedRunnerID,
+          environmentProfile: selectedEnvironmentProfile,
+          cwd: selectedCWD,
+          runner: currentRunner,
+        }),
         profile: selectedProfile,
         options: selectedModel ? { model: selectedModel } : undefined,
         reasoningEffort: chatSettingsLoaded ? selectedReasoningEffort : undefined,
@@ -1807,6 +1836,7 @@ const ChatPage: React.FC = () => {
         const nextRunner = runners.find((runner) => runner.id === context.runnerId);
         const effectiveCWD = context.cwd || nextRunner?.workspace.path || '';
         const contextUpdate = {
+          projectId: context.projectId || undefined,
           profile: context.profile,
           model: context.model || undefined,
           reasoningEffort: context.reasoningEffort || undefined,
@@ -1817,9 +1847,8 @@ const ChatPage: React.FC = () => {
         };
         optimisticRemoteConversationRef.current = {
           ...optimisticConversation,
+          ...newChatTarget({ ...context, runner: nextRunner }),
           runnerId: context.runnerId,
-          environmentProfile: context.environmentProfile || undefined,
-          cwd: context.cwd || undefined,
         };
         patchOptimisticConversationContext(contextUpdate);
       }
@@ -1898,6 +1927,18 @@ const ChatPage: React.FC = () => {
         />
       ) : null}
 
+      {projectDialog && !uiRequestDialog ? (
+        <ProjectDialogs
+          defaultRunnerId={chatSettings.defaultRunnerId}
+          onClose={() => setProjectDialog(null)}
+          onSaved={refreshConversations}
+          profiles={chatSettings.profiles || []}
+          projects={projects}
+          request={projectDialog}
+          runners={runners}
+        />
+      ) : null}
+
       {sidebarSearchOpen &&
       !uiRequestDialog &&
       !newChatDialogOpen &&
@@ -1948,16 +1989,32 @@ const ChatPage: React.FC = () => {
               authPrincipal={authPrincipal}
               conversations={conversations}
               loading={sidebarLoading}
+              onChangeProject={(target) =>
+                setProjectDialog({ kind: 'assign', conversation: target })
+              }
+              onCreateProject={(folder) =>
+                setProjectDialog({
+                  kind: 'create',
+                  settings: folder && { ...folder, name: folderName(folder.cwd) },
+                })
+              }
               onDeleteConversation={handleDeleteConversation}
+              onDeleteProject={(project) => setProjectDialog({ kind: 'delete', project })}
               onForkConversation={handleForkConversation}
               onNewChatFromConversation={handleStartFreshChat}
               onHide={handleSidebarToggle}
+              onLoadOlderProjectChats={(projectId) => void loadOlderProjectConversations(projectId)}
               onNewChat={handleNewChat}
+              onNewFolderChat={startNewChat}
+              onNewProjectChat={(project) => startNewChat(projectChatSeed(project))}
+              onOpenProjectSettings={(project) => setProjectDialog({ kind: 'settings', project })}
               onOpenAbout={() => setInfoDialog('about')}
               onOpenShortcuts={() => setInfoDialog('shortcuts')}
               onOpenProviderSettings={() => setProviderSettingsOpen(true)}
               onSearch={handleOpenSidebarSearch}
               onSelectConversation={handleOpenConversation}
+              projects={projects}
+              runners={runners}
               searchActive={sidebarSearchOpen}
             />
             <hr

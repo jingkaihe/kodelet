@@ -1,7 +1,7 @@
 import type { RefObject } from 'react';
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import apiService from '../../services/api';
-import type { ChatSettings, Conversation, Runner } from '../../types';
+import type { ChatSettings, Conversation, Project, Runner } from '../../types';
 import { showToast } from '../../utils';
 import { useCWDSuggestions } from './useCWDSuggestions';
 
@@ -22,6 +22,7 @@ interface ModelSettings {
 }
 
 export interface ChatContextSettings extends ModelSettings {
+  projectId: string;
   runnerId: string;
   environmentProfile: string;
   cwd: string;
@@ -65,13 +66,15 @@ const modelSettingsFromChatSettings = (settings: Partial<ChatSettings>): ModelSe
 
 const defaultContext = (settings: Partial<ChatSettings>, runnerId = ''): ChatContextSettings => ({
   ...modelSettingsFromChatSettings(settings),
+  projectId: '',
   runnerId,
   environmentProfile: '',
   cwd: '',
 });
 
-/** Settings a new chat carries over from a saved conversation. */
+/** Settings a new chat takes from a saved conversation, a project or a folder. */
 export interface ChatContextSeed {
+  projectId?: string;
   runnerId?: string;
   environmentProfile?: string;
   cwd?: string;
@@ -79,6 +82,15 @@ export interface ChatContextSeed {
   model?: string;
   reasoningEffort?: string;
 }
+
+/** A new chat in a project starts from the project's defaults. */
+export const projectChatSeed = (project: Project | undefined): ChatContextSeed => ({
+  projectId: project?.id,
+  runnerId: project?.runnerId,
+  environmentProfile: project?.environmentProfile,
+  cwd: project?.cwd,
+  profile: project?.profile,
+});
 
 // Seeded choices are explicit, so discovery keeps each one the runner still offers.
 // A runner that no longer exists falls back to the default one, without the
@@ -95,6 +107,7 @@ const seedContext = (
   const reasoningEffort = seed.reasoningEffort?.trim().toLowerCase() || '';
   return {
     ...context,
+    projectId: seed.projectId || '',
     runnerId: runnerKnown ? runnerId : context.runnerId,
     environmentProfile: runnerKnown ? seed.environmentProfile?.trim() || '' : '',
     cwd: !runnerId || runnerKnown ? seed.cwd?.trim() || '' : '',
@@ -152,6 +165,7 @@ interface ChatSettingsOptions {
   conversationId: string | null;
   viewedConversationIdRef: RefObject<string | null>;
   runners: Runner[];
+  projects: Project[];
 }
 
 // Selected context is committed configuration; draft context belongs to the
@@ -160,6 +174,7 @@ export const useChatSettings = ({
   conversationId,
   viewedConversationIdRef,
   runners,
+  projects,
 }: ChatSettingsOptions) => {
   const [settings, setSettings] = useState<ChatSettings>({
     currentProfile: '',
@@ -346,6 +361,8 @@ export const useChatSettings = ({
     ? draft.environmentProfile
     : selected.environmentProfile;
   const discoveryCWD = dialogOpen ? draft.cwd : selected.cwd;
+  const discoveryProjectId = dialogOpen ? draft.projectId : '';
+  // biome-ignore lint/correctness/useExhaustiveDependencies(discoveryProjectId): Another project can change only the profile, which still needs its models resolved.
   useEffect(() => {
     if (!discoveryRunnerId || !loaded || (!dialogOpen && (conversationId || selected.profile)))
       return;
@@ -360,6 +377,7 @@ export const useChatSettings = ({
     discoveryRunnerId,
     discoveryEnvironmentProfile,
     discoveryCWD,
+    discoveryProjectId,
     selected.profile,
     conversationId,
     loaded,
@@ -377,17 +395,19 @@ export const useChatSettings = ({
     returnFocusRef.current =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
   };
-  const resetForNewChat = (seed?: ChatContextSeed) => {
-    rememberFocus();
-    const defaults = defaultContext(settings, defaultRunnerId);
-    const context = seed ? seedContext(defaults, seed, runners) : defaults;
-    setSelected(context);
+  const resetDraft = (seed: ChatContextSeed = {}) => {
+    const context = seedContext(defaultContext(settings, defaultRunnerId), seed, runners);
     setDraft(context);
     invalidateDiscovery();
     resolvedDiscoveryKeyRef.current = '';
     discoveryRef.current = null;
     // A seeded directory is already chosen; do not pop up suggestions for it.
     cwd.reset(context.cwd, context.cwd);
+    return context;
+  };
+  const resetForNewChat = (seed?: ChatContextSeed) => {
+    rememberFocus();
+    setSelected(resetDraft(seed));
     setDialogOpen(true);
   };
   const openDialog = (profile = selected.profile) => {
@@ -590,11 +610,16 @@ export const useChatSettings = ({
       reasoningEffortLoading: discovering || !loaded,
       canCommitPendingSettings: loaded && (directoryDiscovery || cwd.query.trim() !== draft.cwd),
       settingsError,
+      projects,
+      projectIdDraft: draft.projectId,
       runners,
       runnerIdDraft: draft.runnerId,
       environmentProfileDraft: draft.environmentProfile,
       returnFocusRef,
       onCancel: closeDialog,
+      onProjectDraftChange: (projectId: string) => {
+        resetDraft(projectChatSeed(projects.find((project) => project.id === projectId)));
+      },
       onProfileDraftChange: (profile: string) => {
         commitRequestRef.current += 1;
         void discoverProfile(profile);
@@ -609,13 +634,18 @@ export const useChatSettings = ({
         setDraft((current) => ({ ...current, reasoningEffort, reasoningEffortExplicit: true })),
       onRunnerDraftChange: (runnerId: string) => {
         commitRequestRef.current += 1;
+        // A project's folder and runner profile apply only on its own runner.
+        const project = projects.find((candidate) => candidate.id === draft.projectId);
+        const defaults = project?.runnerId === runnerId ? project : undefined;
+        const directory = defaults?.cwd || '';
         setDraft((current) => ({
           ...current,
           runnerId,
-          cwd: '',
+          cwd: directory,
+          ...(project ? { environmentProfile: defaults?.environmentProfile || '' } : {}),
           ...(runnerId !== current.runnerId ? { model: '', modelOptions: [] } : {}),
         }));
-        cwd.reset('', '');
+        cwd.reset(directory, directory);
       },
       onEnvironmentProfileDraftChange: (environmentProfile: string) => {
         commitRequestRef.current += 1;

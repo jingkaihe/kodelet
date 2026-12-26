@@ -669,6 +669,11 @@
   background: var(--kodelet-dark);
 }
 
+.new-chat-primary-button.is-danger:not(:disabled) {
+  border-color: var(--kodelet-error);
+  background: var(--kodelet-error);
+}
+
 .new-chat-secondary-button:focus-visible,
 .new-chat-primary-button:focus-visible {
   outline: 2px solid var(--kodelet-link);

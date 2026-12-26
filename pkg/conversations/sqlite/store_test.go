@@ -11,6 +11,7 @@ import (
 
 	"github.com/jingkaihe/kodelet/pkg/db/dbtest"
 	"github.com/jingkaihe/kodelet/pkg/db/migrations"
+	"github.com/jingkaihe/kodelet/pkg/projects"
 	conversations "github.com/jingkaihe/kodelet/pkg/types/conversations"
 	llmtypes "github.com/jingkaihe/kodelet/pkg/types/llm"
 	"github.com/jingkaihe/kodelet/pkg/types/tools"
@@ -240,6 +241,52 @@ func TestStore_DeleteRemovesRunnerAffinity(t *testing.T) {
 	assert.Zero(t, count)
 	require.NoError(t, store.db.Writer.GetContext(ctx, &count, "SELECT COUNT(*) FROM runner_runs WHERE conversation_id = ?", record.ID))
 	assert.Zero(t, count)
+}
+
+func TestStoreProjectFollowsForkAndDelete(t *testing.T) {
+	ctx := t.Context()
+	database := dbtest.OpenTemp(t)
+	store := NewStore(database)
+	projectStore := projects.NewStore(database)
+	project, err := projectStore.Create(ctx, projects.CreateRequest{Settings: projects.Settings{Name: "Webshop"}})
+	require.NoError(t, err)
+	source := conversations.NewConversationRecord("source")
+	require.NoError(t, store.Save(ctx, source))
+	require.NoError(t, store.Save(ctx, conversations.NewConversationRecord("other")))
+	require.NoError(t, projectStore.Assign(ctx, source.ID, project.ID))
+
+	forked := conversations.ForkConversationRecord(source)
+	require.NoError(t, store.SaveConversationFork(ctx, source.ID, forked))
+	summary, err := store.LoadSummary(ctx, forked.ID)
+	require.NoError(t, err)
+	assert.Equal(t, project.ID, summary.ProjectID)
+
+	// Saving a running conversation must not undo a change made meanwhile.
+	require.NoError(t, projectStore.Assign(ctx, source.ID, ""))
+	require.NoError(t, store.Save(ctx, source))
+	require.NoError(t, projectStore.Assign(ctx, source.ID, project.ID))
+
+	for filter, want := range map[string][]string{
+		"":                  {forked.ID, "other", source.ID},
+		project.ID:          {forked.ID, source.ID},
+		projects.Unassigned: {"other"},
+	} {
+		result, err := store.Query(ctx, conversations.QueryOptions{ProjectID: filter, Limit: 1})
+		require.NoError(t, err)
+		assert.Equal(t, len(want), result.Total, "the total counts every page")
+		result, err = store.Query(ctx, conversations.QueryOptions{ProjectID: filter})
+		require.NoError(t, err)
+		ids := make([]string, 0, len(result.ConversationSummaries))
+		for _, summary := range result.ConversationSummaries {
+			ids = append(ids, summary.ID)
+		}
+		assert.ElementsMatch(t, want, ids)
+	}
+
+	require.NoError(t, store.Delete(ctx, forked.ID))
+	projectID, _, err := projectStore.Membership(ctx, forked.ID)
+	require.NoError(t, err)
+	assert.Empty(t, projectID)
 }
 
 func TestStore_ConversationRunnerAffinity(t *testing.T) {

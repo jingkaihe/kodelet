@@ -35,6 +35,7 @@ import (
 	openairesponses "github.com/jingkaihe/kodelet/pkg/llm/openai/responses"
 	"github.com/jingkaihe/kodelet/pkg/logger"
 	"github.com/jingkaihe/kodelet/pkg/presenter"
+	"github.com/jingkaihe/kodelet/pkg/projects"
 	"github.com/jingkaihe/kodelet/pkg/runner/protocol"
 	runnerpayload "github.com/jingkaihe/kodelet/pkg/runner/protocol/payload"
 	runnerregistry "github.com/jingkaihe/kodelet/pkg/runner/registry"
@@ -109,6 +110,7 @@ type Server struct {
 	extensionProfiles     map[extensionProfileKey]registeredExtensionProfile
 	extensionProfilesMu   sync.RWMutex
 	turns                 *turnStore
+	projects              *projects.Store
 	artifacts             *artifacts.Store
 	artifactSweepDone     chan struct{}
 	artifactUploads       artifactUploadManager
@@ -395,6 +397,7 @@ func NewServer(ctx context.Context, config *ServerConfig, frontendHandler Fronte
 		runCancel:             runCancel,
 		runnerRegistry:        runnerRegistry,
 		turns:                 turns,
+		projects:              projects.NewStore(database),
 		artifacts:             artifactStore,
 		authStore:             authenticationStore,
 		oidcFlow:              oidcFlow,
@@ -511,6 +514,7 @@ func (s *Server) setupRoutes() {
 		s.requireRole(RoleUser, s.handleConversationArtifact),
 	).Methods("GET", "HEAD")
 	api.HandleFunc("/conversations/{id}", s.handleDeleteConversation).Methods("DELETE")
+	s.setupProjectRoutes(api)
 	api.HandleFunc("/chat", s.handleChat).Methods("POST")
 	api.HandleFunc("/chat/events", s.handleChatEventsWebsocket).Methods("GET")
 
@@ -1269,6 +1273,7 @@ func (s *Server) handleListConversations(w http.ResponseWriter, r *http.Request)
 		Provider:   strings.ToLower(strings.TrimSpace(query.Get("provider"))),
 		CWD:        strings.TrimSpace(query.Get("cwd")),
 		RunnerID:   strings.TrimSpace(query.Get("runnerId")),
+		ProjectID:  strings.TrimSpace(query.Get("projectId")),
 		SortBy:     query.Get("sortBy"),
 		SortOrder:  query.Get("sortOrder"),
 	}
@@ -1373,6 +1378,7 @@ func (s *Server) handleListConversations(w http.ResponseWriter, r *http.Request)
 type WebConversationResponse struct {
 	ID                     string                 `json:"id"`
 	ParentConversationID   string                 `json:"parentConversationId,omitempty"`
+	ProjectID              string                 `json:"projectId,omitempty"`
 	CreatedAt              time.Time              `json:"createdAt"`
 	UpdatedAt              time.Time              `json:"updatedAt"`
 	Provider               string                 `json:"provider"`
@@ -1399,6 +1405,7 @@ type WebConversationResponse struct {
 type conversationHistoryResponse struct {
 	ID                     string                                    `json:"id"`
 	ParentConversationID   string                                    `json:"parentConversationId,omitempty"`
+	ProjectID              string                                    `json:"projectId,omitempty"`
 	UpdatedAt              time.Time                                 `json:"updatedAt"`
 	Provider               string                                    `json:"provider"`
 	Model                  string                                    `json:"model,omitempty"`
@@ -1815,6 +1822,7 @@ func (s *Server) handleGetConversation(w http.ResponseWriter, r *http.Request) {
 	webResponse := &WebConversationResponse{
 		ID:                   response.ID,
 		ParentConversationID: conversationtypes.ParentConversationIDFromMetadata(response.Metadata),
+		ProjectID:            s.conversationProjectID(ctx, response.ID),
 		CreatedAt:            response.CreatedAt,
 		UpdatedAt:            response.UpdatedAt,
 		Provider:             providerLabel,
@@ -1874,6 +1882,7 @@ func (s *Server) writeConversationHistoryResponse(w http.ResponseWriter, r *http
 	}
 	history := conversationHistoryResponse{
 		ParentConversationID: conversationtypes.ParentConversationIDFromMetadata(response.Metadata),
+		ProjectID:            s.conversationProjectID(r.Context(), response.ID),
 		ID:                   response.ID,
 		UpdatedAt:            response.UpdatedAt,
 		Provider:             response.Provider,

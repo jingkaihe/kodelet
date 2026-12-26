@@ -67,6 +67,7 @@ type dbConversationSummary struct {
 	Usage        JSONField[llmtypes.Usage] `db:"usage"`
 	CreatedAt    time.Time                 `db:"created_at"`
 	UpdatedAt    time.Time                 `db:"updated_at"`
+	ProjectID    *string                   `db:"project_id"` // Joined from conversation_projects; not saved here
 }
 
 type dbSearchConversationSummary struct {
@@ -118,6 +119,9 @@ func (dbs *dbConversationSummary) ToConversationSummary() conversations.Conversa
 	}
 	if dbs.CWD != nil {
 		summary.CWD = *dbs.CWD
+	}
+	if dbs.ProjectID != nil {
+		summary.ProjectID = *dbs.ProjectID
 	}
 
 	return summary

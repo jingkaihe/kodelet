@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed, December 26, 2026. Nothing here is implemented, and names may change. Mock-ups are in Storybook under `Proposals/Projects and panels`.
+Proposed, December 26, 2026. [Projects](#1-projects) are implemented; see the [manual](MANUAL.md#projects). Project data and panels are not, and their names may change. Mock-ups of a panel are in Storybook under `Proposals/Panels`.
 
 This builds on the [daemon-first](daemon-first-design.md) and [runner](runner-design.md) designs and keeps their split: the daemon owns conversations, persistence and clients; runners own workspaces.
 
@@ -484,7 +484,7 @@ Each can ship alone, and is done only when it works in a running daemon and brow
 
 ### 1. Projects
 
-Tables, routes, membership on every creation path, CLI, sidebar and dialogs. Update the [manual](MANUAL.md) and [execution option inventory](execution-option-inventory.md).
+**Implemented**, except the `revision` column, which arrives with project data. Tables, routes, membership on every creation path, CLI, sidebar and dialogs. Update the [manual](MANUAL.md) and [execution option inventory](execution-option-inventory.md).
 
 **Done when** a conversation started from a project uses its defaults, explicit options still win, forks and subagents inherit it, the same path on two runners shows as two groups, and deleting a project keeps its conversations.
 

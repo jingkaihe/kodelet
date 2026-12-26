@@ -45,6 +45,7 @@ func TestTurnRequestHashPreservesExecutionInputs(t *testing.T) {
 		"text":           func(req *chat.ChatRequest) { req.Message = "different" },
 		"runner":         func(req *chat.ChatRequest) { req.RunnerID = "other-runner" },
 		"parent":         func(req *chat.ChatRequest) { req.ParentConversationID = "parent" },
+		"project":        func(req *chat.ChatRequest) { req.ProjectID = "project" },
 		"cwd":            func(req *chat.ChatRequest) { req.CWD = "/other" },
 		"profile":        func(req *chat.ChatRequest) { req.Profile = "other" },
 		"environment":    func(req *chat.ChatRequest) { req.EnvironmentProfile = "other" },

@@ -1,6 +1,6 @@
 import { type RefObject, useCallback, useEffect, useRef, useState } from 'react';
 import apiService from '../../services/api';
-import type { Conversation } from '../../types';
+import type { Conversation, Project } from '../../types';
 import { getConversationTimestamp } from '../../utils';
 
 export const SIDEBAR_CONVERSATION_LIMIT = 100;
@@ -33,6 +33,9 @@ export const useConversationList = ({
   optimisticRemoteConversationRef,
 }: ConversationListOptions) => {
   const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [projects, setProjects] = useState<Project[]>([]);
+  // Projects whose older conversations were asked for, with how many to list.
+  const projectLimitsRef = useRef(new Map<string, number>());
   const [total, setTotal] = useState(0);
   const [cwdOptions, setCWDOptions] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
@@ -66,19 +69,34 @@ export const useConversationList = ({
         setLoading(true);
       }
       try {
-        const response = await apiService.getConversations(
-          {
-            limit: SIDEBAR_CONVERSATION_LIMIT,
-            sortBy: 'updated',
-            sortOrder: 'desc',
-          },
-          controller.signal
-        );
+        const list = (filters: { limit: number; projectId?: string }) =>
+          apiService.getConversations(
+            { ...filters, sortBy: 'updated', sortOrder: 'desc' },
+            controller.signal
+          );
+        const [response, nextProjects, ...older] = await Promise.all([
+          list({ limit: SIDEBAR_CONVERSATION_LIMIT }),
+          apiService.getProjects(controller.signal),
+          ...Array.from(projectLimitsRef.current, ([projectId, limit]) =>
+            list({ limit, projectId })
+          ),
+        ]);
         if (controller.signal.aborted) {
           return true;
         }
 
         const nextConversations = response.conversations || [];
+        const recentIds = new Set(nextConversations.map((conversation) => conversation.id));
+        for (const page of older) {
+          for (const conversation of page.conversations) {
+            if (!recentIds.has(conversation.id)) nextConversations.push(conversation);
+          }
+        }
+        setProjects((currentProjects) =>
+          JSON.stringify(currentProjects) === JSON.stringify(nextProjects)
+            ? currentProjects
+            : nextProjects
+        );
         setConversations((currentConversations) => {
           const listedIds = new Set(nextConversations.map((conversation) => conversation.id));
           const optimisticConversation = optimisticRemoteConversationRef.current;
@@ -184,9 +202,18 @@ export const useConversationList = ({
     };
   }, [refreshConversations]);
 
+  /** Lists a project's conversations that are too old for the recent list. */
+  const loadOlderProjectConversations = (projectId: string) => {
+    const limit = projectLimitsRef.current.get(projectId) ?? 0;
+    projectLimitsRef.current.set(projectId, limit + SIDEBAR_CONVERSATION_LIMIT);
+    return refreshConversations();
+  };
+
   return {
     conversations,
     setConversations,
+    projects,
+    loadOlderProjectConversations,
     total,
     cwdOptions,
     setCWDOptions,

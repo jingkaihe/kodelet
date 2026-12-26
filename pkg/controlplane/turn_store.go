@@ -11,6 +11,7 @@ import (
 
 	"github.com/jingkaihe/kodelet/pkg/chat"
 	"github.com/jingkaihe/kodelet/pkg/db"
+	"github.com/jingkaihe/kodelet/pkg/projects"
 	convtypes "github.com/jingkaihe/kodelet/pkg/types/conversations"
 	"github.com/pkg/errors"
 )
@@ -81,6 +82,12 @@ func (s *turnStore) latest(ctx context.Context, conversationID string) (chat.Tur
 }
 
 func (s *turnStore) admit(ctx context.Context, req chat.ChatRequest) (chat.TurnReceipt, bool, error) {
+	return s.admitToProject(ctx, req, "")
+}
+
+// admitToProject also records the project a new conversation joins, before its
+// first checkpoint. An empty project ID leaves membership alone.
+func (s *turnStore) admitToProject(ctx context.Context, req chat.ChatRequest, projectID string) (chat.TurnReceipt, bool, error) {
 	hash, err := turnRequestHash(req)
 	if err != nil {
 		return chat.TurnReceipt{}, false, err
@@ -117,6 +124,11 @@ func (s *turnStore) admit(ctx context.Context, req chat.ChatRequest) (chat.TurnR
 	_, err = tx.ExecContext(ctx, `INSERT INTO chat_turns (conversation_id,turn_id,request_hash,run_id,status,created_at,updated_at) VALUES (?,?,?,?,?,?,?)`, receipt.ConversationID, receipt.TurnID, hash, receipt.RunID, receipt.Status, now, now)
 	if err != nil {
 		return chat.TurnReceipt{}, false, err
+	}
+	if projectID != "" {
+		if err := projects.Join(ctx, tx, req.ConversationID, projectID); err != nil {
+			return chat.TurnReceipt{}, false, err
+		}
 	}
 	return receipt, true, tx.Commit()
 }

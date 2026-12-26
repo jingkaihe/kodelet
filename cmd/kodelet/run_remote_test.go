@@ -33,7 +33,7 @@ func remoteRunCommandForTest() *cobra.Command {
 	cmd := &cobra.Command{Use: "run"}
 	addRemoteRunFlags(cmd)
 	addCodeModeFlag(cmd)
-	for _, flag := range []string{"resume", "cwd", "profile", "model", "provider", "weak-model", "reasoning-effort", "recipe", "sysprompt", "account", "anthropic-api-access", "allowed-domains-file", "tool-mode"} {
+	for _, flag := range []string{"resume", "project", "cwd", "profile", "model", "provider", "weak-model", "reasoning-effort", "recipe", "sysprompt", "account", "anthropic-api-access", "allowed-domains-file", "tool-mode"} {
 		cmd.Flags().String(flag, "", "")
 	}
 	for _, flag := range []string{"follow", "no-save", "no-tools", "no-extensions", "no-skills", "use-weak-model", "enable-fs-search-tools", "result-only", "enable-openai-search"} {

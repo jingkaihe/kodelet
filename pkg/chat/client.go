@@ -495,6 +495,7 @@ func (r *Client) QueryConversations(ctx context.Context, options conversations.L
 		"format": {"raw"}, "limit": {strconv.Itoa(options.Limit)}, "offset": {strconv.Itoa(options.Offset)},
 		"sortBy": {options.SortBy}, "sortOrder": {options.SortOrder}, "search": {options.SearchTerm},
 		"provider": {options.Provider}, "cwd": {options.CWD}, "runnerId": {options.RunnerID},
+		"projectId": {options.ProjectID},
 	}
 	if r != nil && r.runnerID != "" {
 		query.Set("runnerId", r.runnerID)

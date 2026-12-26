@@ -47,6 +47,7 @@ type ChatRequest struct {
 	Content              []ChatContentBlock         `json:"content,omitempty"`
 	ConversationID       string                     `json:"conversationId,omitempty"`
 	ParentConversationID string                     `json:"parentConversationId,omitempty"`
+	ProjectID            string                     `json:"projectId,omitempty"` // Joined by a new conversation; a child inherits its parent's.
 	TurnID               string                     `json:"turnId,omitempty"`
 	RunnerID             string                     `json:"runnerId,omitempty"`
 	SessionExtensionsID  string                     `json:"sessionExtensionsId,omitempty"`

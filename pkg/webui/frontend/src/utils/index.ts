@@ -64,6 +64,15 @@ export const formatRunnerStatus = (
   return `${activeRunCount} active`;
 };
 
+export const runnerName = (runner: Runner): string =>
+  runner.displayName || runner.workspace.name || runner.id;
+
+export const isRunnerAvailable = (runner: Runner | undefined): boolean =>
+  Boolean(runner?.connected && (runner.status === 'idle' || runner.status === 'busy'));
+
+export const runnerOptionLabel = (runner: Runner): string =>
+  `${runnerName(runner)} — ${runner.host.hostname} — ${formatRunnerStatus(runner)}`;
+
 const fallbackCopyToClipboard = (text: string): boolean => {
   if (typeof document === 'undefined' || typeof document.execCommand !== 'function') {
     return false;

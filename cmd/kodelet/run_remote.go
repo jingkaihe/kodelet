@@ -14,6 +14,7 @@ import (
 	"github.com/jingkaihe/kodelet/pkg/chat"
 	"github.com/jingkaihe/kodelet/pkg/extensions"
 	llmbase "github.com/jingkaihe/kodelet/pkg/llm/base"
+	"github.com/jingkaihe/kodelet/pkg/projects"
 	"github.com/jingkaihe/kodelet/pkg/runner/localstate"
 	"github.com/jingkaihe/kodelet/pkg/tools/renderers"
 	convtypes "github.com/jingkaihe/kodelet/pkg/types/conversations"
@@ -72,6 +73,9 @@ func remoteRunRequest(cmd *cobra.Command, args []string) (chat.ChatRequest, bool
 	follow, _ := cmd.Flags().GetBool("follow")
 	if follow && request.ConversationID != "" {
 		return request, false, errors.New("--follow and --resume cannot be used together")
+	}
+	if cmd.Flags().Changed("project") && (follow || request.ConversationID != "") {
+		return request, false, errProjectNewConversations
 	}
 	request.CWD, _ = cmd.Flags().GetString("cwd")
 	request.CWD = strings.TrimSpace(request.CWD)
@@ -250,7 +254,17 @@ func prepareOneShotRunner(ctx context.Context, cmd *cobra.Command, server, token
 		// Omitted CWD stays omitted: the server validates the stored affinity.
 		request.RunnerID = history.RunnerID
 	} else {
-		if strings.TrimSpace(selector) == "" {
+		var project projects.Project
+		if cmd.Flags().Changed("project") {
+			query, _ := cmd.Flags().GetString("project")
+			if project, err = findProject(ctx, runner, query); err != nil {
+				return nil, err
+			}
+			request.ProjectID = project.ID
+		}
+		// The server fills in omitted settings from a project that has a runner,
+		// so the invoking directory must not take the place of its folder.
+		if strings.TrimSpace(selector) == "" && project.RunnerID == "" {
 			settings, err := runner.ChatSettingsBootstrap(ctx)
 			if err != nil {
 				return nil, err

@@ -1,7 +1,12 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { type ComponentProps, useState } from 'react';
 import { fn, userEvent, within } from 'storybook/test';
-import { sampleConversations } from '../../stories/fixtures';
+import {
+  sampleConversations,
+  sampleProjectConversations,
+  sampleProjects,
+  sampleRunners,
+} from '../../stories/fixtures';
 import ChatSidebar, { ChatSidebarCollapsedRail, ConversationSearchDialog } from './ChatSidebar';
 
 const conversationSearchCwdOptions = [
@@ -91,6 +96,35 @@ const ConversationSearchStory = (
 };
 
 export const GroupedConversations: Story = {};
+
+/**
+ * Projects come first. Chats without one are grouped by runner and folder, so the same path on two
+ * runners is two groups.
+ */
+export const Projects: Story = {
+  args: {
+    activeConversationId: 'apple-pay',
+    conversations: sampleProjectConversations,
+    projects: sampleProjects,
+    runners: sampleRunners,
+    onChangeProject: fn(),
+    onCreateProject: fn(),
+    onDeleteProject: fn(),
+    onLoadOlderProjectChats: fn(),
+    onNewFolderChat: fn(),
+    onNewProjectChat: fn(),
+    onOpenProjectSettings: fn(),
+  },
+};
+
+export const ProjectMenuOpen: Story = {
+  args: Projects.args,
+  play: async ({ canvasElement }) => {
+    await userEvent.click(
+      within(canvasElement).getByRole('button', { name: 'More actions for Webshop' })
+    );
+  },
+};
 
 export const ThemeMenuOpen: Story = {
   play: async ({ canvasElement }) => {

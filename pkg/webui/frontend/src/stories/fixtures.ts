@@ -5,6 +5,8 @@ import type {
   CWDHint,
   GitDiffResponse,
   PendingImageAttachment,
+  Project,
+  Runner,
   SlashCommandOption,
   ToolResult,
 } from '../types';
@@ -45,6 +47,79 @@ export const sampleConversations: Conversation[] = [
     summary: 'Untitled quick check',
   },
 ];
+
+const sampleRunner = (id: string, name: string, hostname: string): Runner => ({
+  id,
+  displayName: name,
+  host: { instanceId: id, hostname, os: 'linux', arch: 'amd64' },
+  workspace: { path: '/home/jingkaihe', name },
+  manifestChanged: false,
+  status: 'idle',
+  connected: true,
+  workspaceDiscovery: true,
+  generation: 1,
+});
+
+export const sampleRunners: Runner[] = [
+  sampleRunner('runner-laptop', 'laptop', 'laptop.lan'),
+  sampleRunner('runner-gpu', 'gpu-box', 'gpu-box.lan'),
+];
+
+const sampleProjectDates = {
+  createdAt: '2026-05-01T00:00:00Z',
+  updatedAt: '2026-05-01T00:00:00Z',
+};
+
+export const sampleProjects: Project[] = [
+  {
+    ...sampleProjectDates,
+    id: 'project-webshop',
+    name: 'Webshop',
+    runnerId: 'runner-laptop',
+    cwd: '/home/jingkaihe/workspace/webshop',
+    profile: 'code-review',
+    environmentProfile: 'node',
+    conversationCount: 4,
+  },
+  {
+    ...sampleProjectDates,
+    id: 'project-kodelet',
+    name: 'Kodelet',
+    runnerId: 'runner-laptop',
+    cwd: '/home/jingkaihe/workspace/kodelet',
+    conversationCount: 2,
+  },
+  {
+    ...sampleProjectDates,
+    id: 'project-pipeline',
+    name: 'Data pipeline',
+    runnerId: 'runner-gpu',
+    cwd: '/srv/pipeline',
+    conversationCount: 0,
+  },
+];
+
+/** Chats in projects, and in a folder that has the same path on two runners. */
+export const sampleProjectConversations: Conversation[] = [
+  ['apple-pay', 'Add Apple Pay to checkout', { projectId: 'project-webshop' }],
+  [
+    'apple-pay-tests',
+    'Write payment tests',
+    { projectId: 'project-webshop', parentConversationId: 'apple-pay', isRunning: true },
+  ],
+  ['basket', 'Fix basket totals with discounts', { projectId: 'project-webshop' }],
+  ['panels', 'Design extension panels', { projectId: 'project-kodelet' }],
+  ['release', 'Prepare release notes', { projectId: 'project-kodelet' }],
+  ['backup', 'Clean up old backups', { cwd: '/home/me/scripts', runnerId: 'runner-laptop' }],
+  ['drivers', 'Check GPU driver versions', { cwd: '/home/me/scripts', runnerId: 'runner-gpu' }],
+].map(([id, summary, details], index) => ({
+  id: id as string,
+  summary: summary as string,
+  createdAt: '2026-05-20T10:00:00Z',
+  updatedAt: `2026-05-20T10:${59 - index}:00Z`,
+  messageCount: 4,
+  ...(details as Partial<Conversation>),
+}));
 
 export const sampleSlashCommands: SlashCommandOption[] = [
   {

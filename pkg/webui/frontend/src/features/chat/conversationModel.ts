@@ -1,15 +1,41 @@
-import type { Conversation, PendingImageAttachment } from '../../types';
+import type { Conversation, PendingImageAttachment, Runner } from '../../types';
 
 /** Conversation data helpers for the chat page. */
 
 /** A new conversation on a remote runner, shown before the server confirms its directory. */
 export interface OptimisticRemoteConversation {
   conversationId: string;
+  projectId?: string;
   runnerId: string;
   environmentProfile?: string;
   cwd?: string;
   confirmed: boolean;
 }
+
+interface NewChatTargetOptions {
+  projectId: string;
+  runnerId: string;
+  environmentProfile: string;
+  cwd: string;
+  runner?: Runner;
+}
+
+/**
+ * The project and workspace of a new chat. The server takes omitted settings from the project, so
+ * settings the user left at the runner's defaults must be stated.
+ */
+export const newChatTarget = ({
+  projectId,
+  runnerId,
+  environmentProfile,
+  cwd,
+  runner,
+}: NewChatTargetOptions) => ({
+  projectId: projectId || undefined,
+  runnerId: runnerId || undefined,
+  environmentProfile: environmentProfile || (projectId ? 'default' : undefined),
+  cwd: cwd.trim() || (projectId ? runner?.workspace.path : undefined),
+});
 
 /** Terminal and browser sessions opened for a new chat before its first turn. */
 export interface DraftWorkspace {

@@ -175,6 +175,11 @@ func (s *Server) handleRealtime(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Profile, req.CWD = profile, record.CWD
+	if req.ProjectID != "" && req.ProjectID != s.conversationProjectID(r.Context(), req.ConversationID) {
+		s.writeErrorResponse(w, http.StatusConflict, "live voice must use the conversation's project", nil)
+		return
+	}
+	req.ProjectID = "" // The conversation can change project during the call.
 	if s.runnerRegistry != nil {
 		affinity, found, err := s.runnerRegistry.ResolveConversationAffinity(r.Context(), req.ConversationID)
 		if err != nil || !found {

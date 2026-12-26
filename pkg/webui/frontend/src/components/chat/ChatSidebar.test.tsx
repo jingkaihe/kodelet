@@ -1,8 +1,9 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
+import { sampleProjectConversations, sampleProjects, sampleRunners } from '../../stories/fixtures';
 import type { AuthPrincipal, Conversation } from '../../types';
-import ChatSidebar, { ConversationSearchDialog, groupConversationsByCwd } from './ChatSidebar';
+import ChatSidebar, { ConversationSearchDialog, groupConversations } from './ChatSidebar';
 
 const renderSidebar = (authPrincipal?: AuthPrincipal | null) =>
   render(
@@ -48,9 +49,9 @@ describe('ChatSidebar hierarchy', () => {
       conversation('child', 'parent', 2),
       conversation('parent'),
     ];
-    const groups = groupConversationsByCwd(input);
+    const groups = groupConversations(input);
     expect(groups).toHaveLength(1);
-    expect(groups[0].cwd).toBe('/workspace/main');
+    expect(groups[0].folder?.cwd).toBe('/workspace/main');
     expect(groups[0].conversations.map(({ id, depth }) => [id, depth])).toEqual([
       ['parent', 0],
       ['child', 1],
@@ -63,7 +64,7 @@ describe('ChatSidebar hierarchy', () => {
   });
 
   it('keeps missing parents and malformed cycles visible exactly once without using fork lineage', () => {
-    const groups = groupConversationsByCwd([
+    const groups = groupConversations([
       conversation('orphan', 'missing'),
       conversation('self', 'self'),
       conversation('a', 'b'),
@@ -86,10 +87,55 @@ describe('ChatSidebar hierarchy', () => {
       ...conversation(`node-${index}`),
       parentConversationId: index ? `node-${index - 1}` : undefined,
     }));
-    const rows = groupConversationsByCwd(input.reverse())[0].conversations;
+    const rows = groupConversations(input.reverse())[0].conversations;
     expect(rows).toHaveLength(2000);
     expect(rows[0].id).toBe('node-0');
     expect(rows[1999].depth).toBe(1999);
+  });
+
+  it('lists projects first, then separates the same folder on different runners', () => {
+    const groups = groupConversations(sampleProjectConversations, sampleProjects, sampleRunners);
+
+    expect(
+      groups.map(({ title, path, conversations }) => [
+        title,
+        path,
+        conversations.map(({ id }) => id),
+      ])
+    ).toEqual([
+      [
+        'Webshop',
+        'laptop · /home/jingkaihe/workspace/webshop',
+        ['apple-pay', 'apple-pay-tests', 'basket'],
+      ],
+      ['Kodelet', 'laptop · /home/jingkaihe/workspace/kodelet', ['panels', 'release']],
+      ['Data pipeline', 'gpu-box · /srv/pipeline', []],
+      ['scripts', 'laptop · /home/me/scripts', ['backup']],
+      ['scripts', 'gpu-box · /home/me/scripts', ['drivers']],
+    ]);
+  });
+
+  it('uses the runner saved by the server, and names it only when there are several', () => {
+    const saved = (id: string, runner?: string): Conversation => ({
+      ...conversation(id),
+      metadata: runner ? { runner_id: runner } : undefined,
+    });
+    const groups = groupConversations(
+      [saved('one', 'runner-laptop'), saved('two', 'runner-gpu'), saved('unassigned')],
+      [],
+      sampleRunners.slice(0, 1)
+    );
+
+    expect(groups.map(({ folder, path }) => [folder?.runnerId, path])).toEqual([
+      ['runner-laptop', '/workspace/main'],
+      ['runner-gpu', '/workspace/main'],
+      [undefined, '/workspace/main'],
+    ]);
+  });
+
+  it('groups a chat by folder when its project is gone', () => {
+    const groups = groupConversations([{ ...conversation('chat'), projectId: 'deleted' }]);
+    expect(groups[0].folder?.cwd).toBe('/workspace/main');
   });
 
   it('offers Start fresh chat only when the page supports it', () => {
@@ -184,6 +230,86 @@ describe('ChatSidebar hierarchy', () => {
     );
     expect(screen.getByTestId('conversation-row-last-child')).toHaveClass('active');
     expect(screen.getByTestId('conversation-row-last-parent')).toBeInTheDocument();
+  });
+});
+
+describe('ChatSidebar projects', () => {
+  const renderProjects = () => {
+    const props = {
+      activeConversationId: 'apple-pay',
+      conversations: sampleProjectConversations,
+      loading: false,
+      projects: sampleProjects,
+      runners: sampleRunners,
+      onChangeProject: vi.fn(),
+      onCreateProject: vi.fn(),
+      onDeleteConversation: vi.fn(),
+      onDeleteProject: vi.fn(),
+      onForkConversation: vi.fn(),
+      onLoadOlderProjectChats: vi.fn(),
+      onNewChat: vi.fn(),
+      onNewFolderChat: vi.fn(),
+      onNewProjectChat: vi.fn(),
+      onOpenProjectSettings: vi.fn(),
+      onSearch: vi.fn(),
+      onSelectConversation: vi.fn(),
+    };
+    render(<ChatSidebar {...props} />);
+    return props;
+  };
+  const menuItem = (menu: HTMLElement, name: string) => {
+    fireEvent.click(menu);
+    fireEvent.click(screen.getByRole('menuitem', { name }));
+  };
+
+  it('offers project actions, and turns a folder into a project', () => {
+    const props = renderProjects();
+    const [webshop] = sampleProjects;
+
+    expect(screen.getByRole('heading', { name: 'Projects' })).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'Other chats' })).toBeVisible();
+    const projectMenu = screen.getByRole('button', { name: 'More actions for Webshop' });
+    menuItem(projectMenu, 'New chat');
+    expect(props.onNewProjectChat).toHaveBeenCalledWith(webshop);
+    menuItem(projectMenu, 'Project settings');
+    expect(props.onOpenProjectSettings).toHaveBeenCalledWith(webshop);
+    menuItem(projectMenu, 'Delete project');
+    expect(props.onDeleteProject).toHaveBeenCalledWith(webshop);
+
+    const gpuFolder = screen.getAllByRole('button', { name: 'More actions for scripts' })[1];
+    const folder = { runnerId: 'runner-gpu', cwd: '/home/me/scripts' };
+    menuItem(gpuFolder, 'New chat');
+    expect(props.onNewFolderChat).toHaveBeenCalledWith(folder);
+    menuItem(gpuFolder, 'Create project from folder');
+    expect(props.onCreateProject).toHaveBeenCalledWith(folder);
+    fireEvent.click(screen.getByRole('button', { name: 'New project' }));
+    expect(props.onCreateProject).toHaveBeenLastCalledWith();
+  });
+
+  it('moves a chat with its children, so a child has no project action', () => {
+    const props = renderProjects();
+
+    fireEvent.click(screen.getByRole('button', { name: 'More actions for Write payment tests' }));
+    expect(screen.queryByRole('menuitem', { name: 'Change project' })).not.toBeInTheDocument();
+    menuItem(
+      screen.getByRole('button', { name: 'More actions for Add Apple Pay to checkout' }),
+      'Change project'
+    );
+    expect(props.onChangeProject).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'apple-pay' })
+    );
+  });
+
+  it('counts chats that are too old for the list and loads them on request', () => {
+    const props = renderProjects();
+    const webshop = screen.getByRole('button', { name: /^Webshop/ });
+    expect(webshop).toHaveTextContent('4');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show older chats' }));
+    expect(props.onLoadOlderProjectChats).toHaveBeenCalledWith('project-webshop');
+
+    fireEvent.click(screen.getByRole('button', { name: /^Data pipeline/ }));
+    expect(screen.getByText('No chats yet.')).toBeVisible();
   });
 });
 

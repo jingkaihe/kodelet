@@ -17,6 +17,7 @@ import (
 	"github.com/jingkaihe/kodelet/pkg/conversations"
 	"github.com/jingkaihe/kodelet/pkg/extensions"
 	"github.com/jingkaihe/kodelet/pkg/logger"
+	"github.com/jingkaihe/kodelet/pkg/projects"
 	"github.com/jingkaihe/kodelet/pkg/runner/protocol"
 	runnerpayload "github.com/jingkaihe/kodelet/pkg/runner/protocol/payload"
 	runnerregistry "github.com/jingkaihe/kodelet/pkg/runner/registry"
@@ -477,14 +478,21 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		s.writeErrorResponse(w, http.StatusBadRequest, err.Error(), nil)
 		return
 	}
+	projectID, projectDefaults, err := s.newConversationProject(requestCtx, req)
+	if err != nil {
+		s.writeProjectError(w, err)
+		return
+	}
 	var receipt chat.TurnReceipt
 	if s.turns != nil {
 		var admitted bool
-		receipt, admitted, err = s.turns.admit(requestCtx, req)
+		receipt, admitted, err = s.turns.admitToProject(requestCtx, req, projectID)
 		if err != nil {
 			code := http.StatusInternalServerError
 			if errors.Is(err, errTurnConflict) || errors.Is(err, errConversationBusy) {
 				code = http.StatusConflict
+			} else if errors.Is(err, projects.ErrNotFound) {
+				code = http.StatusNotFound
 			}
 			s.writeErrorResponse(w, code, err.Error(), nil)
 			return
@@ -503,6 +511,9 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Kodelet-Conversation-ID", conversationID)
 		w.Header().Set("X-Kodelet-Turn-ID", req.TurnID)
 	}
+	// Admission identifies the turn by what the client sent, so a retry still
+	// matches after the project's defaults change.
+	applyProjectDefaults(&req, projectDefaults)
 	if binding != nil {
 		s.runChatForEventSubscription(w, r, req, clientID, attachment, receipt, binding)
 		return

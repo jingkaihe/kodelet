@@ -40,6 +40,15 @@ kodelet run --server https://kodelet.example --resume CONVERSATION_ID "continue"
 
 Conversations are saved automatically; omit the removed `--no-save` flag. The server stores provider credentials and conversation history, while runners provide file access and tools. New conversations using this machine's built-in runner start in your current directory. For other runners, directories refer to paths on the runner's machine. Resuming keeps the saved runner and directory. Ctrl+C requests cancellation; losing the connection does not stop the work. If a request is interrupted, check `kodelet conversation turn <conversation-id> <turn-id>` before sending it again. Sign in with `kodelet auth login` or supply a web/API token; runner tokens are for connecting runners, not CLI clients.
 
+Projects group conversations and supply defaults (runner, folder, model profile, runner profile) for new ones. Explicit flags still win, and `--project` cannot be combined with `--resume` or `--follow`:
+
+```bash
+kodelet project create webshop          # current directory with the built-in runner; or --runner/--cwd/--profile
+kodelet project list                    # also: show, update, delete (keeps conversations)
+kodelet run --project webshop "fix the basket total"
+kodelet chat --project webshop
+```
+
 ### Interactive/IDE mode (ACP)
 
 ACP starts the local daemon and embedded runner automatically when needed:

@@ -16,8 +16,13 @@ import (
 	"github.com/jingkaihe/kodelet/pkg/artifacts"
 	"github.com/jingkaihe/kodelet/pkg/db"
 	"github.com/jingkaihe/kodelet/pkg/logger"
+	"github.com/jingkaihe/kodelet/pkg/projects"
 	"github.com/jingkaihe/kodelet/pkg/types/conversations"
 )
+
+const projectColumn = `(
+	SELECT project_id FROM conversation_projects WHERE conversation_id = conversation_summaries.id
+) AS project_id`
 
 // Store implements ConversationStore using SQLite database
 type Store struct {
@@ -68,7 +73,7 @@ func (s *Store) Save(ctx context.Context, record conversations.ConversationRecor
 	return tx.Commit()
 }
 
-// SaveConversationFork atomically saves a fork and copies the source runner affinity.
+// SaveConversationFork atomically saves a fork and copies the source's runner affinity and project.
 func (s *Store) SaveConversationFork(ctx context.Context, sourceConversationID string, forked conversations.ConversationRecord) error {
 	tx, err := s.db.Writer.BeginTxx(ctx, nil)
 	if err != nil {
@@ -91,6 +96,13 @@ func (s *Store) SaveConversationFork(ctx context.Context, sourceConversationID s
 	`, forked.ID, now, now, strings.TrimSpace(sourceConversationID))
 	if err != nil {
 		return errors.Wrap(err, "failed to copy conversation runner affinity")
+	}
+	_, err = tx.ExecContext(ctx, `
+		INSERT INTO conversation_projects (conversation_id, project_id, created_at)
+		SELECT ?, project_id, ? FROM conversation_projects WHERE conversation_id = ?
+	`, forked.ID, now, strings.TrimSpace(sourceConversationID))
+	if err != nil {
+		return errors.Wrap(err, "failed to copy the conversation's project")
 	}
 
 	return tx.Commit()
@@ -185,7 +197,7 @@ func (s *Store) LoadMetadata(ctx context.Context, id string) (map[string]any, er
 func (s *Store) LoadSummary(ctx context.Context, id string) (conversations.ConversationSummary, error) {
 	var summary dbConversationSummary
 	err := s.db.Reader.GetContext(ctx, &summary, `SELECT id, cwd, message_count, first_message, summary, provider,
-		metadata, usage, created_at, updated_at FROM conversation_summaries WHERE id = ?`, id)
+		metadata, usage, created_at, updated_at, `+projectColumn+` FROM conversation_summaries WHERE id = ?`, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return conversations.ConversationSummary{}, errors.Wrapf(conversations.ErrConversationNotFound, "%s", id)
 	}
@@ -308,6 +320,10 @@ func (s *Store) Delete(ctx context.Context, id string) error {
 	if err != nil {
 		return errors.Wrap(err, "failed to delete conversation runner affinity")
 	}
+	_, err = tx.ExecContext(ctx, "DELETE FROM conversation_projects WHERE conversation_id = ?", id)
+	if err != nil {
+		return errors.Wrap(err, "failed to remove the conversation from its project")
+	}
 
 	if err := deleteSearchIndex(ctx, tx, id); err != nil {
 		return err
@@ -389,6 +405,22 @@ func (s *Store) Query(ctx context.Context, options conversations.QueryOptions) (
 		args["runner_id"] = options.RunnerID
 	}
 
+	switch options.ProjectID {
+	case "":
+	case projects.Unassigned:
+		conditions = append(conditions, `NOT EXISTS (
+			SELECT 1 FROM conversation_projects membership
+			WHERE membership.conversation_id = conversation_summaries.id
+		)`)
+	default:
+		conditions = append(conditions, `EXISTS (
+			SELECT 1 FROM conversation_projects membership
+			WHERE membership.conversation_id = conversation_summaries.id
+				AND membership.project_id = :project_id
+		)`)
+		args["project_id"] = options.ProjectID
+	}
+
 	sortOrder := "DESC"
 	if options.SortOrder == "asc" {
 		sortOrder = "ASC"
@@ -427,7 +459,7 @@ func (s *Store) Query(ctx context.Context, options conversations.QueryOptions) (
 	}
 
 	baseQuery := with + `SELECT id, cwd, message_count, first_message, summary, provider,
-		metadata, usage, created_at, updated_at, ` + searchColumns + `
+		metadata, usage, created_at, updated_at, ` + projectColumn + `, ` + searchColumns + `
 		FROM ` + from + where + " ORDER BY " + orderBy
 
 	if options.Limit > 0 {

@@ -21,6 +21,7 @@ Kodelet is a lightweight agentic SWE Agent that runs as an interactive CLI tool 
   - [Conversation Continuation](#conversation-continuation)
   - [Context Compaction](#context-compaction)
   - [Conversation Management](#conversation-management)
+  - [Projects](#projects)
 - [Agent Context Files](#agent-context-files)
   - [Creating Context Files](#creating-context-files)
   - [Context File Priority](#context-file-priority)
@@ -134,6 +135,7 @@ kodelet run "your query"                     # saved automatically
 kodelet run --resume CONVERSATION_ID "more"  # continue a conversation
 kodelet run --cwd "$PWD" --follow "continue most recent"
 kodelet run --cwd "$PWD" -f "quick follow-up" # short form
+kodelet run --project webshop "your query"    # start in a project, with its defaults
 
 # Output only the final result (suppresses intermediate output and usage stats)
 kodelet run --result-only "what is 2+2"      # outputs just: 4
@@ -191,6 +193,7 @@ kodelet chat --server https://kodelet.example  # use control-plane conversations
 kodelet chat --server https://kodelet.example --resume CONVERSATION_ID
 kodelet chat --runner RUNNER         # start a new conversation on a remote runner
 kodelet chat --runner RUNNER --runner-profile workspace  # select runner-local environment configuration
+kodelet chat --project webshop       # start new conversations in a project, with its defaults
 ```
 
 Set a default control plane with `server` in user configuration or `KODELET_SERVER`; `--server` takes precedence. Repository configuration cannot set this value.
@@ -739,6 +742,30 @@ kodelet conversation move conv-123 'runner-b:/srv/my project' --no-confirm
 Omitting `:<cwd>` keeps the saved directory. Only the first colon separates runner and path; quote paths containing spaces. An empty directory after `:` is rejected. The command shows source and destination before confirmation; `--no-confirm` skips the prompt.
 
 Moves support legacy history and offline runners, preserving history, usage, model settings, and the environment profile. No files are copied and destination readiness is not checked. Finish or stop active work before moving; verify the destination before resuming.
+
+### Projects
+
+A project groups conversations and supplies defaults for new ones: a runner, a folder, a model profile, and a runner profile. The defaults are not limits. Any setting can be changed when a conversation starts, so one project can hold work from several folders, Git worktrees, and machines. Existing conversations keep the settings they started with.
+
+```bash
+kodelet project create webshop                   # uses your current directory with the default local runner
+kodelet project create webshop --include-conversations   # also add the folder's existing conversations
+kodelet project create webshop --runner RUNNER --cwd /srv/webshop --profile openai --runner-profile workspace
+kodelet project list
+kodelet project show webshop
+kodelet project update webshop --name shop --cwd /srv/shop
+kodelet project update shop --profile ""         # clear a default
+kodelet project delete shop                      # keeps its conversations
+
+kodelet run --project webshop "fix the basket total"
+kodelet chat --project webshop
+```
+
+Name a project by its name, ID, or ID prefix. With `--project`, settings you leave out come from the project, then from the server; `--runner`, `--cwd`, `--profile`, and `--runner-profile` override it. The project's folder replaces your current directory, unless the project has no default runner. Its folder and runner profile belong to its runner, so choosing another runner does not use them. `--project` applies only to new conversations and cannot be combined with `--resume` or `--follow`.
+
+The Web UI sidebar lists projects first, then other chats by runner and folder. Use the **+** beside **Projects** or a folder's menu to create one, a project's menu to start a chat, change its defaults, or delete it, and a chat's menu to move it to another project. The new chat dialog can also choose a project.
+
+Forks and subagents join the project of the conversation they came from, and moving a conversation moves its subagents' conversations too. Otherwise a conversation joins a project only when you ask. Deleting a project never deletes conversations, and waits until none of them is running. All signed-in users share projects, as they do conversations.
 
 ### Database Management
 

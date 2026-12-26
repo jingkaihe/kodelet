@@ -81,6 +81,11 @@ const apiMocks = vi.hoisted(() => ({
   completeAnthropicOAuthLogin: vi.fn(),
   cancelAnthropicOAuthLogin: vi.fn(),
   getRunners: vi.fn(),
+  getProjects: vi.fn(),
+  createProject: vi.fn(),
+  updateProject: vi.fn(),
+  deleteProject: vi.fn(),
+  setConversationProject: vi.fn(),
   getSlashCommands: vi.fn(),
   streamChat: vi.fn(),
   streamConversation: vi.fn(),
@@ -120,6 +125,11 @@ export const {
   completeAnthropicOAuthLogin: mockCompleteAnthropicOAuthLogin,
   cancelAnthropicOAuthLogin: mockCancelAnthropicOAuthLogin,
   getRunners: mockGetRunners,
+  getProjects: mockGetProjects,
+  createProject: mockCreateProject,
+  updateProject: mockUpdateProject,
+  deleteProject: mockDeleteProject,
+  setConversationProject: mockSetConversationProject,
   getSlashCommands: mockGetSlashCommands,
   streamChat: mockStreamChat,
   streamConversation: mockStreamConversation,
@@ -225,7 +235,7 @@ export const makeRunner = (overrides: Partial<Runner> = {}): Runner => ({
 });
 
 export const selectNewChatOption = (
-  label: 'Profile' | 'Model' | 'Reasoning effort' | 'Environment',
+  label: 'Project' | 'Profile' | 'Model' | 'Reasoning effort' | 'Environment',
   value: string
 ) => {
   fireEvent.click(screen.getByRole('combobox', { name: label }));
@@ -404,6 +414,7 @@ export const setupChatPageTests = () => {
       connected: false,
     });
     mockCancelAnthropicOAuthLogin.mockResolvedValue(undefined);
+    mockGetProjects.mockResolvedValue([]);
     mockGetRunners.mockResolvedValue({
       runners: [
         makeRunner({

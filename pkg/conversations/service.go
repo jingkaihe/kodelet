@@ -70,6 +70,7 @@ type ListConversationsRequest struct {
 	Provider      string     `json:"provider,omitempty"`
 	CWD           string     `json:"cwd,omitempty"`
 	RunnerID      string     `json:"runnerId,omitempty"`
+	ProjectID     string     `json:"projectId,omitempty"`
 	Limit         int        `json:"limit,omitempty"`
 	Offset        int        `json:"offset,omitempty"`
 	SortBy        string     `json:"sortBy,omitempty"`
@@ -134,6 +135,7 @@ func (s *ConversationService) ListConversations(ctx context.Context, req *ListCo
 		Provider:      req.Provider,
 		CWD:           req.CWD,
 		RunnerID:      req.RunnerID,
+		ProjectID:     req.ProjectID,
 		Limit:         req.Limit,
 		Offset:        req.Offset,
 		SortBy:        req.SortBy,

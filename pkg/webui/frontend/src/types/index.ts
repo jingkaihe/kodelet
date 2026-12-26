@@ -148,6 +148,7 @@ export interface Conversation {
   api_mode?: string;
   metadata?: Record<string, unknown>;
   parentConversationId?: string;
+  projectId?: string;
   isRunning?: boolean;
   preview?: string;
   firstMessage?: string; // For list view - truncated first user message
@@ -182,9 +183,35 @@ export interface ConversationStats {
   cacheWriteCost: number;
 }
 
+/** Defaults a project supplies to new conversations; empty ones use the server's. */
+export interface ProjectSettings {
+  name: string;
+  runnerId?: string;
+  cwd?: string;
+  profile?: string;
+  environmentProfile?: string;
+}
+
+export interface Project extends ProjectSettings {
+  id: string;
+  conversationCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateProjectRequest extends ProjectSettings {
+  includeFolderConversations?: boolean;
+}
+
+/** Filters conversations that belong to no project. */
+export const NO_PROJECT_FILTER = 'none';
+
 export interface SearchFilters {
   searchTerm: string;
   cwd?: string;
+  runnerId?: string;
+  /** A project ID, or NO_PROJECT_FILTER. */
+  projectId?: string;
   sortBy: 'updated' | 'created' | 'messages';
   sortOrder: 'asc' | 'desc';
   limit: number;
@@ -301,6 +328,8 @@ export interface ChatRequest {
   message: string;
   content?: ContentBlock[];
   conversationId?: string;
+  /** The project a new conversation joins. It supplies the settings this request leaves out. */
+  projectId?: string;
   /** Identifies this turn; resubmitting the same turn never runs it twice. */
   turnId?: string;
   runnerId?: string;

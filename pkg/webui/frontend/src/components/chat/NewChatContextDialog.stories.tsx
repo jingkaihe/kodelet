@@ -1,7 +1,12 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import React from 'react';
 import { fn } from 'storybook/test';
-import { sampleCwdHints, sampleProfiles } from '../../stories/fixtures';
+import {
+  sampleCwdHints,
+  sampleProfiles,
+  sampleProjects,
+  sampleRunners,
+} from '../../stories/fixtures';
 import NewChatContextDialog from './NewChatContextDialog';
 
 type NewChatContextDialogStoryProps = React.ComponentProps<typeof NewChatContextDialog>;
@@ -119,6 +124,21 @@ export const Compact: Story = {
     cwdQuery: '',
     cwdSuggestions: [],
     cwdSuggestionsOpen: false,
+  },
+};
+
+/** The project fills in the rest, and each field shows when it differs. */
+export const InProject: Story = {
+  args: {
+    cwdQuery: '/home/jingkaihe/workspace/webshop-checkout',
+    cwdSuggestionsOpen: false,
+    environmentProfileDraft: 'node',
+    profileDraft: 'code-review',
+    projectIdDraft: 'project-webshop',
+    projects: sampleProjects,
+    runnerIdDraft: 'runner-laptop',
+    runners: sampleRunners,
+    onProjectDraftChange: fn(),
   },
 };
 

@@ -15,10 +15,13 @@ import type {
   Conversation,
   ConversationListResponse,
   CopilotProviderStatus,
+  CreateProjectRequest,
   CWDHintsResponse,
   DeviceLogin,
   ForkConversationResponse,
   GitDiffResponse,
+  Project,
+  ProjectSettings,
   RealtimeCapabilities,
   RealtimeEvent,
   RealtimeSession,
@@ -254,6 +257,8 @@ class ApiService {
 
     if (filters.searchTerm) params.append('search', filters.searchTerm);
     if (filters.cwd) params.append('cwd', filters.cwd);
+    if (filters.runnerId) params.append('runnerId', filters.runnerId);
+    if (filters.projectId) params.append('projectId', filters.projectId);
     if (filters.sortBy) params.append('sortBy', filters.sortBy);
     if (filters.sortOrder) params.append('sortOrder', filters.sortOrder);
     if (filters.limit) params.append('limit', filters.limit.toString());
@@ -282,6 +287,38 @@ class ApiService {
 
   async getConversation(id: string, signal?: AbortSignal): Promise<Conversation> {
     return this.request<Conversation>(`/api/conversations/${id}`, { signal });
+  }
+
+  async getProjects(signal?: AbortSignal): Promise<Project[]> {
+    const response = await this.request<{ projects: Project[] }>('/api/projects', { signal });
+    return response.projects;
+  }
+
+  async createProject(request: CreateProjectRequest): Promise<Project> {
+    return this.request<Project>('/api/projects', {
+      method: 'POST',
+      body: JSON.stringify(request),
+    });
+  }
+
+  async updateProject(id: string, settings: ProjectSettings): Promise<Project> {
+    return this.request<Project>(`/api/projects/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(settings),
+    });
+  }
+
+  async deleteProject(id: string): Promise<void> {
+    await this.request(`/api/projects/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  }
+
+  /** Moves a conversation, and those started below it, to a project or out of one. */
+  async setConversationProject(conversationId: string, projectId: string | null): Promise<void> {
+    await this.request(`/api/conversations/${encodeURIComponent(conversationId)}/project`, {
+      ...(projectId
+        ? { method: 'PUT', body: JSON.stringify({ projectId }) }
+        : { method: 'DELETE' }),
+    });
   }
 
   async getRunners(): Promise<RunnerListResponse> {

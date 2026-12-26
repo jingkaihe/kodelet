@@ -8,6 +8,8 @@ SDKs live in `sdk/typescript/` and `sdk/go/`. Keep their wire types aligned with
 
 The daemon projects saved conversations into a separate read-only SQL event log (`pkg/conversations/eventlog`, `conversation-events.db` beside `storage.db`); `_conversation/query` and `kodelet conversation query` read it, and the memory extension exposes it to agents. Keep its schema in step with `eventlog.Schema` and the memory extension's tool descriptions; it is a cache, so bump `schemaVersion` or `ProjectionVersion` instead of writing migrations.
 
+Projects live in `pkg/projects`; routes and defaults for new conversations are in `pkg/controlplane/projects.go`. Membership is a separate table, not conversation metadata, which a running thread would overwrite. Any new way of creating a conversation must record it, and a child or fork inherits its source's.
+
 TUI audio uses `audio/` (Rust) and `pkg/audio/` (Go IPC); see [audio/README.md](audio/README.md) for local build/test tasks.
 
 The optional [clipboard helper](clipboard/README.md) is a separate Go module excluded from root `./...` checks. Keep native clipboard dependencies there, not in the TUI.

@@ -15,6 +15,7 @@ import (
 
 	conversationsqlite "github.com/jingkaihe/kodelet/pkg/conversations/sqlite"
 	"github.com/jingkaihe/kodelet/pkg/db/dbtest"
+	"github.com/jingkaihe/kodelet/pkg/projects"
 	"github.com/jingkaihe/kodelet/pkg/runner/protocol"
 	runnerpayload "github.com/jingkaihe/kodelet/pkg/runner/protocol/payload"
 	"github.com/jingkaihe/kodelet/pkg/telemetry/telemetrytest"
@@ -2015,6 +2016,15 @@ func TestRemoveRunnerDeletesDurableState(t *testing.T) {
 	require.NoError(t, firstRegistry.CommitConversationAffinity(t.Context(), "conversation-one"))
 	require.NoError(t, firstRegistry.CloseRun(t.Context(), "run-one", RunStatusSucceeded, nil))
 	firstRegistry.Detach(registration.RunnerID, registration.ConnectionID, registration.Generation, nil)
+	projectStore := projects.NewStore(database)
+	project, err := projectStore.Create(t.Context(), projects.CreateRequest{Settings: projects.Settings{
+		Name:               "Webshop",
+		RunnerID:           registration.RunnerID,
+		CWD:                "/work/project",
+		Profile:            "work",
+		EnvironmentProfile: "gpu",
+	}})
+	require.NoError(t, err)
 
 	// Later pinned callback requirements override both older manifests and
 	// previously preserved metadata; a subsequent failed open has no manifest.
@@ -2050,6 +2060,10 @@ func TestRemoveRunnerDeletesDurableState(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 3, result.RemovedRuns)
 	assert.Equal(t, 1, result.RemovedConversationAffinities)
+	project, err = projectStore.Get(t.Context(), project.ID)
+	require.NoError(t, err)
+	assert.Equal(t, projects.Settings{Name: "Webshop", Profile: "work"}, project.Settings(),
+		"a folder and environment profile mean nothing without their runner")
 	require.NoError(t, firstRegistry.Close())
 
 	// A new handle stands in for the restarted process.

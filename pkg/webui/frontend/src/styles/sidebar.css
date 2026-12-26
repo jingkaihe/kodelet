@@ -6,6 +6,12 @@
   margin: 1rem 0 0.55rem;
 }
 
+.sidebar-section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
 .chat-sidebar-surface {
   font-family: var(--font-mono);
   background: var(--sidebar-surface-opaque);

@@ -25,6 +25,7 @@ import (
 
 type ChatConfig struct {
 	ResumeConvID     string
+	Project          string
 	CWD              string
 	Theme            string
 	Follow           bool
@@ -113,6 +114,7 @@ type configuredChatRunner struct {
 	explicitRunnerID   string
 	defaultCWD         string
 	environmentProfile string
+	projectID          string // Joined by new conversations.
 }
 
 // LoadConversation supplies the TUI with the Web UI's display transcript.
@@ -311,6 +313,13 @@ func (r *configuredChatRunner) prepareRequest(
 			return request, err
 		}
 		request.RunnerID, request.CWD, request.EnvironmentProfile = target.RunnerID, discovery.CWD, discovery.EnvironmentProfile
+		if r.projectID != "" {
+			request.ProjectID = r.projectID
+			if request.EnvironmentProfile == "" {
+				// An omitted profile would take the project's.
+				request.EnvironmentProfile = "default"
+			}
+		}
 	}
 	return request, nil
 }
@@ -378,6 +387,27 @@ func prepareDaemonChat(ctx context.Context, cmd *cobra.Command) (tui.Config, err
 		}
 		runner.runnerID, runner.explicitRunnerID = selected.ID, selected.ID
 	}
+	var projectProfile string
+	if config.Project != "" {
+		project, err := findProject(ctx, client, config.Project)
+		if err != nil {
+			return result, err
+		}
+		runner.projectID, projectProfile = project.ID, project.Profile
+		if runner.runnerID == "" {
+			runner.runnerID = project.RunnerID
+		}
+		// The folder and runner profile belong to the project's runner.
+		if runner.runnerID == project.RunnerID {
+			if config.CWD == "" {
+				config.CWD = project.CWD
+			}
+			if config.RunnerProfile == "" {
+				config.RunnerProfile = project.EnvironmentProfile
+				runner.environmentProfile = project.EnvironmentProfile
+			}
+		}
+	}
 	if config.Follow {
 		var profile string
 		if cmd.Flags().Changed("profile") {
@@ -406,6 +436,7 @@ func prepareDaemonChat(ctx context.Context, cmd *cobra.Command) (tui.Config, err
 		Theme:                   config.Theme,
 		ConversationID:          config.ResumeConvID,
 		CWD:                     config.CWD,
+		Profile:                 projectProfile,
 		EnvironmentProfile:      config.RunnerProfile,
 		ReasoningEffortExplicit: cmd.Flags().Changed("reasoning-effort"),
 	}
@@ -506,6 +537,7 @@ func prepareDaemonChat(ctx context.Context, cmd *cobra.Command) (tui.Config, err
 func init() {
 	defaults := NewChatConfig()
 	chatCmd.Flags().StringP("resume", "r", defaults.ResumeConvID, "Resume a specific conversation")
+	chatCmd.Flags().String("project", defaults.Project, projectFlagUsage)
 	chatCmd.Flags().String("cwd", defaults.CWD, "Working directory on the runner (defaults to your current directory when using this machine's built-in runner)")
 	chatCmd.Flags().String("theme", tui.AutoThemeName, "TUI theme (available: "+strings.Join(tui.AvailableThemeNames(), ", ")+")")
 	chatCmd.Flags().String(
@@ -555,6 +587,18 @@ func getChatConfigFromFlags(cmd *cobra.Command) *ChatConfig {
 	if config.Follow {
 		if config.ResumeConvID != "" {
 			config.ConfigError = errors.New("--follow and --resume cannot be used together")
+			return config
+		}
+	}
+	if cmd.Flags().Changed("project") {
+		config.Project, _ = cmd.Flags().GetString("project")
+		config.Project = strings.TrimSpace(config.Project)
+		if config.Follow || config.ResumeConvID != "" {
+			config.ConfigError = errProjectNewConversations
+			return config
+		}
+		if config.Project == "" {
+			config.ConfigError = errors.New("--project needs a project name or ID")
 			return config
 		}
 	}

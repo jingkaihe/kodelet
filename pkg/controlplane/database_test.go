@@ -10,6 +10,7 @@ import (
 	"github.com/jingkaihe/kodelet/pkg/db/dbtest"
 	"github.com/jingkaihe/kodelet/pkg/db/migrations"
 	"github.com/jingkaihe/kodelet/pkg/llm"
+	"github.com/jingkaihe/kodelet/pkg/projects"
 	"github.com/jingkaihe/kodelet/pkg/steer"
 	convtypes "github.com/jingkaihe/kodelet/pkg/types/conversations"
 	"github.com/stretchr/testify/assert"
@@ -37,6 +38,7 @@ func attachTestDatabase(s *Server, database *db.DB) {
 	s.steer = steer.NewStore(database)
 	s.threadStorage = llm.Storage{Conversations: conversationStore, Steering: s.steer}
 	s.conversationService = conversations.NewConversationService(conversationStore)
+	s.projects = projects.NewStore(database)
 }
 
 func TestNewServerSharesOneDatabaseHandle(t *testing.T) {
