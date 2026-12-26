@@ -801,7 +801,7 @@ func startRPCTrace(ctx context.Context, method string, kind trace.SpanKind) (con
 		MethodUIWidgetRemove, MethodUITranscriptAppend, MethodUISurfaceOpen, MethodUISurfaceFrame, MethodUISurfaceClose,
 		MethodUISurfaceInput, MethodUISurfaceResize, MethodUISurfaceInvalidate, MethodUIExtensionCleanup,
 		MethodOperationCancel, MethodSessionExtensionsAttach, MethodSessionExtensionFrame:
-	case "model.helper.execute", "artifact.upload.begin", "artifact.resolve":
+	case "model.helper.execute", "artifact.upload.begin", "artifact.resolve", "project.call":
 		// Reverse methods live in payload, which imports protocol.
 	default:
 		method = "_OTHER"

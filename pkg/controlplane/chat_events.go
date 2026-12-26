@@ -13,6 +13,7 @@ import (
 	"github.com/gorilla/websocket"
 	chat "github.com/jingkaihe/kodelet/pkg/chat"
 	"github.com/jingkaihe/kodelet/pkg/logger"
+	"github.com/jingkaihe/kodelet/pkg/projects"
 	"github.com/pkg/errors"
 )
 
@@ -69,6 +70,7 @@ type chatEventClientMessage struct {
 	Type           string `json:"type"`
 	ID             string `json:"id"`
 	ConversationID string `json:"conversationId,omitempty"`
+	ProjectID      string `json:"projectId,omitempty"`
 	Level          string `json:"level,omitempty"`
 	Capabilities   string `json:"capabilities,omitempty"`
 	CallID         string `json:"callId,omitempty"`
@@ -245,6 +247,8 @@ func (c *chatEventConnection) readLoop() {
 			c.unsubscribe(strings.TrimSpace(message.ID))
 		case "realtime":
 			err = c.attachRealtime(message)
+		case "project":
+			err = c.watchProject(message)
 		default:
 			err = errors.New("unsupported chat event message type")
 		}
@@ -560,6 +564,45 @@ func (c *chatEventConnection) attachRealtime(message chatEventClientMessage) err
 			subscription.endReason = chatEventEndCompleted
 		}
 		c.mu.Unlock()
+		if reason := c.finish(subscription); reason != "" {
+			c.send(chatEventServerMessage{Type: "closed", ID: subscription.id, Reason: reason})
+		}
+	}()
+	return nil
+}
+
+// watchProject reports changes to a project's data until either side ends the
+// subscription. The page is told when watching starts, and then loads its data.
+func (c *chatEventConnection) watchProject(message chatEventClientMessage) error {
+	subscription, err := c.reserveFromPage(strings.TrimSpace(message.ID))
+	if subscription == nil {
+		return err
+	}
+	projectID := strings.TrimSpace(message.ProjectID)
+	watcher, stop := c.server.projectWatchers.watch(projectID)
+	if c.server.projects == nil {
+		err = projects.ErrNotFound
+	} else {
+		_, err = c.server.projects.Get(subscription.ctx, projectID)
+	}
+	if err != nil {
+		stop()
+		c.reject(subscription, "project not found")
+		return nil
+	}
+	go func() {
+		defer stop()
+		defer subscription.cancel()
+		open := c.send(chatEventServerMessage{Type: "subscribed", ID: subscription.id})
+		for open {
+			select {
+			case <-subscription.ctx.Done():
+				open = false
+			case <-watcher.changed:
+				notice, ended := watcher.take()
+				open = c.send(chatEventServerMessage{Type: "project", ID: subscription.id, Event: notice}) && !ended
+			}
+		}
 		if reason := c.finish(subscription); reason != "" {
 			c.send(chatEventServerMessage{Type: "closed", ID: subscription.id, Reason: reason})
 		}

@@ -793,6 +793,10 @@ const ChatSidebar: React.FC<ChatSidebarProps> = ({
           onSelect: () => onNewChatWith({ ...project, projectId: project.id }),
         },
         {
+          label: 'Project data',
+          onSelect: () => onProjectDialog({ kind: 'data', project }),
+        },
+        {
           label: 'Project settings',
           onSelect: () => onProjectDialog({ kind: 'settings', project }),
         },

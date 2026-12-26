@@ -69,8 +69,11 @@ func ProcessAgentInit(ctx context.Context, thread llmtypes.Thread, systemPrompt 
 	decision := AgentInitDecision{SystemPrompt: systemPrompt}
 	clearAllowedToolsMetadata(thread)
 	if environment := EnvironmentForThread(thread); environment != nil && environment.IsOpen() {
-		config := thread.GetConfig()
-		environmentDecision, err := environment.ProcessAgentInit(ctx, systemPrompt, agentInitEnvironmentToolNames(config, environment.Manifest().AvailableTools()))
+		config, manifest := thread.GetConfig(), environment.Manifest()
+		if _, inProject := manifest.ToolDefinition(tools.ProjectDataDescribeToolName); inProject {
+			systemPrompt += "\n\n" + tools.ProjectInstructions
+		}
+		environmentDecision, err := environment.ProcessAgentInit(ctx, systemPrompt, agentInitEnvironmentToolNames(config, manifest.AvailableTools()))
 		if err != nil {
 			return decision, err
 		}

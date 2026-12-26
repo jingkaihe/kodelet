@@ -114,6 +114,7 @@ type Server struct {
 	artifacts             *artifacts.Store
 	artifactSweepDone     chan struct{}
 	artifactUploads       artifactUploadManager
+	projectWatchers       projectWatchers
 	authStore             *authStore
 	oidcFlow              OIDCFlow
 	activeChats           map[string]*activeChatRun

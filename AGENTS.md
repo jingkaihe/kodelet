@@ -10,6 +10,8 @@ The daemon projects saved conversations into a separate read-only SQL event log 
 
 Projects live in `pkg/projects`; routes and defaults for new conversations are in `pkg/controlplane/projects.go`. Membership is a separate table, not conversation metadata, which a running thread would overwrite. Any new way of creating a conversation must record it, and a child or fork inherits its source's.
 
+Project data (`pkg/projects/data_store.go`) is changed only through `Store.changeData`, whose revision becomes the version of everything saved, and announced with `projectWatchers.publish`. The tools in `pkg/tools/project_data.go` run on the runner and forward to `HandleRunnerProjectRequest`, which takes the tool, project and author from the active tool call. Their descriptions and `ProjectInstructions` must never contain anything that changes, or they break the prompt cache.
+
 TUI audio uses `audio/` (Rust) and `pkg/audio/` (Go IPC); see [audio/README.md](audio/README.md) for local build/test tasks.
 
 The optional [clipboard helper](clipboard/README.md) is a separate Go module excluded from root `./...` checks. Keep native clipboard dependencies there, not in the TUI.

@@ -410,6 +410,44 @@ describe('ChatEventSocket', () => {
     await expect(dropped).rejects.toThrow('The call disconnected');
   });
 
+  it('reports project changes, and watches again after a disconnect', async () => {
+    const events = createSocket();
+    const socket = await connected(events);
+    const onChange = vi.fn();
+    const controller = new AbortController();
+    const watching = events.watchProject('webshop', { signal: controller.signal, onChange });
+    expect(lastSent(socket)).toEqual({ type: 'project', id: 's1', projectId: 'webshop' });
+
+    socket.receive({ type: 'subscribed', id: 's1' });
+    socket.receive({ type: 'project', id: 's1', event: { collections: ['tasks'] } });
+    expect(onChange.mock.calls).toEqual([[], [{ collections: ['tasks'] }]]);
+
+    // Changes may have been missed, so the page is told again without a notice.
+    socket.close();
+    await vi.waitFor(() => expect(FakeSocket.instances).toHaveLength(2));
+    latestSocket().accept('connection-2');
+    expect(lastSent(latestSocket())).toEqual({ type: 'project', id: 's1', projectId: 'webshop' });
+    latestSocket().receive({ type: 'subscribed', id: 's1' });
+    expect(onChange).toHaveBeenCalledTimes(3);
+    expect(onChange).toHaveBeenLastCalledWith();
+
+    controller.abort();
+    await expect(watching).rejects.toMatchObject({ name: 'AbortError' });
+    expect(lastSent(latestSocket())).toEqual({ type: 'unsubscribe', id: 's1' });
+  });
+
+  it('stops watching a project that is deleted or missing', async () => {
+    const events = createSocket();
+    const socket = await connected(events);
+    const options = { signal: new AbortController().signal, onChange: vi.fn() };
+    const deleted = events.watchProject('webshop', options);
+    socket.receive({ type: 'closed', id: 's1', reason: 'ended' });
+    await expect(deleted).resolves.toBeUndefined();
+    const missing = events.watchProject('missing', options);
+    socket.receive({ type: 'closed', id: 's2', reason: 'rejected', error: 'project not found' });
+    await expect(missing).rejects.toThrow('project not found');
+  });
+
   it('reports the saved outcome of a submission the server completed without delivering it', async () => {
     const getTurnReceipt = vi.fn(async (conversationId: string, turnId: string) => ({
       conversationId,

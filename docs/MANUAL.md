@@ -767,6 +767,16 @@ The Web UI sidebar lists projects first, then other chats by runner and folder. 
 
 Forks and subagents join the project of the conversation they came from, and moving a conversation moves its subagents' conversations too. Otherwise a conversation joins a project only when you ask. Deleting a project never deletes conversations, and waits until none of them is running. All signed-in users share projects, as they do conversations.
 
+#### Project data
+
+A project can keep shared data, such as tasks or decisions, that every agent and user in it sees. Ask for it in a chat that belongs to the project: "keep a task list for this project", or "record why we chose this library". Later chats find it by themselves, including chats in other folders and on other runners, because the server stores it rather than the workspace.
+
+Data is kept as JSON items in named collections. The agent that creates a collection also describes what its items mean, which is how other agents know how to use it. When two of them change the same item, the second is told and must take the first change into account; nothing is overwritten silently.
+
+To see or fix the data in the Web UI, choose **Project data** in the project's menu. **Undo** reverses one request as a whole, however many items it changed, and leaves alone anything that changed since. Open an item to restore one earlier value. Earlier values are kept for 30 days, up to 50 for each item. A deleted collection can be brought back for 30 days. Deleting the project deletes its data for good.
+
+Agents use the tools `project_data_describe`, `project_data_get`, `project_data_apply` and `project_data_delete`, which only conversations in a project have. A collection holds up to 1,000 items of 64 KiB each, and a project 20 collections and 10 MiB. Every agent in a project can read and change all of its data, so treat a project as one shared space.
+
 ### Database Management
 
 Manage the kodelet database and migrations:

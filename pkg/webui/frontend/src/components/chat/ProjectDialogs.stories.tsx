@@ -1,9 +1,13 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
+import { MemoryRouter } from 'react-router';
 import { fn, spyOn } from 'storybook/test';
 import apiService from '../../services/api';
 import {
   sampleConversations,
   sampleProfiles,
+  sampleProjectChanges,
+  sampleProjectCollections,
+  sampleProjectItems,
   sampleProjects,
   sampleRunners,
 } from '../../stories/fixtures';
@@ -40,6 +44,11 @@ const meta = {
         )
       ),
       spyOn(apiService, 'setConversationProject').mockResolvedValue(undefined),
+      spyOn(apiService, 'getProjectCollections').mockResolvedValue(sampleProjectCollections),
+      spyOn(apiService, 'getProjectChanges').mockResolvedValue(sampleProjectChanges),
+      spyOn(apiService, 'getProjectItems').mockResolvedValue(sampleProjectItems),
+      spyOn(apiService, 'getProjectItemHistory').mockResolvedValue([]),
+      spyOn(apiService, 'watchProject').mockResolvedValue(undefined),
     ];
     return () => {
       for (const mock of mocks) mock.mockRestore();
@@ -74,6 +83,18 @@ export const ProjectSettings: Story = {
 /** Delete fails here, to show how the dialog reports an error. */
 export const DeleteProject: Story = {
   args: { request: { kind: 'delete', project: sampleProjects[0] } },
+};
+
+/** Every agent, panel and user in the project shares this data. */
+export const ProjectData: Story = {
+  args: { request: { kind: 'data', project: sampleProjects[0] } },
+  decorators: [
+    (Story) => (
+      <MemoryRouter>
+        <Story />
+      </MemoryRouter>
+    ),
+  ],
 };
 
 export const AddToProject: Story = {

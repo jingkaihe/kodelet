@@ -119,6 +119,7 @@ type Runner struct {
 	WorkspaceTerminal       bool               `json:"workspaceTerminal"`
 	WorkspaceSessionCleanup bool               `json:"workspaceSessionCleanup"`
 	WorkspaceBrowser        bool               `json:"workspaceBrowser"`
+	Projects                bool               `json:"projects"`
 	WorkspaceDiscovery      bool               `json:"workspaceDiscovery"`
 	WorkspaceInspection     bool               `json:"workspaceInspection"`
 	WorkspaceMessageHistory bool               `json:"workspaceMessageHistory"`
@@ -247,6 +248,7 @@ type runEntry struct {
 	reloading           bool
 	reservedToolNames   []string
 	codeExecution       bool
+	project             *protocol.ProjectGrant
 	codeStopping        bool
 	codeChildren        map[string]*codeChildRegistration
 	sessionExtensions   *protocol.SessionExtensions
@@ -640,6 +642,7 @@ func (r *Registry) register(params protocol.RegisterParams, link Link, principal
 	entry.WorkspaceTerminal = params.Capabilities.WorkspaceTerminal
 	entry.WorkspaceSessionCleanup = params.Capabilities.WorkspaceSessionCleanup
 	entry.WorkspaceBrowser = params.Capabilities.WorkspaceBrowser
+	entry.Projects = params.Capabilities.Projects
 	entry.WorkspaceDiscovery = params.Capabilities.WorkspaceDiscovery
 	entry.WorkspaceInspection = params.Capabilities.WorkspaceInspection
 	entry.WorkspaceMessageHistory = params.Capabilities.WorkspaceMessageHistory
@@ -779,6 +782,7 @@ func (r *Registry) recordIncompatibleLocked(params protocol.RegisterParams, iden
 	entry.WorkspaceTerminal = params.Capabilities.WorkspaceTerminal
 	entry.WorkspaceSessionCleanup = params.Capabilities.WorkspaceSessionCleanup
 	entry.WorkspaceBrowser = params.Capabilities.WorkspaceBrowser
+	entry.Projects = params.Capabilities.Projects
 	entry.WorkspaceDiscovery = params.Capabilities.WorkspaceDiscovery
 	entry.WorkspaceInspection = params.Capabilities.WorkspaceInspection
 	entry.WorkspaceMessageHistory = params.Capabilities.WorkspaceMessageHistory
@@ -1141,6 +1145,7 @@ func (r *Registry) OpenRun(ctx context.Context, runnerID string, params protocol
 		generation:        generation,
 		leaseCancel:       leaseCancel,
 		codeExecution:     params.CodeExecution,
+		project:           params.Project,
 		checkpoint:        checkpoint,
 		reservedToolNames: slices.Clone(params.ReservedToolNames),
 	}

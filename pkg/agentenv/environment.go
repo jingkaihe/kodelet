@@ -166,6 +166,8 @@ type RunSpec struct {
 	Config                   llmtypes.Config
 	Metadata                 map[string]any
 	InvokedBy                string
+	// Tools are offered to this run in addition to the environment's own.
+	Tools []tooltypes.Tool
 }
 
 // Clone returns a copy safe for retention by an environment implementation.

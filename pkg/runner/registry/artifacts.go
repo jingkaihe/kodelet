@@ -4,13 +4,23 @@ import (
 	"context"
 	"strings"
 
+	"github.com/jingkaihe/kodelet/pkg/runner/protocol"
 	runnerpayload "github.com/jingkaihe/kodelet/pkg/runner/protocol/payload"
 	"github.com/pkg/errors"
 )
 
 type artifactToolRegistration struct {
+	name   string
 	ctx    context.Context
 	cancel context.CancelFunc
+}
+
+// ActiveTool is the server-owned identity of a tool call that is still running.
+type ActiveTool struct {
+	Context        context.Context
+	Name           string
+	ConversationID string
+	Project        *protocol.ProjectGrant
 }
 
 func (r *Registry) registerArtifactTool(ctx context.Context, params runnerpayload.ToolExecuteParams) (func(), error) {
@@ -39,7 +49,7 @@ func (r *Registry) registerArtifactTool(ctx context.Context, params runnerpayloa
 		return nil, errors.New("tool call is already active")
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	registration := &artifactToolRegistration{ctx: ctx, cancel: cancel}
+	registration := &artifactToolRegistration{name: params.Name, ctx: ctx, cancel: cancel}
 	r.artifactTools[key] = registration
 	return func() {
 		cancel()
@@ -51,9 +61,9 @@ func (r *Registry) registerArtifactTool(ctx context.Context, params runnerpayloa
 	}, nil
 }
 
-// ArtifactToolContext authorizes artifact operations against an active tool and
-// its connection generation, returning server-owned conversation identity.
-func (r *Registry) ArtifactToolContext(identity UIRequestIdentity, runID, toolCallID string) (context.Context, string, error) {
+// ActiveTool authorizes a runner's request against the tool call it belongs to
+// and that runner's connection generation.
+func (r *Registry) ActiveTool(identity UIRequestIdentity, runID, toolCallID string) (ActiveTool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	run := r.runs[runID]
@@ -68,9 +78,21 @@ func (r *Registry) ArtifactToolContext(identity UIRequestIdentity, runID, toolCa
 		run.connectionID != identity.ConnectionID ||
 		run.generation != identity.Generation ||
 		!runnerHasActiveRun(runner, runID) {
-		return nil, "", errors.New("artifact access requires active tool and runner ownership")
+		return ActiveTool{}, errors.New("the request requires active tool and runner ownership")
 	}
-	return owner.ctx, run.ConversationID, nil
+	return ActiveTool{
+		Context:        owner.ctx,
+		Name:           owner.name,
+		ConversationID: run.ConversationID,
+		Project:        run.project,
+	}, nil
+}
+
+// ArtifactToolContext authorizes artifact operations against an active tool,
+// returning server-owned conversation identity.
+func (r *Registry) ArtifactToolContext(identity UIRequestIdentity, runID, toolCallID string) (context.Context, string, error) {
+	tool, err := r.ActiveTool(identity, runID, toolCallID)
+	return tool.Context, tool.ConversationID, err
 }
 
 func (r *Registry) clearRunArtifactToolsLocked(runID string) {

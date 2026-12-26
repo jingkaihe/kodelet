@@ -821,7 +821,7 @@ func (s *Service) openRun(ctx context.Context, params protocol.RunOpenParams) (r
 		s.workspaceSessionLeases[params.ConversationID] = time.Time{}
 	}
 	s.activateBackgroundTasksLocked(run)
-	if !run.withheldBrowser && workingDirectory == s.workspace && params.Agent.Profile == "" && variant == "" && params.Options == nil {
+	if !run.withheldBrowser && params.Project == nil && workingDirectory == s.workspace && params.Agent.Profile == "" && variant == "" && params.Options == nil {
 		s.lastManifestDigest = wireManifest.Digest
 	}
 	s.mu.Unlock()
@@ -1116,11 +1116,15 @@ func (s *Service) initializeRunEnvironment(ctx context.Context, run *activeRun, 
 	run.environmentCloseMu.Lock()
 	run.environment = environment
 	run.environmentCloseMu.Unlock()
-	localManifest, err := environment.Open(ctx, agentenv.RunSpec{
+	spec := agentenv.RunSpec{
 		ConversationID: run.conversationID,
 		Config:         config,
 		InvokedBy:      run.invokedBy,
-	})
+	}
+	if params.Project != nil {
+		spec.Tools = tools.ProjectTools()
+	}
+	localManifest, err := environment.Open(ctx, spec)
 	if err != nil {
 		return runnerpayload.Manifest{}, errors.Wrap(err, "failed to open runner environment")
 	}
@@ -1756,6 +1760,7 @@ func (s *Service) executeRunTool(
 	}
 	operationCtx = contextWithRunnerModelHelper(operationCtx, peer, run.id, params.ToolCallID)
 	operationCtx = contextWithRunnerArtifactResolver(operationCtx, peer, run.id, params.ToolCallID)
+	operationCtx = contextWithRunnerProjectCaller(operationCtx, peer, run, params.ToolCallID)
 	s.mu.Lock()
 	runConfig := run.config.Clone()
 	s.mu.Unlock()

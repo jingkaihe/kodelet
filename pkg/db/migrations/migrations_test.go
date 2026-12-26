@@ -15,7 +15,7 @@ import (
 
 func TestAll(t *testing.T) {
 	migrations := All()
-	require.Len(t, migrations, 25)
+	require.Len(t, migrations, 26)
 
 	versions := make([]int64, 0, len(migrations))
 	for _, migration := range migrations {
@@ -50,6 +50,7 @@ func TestAll(t *testing.T) {
 		20261201140000,
 		20261212120000,
 		20261226120000,
+		20261227120000,
 	}, versions)
 }
 
@@ -166,6 +167,7 @@ func TestMigrationsCreateExpectedSchema(t *testing.T) {
 		20261201140000,
 		20261212120000,
 		20261226120000,
+		20261227120000,
 	}, versions)
 }
 
@@ -470,6 +472,8 @@ func TestMigrationFunctionsReturnTransactionErrors(t *testing.T) {
 		{"turn error code down", Migration20261212120000AddTurnErrorCode().Down},
 		{"projects up", Migration20261226120000CreateProjects().Up},
 		{"projects down", Migration20261226120000CreateProjects().Down},
+		{"project data up", Migration20261227120000CreateProjectData().Up},
+		{"project data down", Migration20261227120000CreateProjectData().Down},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			err := tt.run(closedTx(t))
@@ -484,6 +488,12 @@ func TestMigrationsDownFunctions(t *testing.T) {
 	database := openMigrationsTestDB(t)
 	runner := db.NewMigrationRunner(database)
 	require.NoError(t, runner.Run(ctx, All()))
+
+	require.NoError(t, runner.Rollback(ctx, All()))
+	for _, table := range []string{"project_collections", "project_items", "project_item_history"} {
+		assertTableMissing(t, database.Writer.DB, table)
+	}
+	assertColumnMissing(t, database.Writer.DB, "projects", "revision")
 
 	require.NoError(t, runner.Rollback(ctx, All()))
 	assertTableMissing(t, database.Writer.DB, "conversation_projects")

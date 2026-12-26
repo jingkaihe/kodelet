@@ -235,6 +235,7 @@ type RunnerCapabilities struct {
 	WorkspaceMessageHistory bool `json:"workspaceMessageHistory,omitempty"`
 	WorkspaceCWD            bool `json:"workspaceCwd,omitempty"`
 	WorkspaceInventory      bool `json:"workspaceInventory,omitempty"`
+	Projects                bool `json:"projects,omitempty"`
 }
 
 // RegisterParams is the first request sent by a runner connection.
@@ -406,7 +407,10 @@ type RunOpenParams struct {
 	// CodeExecution advertises support for runner-owned nested tool capabilities.
 	CodeExecution bool `json:"codeExecution,omitempty"`
 	// BrowserEnabled is a server-authorized grant, never a workspace setting.
-	BrowserEnabled    bool               `json:"browserEnabled,omitempty"`
+	BrowserEnabled bool `json:"browserEnabled,omitempty"`
+	// Project offers the project tools. The daemon sends it only for a
+	// conversation in a project, to a runner with the projects capability.
+	Project           *ProjectGrant      `json:"project,omitempty"`
 	SessionExtensions *SessionExtensions `json:"sessionExtensions,omitempty"`
 	RequireCheckpoint bool               `json:"requireCheckpoint,omitempty"`
 	RunID             string             `json:"runId"`
@@ -443,6 +447,12 @@ func (p RunOpenParams) Validate() error {
 		return errors.New("run.open options may contain only environment restrictions")
 	}
 	return p.Options.Validate()
+}
+
+// ProjectGrant names the project whose data a run's tools can use. The daemon
+// keeps its own copy for the run and never trusts the runner's.
+type ProjectGrant struct {
+	ID string `json:"id"`
 }
 
 // SessionExtensions identifies a live session attachment, never executable paths.

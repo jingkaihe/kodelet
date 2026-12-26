@@ -201,6 +201,71 @@ export interface CreateProjectRequest extends ProjectSettings {
   includeFolderConversations?: boolean;
 }
 
+/** Project data keeps the field names that agents and panels see. */
+export interface ProjectCollection {
+  name: string;
+  version: number;
+  description: string;
+  schema?: Record<string, unknown>;
+  count: number;
+  /** Set while a user can still bring the collection back. */
+  deleted_at?: string;
+}
+
+export interface ProjectItemValue {
+  version: number;
+  data: Record<string, unknown>;
+  updated_by: string;
+  replaced_at: string;
+}
+
+export interface ProjectItem {
+  id: string;
+  /** Absent when the item is deleted and only its history remains. */
+  version?: number;
+  data?: Record<string, unknown>;
+  updated_by?: string;
+  updated_at?: string;
+  history?: ProjectItemValue[];
+}
+
+/** Without a version the item is created; with the one that was read, it is updated. */
+export interface ProjectItemChange {
+  id?: string;
+  version?: number;
+  /** Only the fields to change; null removes one. */
+  data?: Record<string, unknown>;
+  /** Instead of data: the earlier version to bring back. */
+  restore?: number;
+}
+
+export interface ProjectChangedItem {
+  collection: string;
+  id: string;
+  action: 'created' | 'updated' | 'deleted';
+  title: string;
+}
+
+/** One request that changed items, which can be undone as a whole. */
+export interface ProjectChange {
+  revision: number;
+  at: string;
+  by: string;
+  items: ProjectChangedItem[];
+}
+
+export interface ProjectUndoResult {
+  restored: ProjectChangedItem[];
+  deleted: ProjectChangedItem[];
+  /** Left alone because they changed since. */
+  skipped: ProjectChangedItem[];
+}
+
+/** What changed in a project since the previous notice. */
+export interface ProjectNotice {
+  collections?: string[];
+}
+
 /** Filters conversations that belong to no project. */
 export const NO_PROJECT_FILTER = 'none';
 

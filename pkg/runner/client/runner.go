@@ -361,6 +361,7 @@ func (r *Runner) runConnection(ctx context.Context) (bool, error) {
 			WorkspaceCWD:            true,
 			WorkspaceInventory:      true,
 			RunCheckpoint:           true,
+			Projects:                true,
 		},
 		DisplayName: r.config.DisplayName,
 		Host:        r.host,

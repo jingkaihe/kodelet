@@ -134,7 +134,7 @@ describe('ProjectDialogs', () => {
     const props = renderDialog({ kind: 'delete', project: webshop });
 
     expect(screen.getByRole('dialog', { name: 'Delete Webshop?' })).toHaveTextContent(
-      'Its chats are kept, outside any project.'
+      'Its chats are kept, outside any project. Its settings and data are deleted for good.'
     );
     fireEvent.click(screen.getByRole('button', { name: 'Delete project' }));
 

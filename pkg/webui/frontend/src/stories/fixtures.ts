@@ -6,6 +6,9 @@ import type {
   GitDiffResponse,
   PendingImageAttachment,
   Project,
+  ProjectChange,
+  ProjectCollection,
+  ProjectItem,
   Runner,
   SlashCommandOption,
   ToolResult,
@@ -254,3 +257,52 @@ export const sampleGitDiff: GitDiffResponse = {
   git_root: '/home/jingkaihe/workspace/kodelet',
   exit_code: 0,
 };
+
+export const sampleProjectCollections: ProjectCollection[] = [
+  { name: 'decisions', version: 2, description: 'What was decided, and why.', count: 3 },
+  {
+    name: 'ideas',
+    version: 3,
+    description: 'Ideas.',
+    count: 1,
+    deleted_at: '2026-12-20T09:00:00Z',
+  },
+  { name: 'tasks', version: 1, description: 'One item is one piece of work.', count: 2 },
+];
+
+export const sampleProjectItems: ProjectItem[] = [
+  {
+    id: 'pay',
+    version: 5,
+    data: { title: 'Add the Apple Pay button', status: 'doing' },
+    updated_by: 'user:Anna',
+    updated_at: '2026-12-26T09:00:00Z',
+  },
+  {
+    id: 'tests',
+    version: 7,
+    data: { title: 'Write payment tests', status: 'done' },
+    updated_by: 'conversation:apple-pay',
+    updated_at: '2026-12-26T10:00:00Z',
+  },
+];
+
+export const sampleProjectChanges: ProjectChange[] = [
+  {
+    revision: 7,
+    at: '2026-12-26T10:00:00Z',
+    by: 'conversation:apple-pay',
+    items: [{ collection: 'tasks', id: 'tests', action: 'updated', title: 'Write payment tests' }],
+  },
+  {
+    revision: 5,
+    at: '2026-12-26T09:00:00Z',
+    by: 'user:Anna',
+    items: ['A', 'B', 'C', 'D', 'E'].map((title, index) => ({
+      collection: index < 3 ? 'decisions' : 'tasks',
+      id: title,
+      action: 'created',
+      title,
+    })),
+  },
+];

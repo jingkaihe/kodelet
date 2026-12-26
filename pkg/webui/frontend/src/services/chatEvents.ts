@@ -2,6 +2,7 @@ import type {
   ChatRequest,
   ChatStreamEvent,
   ChatSubmissionResponse,
+  ProjectNotice,
   RealtimeEvent,
   TurnReceipt,
 } from '../types';
@@ -36,6 +37,7 @@ type ServerMessage =
   | { type: 'subscribed'; id: string; conversationId: string; active?: boolean; turnId?: string }
   | { type: 'event'; id: string; event: ChatStreamEvent }
   | { type: 'realtime'; id: string; event: RealtimeEvent }
+  | { type: 'project'; id: string; event: ProjectNotice }
   | { type: 'closed'; id: string; reason: string; error?: string };
 
 type ClosedMessage = Extract<ServerMessage, { type: 'closed' }>;
@@ -88,7 +90,17 @@ interface RealtimeSubscription {
   settlement: Settlement;
 }
 
-type Subscription = ConversationSubscription | RealtimeSubscription;
+interface ProjectSubscription {
+  kind: 'project';
+  id: string;
+  projectId: string;
+  /** Called without a notice when watching starts, or starts again. */
+  onChange: (notice?: ProjectNotice) => void;
+  settlement: Settlement;
+  attached: boolean;
+}
+
+type Subscription = ConversationSubscription | RealtimeSubscription | ProjectSubscription;
 
 export interface ChatEventSocketOptions {
   url: () => string;
@@ -350,6 +362,30 @@ export class ChatEventSocket {
     return finished;
   }
 
+  /**
+   * Reports changes to a project's data until aborted or the project is deleted.
+   * After a disconnect it watches again, and onChange is called without a notice
+   * because changes may have been missed.
+   */
+  watchProject(
+    projectId: string,
+    options: { signal: AbortSignal; onChange: (notice?: ProjectNotice) => void }
+  ): Promise<void> {
+    if (options.signal.aborted) return Promise.reject(abortError());
+    const subscription: ProjectSubscription = {
+      kind: 'project',
+      id: this.newSubscriptionId(),
+      projectId,
+      onChange: options.onChange,
+      settlement: { resolve: () => {}, reject: () => {} },
+      attached: false,
+    };
+    const finished = this.register(subscription, options.signal);
+    if (this.connectionId) this.attach(subscription);
+    else this.ensureConnection();
+    return finished;
+  }
+
   /** Closes the socket and ends every subscription. */
   close(): void {
     const socket = this.socket;
@@ -432,8 +468,12 @@ export class ChatEventSocket {
     return true;
   }
 
-  private attach(subscription: ConversationSubscription) {
+  private attach(subscription: ConversationSubscription | ProjectSubscription) {
     subscription.attached = true;
+    if (subscription.kind === 'project') {
+      this.send({ type: 'project', id: subscription.id, projectId: subscription.projectId });
+      return;
+    }
     subscription.requests += 1;
     if (subscription.turnId) subscription.resumed = true;
     this.send({
@@ -473,9 +513,9 @@ export class ChatEventSocket {
         resolve(connectionId);
         // Follow again every conversation that was followed before a disconnect.
         for (const subscription of this.subscriptions.values()) {
-          if (subscription.kind === 'conversation' && !subscription.attached) {
-            if (!subscription.submitting) this.attach(subscription);
-          }
+          if (subscription.kind === 'realtime' || subscription.attached) continue;
+          if (subscription.kind === 'project' || !subscription.submitting)
+            this.attach(subscription);
         }
       };
       const timer = setTimeout(() => settle(null), this.options.connectTimeoutMs ?? 5000);
@@ -515,6 +555,7 @@ export class ChatEventSocket {
         continue;
       }
       subscription.attached = false;
+      if (subscription.kind === 'project') continue;
       subscription.held = undefined;
       // The server dismissed this connection's prompts when it closed.
       try {
@@ -559,6 +600,10 @@ export class ChatEventSocket {
     switch (message.type) {
       case 'subscribed':
         if (subscription.kind === 'conversation') void this.acknowledged(subscription, message);
+        else if (subscription.kind === 'project') subscription.onChange();
+        return;
+      case 'project':
+        if (subscription.kind === 'project') subscription.onChange(message.event);
         return;
       case 'event':
         if (subscription.kind !== 'conversation') return;
@@ -602,12 +647,13 @@ export class ChatEventSocket {
   }
 
   private closed(subscription: Subscription, message: ClosedMessage) {
-    if (subscription.kind === 'realtime') {
+    if (subscription.kind !== 'conversation') {
+      const failure =
+        subscription.kind === 'realtime'
+          ? 'Could not connect to the call.'
+          : 'Could not follow the project.';
       this.end(subscription, {
-        error:
-          message.reason === 'rejected'
-            ? new Error(message.error || 'Could not connect to the call.')
-            : undefined,
+        error: message.reason === 'rejected' ? new Error(message.error || failure) : undefined,
       });
       return;
     }

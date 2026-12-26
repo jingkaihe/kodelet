@@ -21,7 +21,14 @@ import type {
   ForkConversationResponse,
   GitDiffResponse,
   Project,
+  ProjectChange,
+  ProjectCollection,
+  ProjectItem,
+  ProjectItemChange,
+  ProjectItemValue,
+  ProjectNotice,
   ProjectSettings,
+  ProjectUndoResult,
   RealtimeCapabilities,
   RealtimeEvent,
   RealtimeSession,
@@ -310,6 +317,80 @@ class ApiService {
 
   async deleteProject(id: string): Promise<void> {
     await this.request(`/api/projects/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  }
+
+  private projectURL(id: string, ...path: (string | number)[]): string {
+    return ['/api/projects', ...[id, ...path].map(encodeURIComponent)].join('/');
+  }
+
+  /** Lists collections, including those a user can still bring back. */
+  async getProjectCollections(id: string): Promise<ProjectCollection[]> {
+    const response = await this.request<{ collections: ProjectCollection[] }>(
+      this.projectURL(id, 'data')
+    );
+    return response.collections;
+  }
+
+  async getProjectItems(id: string, collection: string): Promise<ProjectItem[]> {
+    const response = await this.request<{ items: ProjectItem[] }>(
+      this.projectURL(id, 'data', collection)
+    );
+    return response.items;
+  }
+
+  async getProjectItemHistory(
+    id: string,
+    collection: string,
+    itemId: string
+  ): Promise<ProjectItemValue[]> {
+    const response = await this.request<{ items: ProjectItem[] }>(
+      `${this.projectURL(id, 'data', collection)}?${new URLSearchParams({ id: itemId, history: 'true' })}`
+    );
+    return response.items[0]?.history ?? [];
+  }
+
+  async applyProjectItems(
+    id: string,
+    collection: string,
+    items: ProjectItemChange[]
+  ): Promise<void> {
+    await this.request(this.projectURL(id, 'data', 'apply'), {
+      method: 'POST',
+      body: JSON.stringify({ collection, items }),
+    });
+  }
+
+  async deleteProjectCollection(id: string, collection: string): Promise<void> {
+    await this.request(this.projectURL(id, 'data', collection), { method: 'DELETE' });
+  }
+
+  async restoreProjectCollection(id: string, collection: string): Promise<void> {
+    await this.request(this.projectURL(id, 'data', collection, 'restore'), { method: 'POST' });
+  }
+
+  async getProjectChanges(id: string): Promise<ProjectChange[]> {
+    const response = await this.request<{ changes: ProjectChange[] }>(
+      this.projectURL(id, 'changes')
+    );
+    return response.changes;
+  }
+
+  async undoProjectChange(id: string, revision: number): Promise<ProjectUndoResult> {
+    return this.request<ProjectUndoResult>(this.projectURL(id, 'changes', revision, 'undo'), {
+      method: 'POST',
+    });
+  }
+
+  /**
+   * Reports changes to a project until aborted. onChange is also called without
+   * a notice each time watching starts, because changes may have been missed.
+   */
+  async watchProject(
+    id: string,
+    options: { signal: AbortSignal; onChange: (notice?: ProjectNotice) => void }
+  ): Promise<void> {
+    const socket = await this.eventSocket();
+    return socket.watchProject(id, options);
   }
 
   /** Moves a conversation, and those started below it, to a project or out of one. */

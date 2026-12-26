@@ -10,6 +10,7 @@ import {
   type Runner,
 } from '../../types';
 import { cn, runnerOptionLabel, showToast } from '../../utils';
+import ProjectDataDialog from './ProjectDataDialog';
 import {
   SettingsDialog,
   SettingsSelect,
@@ -20,6 +21,7 @@ import {
 export type ProjectDialogRequest =
   | { kind: 'create'; settings?: Partial<ProjectSettings> }
   | { kind: 'settings'; project: Project }
+  | { kind: 'data'; project: Project }
   | { kind: 'delete'; project: Project }
   | { kind: 'assign'; conversation: Conversation };
 
@@ -286,7 +288,7 @@ const DeleteProjectDialog = ({ request: { project }, onClose, onSaved }: DialogP
     title={`Delete ${project.name}?`}
   >
     <p className="m-0 text-[0.8rem] leading-6">
-      This removes the project and its settings. Its chats are kept, outside any project.
+      Its chats are kept, outside any project. Its settings and data are deleted for good.
     </p>
   </ProjectActionDialog>
 );
@@ -331,6 +333,8 @@ const ConversationProjectDialog = ({
 
 const ProjectDialogs = ({ request, ...props }: ProjectDialogsProps) => {
   switch (request.kind) {
+    case 'data':
+      return <ProjectDataDialog onClose={props.onClose} project={request.project} />;
     case 'delete':
       return <DeleteProjectDialog {...props} request={request} />;
     case 'assign':

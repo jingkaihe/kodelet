@@ -178,7 +178,7 @@ func (r *Registry) codeChild(ctx context.Context, identity UIRequestIdentity, pa
 	if r.artifactTools == nil {
 		r.artifactTools = make(map[modelHelperKey]*artifactToolRegistration)
 	}
-	r.artifactTools[childKey] = &artifactToolRegistration{ctx: artifactCtx, cancel: artifactCancel}
+	r.artifactTools[childKey] = &artifactToolRegistration{name: params.Name, ctx: artifactCtx, cancel: artifactCancel}
 	if params.Name == "web_fetch" && tooltypes.ModelHelperFromContext(parent.ctx) != nil {
 		helperCtx, helperCancel := context.WithCancel(parent.ctx)
 		if r.modelHelpers == nil {

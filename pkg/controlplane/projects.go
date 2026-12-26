@@ -12,15 +12,14 @@ import (
 	"github.com/jingkaihe/kodelet/pkg/logger"
 	"github.com/jingkaihe/kodelet/pkg/projects"
 	"github.com/jingkaihe/kodelet/pkg/runner/protocol"
+	runnerregistry "github.com/jingkaihe/kodelet/pkg/runner/registry"
 	"github.com/pkg/errors"
 )
 
 const maxProjectRequestBytes = 32 * 1024
 
-// invalidProjectError reports a request that the client can correct.
-type invalidProjectError struct{ error }
-
 func (s *Server) setupProjectRoutes(api *mux.Router) {
+	s.setupProjectDataRoutes(api)
 	api.HandleFunc("/projects", s.projectHandler(s.listProjects)).Methods("GET")
 	api.HandleFunc("/projects", s.projectHandler(s.createProject)).Methods("POST")
 	api.HandleFunc("/projects/{id}", s.projectHandler(s.getProject)).Methods("GET")
@@ -47,8 +46,11 @@ func (s *Server) projectHandler(handle func(http.ResponseWriter, *http.Request) 
 }
 
 func (s *Server) writeProjectError(w http.ResponseWriter, err error) {
-	var invalid invalidProjectError
+	var invalid *projects.InvalidError
+	var conflict *projects.ConflictError
 	switch {
+	case errors.As(err, &conflict):
+		encodeAuthJSON(w, http.StatusConflict, map[string]any{"error": err.Error(), "conflicts": conflict.Conflicts})
 	case errors.Is(err, projects.ErrNotFound), errors.Is(err, projects.ErrConversationNotFound):
 		s.writeErrorResponse(w, http.StatusNotFound, err.Error(), nil)
 	case errors.Is(err, projects.ErrActive):
@@ -63,7 +65,7 @@ func (s *Server) writeProjectError(w http.ResponseWriter, err error) {
 func decodeProjectRequest(w http.ResponseWriter, r *http.Request, request any) error {
 	if err := decodeUserAuthJSON(w, r, maxProjectRequestBytes, request); err != nil {
 		logger.G(r.Context()).WithError(err).Debug("invalid project request")
-		return invalidProjectError{errors.New("invalid project request")}
+		return projects.Invalidf("invalid project request")
 	}
 	return nil
 }
@@ -107,7 +109,12 @@ func (s *Server) updateProject(w http.ResponseWriter, r *http.Request) (any, err
 }
 
 func (s *Server) deleteProject(_ http.ResponseWriter, r *http.Request) (any, error) {
-	return nil, s.projects.Delete(r.Context(), mux.Vars(r)["id"])
+	id := mux.Vars(r)["id"]
+	err := s.projects.Delete(r.Context(), id)
+	if err == nil {
+		s.projectWatchers.end(id)
+	}
+	return nil, err
 }
 
 func (s *Server) setConversationProject(w http.ResponseWriter, r *http.Request) (any, error) {
@@ -119,7 +126,7 @@ func (s *Server) setConversationProject(w http.ResponseWriter, r *http.Request) 
 	}
 	request.ProjectID = strings.TrimSpace(request.ProjectID)
 	if request.ProjectID == "" {
-		return nil, invalidProjectError{errors.New("projectId is required")}
+		return nil, projects.Invalidf("projectId is required")
 	}
 	return request, s.projects.Assign(r.Context(), mux.Vars(r)["id"], request.ProjectID)
 }
@@ -140,6 +147,19 @@ func (s *Server) conversationProjectID(ctx context.Context, conversationID strin
 	return projectID
 }
 
+// projectGrant offers a conversation the tools of its project, when its runner
+// has them.
+func (s *Server) projectGrant(ctx context.Context, conversationID string, runner runnerregistry.Runner) (*protocol.ProjectGrant, error) {
+	if s.projects == nil || !runner.Projects {
+		return nil, nil //nolint:nilnil // Outside a project there is nothing to offer.
+	}
+	projectID, _, err := s.projects.Membership(ctx, conversationID)
+	if err != nil || projectID == "" {
+		return nil, err
+	}
+	return &protocol.ProjectGrant{ID: projectID}, nil
+}
+
 // resolveProjectSettings validates changed settings and returns the folder as
 // the runner reports it, so it matches the folder that conversations record.
 func (s *Server) resolveProjectSettings(ctx context.Context, current, next projects.Settings) (projects.Settings, error) {
@@ -149,7 +169,7 @@ func (s *Server) resolveProjectSettings(ctx context.Context, current, next proje
 	}
 	next, err := next.Normalize()
 	if err != nil {
-		return next, invalidProjectError{err}
+		return next, projects.Invalidf("%v", err)
 	}
 	// A project can still be renamed while its runner is offline or removed.
 	if next.RunnerID == "" || next.RunnerID == current.RunnerID && next.CWD == current.CWD {
@@ -158,11 +178,11 @@ func (s *Server) resolveProjectSettings(ctx context.Context, current, next proje
 	runner, found := s.runnerRegistry.Runner(next.RunnerID)
 	switch {
 	case !found:
-		return next, invalidProjectError{errors.Errorf("runner %q was not found", next.RunnerID)}
+		return next, projects.Invalidf("runner %q was not found", next.RunnerID)
 	case next.CWD == "":
 		return next, nil
 	case !runner.Connected && !path.IsAbs(next.CWD):
-		return next, invalidProjectError{errors.New("the runner is offline; use an absolute path for the folder")}
+		return next, projects.Invalidf("the runner is offline; use an absolute path for the folder")
 	case !runner.Connected:
 		next.CWD = path.Clean(next.CWD)
 		return next, nil
@@ -172,7 +192,7 @@ func (s *Server) resolveProjectSettings(ctx context.Context, current, next proje
 	params := protocol.WorkspaceCWDHintsParams{CWD: next.CWD, EnvironmentProfile: next.EnvironmentProfile}
 	var folder protocol.WorkspaceCWDHintsResult
 	if err := s.runnerRegistry.CallRunner(ctx, runner.ID, runner.Generation, protocol.MethodWorkspaceCWDHints, params, &folder); err != nil {
-		return next, invalidProjectError{errors.Wrap(err, "could not use this folder")}
+		return next, projects.Invalidf("could not use this folder: %v", err)
 	}
 	next.CWD = folder.BaseDir
 	return next, nil
@@ -195,14 +215,14 @@ func (s *Server) newConversationProject(ctx context.Context, req chat.ChatReques
 	}
 	if saved {
 		if requested != "" && requested != current {
-			err = invalidProjectError{errors.New("projectId applies only to a new conversation; change the conversation's project instead")}
+			err = projects.Invalidf("projectId applies only to a new conversation; change the conversation's project instead")
 		}
 		return "", defaults, err
 	}
 	if req.ParentConversationID != "" {
 		parent, _, err := s.projects.Membership(ctx, req.ParentConversationID)
 		if err == nil && requested != "" && requested != parent {
-			err = invalidProjectError{errors.New("a child conversation uses its parent's project")}
+			err = projects.Invalidf("a child conversation uses its parent's project")
 		}
 		return parent, defaults, err
 	}

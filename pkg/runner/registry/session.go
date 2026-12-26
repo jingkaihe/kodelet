@@ -110,6 +110,16 @@ func (s *Session) HandleRequest(ctx context.Context, method string, params json.
 		}
 		return result, nil
 	}
+	if method == runnerpayload.MethodProjectCall {
+		if router, ok := s.ui.(interface {
+			HandleRunnerProjectRequest(context.Context, UIRequestIdentity, json.RawMessage) (any, *protocol.RPCError)
+		}); ok {
+			return router.HandleRunnerProjectRequest(ctx, UIRequestIdentity{
+				RunnerID: runnerID, ConnectionID: connectionID, Generation: generation,
+			}, params)
+		}
+		return nil, &protocol.RPCError{Code: protocol.ErrorCodeUnavailable, Message: "projects are unavailable"}
+	}
 	if method == runnerpayload.MethodArtifactUpload || method == runnerpayload.MethodArtifactResolve {
 		if router, ok := s.ui.(interface {
 			HandleRunnerArtifactRequest(context.Context, UIRequestIdentity, string, json.RawMessage) (any, *protocol.RPCError)

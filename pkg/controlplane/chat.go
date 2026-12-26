@@ -183,6 +183,10 @@ func (r *serverChatRunner) ResolveEnvironment(ctx context.Context, req chat.Chat
 		conversationID:   conversationID,
 		config:           config,
 	}
+	project, err := r.server.projectGrant(ctx, conversationID, runner)
+	if err != nil {
+		return nil, err
+	}
 	principal, authenticated := principalFromContext(ctx)
 	controller = browserPolicyController{
 		RemoteController: controller,
@@ -194,6 +198,7 @@ func (r *serverChatRunner) ResolveEnvironment(ctx context.Context, req chat.Chat
 		runnerID,
 		profileOption,
 		attachmentOption,
+		agentenv.WithRemoteProject(project),
 		agentenv.WithRemoteClientCapabilities(capabilities),
 		agentenv.WithRemoteRunIDGenerator(func() (string, error) {
 			if id, ok := ctx.Value(turnRunIDKey{}).(string); ok && admitted {

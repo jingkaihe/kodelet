@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed, December 26, 2026. [Projects](#1-projects) are implemented; see the [manual](MANUAL.md#projects). Project data and panels are not, and their names may change. Mock-ups of a panel are in Storybook under `Proposals/Panels`.
+Proposed, December 26, 2026. [Projects](#1-projects) and [project data](#2-project-data) are implemented; see the [manual](MANUAL.md#projects). Panels are not, and their names may change. Mock-ups of a panel are in Storybook under `Proposals/Panels`.
 
 This builds on the [daemon-first](daemon-first-design.md) and [runner](runner-design.md) designs and keeps their split: the daemon owns conversations, persistence and clients; runners own workspaces.
 
@@ -127,7 +127,7 @@ CREATE TABLE project_collections (
   project_id  TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
   name        TEXT NOT NULL,             -- lowercase letters, numbers and dashes
   description TEXT NOT NULL,
-  schema_json TEXT,
+  schema_json TEXT NOT NULL DEFAULT '',
   version     INTEGER NOT NULL,          -- of the definition
   deleted_at  DATETIME,
   created_at  DATETIME NOT NULL,
@@ -150,15 +150,18 @@ CREATE TABLE project_items (
 );
 
 CREATE TABLE project_item_history (
-  project_id  TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-  collection  TEXT NOT NULL,
-  id          TEXT NOT NULL,
-  version     INTEGER NOT NULL,          -- of the value kept here
-  data        TEXT NOT NULL,
-  updated_by  TEXT NOT NULL,
-  replaced_by INTEGER NOT NULL,          -- the revision that changed or deleted it
-  replaced_at DATETIME NOT NULL,
-  PRIMARY KEY (project_id, collection, id, version)
+  project_id        TEXT NOT NULL,
+  collection        TEXT NOT NULL,
+  id                TEXT NOT NULL,
+  version           INTEGER NOT NULL,    -- of the value kept here
+  data              TEXT NOT NULL,
+  updated_by        TEXT NOT NULL,
+  replaced_by       INTEGER NOT NULL,    -- the revision that changed or deleted it
+  replaced_by_actor TEXT NOT NULL,       -- who did, which a deleted item cannot say
+  replaced_at       DATETIME NOT NULL,
+  PRIMARY KEY (project_id, collection, id, version),
+  FOREIGN KEY (project_id, collection)
+    REFERENCES project_collections(project_id, name) ON DELETE CASCADE
 );
 
 CREATE INDEX idx_project_item_history_change ON project_item_history(project_id, replaced_by);
@@ -181,7 +184,8 @@ With a schema, the daemon checks each item as it will be stored and refuses one 
 - **An update sends only what changes.** It is merged as a JSON Merge Patch (RFC 7396): `null` removes a field, and lists are replaced whole. A writer cannot wipe a field it did not know about.
 - **A request is all or nothing,** in one `Writer` transaction. Nothing is retried automatically.
 - **Each request takes the project's next `revision`,** which becomes the version of every item and definition it changes. Versions therefore skip numbers but are never reused, even when an ID is deleted and created again. Panels count their own versions from 1.
-- **A version with empty data only checks an item.** A writer can include one it relied on without changing it.
+- **A change that changes nothing only checks an item.** A writer can include one it relied on with its version and empty data.
+- **A definition is updated the same way:** leave out the description or schema to keep it, and send `{}` to remove a schema.
 
 ### Undo
 
@@ -197,7 +201,7 @@ Editing a definition or deleting a project cannot be undone.
 
 ### Live updates
 
-The event socket (`/api/chat/events`) gains a project subscription for item, definition and panel changes, sent in revision order. It stays read-only; writes are ordinary HTTP requests. A page subscribes, loads what it needs, and ignores events up to the revision it loaded. After a disconnect or an `overflow` it loads again.
+The event socket (`/api/chat/events`) gains a project subscription. It stays read-only; writes are ordinary HTTP requests. A notice names only the collections that changed, and the page loads those again. Notices therefore need no order or replay: several can be merged while a page is busy, and after a disconnect it simply loads everything it shows.
 
 ### Limits
 
@@ -351,20 +355,21 @@ project_data_describe({
 
 project_data_get({
   collection: string,
-  ids?: string[],
+  ids?: string[],            // at most 200
   where?: object,            // exact match on top-level fields: { status: "open" }
   history?: boolean,         // with ids: earlier values, including of deleted items
   limit?: number,            // default 50, at most 200
   cursor?: string,
 }) => {
-  items: { id, version?, data?, updated_by, updated_at,
+  items: { id, version?, data?, updated_by?, updated_at?,
            history?: { version, data, updated_by, replaced_at }[] }[],
-  next?: string,
+  missing?: string[],        // ids that do not exist
+  next?: string,             // also set when an answer reaches 128 KiB
 }
 
 project_data_apply({
   collection: string,
-  definition?: { version?: number, description: string, schema?: object },
+  definition?: { version?: number, description?: string, schema?: object },
   items?: {                  // at most 200
     id?: string,
     version?: number,        // omit to create, or to restore a deleted item
@@ -428,8 +433,8 @@ panel_check({
 **Nothing that changes goes in the instructions or tool descriptions.** They come before the conversation in every model request, so a change makes the provider process all of it again. Tool results are added at the end and do not. Conversations in a project get one fixed sentence:
 
 ```text
-This conversation belongs to a project with shared data and panels. Call project_data_describe
-with no arguments to see what exists.
+This conversation belongs to a project with shared data. Call project_data_describe with no
+arguments to see what exists.
 ```
 
 To stop an agent creating `todos` beside `tasks`, the tool description says to list collections first, an unknown name fails with the names that exist, and creating a collection returns the others. Adding a conversation to a project or removing it does change its tools, and costs one such reprocessing.
@@ -484,13 +489,13 @@ Each can ship alone, and is done only when it works in a running daemon and brow
 
 ### 1. Projects
 
-**Implemented**, except the `revision` column, which arrives with project data. Tables, routes, membership on every creation path, CLI, sidebar and dialogs. Update the [manual](MANUAL.md) and [execution option inventory](execution-option-inventory.md).
+**Implemented.** Tables, routes, membership on every creation path, CLI, sidebar and dialogs. Update the [manual](MANUAL.md) and [execution option inventory](execution-option-inventory.md).
 
 **Done when** a conversation started from a project uses its defaults, explicit options still win, forks and subagents inherit it, the same path on two runners shows as two groups, and deleting a project keeps its conversations.
 
 ### 2. Project data
 
-Storage, history, schemas, the runner protocol, the four data tools, and undo in project settings.
+**Implemented.** Storage, history, schemas, the runner protocol, the four data tools, and a project data dialog with undo.
 
 **Done when** an agent on another worktree finds and correctly uses a collection it was not told about, concurrent updates produce one success and one conflict, and a user can undo one item, a whole request and a deleted collection.
 

@@ -46,6 +46,13 @@ func WithRemoteClientCapabilities(capabilities protocol.ClientCapabilities) Remo
 	}
 }
 
+// WithRemoteProject offers the tools of the conversation's project.
+func WithRemoteProject(project *protocol.ProjectGrant) RemoteEnvironmentOption {
+	return func(environment *RemoteEnvironment) {
+		environment.project = project
+	}
+}
+
 // WithRemoteSessionExtensions attaches client callbacks to this environment only.
 func WithRemoteSessionExtensions(attachment *protocol.SessionExtensions) RemoteEnvironmentOption {
 	return func(environment *RemoteEnvironment) {
@@ -84,6 +91,7 @@ type RemoteEnvironment struct {
 	modelProfile       *string
 	clientCapabilities protocol.ClientCapabilities
 	sessionExtensions  *protocol.SessionExtensions
+	project            *protocol.ProjectGrant
 	newRunID           func() (string, error)
 	runID              string
 	manifest           Manifest
@@ -160,6 +168,7 @@ func (e *RemoteEnvironment) Open(ctx context.Context, spec RunSpec) (Manifest, e
 		},
 		ClientCapabilities: e.clientCapabilities,
 		SessionExtensions:  e.sessionExtensions,
+		Project:            e.project,
 		Options:            spec.Config.RunnerOptions(),
 		EnvironmentReload:  true,
 		ReservedToolNames:  []string{ReloadResourcesToolName},

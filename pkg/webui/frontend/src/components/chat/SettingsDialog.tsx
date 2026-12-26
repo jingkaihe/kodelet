@@ -16,8 +16,8 @@ interface SettingsDialogProps {
   returnFocusRef?: React.RefObject<HTMLElement | null>;
   /** Takes focus on close when the opening control is gone. */
   returnFocusSelector: string;
-  /** Buttons after Cancel. */
-  actions: React.ReactNode;
+  /** Buttons after Cancel. Without any there is nothing to cancel, only to close. */
+  actions?: React.ReactNode;
   children: React.ReactNode;
   onClose: () => void;
 }
@@ -123,7 +123,7 @@ export const SettingsDialog = ({
         <div className="new-chat-context-actions">
           <div className="new-chat-context-action-buttons">
             <button className="new-chat-secondary-button" onClick={onClose} type="button">
-              Cancel
+              {actions ? 'Cancel' : 'Close'}
             </button>
             {actions}
           </div>
