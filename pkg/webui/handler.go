@@ -49,6 +49,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
+	// A project panel cannot take its frame to another site.
+	w.Header().Add("Content-Security-Policy", "frame-src 'self'")
 	_, _ = w.Write(h.indexContent)
 }
 

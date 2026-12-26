@@ -453,6 +453,8 @@ func (p RunOpenParams) Validate() error {
 // keeps its own copy for the run and never trusts the runner's.
 type ProjectGrant struct {
 	ID string `json:"id"`
+	// Panels also offers the panel tools, which subagents do not get.
+	Panels bool `json:"panels,omitempty"`
 }
 
 // SessionExtensions identifies a live session attachment, never executable paths.

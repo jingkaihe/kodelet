@@ -54,11 +54,12 @@ type ConflictError struct {
 
 // Conflict is one refused change, with the current state when there is one.
 type Conflict struct {
-	Collection string      `json:"collection"`
+	Collection string      `json:"collection,omitempty"`
 	ID         string      `json:"id,omitempty"`
 	Reason     string      `json:"reason"`
 	Item       *Item       `json:"item,omitempty"`
 	Definition *Collection `json:"definition,omitempty"`
+	Panel      *Panel      `json:"panel,omitempty"`
 }
 
 func (e *ConflictError) Error() string {

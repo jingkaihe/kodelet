@@ -183,7 +183,7 @@ func (r *serverChatRunner) ResolveEnvironment(ctx context.Context, req chat.Chat
 		conversationID:   conversationID,
 		config:           config,
 	}
-	project, err := r.server.projectGrant(ctx, conversationID, runner)
+	project, err := r.server.projectGrant(ctx, req, conversationID, runner)
 	if err != nil {
 		return nil, err
 	}

@@ -13,6 +13,7 @@ import (
 	"github.com/jingkaihe/kodelet/pkg/projects"
 	"github.com/jingkaihe/kodelet/pkg/runner/protocol"
 	runnerregistry "github.com/jingkaihe/kodelet/pkg/runner/registry"
+	convtypes "github.com/jingkaihe/kodelet/pkg/types/conversations"
 	"github.com/pkg/errors"
 )
 
@@ -20,6 +21,7 @@ const maxProjectRequestBytes = 32 * 1024
 
 func (s *Server) setupProjectRoutes(api *mux.Router) {
 	s.setupProjectDataRoutes(api)
+	s.setupProjectPanelRoutes(api)
 	api.HandleFunc("/projects", s.projectHandler(s.listProjects)).Methods("GET")
 	api.HandleFunc("/projects", s.projectHandler(s.createProject)).Methods("POST")
 	api.HandleFunc("/projects/{id}", s.projectHandler(s.getProject)).Methods("GET")
@@ -51,7 +53,7 @@ func (s *Server) writeProjectError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.As(err, &conflict):
 		encodeAuthJSON(w, http.StatusConflict, map[string]any{"error": err.Error(), "conflicts": conflict.Conflicts})
-	case errors.Is(err, projects.ErrNotFound), errors.Is(err, projects.ErrConversationNotFound):
+	case errors.Is(err, projects.ErrNotFound), errors.Is(err, projects.ErrConversationNotFound), errors.Is(err, projects.ErrPanelNotFound):
 		s.writeErrorResponse(w, http.StatusNotFound, err.Error(), nil)
 	case errors.Is(err, projects.ErrActive):
 		s.writeErrorResponse(w, http.StatusConflict, err.Error(), nil)
@@ -148,8 +150,8 @@ func (s *Server) conversationProjectID(ctx context.Context, conversationID strin
 }
 
 // projectGrant offers a conversation the tools of its project, when its runner
-// has them.
-func (s *Server) projectGrant(ctx context.Context, conversationID string, runner runnerregistry.Runner) (*protocol.ProjectGrant, error) {
+// has them. A subagent gets only the data tools.
+func (s *Server) projectGrant(ctx context.Context, req chat.ChatRequest, conversationID string, runner runnerregistry.Runner) (*protocol.ProjectGrant, error) {
 	if s.projects == nil || !runner.Projects {
 		return nil, nil //nolint:nilnil // Outside a project there is nothing to offer.
 	}
@@ -157,7 +159,17 @@ func (s *Server) projectGrant(ctx context.Context, conversationID string, runner
 	if err != nil || projectID == "" {
 		return nil, err
 	}
-	return &protocol.ProjectGrant{ID: projectID}, nil
+	parentID := req.ParentConversationID
+	if parentID == "" && s.conversationService != nil {
+		record, err := s.conversationService.GetConversation(ctx, conversationID)
+		switch {
+		case err == nil:
+			parentID = convtypes.ParentConversationIDFromMetadata(record.Metadata)
+		case !errors.Is(err, convtypes.ErrConversationNotFound):
+			return nil, err
+		}
+	}
+	return &protocol.ProjectGrant{ID: projectID, Panels: parentID == ""}, nil
 }
 
 // resolveProjectSettings validates changed settings and returns the folder as

@@ -1,0 +1,150 @@
+<!doctype html>
+<meta charset="utf-8" />
+<style>
+  html,
+  body {
+    margin: 0;
+  }
+  iframe {
+    display: block;
+    border: 0;
+  }
+</style>
+<body></body>
+<script>
+  // Stands in for Kodelet's page while a panel is tried. Changes are kept here
+  // and reported, never saved.
+  const { document: address, width, height, theme } = JSON.parse(CHECK_OPTIONS);
+  const report = { errors: [], blocked: [], changes: [], result: undefined };
+  const collections = new Map();
+  const add = (list, value) => {
+    if (list.length < 50 && !list.includes(value)) list.push(value);
+  };
+  let port;
+  let activity = Date.now();
+  let waiting = 0;
+  let nextVersion = 1e9;
+
+  const frame = document.createElement("iframe");
+  frame.setAttribute("sandbox", "allow-scripts allow-forms");
+  frame.style.cssText = `width:${width}px;height:${height}px`;
+  frame.src = address;
+
+  const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+  const merge = (target, patch) => {
+    if (!isObject(patch)) return patch;
+    const result = isObject(target) ? { ...target } : {};
+    for (const [field, value] of Object.entries(patch)) {
+      if (value === null) delete result[field];
+      else result[field] = merge(result[field], value);
+    }
+    return result;
+  };
+  const load = async (name) => {
+    if (!collections.has(name)) {
+      const response = await fetch(`items?collection=${encodeURIComponent(name)}`);
+      const answer = await response.json();
+      if (answer.error) throw new Error(answer.error);
+      collections.set(name, answer.items);
+    }
+    return collections.get(name);
+  };
+  const push = (name) => {
+    port.postMessage({ event: "items", collection: name, items: collections.get(name) });
+  };
+
+  const operations = {
+    async watch({ collection }) {
+      await load(collection);
+      push(collection);
+    },
+    async change({ collection, id, version, data }) {
+      const items = await load(collection);
+      const index = items.findIndex((item) => item.id === id);
+      const next = { id, version: nextVersion++, updated_by: "user" };
+      next.updated_at = new Date().toISOString();
+      if (index < 0) items.push({ ...next, data: merge({}, data) });
+      else items[index] = { ...next, data: merge(items[index].data, data) };
+      report.changes.push({ change: index < 0 ? "create" : "update", collection, id, data });
+      push(collection);
+      return { version: next.version };
+    },
+    async delete({ collection, id }) {
+      const items = await load(collection);
+      collections.set(
+        collection,
+        items.filter((item) => item.id !== id)
+      );
+      report.changes.push({ change: "delete", collection, id });
+      push(collection);
+    },
+    async openLink({ url }) {
+      report.changes.push({ change: "openLink", url });
+    },
+    async error({ message }) {
+      add(report.errors, message);
+    },
+    async blocked({ address, directive }) {
+      add(report.blocked, `${address} (${directive})`);
+    },
+  };
+
+  const receive = async ({ data: { call, op, ...values } }) => {
+    activity = Date.now();
+    waiting += 1;
+    const answer = { call };
+    try {
+      if (!Object.hasOwn(operations, op)) throw new Error("this is not something a panel can do");
+      answer.result = await operations[op](values);
+    } catch (error) {
+      answer.error = error.message;
+    }
+    waiting -= 1;
+    if (call) port.postMessage(answer);
+  };
+
+  const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const settle = async (limit) => {
+    const end = Date.now() + limit;
+    while (Date.now() < end && (waiting > 0 || Date.now() - activity < 400)) await pause(50);
+  };
+
+  let checked;
+  const answered = new Promise((resolve) => {
+    checked = resolve;
+  });
+  addEventListener("message", (event) => {
+    if (event.source !== frame.contentWindow) return;
+    if (event.data?.kodelet === "ready" && !port) {
+      const channel = new MessageChannel();
+      port = channel.port1;
+      port.onmessage = receive;
+      frame.contentWindow.postMessage({ kodelet: "connect", theme }, "*", [channel.port2]);
+    } else if (event.data?.kodelet === "checked") {
+      checked(event.data);
+    }
+  });
+
+  const loaded = new Promise((resolve) => {
+    frame.addEventListener("load", resolve, { once: true });
+  });
+  document.body.append(frame);
+
+  window.runCheck = async (hasScript) => {
+    await Promise.race([loaded, pause(10000).then(() => add(report.errors, "The panel did not finish loading within 10 seconds."))]);
+    activity = Date.now();
+    await settle(5000);
+    if (hasScript) {
+      frame.contentWindow.postMessage({ kodelet: "run" }, "*");
+      const answer = await Promise.race([
+        answered,
+        pause(10000).then(() => ({ error: "The script did not finish within 10 seconds." })),
+      ]);
+      if (answer.error) add(report.errors, `script: ${answer.error}`);
+      report.result = answer.result;
+      activity = Date.now();
+      await settle(5000);
+    }
+    return JSON.stringify(report);
+  };
+</script>

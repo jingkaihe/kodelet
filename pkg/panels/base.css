@@ -1,0 +1,13 @@
+:where(html) {
+  background: var(--kodelet-background);
+  color: var(--kodelet-text);
+  font: 14px/1.5 var(--kodelet-font, system-ui, sans-serif);
+  accent-color: var(--kodelet-accent);
+}
+:where(body) {
+  margin: 0;
+}
+:where(button, input, select, textarea) {
+  font: inherit;
+  color: inherit;
+}

@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 
+	"github.com/jingkaihe/kodelet/pkg/runner/protocol"
 	runnerpayload "github.com/jingkaihe/kodelet/pkg/runner/protocol/payload"
 	tooltypes "github.com/jingkaihe/kodelet/pkg/types/tools"
+	"github.com/pkg/errors"
 )
 
 func contextWithRunnerProjectCaller(ctx context.Context, peer Peer, run *activeRun, toolCallID string) context.Context {
@@ -16,6 +18,10 @@ func contextWithRunnerProjectCaller(ctx context.Context, peer Peer, run *activeR
 			err := peer.Call(ctx, runnerpayload.MethodProjectCall, runnerpayload.ProjectCallParams{
 				RunID: run.id, ToolCallID: toolCallID, Input: input,
 			}, &reply)
+			var refused *protocol.RPCError
+			if err != nil && !errors.As(err, &refused) {
+				err = errors.Wrap(err, "the daemon did not answer, so a change may or may not be saved; read it again before you retry")
+			}
 			return reply, err
 		}
 	}

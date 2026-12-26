@@ -115,6 +115,7 @@ type Server struct {
 	artifactSweepDone     chan struct{}
 	artifactUploads       artifactUploadManager
 	projectWatchers       projectWatchers
+	panelErrors           panelErrors
 	authStore             *authStore
 	oidcFlow              OIDCFlow
 	activeChats           map[string]*activeChatRun

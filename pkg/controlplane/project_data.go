@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/gorilla/mux"
@@ -174,14 +175,29 @@ func (s *Server) HandleRunnerProjectRequest(ctx context.Context, identity runner
 
 func (s *Server) callProjectTool(ctx context.Context, tool runnerregistry.ActiveTool, input json.RawMessage) (any, error) {
 	projectID, actor := tool.Project.ID, projects.ConversationActor(tool.ConversationID)
+	if strings.HasPrefix(tool.Name, "panel_") && !tool.Project.Panels {
+		return nil, projects.Invalidf("%s is not available to this conversation", tool.Name)
+	}
 	switch tool.Name {
+	case tools.PanelGetToolName:
+		request, err := decodeProjectData[projects.PanelGetRequest](bytes.NewReader(input))
+		if err != nil {
+			return nil, err
+		}
+		return s.getPanelForAgent(ctx, projectID, request)
+	case tools.PanelApplyToolName:
+		request, err := decodeProjectData[projects.PanelApplyRequest](bytes.NewReader(input))
+		if err != nil {
+			return nil, err
+		}
+		return s.applyPanelForAgent(ctx, projectID, actor, request)
 	case tools.ProjectDataDescribeToolName:
 		request, err := decodeProjectData[projects.DescribeRequest](bytes.NewReader(input))
 		if err != nil {
 			return nil, err
 		}
 		return s.projects.Describe(ctx, projectID, request, false)
-	case tools.ProjectDataGetToolName:
+	case tools.ProjectDataGetToolName, tools.PanelCheckToolName:
 		request, err := decodeProjectData[projects.GetRequest](bytes.NewReader(input))
 		if err != nil {
 			return nil, err
@@ -236,6 +252,7 @@ type projectWatcher struct {
 // projectNotice names what changed since the previous one.
 type projectNotice struct {
 	Collections []string `json:"collections,omitempty"`
+	Panels      bool     `json:"panels,omitempty"`
 }
 
 func (w *projectWatchers) watch(projectID string) (*projectWatcher, func()) {
@@ -265,6 +282,10 @@ func (w *projectWatchers) publish(projectID, collection string) {
 			watcher.pending.Collections = append(watcher.pending.Collections, collection)
 		}
 	})
+}
+
+func (w *projectWatchers) publishPanels(projectID string) {
+	w.update(projectID, func(watcher *projectWatcher) { watcher.pending.Panels = true })
 }
 
 // end tells open pages that a project was deleted.
