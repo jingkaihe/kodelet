@@ -25,7 +25,7 @@ func TestViewAndFormattingHelpers(t *testing.T) {
 	emptyView := m.View()
 	assert.Empty(t, emptyView.Content)
 	assert.True(t, emptyView.AltScreen)
-	assert.Equal(t, tea.MouseModeCellMotion, emptyView.MouseMode)
+	assert.Equal(t, tea.MouseModeAllMotion, emptyView.MouseMode)
 	m.width = 48
 	m.height = 12
 	m.resize()

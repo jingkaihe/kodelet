@@ -278,16 +278,14 @@ func TestRenderTranscriptAddsSpacingBetweenAssistantBlocks(t *testing.T) {
 	assert.Contains(t, plain, "\n\nfinal answer")
 }
 
-func TestRenderTranscriptUsesHeavyUserMessageBar(t *testing.T) {
+func TestRenderTranscriptJoinsTheBarToTheUserMessage(t *testing.T) {
 	m := newSizedTestModel(t, Config{}, 28, 24)
-	m.entries = []chatEntry{{kind: entryUser, content: "please make this user message wrap"}}
+	m.entries = []chatEntry{{kind: entryUser, extensionID: "planner", content: "please open ./pkg/tui/message_copy.go now"}}
 
 	content, _ := m.renderTranscript()
 	plain := xansi.Strip(content)
 
-	assert.Contains(t, plain, "┃ please make this user")
-	assert.Contains(t, plain, "┃ message wrap")
-	assert.NotContains(t, plain, "│ please")
+	assert.Regexp(t, `^▎ +\n▎  Extension: planner +\n▎  please open +\n▎  \./pkg/tui/message_cop +\n▎  y\.go +\n▎  now +\n▎ +\n$`, plain)
 }
 
 func TestRenderTranscriptInformationEntryIsNotAChatRole(t *testing.T) {
@@ -300,7 +298,7 @@ func TestRenderTranscriptInformationEntryIsNotAChatRole(t *testing.T) {
 	assert.Empty(t, regions)
 	assert.Contains(t, plain, "◆ Drawing board saved")
 	assert.Contains(t, plain, "  ./drawing.png")
-	assert.NotContains(t, plain, "┃")
+	assert.NotContains(t, plain, "▎")
 }
 
 func TestRenderTranscriptGroupsToolBlocksByType(t *testing.T) {

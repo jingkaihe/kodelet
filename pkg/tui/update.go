@@ -65,6 +65,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyPressMsg, tea.PasteMsg:
 		m.finishWelcomeAnimation()
 		m.stopWelcomeSpin()
+		m.pointer.Y = -1
 	}
 	_, extensionSurfaceFocused := m.focusedExtensionSurfaceKey()
 	if cmd, handled := m.handleAudioInput(msg); handled {
@@ -80,6 +81,13 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case clipboardPasteMsg:
 		cmd := m.finishClipboardPaste(msg)
 		return m, cmd
+	case *copiedMessage:
+		return m, m.finishCopy(msg)
+	case copiedExpiredMsg:
+		if m.copied == msg.copied {
+			m.copied = nil
+		}
+		return m, nil
 	case tuiAudioMsg:
 		cmd := m.updateAudio(msg)
 		return m, tea.Batch(cmd, waitForMsg(m.runCh))
@@ -129,7 +137,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.refreshViewport(true)
 
 	case tea.BackgroundColorMsg:
+		m.terminalBackground = msg
 		if m.themeSelection != AutoThemeName {
+			m.refreshViewport(false)
 			break
 		}
 		theme, err := resolveTheme(automaticThemeName(msg.IsDark()))
@@ -788,6 +798,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.MouseMsg:
 		mouse := msg.Mouse()
 		action := mouseActionFor(msg)
+		*m.pointer = mouse
+		if action == tuiMouseActionMotion && mouse.Button == tea.MouseNone {
+			return m, nil // Extension surfaces expect motion only while dragging.
+		}
 		if m.infoDialogOpen() {
 			if m.aboutDialog != nil && isVerticalViewportNavigation(msg) {
 				if mouse.Button == tea.MouseWheelUp {
@@ -855,6 +869,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			if mouse.Mod == 0 && m.welcomeLogoContains(mouse.X, mouse.Y) {
 				return m, m.playWelcomeParticles(mouse.X, mouse.Y)
+			}
+			if label := m.copyLabel(); label.hovered {
+				return m, m.copyMessage(label.message.text)
 			}
 			if m.toggleDetailAt(mouse.Y) {
 				m.refreshViewport(false)

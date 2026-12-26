@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"image/color"
 	"strings"
 
 	"charm.land/lipgloss/v2"
@@ -15,6 +16,7 @@ func (m *model) renderTranscript() (string, []detailRegion) {
 	var b strings.Builder
 	regions := []detailRegion{}
 	line := 0
+	m.messageRegions = nil
 
 	if len(m.entries) == 0 {
 		introLines := m.renderInitialMessage()
@@ -35,15 +37,10 @@ func (m *model) renderTranscript() (string, []detailRegion) {
 
 		switch entry.kind {
 		case entryUser:
-			if entry.extensionID != "" {
-				label := thoughtHeaderStyle.Render(wrapText("Extension: "+entry.extensionID, m.transcriptTextWidth()))
-				b.WriteString(label + "\n")
-				line += lineCount(label)
-			}
-			block := userStyle.Render("┃ " + strings.ReplaceAll(wrapText(strings.TrimSpace(entry.content), m.transcriptTextWidth()-2), "\n", "\n┃ "))
-			b.WriteString(block)
-			b.WriteString("\n")
-			line += lineCount(block)
+			region := messageRegion{start: line, panel: true, text: strings.TrimSpace(entry.content)}
+			writeTranscriptLines(&b, &line, m.renderUserPanel(entry))
+			region.end = line
+			m.messageRegions = append(m.messageRegions, region)
 		case entryAssistant:
 			renderedAssistantBlock := false
 			for blockIdx := 0; blockIdx < len(entry.blocks); blockIdx++ {
@@ -94,7 +91,10 @@ func (m *model) renderTranscript() (string, []detailRegion) {
 					trimmed := strings.TrimSpace(block.text)
 					if trimmed != "" {
 						m.renderAssistantBlockSeparator(&b, &line, &renderedAssistantBlock)
+						region := messageRegion{start: max(0, line-1), text: trimmed} // Include the blank line above.
 						m.renderAssistantText(&b, &line, trimmed)
+						region.end = line
+						m.messageRegions = append(m.messageRegions, region)
 					}
 				}
 			}
@@ -117,6 +117,39 @@ func (m *model) renderTranscript() (string, []detailRegion) {
 	m.renderQueuedSteering(&b, &line)
 
 	return b.String(), regions
+}
+
+const userPanelPadding = 2
+
+// renderUserPanel draws a user message across the transcript's full width.
+func (m model) renderUserPanel(entry chatEntry) string {
+	tint := m.messageTint()
+	panel := assistantStyle.Background(tint).
+		Border(lipgloss.Border{Left: "▎"}, false, false, false, true).
+		BorderForeground(userBarStyle.GetForeground()).
+		BorderBackground(tint).
+		Padding(1, userPanelPadding).
+		Width(m.transcriptTextWidth())
+	textWidth := panel.GetWidth() - panel.GetHorizontalFrameSize()
+	text := wrapText(strings.TrimSpace(entry.content), textWidth)
+	if entry.extensionID != "" {
+		heading := wrapText("Extension: "+entry.extensionID, textWidth)
+		text = thoughtHeaderStyle.Background(tint).Render(heading) + "\n" + text
+	}
+	return panel.Render(text)
+}
+
+// messageTint shades the terminal's own background, so panels suit any palette.
+func (m model) messageTint() color.Color {
+	const strength = 0.08
+	switch background := m.terminalBackground; {
+	case background.Color == nil: // Not every terminal reports one.
+		return themeColor(m.theme.UI.DialogSelected)
+	case background.IsDark():
+		return lipgloss.Lighten(background.Color, strength)
+	default:
+		return lipgloss.Darken(background.Color, strength)
+	}
 }
 
 func (m model) renderInitialMessage() []string {

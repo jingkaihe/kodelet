@@ -120,7 +120,7 @@ func TestDeferredInitializationKeepsComposerResponsive(t *testing.T) {
 		}
 	}})
 	batch := m.Init()().(tea.BatchMsg)
-	require.Len(t, batch, 4, "bootstrap must not start history or discovery before configuration is ready")
+	require.Len(t, batch, 5, "bootstrap must not start history or discovery before configuration is ready")
 	done := make(chan tea.Msg, 1)
 	go func() { done <- batch[3]() }()
 	select {

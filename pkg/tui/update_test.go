@@ -337,7 +337,7 @@ func TestInitDefersSlashCommandsUntilResumedHistoryLoads(t *testing.T) {
 	assert.Contains(t, slashCommandNames(m.slashCommands), "runner-only")
 }
 
-func TestInitRequestsBackgroundColorOnlyForAutoTheme(t *testing.T) {
+func TestInitRequestsBackgroundColorForEveryTheme(t *testing.T) {
 	workspace := t.TempDir()
 	auto := newTestModel(t, Config{CWD: workspace, Theme: AutoThemeName})
 	explicit := newTestModel(t, Config{CWD: workspace, Theme: DefaultThemeName})
@@ -347,7 +347,7 @@ func TestInitRequestsBackgroundColorOnlyForAutoTheme(t *testing.T) {
 	explicitBatch, ok := explicit.Init()().(tea.BatchMsg)
 	require.True(t, ok)
 
-	assert.Len(t, autoBatch, len(explicitBatch)+1)
+	assert.Len(t, explicitBatch, len(autoBatch), "message panels shade the background under any theme")
 }
 
 func TestUpdateIgnoresStaleRunEvents(t *testing.T) {

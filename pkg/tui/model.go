@@ -54,7 +54,7 @@ func Run(ctx context.Context, config Config) error {
 		}()
 	}
 
-	var options []tea.ProgramOption
+	options := []tea.ProgramOption{tea.WithFilter(skipIdleHover)}
 	imageOutput := enableImages(initialModel.images, imageSetting)
 	if imageOutput != nil {
 		options = append(options, tea.WithOutput(imageOutput))
@@ -165,6 +165,8 @@ func newModel(ctx context.Context, config Config) model {
 		viewport:            vp,
 		textarea:            ta,
 		clipboard:           readClipboardHelper,
+		pointer:             &tea.Mouse{Y: -1},
+		writeClipboard:      writeLocalClipboard,
 		spinner:             sp,
 		runs:                map[int]*conversationRun{},
 		shortcutCalls:       map[int]string{},
@@ -254,9 +256,7 @@ func (m model) Init() tea.Cmd {
 	} else {
 		cmds = append(cmds, m.initialHistoryCommand())
 	}
-	if m.themeSelection == AutoThemeName {
-		cmds = append(cmds, tea.RequestBackgroundColor)
-	}
+	cmds = append(cmds, tea.RequestBackgroundColor)
 	if m.images.awaitingTerminalVersion() {
 		cmds = append(cmds, tea.RequestTerminalVersion)
 	}

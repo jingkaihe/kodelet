@@ -889,6 +889,11 @@ func TestTUIExtensionSurfaceLayoutFocusAndInputRouting(t *testing.T) {
 	require.True(t, handled)
 	assert.Nil(t, cmd())
 
+	m.messageRegions = []messageRegion{{end: m.height, text: "covered"}}
+	motion := tea.MouseMotionMsg{X: tuiLeftMargin + surface.layout.x, Y: surface.layout.y, Button: tea.MouseNone}
+	assert.Nil(t, m.step(motion), "the surface receives motion only while dragging")
+	assert.Zero(t, m.copyLabel(), "the surface covers the message")
+
 	notifications := source.recordedNotifications()
 	inputNotifications := []extensions.UISurfaceInputNotification{}
 	for _, notification := range notifications {

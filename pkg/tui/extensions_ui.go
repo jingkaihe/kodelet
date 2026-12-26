@@ -812,29 +812,38 @@ func extensionSurfaceV1ControlAlias(msg tea.KeyPressMsg) (string, bool) {
 
 func (m *model) routeExtensionSurfaceMouse(msg tea.MouseMsg) (tea.Cmd, bool) {
 	event := msg.Mouse()
-	x := event.X - tuiLeftMargin
-	y := event.Y
+	key, surface, ok := m.extensionSurfaceAt(event.X, event.Y)
+	if !ok {
+		return nil, false
+	}
 	alt := event.Mod.Contains(tea.ModAlt)
 	shift := event.Mod.Contains(tea.ModShift)
 	ctrl := event.Mod.Contains(tea.ModCtrl)
+	mouse := &extensions.UISurfaceMouseEvent{
+		X:      event.X - tuiLeftMargin - surface.layout.x,
+		Y:      event.Y - surface.layout.y,
+		Button: extensionMouseButton(event.Button),
+		Action: extensionMouseAction(msg),
+		Shift:  shift,
+		Alt:    alt,
+		Ctrl:   ctrl,
+	}
+	return m.nextExtensionSurfaceInputCmd(key, surface, extensions.UISurfaceInputMouse, "", "", alt, shift, ctrl, mouse), true
+}
+
+// extensionSurfaceAt returns the topmost visible surface at a screen position.
+func (m model) extensionSurfaceAt(screenX, screenY int) (extensionUIKey, tuiExtensionSurface, bool) {
+	x := screenX - tuiLeftMargin
 	for index := len(m.extensionSurfaceOrder) - 1; index >= 0; index-- {
 		key := m.extensionSurfaceOrder[index]
 		surface, ok := m.extensionSurfaces[key]
-		if !ok || !m.extensionUIKeyVisible(key) || x < surface.layout.x || x >= surface.layout.x+surface.layout.width || y < surface.layout.y || y >= surface.layout.y+surface.layout.height {
-			continue
+		if ok && m.extensionUIKeyVisible(key) &&
+			x >= surface.layout.x && x < surface.layout.x+surface.layout.width &&
+			screenY >= surface.layout.y && screenY < surface.layout.y+surface.layout.height {
+			return key, surface, true
 		}
-		mouse := &extensions.UISurfaceMouseEvent{
-			X:      x - surface.layout.x,
-			Y:      y - surface.layout.y,
-			Button: extensionMouseButton(event.Button),
-			Action: extensionMouseAction(msg),
-			Shift:  shift,
-			Alt:    alt,
-			Ctrl:   ctrl,
-		}
-		return m.nextExtensionSurfaceInputCmd(key, surface, extensions.UISurfaceInputMouse, "", "", alt, shift, ctrl, mouse), true
 	}
-	return nil, false
+	return extensionUIKey{}, tuiExtensionSurface{}, false
 }
 
 func (m *model) nextExtensionSurfaceInputCmd(key extensionUIKey, surface tuiExtensionSurface, kind, keyName, text string, alt, shift, ctrl bool, mouse *extensions.UISurfaceMouseEvent) tea.Cmd {

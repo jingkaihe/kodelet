@@ -59,7 +59,8 @@ func (m *model) refreshViewport(scrollBottom bool) {
 	m.captureTranscriptElapsed = false
 	m.spinner.Spinner.Frames = spinnerFrames
 	m.detailRegions = regions
-	m.viewport.SetContent(content)
+	m.transcriptLines = strings.Split(content, "\n")
+	m.viewport.SetContentLines(m.transcriptLines)
 	m.pendingRefresh = false
 	m.pendingRefreshBottom = false
 	if scrollBottom {
@@ -177,7 +178,7 @@ func (m model) transcriptElapsedPlaceholderOverflow(now time.Time) bool {
 func (m model) View() tea.View {
 	content := ""
 	if m.width > 0 && m.height > 0 {
-		transcript := m.renderTranscriptPlaceholders(m.viewport.View(), time.Now())
+		transcript := m.renderTranscriptPlaceholders(m.overlayCopyLabel(m.viewport.View()), time.Now())
 		historySearch := m.renderHistorySearch()
 		slashSuggestions := m.renderSlashCommandSuggestions()
 		reasoningPicker := m.renderReasoningPicker()
@@ -216,7 +217,7 @@ func (m model) View() tea.View {
 
 	view := tea.NewView(content)
 	view.AltScreen = true
-	view.MouseMode = tea.MouseModeCellMotion
+	view.MouseMode = tea.MouseModeAllMotion // Hovering a message shows its copy label.
 	view.WindowTitle = sanitizeTerminalTitle(m.terminalTitleText(time.Now()))
 	return view
 }
@@ -1289,9 +1290,11 @@ func (m model) contentWidth() int {
 	return max(1, m.width-tuiLeftMargin-tuiRightMargin)
 }
 
+// transcriptTextWidth is the full width shared by messages, tool output, and
+// the composer. Callers subtract their own indentation.
 func (m model) transcriptTextWidth() int {
 	if m.viewport.Width() > 0 {
-		return max(20, m.viewport.Width()-2)
+		return max(20, m.viewport.Width())
 	}
-	return max(20, m.width-2)
+	return max(20, m.contentWidth())
 }

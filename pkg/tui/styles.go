@@ -401,7 +401,7 @@ var themes = map[string]tuiTheme{
 }
 
 var (
-	userStyle      lipgloss.Style
+	userBarStyle   lipgloss.Style
 	assistantStyle lipgloss.Style
 	mutedStyle     lipgloss.Style
 
@@ -455,7 +455,7 @@ func init() {
 }
 
 func applyTheme(theme tuiTheme) {
-	userStyle = lipgloss.NewStyle().Foreground(themeColor(theme.User)).Italic(true)
+	userBarStyle = lipgloss.NewStyle().Foreground(themeColor(theme.User))
 	assistantStyle = lipgloss.NewStyle().Foreground(themeColor(theme.Assistant))
 	mutedStyle = lipgloss.NewStyle().Foreground(themeColor(theme.Muted))
 
