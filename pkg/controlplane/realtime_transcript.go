@@ -38,7 +38,7 @@ func (s *Server) createRealtimeConversation(ctx context.Context, req *chat.ChatR
 	if err != nil {
 		return err
 	}
-	applyProjectDefaults(req, projectDefaults)
+	projectDefaults.FillDefaults(&req.RunnerID, &req.CWD, &req.Profile, &req.EnvironmentProfile)
 	req.RunnerID = strings.TrimSpace(req.RunnerID)
 	if req.RunnerID == "" {
 		status := s.EmbeddedRunnerStatus()

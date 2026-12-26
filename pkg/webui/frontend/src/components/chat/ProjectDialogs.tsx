@@ -113,11 +113,11 @@ type DialogProps<Kind extends ProjectDialogRequest['kind']> = Omit<
 > & { request: Extract<ProjectDialogRequest, { kind: Kind }> };
 
 /** Counts a folder's chats that a new project could take in. */
-const useFolderChatCount = (enabled: boolean, runnerId: string, cwd: string): number => {
+const useFolderChatCount = (runnerId: string, cwd: string): number => {
   const [count, setCount] = React.useState(0);
   React.useEffect(() => {
     setCount(0);
-    if (!enabled || !runnerId || !cwd) return;
+    if (!runnerId || !cwd) return;
     const controller = new AbortController();
     apiService
       .getConversations(
@@ -129,7 +129,7 @@ const useFolderChatCount = (enabled: boolean, runnerId: string, cwd: string): nu
         if (!controller.signal.aborted) console.error('Failed to count chats in the folder', error);
       });
     return () => controller.abort();
-  }, [enabled, runnerId, cwd]);
+  }, [runnerId, cwd]);
   return count;
 };
 
@@ -146,37 +146,32 @@ const ProjectSettingsDialog = ({
     request.kind === 'settings'
       ? request.project
       : (request.settings ?? { runnerId: defaultRunnerId });
-  const [name, setName] = React.useState(initial.name ?? '');
-  const [runnerId, setRunnerId] = React.useState(initial.runnerId ?? '');
-  const [folder, setFolder] = React.useState(initial.cwd ?? '');
-  const [profile, setProfile] = React.useState(initial.profile ?? '');
-  const [environmentProfile, setEnvironmentProfile] = React.useState(
-    initial.environmentProfile ?? ''
-  );
-  const [includeChats, setIncludeChats] = React.useState(true);
-  const noConversation = React.useRef<string | null>(null);
-  const cwd = useCWDSuggestions({
-    conversationId: null,
-    viewedConversationIdRef: noConversation,
-    open: true,
-    runnerId,
-    environmentProfile,
-    profile,
-    runners,
-    onCommit: setFolder,
+  const [draft, setDraft] = React.useState({
+    name: initial.name ?? '',
+    runnerId: initial.runnerId ?? '',
+    cwd: initial.cwd ?? '',
+    profile: initial.profile ?? '',
+    environmentProfile: initial.environmentProfile ?? '',
   });
-  const initializeFolder = React.useEffectEvent(() => cwd.reset(folder, folder));
-  React.useEffect(() => initializeFolder(), []);
-  const existingChats = useFolderChatCount(!project, runnerId, folder);
-  const runner = runners.find((candidate) => candidate.id === runnerId);
+  const update = (change: Partial<typeof draft>) =>
+    setDraft((current) => ({ ...current, ...change }));
+  const [includeChats, setIncludeChats] = React.useState(true);
+  const directory = useCWDSuggestions({
+    ...draft,
+    initialPath: draft.cwd,
+    open: true,
+    runners,
+    onCommit: (cwd) => update({ cwd }),
+  });
+  const existingChats = useFolderChatCount(project ? '' : draft.runnerId, draft.cwd);
+  const runner = runners.find((candidate) => candidate.id === draft.runnerId);
 
   const save = () => {
-    const settings: ProjectSettings = {
-      name: name.trim(),
-      runnerId,
-      cwd: runnerId ? cwd.query.trim() : '',
-      profile,
-      environmentProfile: runnerId ? environmentProfile.trim() : '',
+    const settings = {
+      ...draft,
+      name: draft.name.trim(),
+      cwd: directory.query.trim(),
+      environmentProfile: draft.environmentProfile.trim(),
     };
     return project
       ? apiService.updateProject(project.id, settings)
@@ -188,7 +183,7 @@ const ProjectSettingsDialog = ({
 
   return (
     <ProjectActionDialog
-      disabled={!name.trim()}
+      disabled={!draft.name.trim()}
       initialFocus="#project-name"
       onClose={onClose}
       onSaved={onSaved}
@@ -201,9 +196,9 @@ const ProjectSettingsDialog = ({
         <SettingsTextField
           id="project-name"
           label="Name"
-          onChange={setName}
+          onChange={(name) => update({ name })}
           testId="project-name-input"
-          value={name}
+          value={draft.name}
         />
         <div className="new-chat-field new-chat-field-wide new-chat-workspace-card">
           <h3 className="m-0 font-mono text-[0.82rem] font-semibold">Defaults for new chats</h3>
@@ -215,12 +210,10 @@ const ProjectSettingsDialog = ({
         </div>
         <SettingsSelect
           label="Environment"
-          onChange={(nextRunnerId) => {
-            setRunnerId(nextRunnerId);
+          onChange={(runnerId) => {
             // Folders and runner profiles belong to a runner.
-            setFolder('');
-            setEnvironmentProfile('');
-            cwd.reset('', '');
+            update({ runnerId, cwd: '', environmentProfile: '' });
+            directory.reset('', '');
           }}
           options={[
             { value: '', label: 'No default' },
@@ -230,38 +223,38 @@ const ProjectSettingsDialog = ({
             })),
           ]}
           testId="project-runner-select"
-          value={runnerId}
+          value={draft.runnerId}
           wide
         />
-        {runnerId ? (
+        {draft.runnerId ? (
           <>
             <WorkingDirectoryField
-              {...cwd.props}
+              {...directory.props}
               note="Optional. Relative paths and ~ are resolved on the runner host."
               placeholder={runner?.workspace.path ?? ''}
             />
             <SettingsTextField
               label="Runner profile"
               note="Optional runner-local environment profile."
-              onChange={setEnvironmentProfile}
+              onChange={(environmentProfile) => update({ environmentProfile })}
               placeholder="default"
               testId="project-environment-profile-input"
-              value={environmentProfile}
+              value={draft.environmentProfile}
             />
           </>
         ) : null}
         <SettingsSelect
           label="Profile"
-          onChange={setProfile}
+          onChange={(profile) => update({ profile })}
           options={[
             { value: '', label: 'No default' },
             ...Array.from(
-              new Set([...profiles.map((option) => option.name), profile].filter(Boolean)),
+              new Set([...profiles.map((option) => option.name), draft.profile].filter(Boolean)),
               (option) => ({ value: option, label: option })
             ),
           ]}
           testId="project-profile-select"
-          value={profile}
+          value={draft.profile}
           wide
         />
         {existingChats > 0 ? (

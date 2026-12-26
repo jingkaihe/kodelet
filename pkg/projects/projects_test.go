@@ -32,6 +32,21 @@ func TestSettingsNormalize(t *testing.T) {
 	assert.NoError(t, err)
 }
 
+func TestSettingsFillDefaults(t *testing.T) {
+	project := Settings{Name: "Webshop", RunnerID: "mac", CWD: "/src", Profile: "work", EnvironmentProfile: "gpu"}
+	for name, test := range map[string]struct{ given, want Settings }{
+		"nothing given":  {Settings{}, Settings{RunnerID: "mac", CWD: "/src", Profile: "work", EnvironmentProfile: "gpu"}},
+		"same runner":    {Settings{RunnerID: " mac ", CWD: "/tree"}, Settings{RunnerID: " mac ", CWD: "/tree", Profile: "work", EnvironmentProfile: "gpu"}},
+		"another runner": {Settings{RunnerID: "linux"}, Settings{RunnerID: "linux", Profile: "work"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := test.given
+			project.FillDefaults(&got.RunnerID, &got.CWD, &got.Profile, &got.EnvironmentProfile)
+			assert.Equal(t, test.want, got)
+		})
+	}
+}
+
 func TestUpdateRequestApply(t *testing.T) {
 	current := Settings{Name: "Webshop", RunnerID: "mac", CWD: "/src", Profile: "work", EnvironmentProfile: "gpu"}
 

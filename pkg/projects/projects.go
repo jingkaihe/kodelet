@@ -24,28 +24,24 @@ var (
 	ErrActive = errors.New("a conversation in this project is running; wait for it to finish or stop it first")
 )
 
-// Project is a named group of conversations. Its settings are defaults for new
-// conversations, not constraints: each conversation keeps its own.
-type Project struct {
-	ID                 string    `db:"id" json:"id"`
-	Name               string    `db:"name" json:"name"`
-	RunnerID           string    `db:"runner_id" json:"runnerId,omitempty"`
-	CWD                string    `db:"cwd" json:"cwd,omitempty"`
-	Profile            string    `db:"profile" json:"profile,omitempty"`
-	EnvironmentProfile string    `db:"environment_profile" json:"environmentProfile,omitempty"`
-	ConversationCount  int       `db:"conversation_count" json:"conversationCount"`
-	CreatedAt          time.Time `db:"created_at" json:"createdAt"`
-	UpdatedAt          time.Time `db:"updated_at" json:"updatedAt"`
-}
-
 // Settings are the values a user chooses for a project. A folder and an
 // environment profile belong to a runner, so both require RunnerID.
 type Settings struct {
-	Name               string `json:"name"`
-	RunnerID           string `json:"runnerId,omitempty"`
-	CWD                string `json:"cwd,omitempty"`
-	Profile            string `json:"profile,omitempty"`
-	EnvironmentProfile string `json:"environmentProfile,omitempty"`
+	Name               string `db:"name" json:"name"`
+	RunnerID           string `db:"runner_id" json:"runnerId,omitempty"`
+	CWD                string `db:"cwd" json:"cwd,omitempty"`
+	Profile            string `db:"profile" json:"profile,omitempty"`
+	EnvironmentProfile string `db:"environment_profile" json:"environmentProfile,omitempty"`
+}
+
+// Project is a named group of conversations. Its settings are defaults for new
+// conversations, not constraints: each conversation keeps its own.
+type Project struct {
+	ID string `db:"id" json:"id"`
+	Settings
+	ConversationCount int       `db:"conversation_count" json:"conversationCount"`
+	CreatedAt         time.Time `db:"created_at" json:"createdAt"`
+	UpdatedAt         time.Time `db:"updated_at" json:"updatedAt"`
 }
 
 // CreateRequest creates a project.
@@ -65,35 +61,40 @@ type UpdateRequest struct {
 	EnvironmentProfile *string `json:"environmentProfile,omitempty"`
 }
 
-// Settings returns the project's current settings.
-func (p Project) Settings() Settings {
-	return Settings{
-		Name:               p.Name,
-		RunnerID:           p.RunnerID,
-		CWD:                p.CWD,
-		Profile:            p.Profile,
-		EnvironmentProfile: p.EnvironmentProfile,
-	}
-}
-
 // Apply returns settings changed by the request. A different runner drops the
 // previous runner's folder and environment profile unless new ones are given.
 func (r UpdateRequest) Apply(settings Settings) Settings {
 	if r.RunnerID != nil && strings.TrimSpace(*r.RunnerID) != settings.RunnerID {
 		settings.CWD, settings.EnvironmentProfile = "", ""
 	}
-	for value, target := range map[*string]*string{
-		r.Name:               &settings.Name,
-		r.RunnerID:           &settings.RunnerID,
-		r.CWD:                &settings.CWD,
-		r.Profile:            &settings.Profile,
-		r.EnvironmentProfile: &settings.EnvironmentProfile,
-	} {
+	set := func(target, value *string) {
 		if value != nil {
 			*target = *value
 		}
 	}
+	set(&settings.Name, r.Name)
+	set(&settings.RunnerID, r.RunnerID)
+	set(&settings.CWD, r.CWD)
+	set(&settings.Profile, r.Profile)
+	set(&settings.EnvironmentProfile, r.EnvironmentProfile)
 	return settings
+}
+
+// FillDefaults supplies the settings that a new conversation leaves out. The
+// folder and environment profile belong to the project's runner, so a
+// conversation on another runner takes neither.
+func (s Settings) FillDefaults(runnerID, cwd, profile, environmentProfile *string) {
+	fill := func(target *string, value string) {
+		if strings.TrimSpace(*target) == "" {
+			*target = value
+		}
+	}
+	fill(profile, s.Profile)
+	fill(runnerID, s.RunnerID)
+	if strings.TrimSpace(*runnerID) == s.RunnerID {
+		fill(cwd, s.CWD)
+		fill(environmentProfile, s.EnvironmentProfile)
+	}
 }
 
 // Normalize trims settings and reports invalid ones.

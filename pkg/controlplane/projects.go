@@ -15,151 +15,35 @@ import (
 	"github.com/pkg/errors"
 )
 
-const (
-	maxProjectRequestBytes = 32 * 1024
-	projectFolderTimeout   = 20 * time.Second
-)
+const maxProjectRequestBytes = 32 * 1024
 
-var (
-	errProjectsUnavailable = errors.New("projects are unavailable")
-	errProjectMismatch     = errors.New("projectId applies only to a new conversation; change the conversation's project instead")
-)
-
-// invalidProjectError reports settings that the client can correct.
+// invalidProjectError reports a request that the client can correct.
 type invalidProjectError struct{ error }
 
-type projectListResponse struct {
-	Projects []projects.Project `json:"projects"`
-}
-
-type conversationProjectRequest struct {
-	ProjectID string `json:"projectId"`
-}
-
 func (s *Server) setupProjectRoutes(api *mux.Router) {
-	api.HandleFunc("/projects", s.requireRole(RoleUser, s.handleListProjects)).Methods("GET")
-	api.HandleFunc("/projects", s.requireRole(RoleUser, s.handleCreateProject)).Methods("POST")
-	api.HandleFunc("/projects/{id}", s.requireRole(RoleUser, s.handleGetProject)).Methods("GET")
-	api.HandleFunc("/projects/{id}", s.requireRole(RoleUser, s.handleUpdateProject)).Methods("PATCH")
-	api.HandleFunc("/projects/{id}", s.requireRole(RoleUser, s.handleDeleteProject)).Methods("DELETE")
-	api.HandleFunc("/conversations/{id}/project", s.requireRole(RoleUser, s.handleSetConversationProject)).Methods("PUT")
-	api.HandleFunc("/conversations/{id}/project", s.requireRole(RoleUser, s.handleRemoveConversationProject)).Methods("DELETE")
+	api.HandleFunc("/projects", s.projectHandler(s.listProjects)).Methods("GET")
+	api.HandleFunc("/projects", s.projectHandler(s.createProject)).Methods("POST")
+	api.HandleFunc("/projects/{id}", s.projectHandler(s.getProject)).Methods("GET")
+	api.HandleFunc("/projects/{id}", s.projectHandler(s.updateProject)).Methods("PATCH")
+	api.HandleFunc("/projects/{id}", s.projectHandler(s.deleteProject)).Methods("DELETE")
+	api.HandleFunc("/conversations/{id}/project", s.projectHandler(s.setConversationProject)).Methods("PUT")
+	api.HandleFunc("/conversations/{id}/project", s.projectHandler(s.removeConversationProject)).Methods("DELETE")
 }
 
-func (s *Server) handleListProjects(w http.ResponseWriter, r *http.Request) {
-	if s.projects == nil {
-		s.writeProjectError(w, errProjectsUnavailable)
-		return
-	}
-	list, err := s.projects.List(r.Context())
-	if err != nil {
-		s.writeProjectError(w, err)
-		return
-	}
-	s.writeJSONResponse(w, projectListResponse{Projects: list})
-}
-
-func (s *Server) handleGetProject(w http.ResponseWriter, r *http.Request) {
-	project, err := s.project(r.Context(), mux.Vars(r)["id"])
-	if err != nil {
-		s.writeProjectError(w, err)
-		return
-	}
-	s.writeJSONResponse(w, project)
-}
-
-func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
-	var request projects.CreateRequest
-	if err := decodeUserAuthJSON(w, r, maxProjectRequestBytes, &request); err != nil {
-		s.writeErrorResponse(w, http.StatusBadRequest, "invalid project request", err)
-		return
-	}
-	if s.projects == nil {
-		s.writeProjectError(w, errProjectsUnavailable)
-		return
-	}
-	settings, err := s.resolveProjectSettings(r.Context(), projects.Settings{}, request.Settings)
-	if err != nil {
-		s.writeProjectError(w, err)
-		return
-	}
-	request.Settings = settings
-	project, err := s.projects.Create(r.Context(), request)
-	if err != nil {
-		s.writeProjectError(w, err)
-		return
-	}
-	s.writeJSONResponse(w, project)
-}
-
-func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
-	var request projects.UpdateRequest
-	if err := decodeUserAuthJSON(w, r, maxProjectRequestBytes, &request); err != nil {
-		s.writeErrorResponse(w, http.StatusBadRequest, "invalid project request", err)
-		return
-	}
-	current, err := s.project(r.Context(), mux.Vars(r)["id"])
-	if err != nil {
-		s.writeProjectError(w, err)
-		return
-	}
-	settings, err := s.resolveProjectSettings(r.Context(), current.Settings(), request.Apply(current.Settings()))
-	if err != nil {
-		s.writeProjectError(w, err)
-		return
-	}
-	project, err := s.projects.Update(r.Context(), current.ID, settings)
-	if err != nil {
-		s.writeProjectError(w, err)
-		return
-	}
-	s.writeJSONResponse(w, project)
-}
-
-func (s *Server) handleDeleteProject(w http.ResponseWriter, r *http.Request) {
-	if s.projects == nil {
-		s.writeProjectError(w, errProjectsUnavailable)
-		return
-	}
-	if err := s.projects.Delete(r.Context(), mux.Vars(r)["id"]); err != nil {
-		s.writeProjectError(w, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
-func (s *Server) handleSetConversationProject(w http.ResponseWriter, r *http.Request) {
-	var request conversationProjectRequest
-	if err := decodeUserAuthJSON(w, r, maxProjectRequestBytes, &request); err != nil {
-		s.writeErrorResponse(w, http.StatusBadRequest, "invalid project request", err)
-		return
-	}
-	request.ProjectID = strings.TrimSpace(request.ProjectID)
-	if request.ProjectID == "" {
-		s.writeErrorResponse(w, http.StatusBadRequest, "projectId is required", nil)
-		return
-	}
-	if s.projects == nil {
-		s.writeProjectError(w, errProjectsUnavailable)
-		return
-	}
-	if err := s.projects.Assign(r.Context(), mux.Vars(r)["id"], request.ProjectID); err != nil {
-		s.writeProjectError(w, err)
-		return
-	}
-	s.writeJSONResponse(w, request)
-}
-
-func (s *Server) handleRemoveConversationProject(w http.ResponseWriter, r *http.Request) {
-	if s.projects == nil {
-		s.writeProjectError(w, errProjectsUnavailable)
-		return
-	}
-	if err := s.projects.Assign(r.Context(), mux.Vars(r)["id"], ""); err != nil {
-		s.writeProjectError(w, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
+// projectHandler answers a signed-in user with the result of handle, which has
+// no body when nil, or with its error.
+func (s *Server) projectHandler(handle func(http.ResponseWriter, *http.Request) (any, error)) http.HandlerFunc {
+	return s.requireRole(RoleUser, func(w http.ResponseWriter, r *http.Request) {
+		result, err := handle(w, r)
+		switch {
+		case err != nil:
+			s.writeProjectError(w, err)
+		case result == nil:
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			s.writeJSONResponse(w, result)
+		}
+	})
 }
 
 func (s *Server) writeProjectError(w http.ResponseWriter, err error) {
@@ -169,20 +53,79 @@ func (s *Server) writeProjectError(w http.ResponseWriter, err error) {
 		s.writeErrorResponse(w, http.StatusNotFound, err.Error(), nil)
 	case errors.Is(err, projects.ErrActive):
 		s.writeErrorResponse(w, http.StatusConflict, err.Error(), nil)
-	case errors.Is(err, errProjectMismatch), errors.As(err, &invalid):
+	case errors.As(err, &invalid):
 		s.writeErrorResponse(w, http.StatusBadRequest, err.Error(), nil)
-	case errors.Is(err, errProjectsUnavailable):
-		s.writeErrorResponse(w, http.StatusServiceUnavailable, err.Error(), nil)
 	default:
 		s.writeErrorResponse(w, http.StatusInternalServerError, "could not complete the project request", err)
 	}
 }
 
-func (s *Server) project(ctx context.Context, id string) (projects.Project, error) {
-	if s.projects == nil {
-		return projects.Project{}, errProjectsUnavailable
+func decodeProjectRequest(w http.ResponseWriter, r *http.Request, request any) error {
+	if err := decodeUserAuthJSON(w, r, maxProjectRequestBytes, request); err != nil {
+		logger.G(r.Context()).WithError(err).Debug("invalid project request")
+		return invalidProjectError{errors.New("invalid project request")}
 	}
-	return s.projects.Get(ctx, id)
+	return nil
+}
+
+func (s *Server) listProjects(_ http.ResponseWriter, r *http.Request) (any, error) {
+	list, err := s.projects.List(r.Context())
+	return map[string]any{"projects": list}, err
+}
+
+func (s *Server) getProject(_ http.ResponseWriter, r *http.Request) (any, error) {
+	return s.projects.Get(r.Context(), mux.Vars(r)["id"])
+}
+
+func (s *Server) createProject(w http.ResponseWriter, r *http.Request) (any, error) {
+	var request projects.CreateRequest
+	if err := decodeProjectRequest(w, r, &request); err != nil {
+		return nil, err
+	}
+	settings, err := s.resolveProjectSettings(r.Context(), projects.Settings{}, request.Settings)
+	if err != nil {
+		return nil, err
+	}
+	request.Settings = settings
+	return s.projects.Create(r.Context(), request)
+}
+
+func (s *Server) updateProject(w http.ResponseWriter, r *http.Request) (any, error) {
+	var request projects.UpdateRequest
+	if err := decodeProjectRequest(w, r, &request); err != nil {
+		return nil, err
+	}
+	project, err := s.projects.Get(r.Context(), mux.Vars(r)["id"])
+	if err != nil {
+		return nil, err
+	}
+	settings, err := s.resolveProjectSettings(r.Context(), project.Settings, request.Apply(project.Settings))
+	if err != nil {
+		return nil, err
+	}
+	return s.projects.Update(r.Context(), project.ID, settings)
+}
+
+func (s *Server) deleteProject(_ http.ResponseWriter, r *http.Request) (any, error) {
+	return nil, s.projects.Delete(r.Context(), mux.Vars(r)["id"])
+}
+
+func (s *Server) setConversationProject(w http.ResponseWriter, r *http.Request) (any, error) {
+	var request struct {
+		ProjectID string `json:"projectId"`
+	}
+	if err := decodeProjectRequest(w, r, &request); err != nil {
+		return nil, err
+	}
+	request.ProjectID = strings.TrimSpace(request.ProjectID)
+	if request.ProjectID == "" {
+		return nil, invalidProjectError{errors.New("projectId is required")}
+	}
+	return request, s.projects.Assign(r.Context(), mux.Vars(r)["id"], request.ProjectID)
+}
+
+func (s *Server) removeConversationProject(_ http.ResponseWriter, r *http.Request) (any, error) {
+	return nil, s.projects.Assign(r.Context(), mux.Vars(r)["id"], "")
 }
 
 // conversationProjectID returns a saved conversation's project for display.
@@ -197,8 +140,8 @@ func (s *Server) conversationProjectID(ctx context.Context, conversationID strin
 	return projectID
 }
 
-// resolveProjectSettings validates changed settings and saves the folder as the
-// runner reports it, so it matches the folder that conversations record.
+// resolveProjectSettings validates changed settings and returns the folder as
+// the runner reports it, so it matches the folder that conversations record.
 func (s *Server) resolveProjectSettings(ctx context.Context, current, next projects.Settings) (projects.Settings, error) {
 	next.EnvironmentProfile = chat.NormalizeEnvironmentProfile(next.EnvironmentProfile)
 	if strings.TrimSpace(next.RunnerID) == "" && strings.TrimSpace(next.CWD+next.EnvironmentProfile) != "" {
@@ -212,29 +155,21 @@ func (s *Server) resolveProjectSettings(ctx context.Context, current, next proje
 	if next.RunnerID == "" || next.RunnerID == current.RunnerID && next.CWD == current.CWD {
 		return next, nil
 	}
-	if s.runnerRegistry == nil {
-		return next, invalidProjectError{errors.New("runners are unavailable")}
-	}
 	runner, found := s.runnerRegistry.Runner(next.RunnerID)
-	if !found {
+	switch {
+	case !found:
 		return next, invalidProjectError{errors.Errorf("runner %q was not found", next.RunnerID)}
-	}
-	if next.CWD == "" {
+	case next.CWD == "":
 		return next, nil
-	}
-	if !runner.Connected {
-		if !path.IsAbs(next.CWD) {
-			return next, invalidProjectError{errors.New("the runner is offline; use an absolute path for the folder")}
-		}
+	case !runner.Connected && !path.IsAbs(next.CWD):
+		return next, invalidProjectError{errors.New("the runner is offline; use an absolute path for the folder")}
+	case !runner.Connected:
 		next.CWD = path.Clean(next.CWD)
 		return next, nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, projectFolderTimeout)
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	params := protocol.WorkspaceCWDHintsParams{
-		CWD:                next.CWD,
-		EnvironmentProfile: next.EnvironmentProfile,
-	}
+	params := protocol.WorkspaceCWDHintsParams{CWD: next.CWD, EnvironmentProfile: next.EnvironmentProfile}
 	var folder protocol.WorkspaceCWDHintsResult
 	if err := s.runnerRegistry.CallRunner(ctx, runner.ID, runner.Generation, protocol.MethodWorkspaceCWDHints, params, &folder); err != nil {
 		return next, invalidProjectError{errors.Wrap(err, "could not use this folder")}
@@ -243,27 +178,24 @@ func (s *Server) resolveProjectSettings(ctx context.Context, current, next proje
 	return next, nil
 }
 
-// newConversationProject returns the project a new conversation joins, and the
-// one that supplies its omitted settings. Both are empty for a saved
-// conversation, which keeps its own project and settings.
+// newConversationProject returns the project a new conversation joins and the
+// defaults it takes. Both are empty for a saved conversation, which keeps its
+// own project and settings.
 //
 // A child joins its parent's project but takes no defaults from it, because its
 // creator chooses where a child works.
-func (s *Server) newConversationProject(ctx context.Context, req chat.ChatRequest) (projectID string, defaults projects.Project, err error) {
-	requested := strings.TrimSpace(req.ProjectID)
+func (s *Server) newConversationProject(ctx context.Context, req chat.ChatRequest) (projectID string, defaults projects.Settings, err error) {
 	if s.projects == nil {
-		if requested != "" {
-			err = errProjectsUnavailable
-		}
-		return "", defaults, err
+		return "", defaults, nil
 	}
+	requested := strings.TrimSpace(req.ProjectID)
 	current, saved, err := s.projects.Membership(ctx, req.ConversationID)
 	if err != nil {
 		return "", defaults, err
 	}
 	if saved {
 		if requested != "" && requested != current {
-			err = errProjectMismatch
+			err = invalidProjectError{errors.New("projectId applies only to a new conversation; change the conversation's project instead")}
 		}
 		return "", defaults, err
 	}
@@ -281,24 +213,6 @@ func (s *Server) newConversationProject(ctx context.Context, req chat.ChatReques
 	if requested == "" {
 		return "", defaults, nil
 	}
-	defaults, err = s.projects.Get(ctx, requested)
-	return defaults.ID, defaults, err
-}
-
-// applyProjectDefaults fills settings the request leaves out. The folder and
-// environment profile belong to the project's runner, so naming another runner
-// leaves them to that runner's defaults.
-func applyProjectDefaults(req *chat.ChatRequest, project projects.Project) {
-	fill := func(target *string, value string) {
-		if strings.TrimSpace(*target) == "" {
-			*target = value
-		}
-	}
-	fill(&req.Profile, project.Profile)
-	if runnerID := strings.TrimSpace(req.RunnerID); runnerID != "" && runnerID != project.RunnerID {
-		return
-	}
-	fill(&req.RunnerID, project.RunnerID)
-	fill(&req.CWD, project.CWD)
-	fill(&req.EnvironmentProfile, project.EnvironmentProfile)
+	project, err := s.projects.Get(ctx, requested)
+	return project.ID, project.Settings, err
 }

@@ -513,7 +513,7 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	}
 	// Admission identifies the turn by what the client sent, so a retry still
 	// matches after the project's defaults change.
-	applyProjectDefaults(&req, projectDefaults)
+	projectDefaults.FillDefaults(&req.RunnerID, &req.CWD, &req.Profile, &req.EnvironmentProfile)
 	if binding != nil {
 		s.runChatForEventSubscription(w, r, req, clientID, attachment, receipt, binding)
 		return

@@ -19,7 +19,6 @@ interface SettingsDialogProps {
   /** Buttons after Cancel. */
   actions: React.ReactNode;
   children: React.ReactNode;
-  ref?: React.Ref<HTMLDivElement>;
   onClose: () => void;
 }
 
@@ -32,20 +31,11 @@ export const SettingsDialog = ({
   returnFocusSelector,
   actions,
   children,
-  ref,
   onClose,
 }: SettingsDialogProps) => {
   const titleId = React.useId();
   const dialogRef = React.useRef<HTMLDivElement | null>(null);
   const onDismiss = React.useEffectEvent(onClose);
-  const setDialogRef = React.useCallback(
-    (element: HTMLDivElement | null) => {
-      dialogRef.current = element;
-      if (typeof ref === 'function') return ref(element);
-      if (ref) ref.current = element;
-    },
-    [ref]
-  );
 
   React.useEffect(() => {
     const previousFocus =
@@ -109,7 +99,7 @@ export const SettingsDialog = ({
         aria-modal="true"
         className="new-chat-context-dialog"
         data-testid={testId}
-        ref={setDialogRef}
+        ref={dialogRef}
         role="dialog"
       >
         <header className="new-chat-context-header">

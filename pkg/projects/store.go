@@ -20,13 +20,13 @@ const selectProjects = `SELECT id, name, COALESCE(runner_id, '') AS runner_id, c
 	) AS conversation_count
 	FROM projects`
 
-// familyCTE selects a conversation and every conversation started below it.
-const familyCTE = `WITH RECURSIVE family(id) AS (
-	SELECT ?
+// selectFamily lists a saved conversation and every one started below it.
+const selectFamily = `WITH RECURSIVE family(id) AS (
+	SELECT id FROM conversation_summaries WHERE id = ?
 	UNION
 	SELECT child.id FROM conversation_summaries child
 	JOIN family ON json_extract(child.metadata, '$.` + convtypes.ParentConversationIDMetadataKey + `') = family.id
-)`
+) SELECT id FROM family`
 
 // Store persists projects and conversation membership.
 type Store struct{ db *db.DB }
@@ -57,12 +57,21 @@ func get(ctx context.Context, queryer sqlx.QueryerContext, id string) (Project, 
 	return project, errors.Wrap(err, "failed to load project")
 }
 
-// Create saves a project and optionally adds its folder's unassigned conversations.
-func (s *Store) Create(ctx context.Context, request CreateRequest) (Project, error) {
-	settings, err := request.Normalize()
+// requireProject reports ErrNotFound when a write matched no project.
+func requireProject(result sql.Result, err error) error {
 	if err != nil {
-		return Project{}, err
+		return errors.Wrap(err, "failed to save the project change")
 	}
+	count, err := result.RowsAffected()
+	if err == nil && count == 0 {
+		return ErrNotFound
+	}
+	return errors.Wrap(err, "failed to inspect the project change")
+}
+
+// Create saves a project with normalized settings, and optionally adds its
+// folder's unassigned conversations.
+func (s *Store) Create(ctx context.Context, request CreateRequest) (Project, error) {
 	tx, err := s.db.Writer.BeginTxx(ctx, nil)
 	if err != nil {
 		return Project{}, errors.Wrap(err, "failed to begin creating the project")
@@ -72,16 +81,16 @@ func (s *Store) Create(ctx context.Context, request CreateRequest) (Project, err
 	_, err = tx.ExecContext(ctx, `INSERT INTO projects
 		(id, name, runner_id, cwd, profile, environment_profile, created_at, updated_at)
 		VALUES (?, ?, NULLIF(?, ''), ?, ?, ?, ?, ?)`,
-		id, settings.Name, settings.RunnerID, settings.CWD, settings.Profile, settings.EnvironmentProfile, now, now)
+		id, request.Name, request.RunnerID, request.CWD, request.Profile, request.EnvironmentProfile, now, now)
 	if err != nil {
 		return Project{}, errors.Wrap(err, "failed to create project")
 	}
-	if request.IncludeFolderConversations && settings.CWD != "" {
+	if request.IncludeFolderConversations && request.CWD != "" {
 		_, err = tx.ExecContext(ctx, `INSERT INTO conversation_projects (conversation_id, project_id, created_at)
 			SELECT saved.id, ?, ? FROM conversation_summaries saved
 			JOIN conversation_runner_affinity affinity ON affinity.conversation_id = saved.id
 			WHERE saved.cwd = ? AND affinity.runner_id = ?
-			ON CONFLICT(conversation_id) DO NOTHING`, id, now, settings.CWD, settings.RunnerID)
+			ON CONFLICT(conversation_id) DO NOTHING`, id, now, request.CWD, request.RunnerID)
 		if err != nil {
 			return Project{}, errors.Wrap(err, "failed to add the folder's conversations to the project")
 		}
@@ -93,23 +102,14 @@ func (s *Store) Create(ctx context.Context, request CreateRequest) (Project, err
 	return project, errors.Wrap(tx.Commit(), "failed to save project")
 }
 
-// Update replaces a project's settings. Existing conversations keep their own.
+// Update replaces a project's settings with normalized ones. Existing
+// conversations keep their own.
 func (s *Store) Update(ctx context.Context, id string, settings Settings) (Project, error) {
-	settings, err := settings.Normalize()
+	err := requireProject(s.db.Writer.ExecContext(ctx, `UPDATE projects SET name = ?, runner_id = NULLIF(?, ''), cwd = ?,
+		profile = ?, environment_profile = ?, updated_at = ? WHERE id = ?`,
+		settings.Name, settings.RunnerID, settings.CWD, settings.Profile, settings.EnvironmentProfile, time.Now().UTC(), id))
 	if err != nil {
 		return Project{}, err
-	}
-	result, err := s.db.Writer.ExecContext(ctx, `UPDATE projects SET name = ?, runner_id = NULLIF(?, ''), cwd = ?,
-		profile = ?, environment_profile = ?, updated_at = ? WHERE id = ?`,
-		settings.Name, settings.RunnerID, settings.CWD, settings.Profile, settings.EnvironmentProfile, time.Now().UTC(), id)
-	if err != nil {
-		return Project{}, errors.Wrap(err, "failed to update project")
-	}
-	if count, err := result.RowsAffected(); err != nil || count == 0 {
-		if err != nil {
-			return Project{}, errors.Wrap(err, "failed to inspect the project update")
-		}
-		return Project{}, ErrNotFound
 	}
 	return s.Get(ctx, id)
 }
@@ -134,15 +134,8 @@ func (s *Store) Delete(ctx context.Context, id string) error {
 	if active {
 		return ErrActive
 	}
-	result, err := tx.ExecContext(ctx, "DELETE FROM projects WHERE id = ?", id)
-	if err != nil {
-		return errors.Wrap(err, "failed to delete project")
-	}
-	if count, err := result.RowsAffected(); err != nil || count == 0 {
-		if err != nil {
-			return errors.Wrap(err, "failed to inspect the project deletion")
-		}
-		return ErrNotFound
+	if err := requireProject(tx.ExecContext(ctx, "DELETE FROM projects WHERE id = ?", id)); err != nil {
+		return err
 	}
 	return errors.Wrap(tx.Commit(), "failed to save the project deletion")
 }
@@ -168,46 +161,32 @@ func (s *Store) Assign(ctx context.Context, conversationID, projectID string) er
 		return errors.Wrap(err, "failed to begin changing the conversation's project")
 	}
 	defer tx.Rollback()
-	var saved bool
-	if err := tx.GetContext(ctx, &saved, "SELECT EXISTS(SELECT 1 FROM conversation_summaries WHERE id = ?)", conversationID); err != nil {
+	var family []string
+	if err := tx.SelectContext(ctx, &family, selectFamily, conversationID); err != nil {
 		return errors.Wrap(err, "failed to load the conversation")
 	}
-	if !saved {
+	if len(family) == 0 {
 		return ErrConversationNotFound
 	}
-	if projectID == "" {
-		_, err = tx.ExecContext(ctx, familyCTE+" DELETE FROM conversation_projects WHERE conversation_id IN (SELECT id FROM family)", conversationID)
-	} else {
-		if _, err := get(ctx, tx, projectID); err != nil {
+	for _, id := range family {
+		if projectID != "" {
+			err = Join(ctx, tx, id, projectID)
+		} else {
+			_, err = tx.ExecContext(ctx, "DELETE FROM conversation_projects WHERE conversation_id = ?", id)
+			err = errors.Wrap(err, "failed to remove the conversation from its project")
+		}
+		if err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, familyCTE+` INSERT INTO conversation_projects (conversation_id, project_id, created_at)
-			SELECT id, ?, ? FROM family WHERE TRUE
-			ON CONFLICT(conversation_id) DO UPDATE SET project_id = excluded.project_id, created_at = excluded.created_at
-			WHERE conversation_projects.project_id <> excluded.project_id`, conversationID, projectID, time.Now().UTC())
-	}
-	if err != nil {
-		return errors.Wrap(err, "failed to change the conversation's project")
 	}
 	return errors.Wrap(tx.Commit(), "failed to save the conversation's project")
 }
 
-// Join records a new conversation's project in the caller's transaction, so
-// membership is saved with the admission of its first turn.
+// Join records a conversation's project in the caller's transaction. The
+// conversation may be unsaved, so its first turn's admission can record it.
 func Join(ctx context.Context, tx *sqlx.Tx, conversationID, projectID string) error {
-	result, err := tx.ExecContext(ctx, `INSERT INTO conversation_projects (conversation_id, project_id, created_at)
+	return requireProject(tx.ExecContext(ctx, `INSERT INTO conversation_projects (conversation_id, project_id, created_at)
 		SELECT ?, id, ? FROM projects WHERE id = ?
 		ON CONFLICT(conversation_id) DO UPDATE SET project_id = excluded.project_id`,
-		conversationID, time.Now().UTC(), projectID)
-	if err != nil {
-		return errors.Wrap(err, "failed to add the conversation to its project")
-	}
-	count, err := result.RowsAffected()
-	if err != nil {
-		return errors.Wrap(err, "failed to inspect the conversation's project")
-	}
-	if count == 0 {
-		return ErrNotFound
-	}
-	return nil
+		conversationID, time.Now().UTC(), projectID))
 }

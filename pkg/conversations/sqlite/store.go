@@ -20,9 +20,8 @@ import (
 	"github.com/jingkaihe/kodelet/pkg/types/conversations"
 )
 
-const projectColumn = `(
-	SELECT project_id FROM conversation_projects WHERE conversation_id = conversation_summaries.id
-) AS project_id`
+// projectOf selects the project of a row in conversation_summaries.
+const projectOf = `(SELECT project_id FROM conversation_projects WHERE conversation_id = conversation_summaries.id)`
 
 // Store implements ConversationStore using SQLite database
 type Store struct {
@@ -197,7 +196,7 @@ func (s *Store) LoadMetadata(ctx context.Context, id string) (map[string]any, er
 func (s *Store) LoadSummary(ctx context.Context, id string) (conversations.ConversationSummary, error) {
 	var summary dbConversationSummary
 	err := s.db.Reader.GetContext(ctx, &summary, `SELECT id, cwd, message_count, first_message, summary, provider,
-		metadata, usage, created_at, updated_at, `+projectColumn+` FROM conversation_summaries WHERE id = ?`, id)
+		metadata, usage, created_at, updated_at, `+projectOf+` AS project_id FROM conversation_summaries WHERE id = ?`, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return conversations.ConversationSummary{}, errors.Wrapf(conversations.ErrConversationNotFound, "%s", id)
 	}
@@ -405,19 +404,8 @@ func (s *Store) Query(ctx context.Context, options conversations.QueryOptions) (
 		args["runner_id"] = options.RunnerID
 	}
 
-	switch options.ProjectID {
-	case "":
-	case projects.Unassigned:
-		conditions = append(conditions, `NOT EXISTS (
-			SELECT 1 FROM conversation_projects membership
-			WHERE membership.conversation_id = conversation_summaries.id
-		)`)
-	default:
-		conditions = append(conditions, `EXISTS (
-			SELECT 1 FROM conversation_projects membership
-			WHERE membership.conversation_id = conversation_summaries.id
-				AND membership.project_id = :project_id
-		)`)
+	if options.ProjectID != "" {
+		conditions = append(conditions, "COALESCE("+projectOf+", '"+projects.Unassigned+"') = :project_id")
 		args["project_id"] = options.ProjectID
 	}
 
@@ -459,7 +447,7 @@ func (s *Store) Query(ctx context.Context, options conversations.QueryOptions) (
 	}
 
 	baseQuery := with + `SELECT id, cwd, message_count, first_message, summary, provider,
-		metadata, usage, created_at, updated_at, ` + projectColumn + `, ` + searchColumns + `
+		metadata, usage, created_at, updated_at, ` + projectOf + ` AS project_id, ` + searchColumns + `
 		FROM ` + from + where + " ORDER BY " + orderBy
 
 	if options.Limit > 0 {

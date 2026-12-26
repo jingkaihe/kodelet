@@ -264,23 +264,25 @@ func TestStoreProjectFollowsForkAndDelete(t *testing.T) {
 	// Saving a running conversation must not undo a change made meanwhile.
 	require.NoError(t, projectStore.Assign(ctx, source.ID, ""))
 	require.NoError(t, store.Save(ctx, source))
-	require.NoError(t, projectStore.Assign(ctx, source.ID, project.ID))
+	summary, err = store.LoadSummary(ctx, source.ID)
+	require.NoError(t, err)
+	assert.Empty(t, summary.ProjectID)
 
-	for filter, want := range map[string][]string{
-		"":                  {forked.ID, "other", source.ID},
-		project.ID:          {forked.ID, source.ID},
-		projects.Unassigned: {"other"},
+	for filter, want := range map[string]map[string]string{
+		"":                  {forked.ID: project.ID, "other": "", source.ID: ""},
+		project.ID:          {forked.ID: project.ID},
+		projects.Unassigned: {"other": "", source.ID: ""},
 	} {
 		result, err := store.Query(ctx, conversations.QueryOptions{ProjectID: filter, Limit: 1})
 		require.NoError(t, err)
 		assert.Equal(t, len(want), result.Total, "the total counts every page")
 		result, err = store.Query(ctx, conversations.QueryOptions{ProjectID: filter})
 		require.NoError(t, err)
-		ids := make([]string, 0, len(result.ConversationSummaries))
+		found := make(map[string]string)
 		for _, summary := range result.ConversationSummaries {
-			ids = append(ids, summary.ID)
+			found[summary.ID] = summary.ProjectID
 		}
-		assert.ElementsMatch(t, want, ids)
+		assert.Equal(t, want, found)
 	}
 
 	require.NoError(t, store.Delete(ctx, forked.ID))

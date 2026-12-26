@@ -1,26 +1,29 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import type { ComponentProps } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { sampleProjectConversations, sampleProjects, sampleRunners } from '../../stories/fixtures';
-import type { AuthPrincipal, Conversation } from '../../types';
+import type { Conversation } from '../../types';
 import ChatSidebar, { ConversationSearchDialog, groupConversations } from './ChatSidebar';
 
-const renderSidebar = (authPrincipal?: AuthPrincipal | null) =>
-  render(
-    <div className="h-screen w-[320px]">
-      <ChatSidebar
-        activeConversationId={null}
-        authPrincipal={authPrincipal}
-        conversations={[]}
-        loading={false}
-        onDeleteConversation={vi.fn()}
-        onForkConversation={vi.fn()}
-        onNewChat={vi.fn()}
-        onSearch={vi.fn()}
-        onSelectConversation={vi.fn()}
-      />
-    </div>
-  );
+const sidebarProps = () => ({
+  activeConversationId: null,
+  conversations: [],
+  loading: false,
+  projects: [],
+  runners: [],
+  onDeleteConversation: vi.fn(),
+  onForkConversation: vi.fn(),
+  onLoadOlderProjectChats: vi.fn(),
+  onNewChat: vi.fn(),
+  onNewChatWith: vi.fn(),
+  onProjectDialog: vi.fn(),
+  onSearch: vi.fn(),
+  onSelectConversation: vi.fn(),
+});
+
+const renderSidebar = (overrides: Partial<ComponentProps<typeof ChatSidebar>> = {}) =>
+  render(<ChatSidebar {...sidebarProps()} {...overrides} />);
 
 describe('ChatSidebar hierarchy', () => {
   const conversation = (id: string, parent?: string, day = 1): Conversation => ({
@@ -31,14 +34,6 @@ describe('ChatSidebar hierarchy', () => {
     updatedAt: `2026-09-${String(day).padStart(2, '0')}T00:00:00Z`,
     messageCount: 1,
     metadata: parent ? { parent_conversation_id: parent } : undefined,
-  });
-  const callbacks = () => ({
-    loading: false,
-    onDeleteConversation: vi.fn(),
-    onForkConversation: vi.fn(),
-    onNewChat: vi.fn(),
-    onSearch: vi.fn(),
-    onSelectConversation: vi.fn(),
   });
 
   it('orders trees by descendant activity and groups children under the root workspace', () => {
@@ -139,12 +134,10 @@ describe('ChatSidebar hierarchy', () => {
   });
 
   it('offers Start fresh chat only when the page supports it', () => {
-    const props = callbacks();
+    const props = sidebarProps();
     const onNewChatFromConversation = vi.fn();
     const conversations = [conversation('saved')];
-    const { rerender } = render(
-      <ChatSidebar {...props} activeConversationId={null} conversations={conversations} />
-    );
+    const { rerender } = render(<ChatSidebar {...props} conversations={conversations} />);
     fireEvent.click(screen.getByRole('button', { name: 'More actions for saved' }));
     expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
       'Copy',
@@ -154,7 +147,6 @@ describe('ChatSidebar hierarchy', () => {
     rerender(
       <ChatSidebar
         {...props}
-        activeConversationId={null}
         conversations={conversations}
         onNewChatFromConversation={onNewChatFromConversation}
       />
@@ -170,7 +162,7 @@ describe('ChatSidebar hierarchy', () => {
   });
 
   it('preserves child selection, running indicators and per-conversation actions', () => {
-    const props = callbacks();
+    const props = sidebarProps();
     render(
       <ChatSidebar
         {...props}
@@ -207,7 +199,7 @@ describe('ChatSidebar hierarchy', () => {
   });
 
   it('keeps whole trees together at Show more boundaries and reveals active descendants', () => {
-    const props = callbacks();
+    const props = sidebarProps();
     const conversations = [
       ...Array.from({ length: 9 }, (_, index) => conversation(`recent-${index}`, undefined, 9)),
       conversation('parent', undefined, 8),
@@ -216,9 +208,7 @@ describe('ChatSidebar hierarchy', () => {
       conversation('last-parent', undefined, 2),
       conversation('last-child', 'last-parent'),
     ];
-    const { rerender } = render(
-      <ChatSidebar {...props} activeConversationId={null} conversations={conversations} />
-    );
+    const { rerender } = render(<ChatSidebar {...props} conversations={conversations} />);
     expect(screen.getAllByTestId(/^conversation-row-/)).toHaveLength(13);
     expect(screen.getByTestId('conversation-row-child-2')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Show 10 more' }));
@@ -236,23 +226,11 @@ describe('ChatSidebar hierarchy', () => {
 describe('ChatSidebar projects', () => {
   const renderProjects = () => {
     const props = {
+      ...sidebarProps(),
       activeConversationId: 'apple-pay',
       conversations: sampleProjectConversations,
-      loading: false,
       projects: sampleProjects,
       runners: sampleRunners,
-      onChangeProject: vi.fn(),
-      onCreateProject: vi.fn(),
-      onDeleteConversation: vi.fn(),
-      onDeleteProject: vi.fn(),
-      onForkConversation: vi.fn(),
-      onLoadOlderProjectChats: vi.fn(),
-      onNewChat: vi.fn(),
-      onNewFolderChat: vi.fn(),
-      onNewProjectChat: vi.fn(),
-      onOpenProjectSettings: vi.fn(),
-      onSearch: vi.fn(),
-      onSelectConversation: vi.fn(),
     };
     render(<ChatSidebar {...props} />);
     return props;
@@ -270,20 +248,30 @@ describe('ChatSidebar projects', () => {
     expect(screen.getByRole('heading', { name: 'Other chats' })).toBeVisible();
     const projectMenu = screen.getByRole('button', { name: 'More actions for Webshop' });
     menuItem(projectMenu, 'New chat');
-    expect(props.onNewProjectChat).toHaveBeenCalledWith(webshop);
+    expect(props.onNewChatWith).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        projectId: webshop.id,
+        runnerId: webshop.runnerId,
+        cwd: webshop.cwd,
+        profile: webshop.profile,
+        environmentProfile: webshop.environmentProfile,
+      })
+    );
     menuItem(projectMenu, 'Project settings');
-    expect(props.onOpenProjectSettings).toHaveBeenCalledWith(webshop);
     menuItem(projectMenu, 'Delete project');
-    expect(props.onDeleteProject).toHaveBeenCalledWith(webshop);
 
     const gpuFolder = screen.getAllByRole('button', { name: 'More actions for scripts' })[1];
     const folder = { runnerId: 'runner-gpu', cwd: '/home/me/scripts' };
     menuItem(gpuFolder, 'New chat');
-    expect(props.onNewFolderChat).toHaveBeenCalledWith(folder);
+    expect(props.onNewChatWith).toHaveBeenLastCalledWith(folder);
     menuItem(gpuFolder, 'Create project from folder');
-    expect(props.onCreateProject).toHaveBeenCalledWith(folder);
     fireEvent.click(screen.getByRole('button', { name: 'New project' }));
-    expect(props.onCreateProject).toHaveBeenLastCalledWith();
+    expect(props.onProjectDialog.mock.calls).toEqual([
+      [{ kind: 'settings', project: webshop }],
+      [{ kind: 'delete', project: webshop }],
+      [{ kind: 'create', settings: { ...folder, name: 'scripts' } }],
+      [{ kind: 'create' }],
+    ]);
   });
 
   it('moves a chat with its children, so a child has no project action', () => {
@@ -295,9 +283,10 @@ describe('ChatSidebar projects', () => {
       screen.getByRole('button', { name: 'More actions for Add Apple Pay to checkout' }),
       'Change project'
     );
-    expect(props.onChangeProject).toHaveBeenCalledWith(
-      expect.objectContaining({ id: 'apple-pay' })
-    );
+    expect(props.onProjectDialog).toHaveBeenCalledExactlyOnceWith({
+      kind: 'assign',
+      conversation: expect.objectContaining({ id: 'apple-pay' }),
+    });
   });
 
   it('counts chats that are too old for the list and loads them on request', () => {
@@ -319,21 +308,7 @@ describe('ChatSidebar account menu', () => {
 
     expect(screen.queryByRole('button', { name: /account menu/i })).not.toBeInTheDocument();
 
-    rerender(
-      <div className="h-screen w-[320px]">
-        <ChatSidebar
-          activeConversationId={null}
-          authPrincipal={{ id: 'token', roles: ['admin'] }}
-          conversations={[]}
-          loading={false}
-          onDeleteConversation={vi.fn()}
-          onForkConversation={vi.fn()}
-          onNewChat={vi.fn()}
-          onSearch={vi.fn()}
-          onSelectConversation={vi.fn()}
-        />
-      </div>
-    );
+    rerender(<ChatSidebar {...sidebarProps()} authPrincipal={{ id: 'token', roles: ['admin'] }} />);
 
     expect(screen.queryByRole('button', { name: /account menu/i })).not.toBeInTheDocument();
   });
@@ -341,12 +316,14 @@ describe('ChatSidebar account menu', () => {
   it('shows the abbreviated user name and a Lucide sign-out action', async () => {
     const user = userEvent.setup();
     renderSidebar({
-      id: 'https://issuer.example.com|jingkai-he',
-      issuer: 'https://issuer.example.com',
-      subject: 'jingkai-he',
-      name: 'Jingkai He',
-      email: 'jingkai@example.com',
-      roles: ['user'],
+      authPrincipal: {
+        id: 'https://issuer.example.com|jingkai-he',
+        issuer: 'https://issuer.example.com',
+        subject: 'jingkai-he',
+        name: 'Jingkai He',
+        email: 'jingkai@example.com',
+        roles: ['user'],
+      },
     });
 
     const accountButton = screen.getByRole('button', {
@@ -372,28 +349,16 @@ describe('ChatSidebar provider settings', () => {
   it('shows provider settings inside the administrator account menu', async () => {
     const user = userEvent.setup();
     const onOpenProviderSettings = vi.fn();
-    render(
-      <div className="h-screen w-[320px]">
-        <ChatSidebar
-          activeConversationId={null}
-          authPrincipal={{
-            id: 'https://issuer.example.com|admin',
-            issuer: 'https://issuer.example.com',
-            subject: 'admin',
-            name: 'Admin User',
-            roles: ['admin'],
-          }}
-          conversations={[]}
-          loading={false}
-          onDeleteConversation={vi.fn()}
-          onForkConversation={vi.fn()}
-          onNewChat={vi.fn()}
-          onOpenProviderSettings={onOpenProviderSettings}
-          onSearch={vi.fn()}
-          onSelectConversation={vi.fn()}
-        />
-      </div>
-    );
+    renderSidebar({
+      authPrincipal: {
+        id: 'https://issuer.example.com|admin',
+        issuer: 'https://issuer.example.com',
+        subject: 'admin',
+        name: 'Admin User',
+        roles: ['admin'],
+      },
+      onOpenProviderSettings,
+    });
 
     expect(screen.queryByRole('menuitem', { name: 'Provider settings' })).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Admin User account menu' }));
@@ -406,28 +371,16 @@ describe('ChatSidebar provider settings', () => {
 
   it('does not expose server provider credentials to non-admin users', async () => {
     const user = userEvent.setup();
-    render(
-      <div className="h-screen w-[320px]">
-        <ChatSidebar
-          activeConversationId={null}
-          authPrincipal={{
-            id: 'https://issuer.example.com|user',
-            issuer: 'https://issuer.example.com',
-            subject: 'user',
-            name: 'Regular User',
-            roles: ['user'],
-          }}
-          conversations={[]}
-          loading={false}
-          onDeleteConversation={vi.fn()}
-          onForkConversation={vi.fn()}
-          onNewChat={vi.fn()}
-          onOpenProviderSettings={vi.fn()}
-          onSearch={vi.fn()}
-          onSelectConversation={vi.fn()}
-        />
-      </div>
-    );
+    renderSidebar({
+      authPrincipal: {
+        id: 'https://issuer.example.com|user',
+        issuer: 'https://issuer.example.com',
+        subject: 'user',
+        name: 'Regular User',
+        roles: ['user'],
+      },
+      onOpenProviderSettings: vi.fn(),
+    });
 
     await user.click(screen.getByRole('button', { name: 'Regular User account menu' }));
     expect(screen.queryByRole('menuitem', { name: 'Provider settings' })).not.toBeInTheDocument();
@@ -445,20 +398,7 @@ describe('ChatSidebar conversation actions', () => {
 
   it('delegates search to a dialog trigger in the header', () => {
     const onSearch = vi.fn();
-    render(
-      <div className="h-screen w-[320px]">
-        <ChatSidebar
-          activeConversationId={null}
-          conversations={[]}
-          loading={false}
-          onDeleteConversation={vi.fn()}
-          onForkConversation={vi.fn()}
-          onNewChat={vi.fn()}
-          onSearch={onSearch}
-          onSelectConversation={vi.fn()}
-        />
-      </div>
-    );
+    renderSidebar({ onSearch });
 
     expect(
       screen.queryByRole('searchbox', { name: 'Search conversations' })
@@ -472,20 +412,7 @@ describe('ChatSidebar conversation actions', () => {
   });
 
   it('keeps the composer icon and workspace filtering out of the sidebar', () => {
-    render(
-      <div className="h-screen w-[320px]">
-        <ChatSidebar
-          activeConversationId={null}
-          conversations={[]}
-          loading={false}
-          onDeleteConversation={vi.fn()}
-          onForkConversation={vi.fn()}
-          onNewChat={vi.fn()}
-          onSearch={vi.fn()}
-          onSelectConversation={vi.fn()}
-        />
-      </div>
-    );
+    renderSidebar();
 
     expect(screen.getByTestId('sidebar-new-chat-button').querySelector('svg')).toHaveClass(
       'lucide-square-pen'
@@ -581,20 +508,12 @@ describe('ConversationSearchDialog', () => {
         cwd: '/workspace/b',
       },
     ];
-    const props = {
-      conversations,
-      loading: false,
-      onDeleteConversation: vi.fn(),
-      onForkConversation: vi.fn(),
-      onNewChat: vi.fn(),
-      onSearch: vi.fn(),
-      onSelectConversation: vi.fn(),
-    };
-    const { rerender } = render(<ChatSidebar activeConversationId={null} {...props} />);
+    const props = { ...sidebarProps(), conversations };
+    const { rerender } = render(<ChatSidebar {...props} />);
 
     expect(screen.queryByText('Beta conversation')).not.toBeInTheDocument();
 
-    rerender(<ChatSidebar activeConversationId="conv-b" {...props} />);
+    rerender(<ChatSidebar {...props} activeConversationId="conv-b" />);
 
     await waitFor(() => expect(screen.getByText('Beta conversation')).toBeInTheDocument());
   });

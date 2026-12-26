@@ -314,11 +314,10 @@ class ApiService {
 
   /** Moves a conversation, and those started below it, to a project or out of one. */
   async setConversationProject(conversationId: string, projectId: string | null): Promise<void> {
-    await this.request(`/api/conversations/${encodeURIComponent(conversationId)}/project`, {
-      ...(projectId
-        ? { method: 'PUT', body: JSON.stringify({ projectId }) }
-        : { method: 'DELETE' }),
-    });
+    await this.request(
+      `/api/conversations/${encodeURIComponent(conversationId)}/project`,
+      projectId ? { method: 'PUT', body: JSON.stringify({ projectId }) } : { method: 'DELETE' }
+    );
   }
 
   async getRunners(): Promise<RunnerListResponse> {

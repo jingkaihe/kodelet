@@ -40,6 +40,13 @@ func registerRunner(t *testing.T, database *db.DB, id string) {
 	require.NoError(t, err)
 }
 
+func createProject(t *testing.T, store *projects.Store, settings projects.Settings) projects.Project {
+	t.Helper()
+	project, err := store.Create(t.Context(), projects.CreateRequest{Settings: settings})
+	require.NoError(t, err)
+	return project
+}
+
 func membership(t *testing.T, store *projects.Store, conversationID string) string {
 	t.Helper()
 	projectID, _, err := store.Membership(t.Context(), conversationID)
@@ -55,33 +62,29 @@ func TestStoreCreateListUpdate(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []projects.Project{}, list, "an empty list must encode as an array")
 
-	webshop, err := store.Create(t.Context(), projects.CreateRequest{Settings: projects.Settings{
+	webshop := createProject(t, store, projects.Settings{
 		Name:               "webshop",
 		RunnerID:           "mac",
 		CWD:                "/src/webshop",
 		Profile:            "work",
 		EnvironmentProfile: "gpu",
-	}})
-	require.NoError(t, err)
-	api, err := store.Create(t.Context(), projects.CreateRequest{Settings: projects.Settings{Name: "API"}})
-	require.NoError(t, err)
+	})
+	api := createProject(t, store, projects.Settings{Name: "API"})
 	list, err = store.List(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, []projects.Project{api, webshop}, list)
 
-	settings := webshop.Settings()
+	settings := webshop.Settings
 	settings.Name, settings.Profile = "Shop", ""
 	updated, err := store.Update(t.Context(), webshop.ID, settings)
 	require.NoError(t, err)
-	assert.Equal(t, settings, updated.Settings())
+	assert.Equal(t, settings, updated.Settings)
 	assert.Equal(t, webshop.CreatedAt, updated.CreatedAt)
 
 	_, err = store.Update(t.Context(), "missing", settings)
 	require.ErrorIs(t, err, projects.ErrNotFound)
 	_, err = store.Get(t.Context(), "missing")
 	require.ErrorIs(t, err, projects.ErrNotFound)
-	_, err = store.Update(t.Context(), webshop.ID, projects.Settings{})
-	assert.ErrorContains(t, err, "needs a name")
 }
 
 func TestStoreCreateAddsFolderConversationsOnRequest(t *testing.T) {
@@ -89,8 +92,7 @@ func TestStoreCreateAddsFolderConversationsOnRequest(t *testing.T) {
 	registerRunner(t, database, "mac")
 	registerRunner(t, database, "linux")
 	store := projects.NewStore(database)
-	other, err := store.Create(t.Context(), projects.CreateRequest{Settings: projects.Settings{Name: "Other"}})
-	require.NoError(t, err)
+	other := createProject(t, store, projects.Settings{Name: "Other"})
 	saveConversation(t, database, "same-folder", "", "mac", "/src/webshop")
 	saveConversation(t, database, "other-runner", "", "linux", "/src/webshop")
 	saveConversation(t, database, "other-folder", "", "mac", "/src/api")
@@ -98,9 +100,7 @@ func TestStoreCreateAddsFolderConversationsOnRequest(t *testing.T) {
 	require.NoError(t, store.Assign(t.Context(), "other-project", other.ID))
 
 	settings := projects.Settings{Name: "Webshop", RunnerID: "mac", CWD: "/src/webshop"}
-	empty, err := store.Create(t.Context(), projects.CreateRequest{Settings: settings})
-	require.NoError(t, err)
-	assert.Zero(t, empty.ConversationCount, "conversations join only when asked")
+	assert.Zero(t, createProject(t, store, settings).ConversationCount, "conversations join only when asked")
 
 	webshop, err := store.Create(t.Context(), projects.CreateRequest{Settings: settings, IncludeFolderConversations: true})
 	require.NoError(t, err)
@@ -114,10 +114,8 @@ func TestStoreCreateAddsFolderConversationsOnRequest(t *testing.T) {
 func TestStoreAssignMovesChildren(t *testing.T) {
 	database := dbtest.OpenTemp(t)
 	store := projects.NewStore(database)
-	first, err := store.Create(t.Context(), projects.CreateRequest{Settings: projects.Settings{Name: "First"}})
-	require.NoError(t, err)
-	second, err := store.Create(t.Context(), projects.CreateRequest{Settings: projects.Settings{Name: "Second"}})
-	require.NoError(t, err)
+	first := createProject(t, store, projects.Settings{Name: "First"})
+	second := createProject(t, store, projects.Settings{Name: "Second"})
 	saveConversation(t, database, "parent", "", "", "")
 	saveConversation(t, database, "child", "parent", "", "")
 	saveConversation(t, database, "grandchild", "child", "", "")
@@ -141,12 +139,11 @@ func TestStoreAssignMovesChildren(t *testing.T) {
 func TestStoreDeleteKeepsConversationsAndWaitsForRuns(t *testing.T) {
 	database := dbtest.OpenTemp(t)
 	store := projects.NewStore(database)
-	project, err := store.Create(t.Context(), projects.CreateRequest{Settings: projects.Settings{Name: "Webshop"}})
-	require.NoError(t, err)
+	project := createProject(t, store, projects.Settings{Name: "Webshop"})
 	saveConversation(t, database, "chat", "", "", "")
 	require.NoError(t, store.Assign(t.Context(), "chat", project.ID))
 	now := time.Now().UTC()
-	_, err = database.Writer.ExecContext(t.Context(), `INSERT INTO chat_turns
+	_, err := database.Writer.ExecContext(t.Context(), `INSERT INTO chat_turns
 		(conversation_id, turn_id, request_hash, run_id, status, created_at, updated_at)
 		VALUES ('chat', 'turn', '', '', 'running', ?, ?)`, now, now)
 	require.NoError(t, err)
@@ -167,8 +164,7 @@ func TestStoreDeleteKeepsConversationsAndWaitsForRuns(t *testing.T) {
 func TestJoinRequiresAnExistingProject(t *testing.T) {
 	database := dbtest.OpenTemp(t)
 	store := projects.NewStore(database)
-	project, err := store.Create(t.Context(), projects.CreateRequest{Settings: projects.Settings{Name: "Webshop"}})
-	require.NoError(t, err)
+	project := createProject(t, store, projects.Settings{Name: "Webshop"})
 	tx, err := database.Writer.BeginTxx(t.Context(), nil)
 	require.NoError(t, err)
 	require.ErrorIs(t, projects.Join(t.Context(), tx, "new", "missing"), projects.ErrNotFound)

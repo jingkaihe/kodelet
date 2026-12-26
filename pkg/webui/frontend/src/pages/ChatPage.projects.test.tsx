@@ -30,8 +30,6 @@ const project = (overrides: Partial<Project>): Project => ({
   profile: 'anthropic',
   environmentProfile: 'node',
   conversationCount: 1,
-  createdAt: '2026-01-01T00:00:00Z',
-  updatedAt: '2026-01-01T00:00:00Z',
   ...overrides,
 });
 
@@ -42,6 +40,13 @@ const checkout = project({ id: 'checkout', name: 'Checkout', profile: 'restricte
 const openMenuItem = (menu: string, item: string) => {
   fireEvent.click(screen.getByRole('button', { name: menu }));
   fireEvent.click(screen.getByRole('menuitem', { name: item }));
+};
+
+const openProjectChat = async () => {
+  render(<ChatPage />);
+  await flushAsyncUpdates();
+  openMenuItem('More actions for Webshop', 'New chat');
+  await flushAsyncUpdates();
 };
 
 const startAndSend = async () => {
@@ -66,10 +71,7 @@ describe('ChatPage projects', () => {
   it("starts a chat with the project's defaults and lists it in the project", async () => {
     // Keep the turn running: the chat is listed before the server has saved it.
     captureSubmittedStreams();
-    render(<ChatPage />);
-    await flushAsyncUpdates();
-    openMenuItem('More actions for Webshop', 'New chat');
-    await flushAsyncUpdates();
+    await openProjectChat();
 
     expect(screen.getByLabelText('Project')).toHaveTextContent('Webshop');
     expect(screen.getByLabelText('Profile')).toHaveTextContent('anthropic');
@@ -89,10 +91,7 @@ describe('ChatPage projects', () => {
   });
 
   it('states settings cleared for one chat, so the project cannot fill them in again', async () => {
-    render(<ChatPage />);
-    await flushAsyncUpdates();
-    openMenuItem('More actions for Webshop', 'New chat');
-    await flushAsyncUpdates();
+    await openProjectChat();
     fireEvent.change(screen.getByLabelText('Runner profile'), { target: { value: '' } });
     fireEvent.change(screen.getByLabelText('Working directory'), { target: { value: '' } });
     await flushAsyncUpdates();
@@ -106,10 +105,7 @@ describe('ChatPage projects', () => {
   });
 
   it("applies the project's folder and runner profile only on its runner", async () => {
-    render(<ChatPage />);
-    await flushAsyncUpdates();
-    openMenuItem('More actions for Webshop', 'New chat');
-    await flushAsyncUpdates();
+    await openProjectChat();
     selectNewChatOption('Environment', 'runner-2');
     await flushAsyncUpdates();
     expect(screen.getByLabelText('Working directory')).toHaveValue('');
@@ -133,10 +129,7 @@ describe('ChatPage projects', () => {
   });
 
   it('resolves the profile again when only the project changes', async () => {
-    render(<ChatPage />);
-    await flushAsyncUpdates();
-    openMenuItem('More actions for Webshop', 'New chat');
-    await flushAsyncUpdates();
+    await openProjectChat();
     selectNewChatOption('Project', 'checkout');
     await flushAsyncUpdates();
 
@@ -167,10 +160,7 @@ describe('ChatPage projects', () => {
   });
 
   it('forgets the project of an unsent chat once it is deleted', async () => {
-    render(<ChatPage />);
-    await flushAsyncUpdates();
-    openMenuItem('More actions for Webshop', 'New chat');
-    await flushAsyncUpdates();
+    await openProjectChat();
     fireEvent.click(screen.getByRole('button', { name: 'Start' }));
     await flushAsyncUpdates();
     mockGetProjects.mockResolvedValue([checkout]);
@@ -246,8 +236,9 @@ describe('ChatPage projects', () => {
     mockGetProjects.mockResolvedValue([{ ...webshop, conversationCount: 2 }]);
     const recent = makeConversation('recent', { summary: 'Recent chat', projectId: 'webshop' });
     const older = makeConversation('older', { summary: 'Older chat', projectId: 'webshop' });
-    mockGetConversations.mockImplementation(async (filters) =>
-      conversationList(filters.projectId === 'webshop' ? [recent, older] : [recent])
+    // Returns the older chat only to a request for more than the one already listed.
+    mockGetConversations.mockImplementation(async ({ projectId, limit }) =>
+      conversationList(projectId === 'webshop' && limit > 100 ? [recent, older] : [recent])
     );
     render(<ChatPage />);
     await flushAsyncUpdates();

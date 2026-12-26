@@ -12,27 +12,23 @@ import {
   X,
 } from 'lucide-react';
 import React from 'react';
+import type { ChatContextSeed } from '../../features/chat/useChatSettings';
 import { trapTabFocus } from '../../features/chat/useDialogFocus';
 import type { AuthPrincipal, Conversation, Project, Runner } from '../../types';
 import { cn, getConversationTimestamp, runnerName, truncateText } from '../../utils';
 import KodeletBrand from '../KodeletBrand';
 import Spinner from '../Spinner';
 import ThemePicker from '../ThemePicker';
+import type { ProjectDialogRequest } from './ProjectDialogs';
 
 const DEFAULT_VISIBLE_CONVERSATIONS_PER_GROUP = 10;
 const VISIBLE_CONVERSATIONS_STEP = 10;
 
-/** A runner's folder, which can become a project. */
-export interface ConversationFolder {
-  runnerId?: string;
-  cwd: string;
-}
-
 interface ChatSidebarProps {
   authPrincipal?: AuthPrincipal | null;
   conversations: Conversation[];
-  projects?: Project[];
-  runners?: Runner[];
+  projects: Project[];
+  runners: Runner[];
   activeConversationId: string | null;
   loading: boolean;
   disabled?: boolean;
@@ -47,15 +43,11 @@ interface ChatSidebarProps {
   /** Starts a new chat with the conversation's workspace and model settings. */
   onNewChatFromConversation?: (conversationId: string) => void;
   onDeleteConversation: (conversationId: string) => void;
-  /** Project actions; without them the sidebar offers no way to change projects. */
-  onCreateProject?: (folder?: ConversationFolder) => void;
-  onOpenProjectSettings?: (project: Project) => void;
-  onDeleteProject?: (project: Project) => void;
-  onNewProjectChat?: (project: Project) => void;
-  onNewFolderChat?: (folder: ConversationFolder) => void;
-  onChangeProject?: (conversation: Conversation) => void;
+  /** Starts a new chat in a project or folder. */
+  onNewChatWith: (seed: ChatContextSeed) => void;
+  onProjectDialog: (request: ProjectDialogRequest) => void;
   /** Lists a project's chats that are too old for the recent list. */
-  onLoadOlderProjectChats?: (projectId: string) => void;
+  onLoadOlderProjectChats: (projectId: string) => void;
   searchActive?: boolean;
 }
 
@@ -437,7 +429,7 @@ type SidebarConversation = Conversation & {
 interface ConversationGroup {
   key: string;
   project?: Project;
-  folder?: ConversationFolder;
+  folder?: { runnerId?: string; cwd: string };
   title: string;
   path?: string;
   conversations: SidebarConversation[];
@@ -449,11 +441,14 @@ const conversationRunnerId = (conversation: Conversation): string => {
   return (typeof saved === 'string' ? saved : conversation.runnerId)?.trim() || '';
 };
 
-export const folderName = (path: string): string =>
+const folderName = (path: string): string =>
   path
     .split(/[\\/]+/)
     .filter(Boolean)
     .pop() || path;
+
+const byLatestActivity = (left: ConversationGroup, right: ConversationGroup) =>
+  right.latestActivity - left.latestActivity;
 
 /** Groups conversations by project, then the others by runner and folder. */
 export const groupConversations = (
@@ -580,8 +575,6 @@ export const groupConversations = (
   }
 
   // Sorting is stable, so projects without chats keep the server's name order.
-  const byLatestActivity = (left: ConversationGroup, right: ConversationGroup) =>
-    right.latestActivity - left.latestActivity;
   return [
     ...Array.from(projectGroups.values()).sort(byLatestActivity),
     ...Array.from(folderGroups.values()).sort(byLatestActivity),
@@ -612,10 +605,6 @@ const isGroupExpandedByDefault = (
   group.key === defaultGroupKey ||
   group.conversations.some((conversation) => conversation.id === activeConversationId);
 
-// Stable defaults: a new array would regroup the conversations on every render.
-const NO_PROJECTS: Project[] = [];
-const NO_RUNNERS: Runner[] = [];
-
 interface SidebarMenuItem {
   label: string;
   danger?: boolean;
@@ -623,14 +612,11 @@ interface SidebarMenuItem {
   onSelect: () => void;
 }
 
-const menuItems = (items: (SidebarMenuItem | false | undefined | null | '')[]): SidebarMenuItem[] =>
-  items.filter((item) => Boolean(item)) as SidebarMenuItem[];
-
 const ChatSidebar: React.FC<ChatSidebarProps> = ({
   authPrincipal,
   conversations,
-  projects = NO_PROJECTS,
-  runners = NO_RUNNERS,
+  projects,
+  runners,
   activeConversationId,
   loading,
   disabled = false,
@@ -644,12 +630,8 @@ const ChatSidebar: React.FC<ChatSidebarProps> = ({
   onForkConversation,
   onNewChatFromConversation,
   onDeleteConversation,
-  onCreateProject,
-  onOpenProjectSettings,
-  onDeleteProject,
-  onNewProjectChat,
-  onNewFolderChat,
-  onChangeProject,
+  onNewChatWith,
+  onProjectDialog,
   onLoadOlderProjectChats,
   searchActive = false,
 }) => {
@@ -695,10 +677,7 @@ const ChatSidebar: React.FC<ChatSidebarProps> = ({
   const projectGroups = groupedConversations.filter((group) => group.project);
   const folderGroups = groupedConversations.filter((group) => !group.project);
   // The most recently used group starts open.
-  const defaultGroupKey = groupedConversations.reduce<ConversationGroup | undefined>(
-    (latest, group) => (latest && latest.latestActivity >= group.latestActivity ? latest : group),
-    undefined
-  )?.key;
+  const defaultGroupKey = [...groupedConversations].sort(byLatestActivity)[0]?.key;
 
   React.useEffect(() => {
     setExpandedGroups((currentState) => {
@@ -767,78 +746,98 @@ const ChatSidebar: React.FC<ChatSidebarProps> = ({
     ) : null
   );
 
-  const toggleMenu = (key: string) => {
-    setAccountMenuOpen(false);
-    setOpenMenu((current) => (current === key ? null : key));
-  };
+  const renderActions = (key: string, name: string, items: SidebarMenuItem[]) => (
+    <div className="conversation-actions">
+      <button
+        aria-expanded={openMenu === key}
+        aria-haspopup="menu"
+        aria-label={`More actions for ${name}`}
+        className="conversation-link-more-button"
+        disabled={disabled}
+        onClick={() => {
+          setAccountMenuOpen(false);
+          setOpenMenu((current) => (current === key ? null : key));
+        }}
+        type="button"
+      >
+        <span className="conversation-link-more">•••</span>
+      </button>
 
-  const renderMenu = (items: SidebarMenuItem[]) => (
-    <div className="conversation-action-menu" role="menu">
-      {items.map(({ label, danger, disabled: itemDisabled, onSelect }) => (
-        <button
-          className={cn('conversation-action-menu-item', danger && 'danger')}
-          disabled={itemDisabled}
-          key={label}
-          onClick={() => {
-            setOpenMenu(null);
-            onSelect();
-          }}
-          role="menuitem"
-          type="button"
-        >
-          {label}
-        </button>
-      ))}
+      {openMenu === key ? (
+        <div className="conversation-action-menu" role="menu">
+          {items.map(({ label, danger, disabled: itemDisabled, onSelect }) => (
+            <button
+              className={cn('conversation-action-menu-item', danger && 'danger')}
+              disabled={itemDisabled}
+              key={label}
+              onClick={() => {
+                setOpenMenu(null);
+                onSelect();
+              }}
+              role="menuitem"
+              type="button"
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 
-  const groupMenuItems = ({ project, folder }: ConversationGroup): SidebarMenuItem[] => {
+  const groupMenuItems = ({ project, folder, title }: ConversationGroup): SidebarMenuItem[] => {
     if (project) {
-      return menuItems([
-        onNewProjectChat && { label: 'New chat', onSelect: () => onNewProjectChat(project) },
-        onOpenProjectSettings && {
-          label: 'Project settings',
-          onSelect: () => onOpenProjectSettings(project),
+      return [
+        {
+          label: 'New chat',
+          onSelect: () => onNewChatWith({ ...project, projectId: project.id }),
         },
-        onDeleteProject && {
+        {
+          label: 'Project settings',
+          onSelect: () => onProjectDialog({ kind: 'settings', project }),
+        },
+        {
           label: 'Delete project',
           danger: true,
-          onSelect: () => onDeleteProject(project),
+          onSelect: () => onProjectDialog({ kind: 'delete', project }),
         },
-      ]);
+      ];
     }
     if (!folder) return [];
-    return menuItems([
-      onNewFolderChat && { label: 'New chat', onSelect: () => onNewFolderChat(folder) },
-      onCreateProject &&
-        folder.runnerId && {
-          label: 'Create project from folder',
-          onSelect: () => onCreateProject(folder),
-        },
-    ]);
+    const items = [{ label: 'New chat', onSelect: () => onNewChatWith(folder) }];
+    if (folder.runnerId) {
+      items.push({
+        label: 'Create project from folder',
+        onSelect: () => onProjectDialog({ kind: 'create', settings: { ...folder, name: title } }),
+      });
+    }
+    return items;
   };
 
-  const conversationMenuItems = (conversation: SidebarConversation): SidebarMenuItem[] =>
-    menuItems([
-      onNewChatFromConversation && {
+  const conversationMenuItems = (conversation: SidebarConversation): SidebarMenuItem[] => {
+    const items: SidebarMenuItem[] = [];
+    if (onNewChatFromConversation) {
+      items.push({
         label: 'Start fresh chat',
         onSelect: () => onNewChatFromConversation(conversation.id),
-      },
-      { label: 'Copy', onSelect: () => onForkConversation(conversation.id) },
-      // A child is listed with its parent, and moves with it.
-      onChangeProject &&
-        projects.length > 0 &&
-        conversation.depth === 0 && {
-          label: conversation.projectId ? 'Change project' : 'Add to project',
-          onSelect: () => onChangeProject(conversation),
-        },
-      {
-        label: 'Delete',
-        danger: true,
-        disabled: Boolean(conversation.isRunning),
-        onSelect: () => onDeleteConversation(conversation.id),
-      },
-    ]);
+      });
+    }
+    items.push({ label: 'Copy', onSelect: () => onForkConversation(conversation.id) });
+    // A child is listed with its parent, and moves with it.
+    if (projects.length > 0 && conversation.depth === 0) {
+      items.push({
+        label: conversation.projectId ? 'Change project' : 'Add to project',
+        onSelect: () => onProjectDialog({ kind: 'assign', conversation }),
+      });
+    }
+    items.push({
+      label: 'Delete',
+      danger: true,
+      disabled: Boolean(conversation.isRunning),
+      onSelect: () => onDeleteConversation(conversation.id),
+    });
+    return items;
+  };
 
   const renderConversation = (conversation: SidebarConversation) => {
     const isActive = conversation.id === activeConversationId;
@@ -903,21 +902,7 @@ const ChatSidebar: React.FC<ChatSidebarProps> = ({
           ) : null}
         </button>
 
-        <div className="conversation-actions">
-          <button
-            aria-expanded={isMenuOpen}
-            aria-haspopup="menu"
-            aria-label={`More actions for ${preview}`}
-            className="conversation-link-more-button"
-            disabled={disabled}
-            onClick={() => toggleMenu(conversation.id)}
-            type="button"
-          >
-            <span className="conversation-link-more">•••</span>
-          </button>
-
-          {isMenuOpen ? renderMenu(conversationMenuItems(conversation)) : null}
-        </div>
+        {renderActions(conversation.id, preview, conversationMenuItems(conversation))}
       </div>
     );
   };
@@ -938,8 +923,7 @@ const ChatSidebar: React.FC<ChatSidebarProps> = ({
     const canShowLess = visibleCount > minimumVisibleCount;
     const canShowMore = visibleCount < group.conversations.length;
     const total = Math.max(group.conversations.length, group.project?.conversationCount ?? 0);
-    const canLoadOlder =
-      !canShowMore && total > group.conversations.length && Boolean(onLoadOlderProjectChats);
+    const canLoadOlder = !canShowMore && total > group.conversations.length;
     const menu = groupMenuItems(group);
     const isMenuOpen = openMenu === group.key;
 
@@ -972,22 +956,7 @@ const ChatSidebar: React.FC<ChatSidebarProps> = ({
             </span>
             <span className="conversation-group-count">{total}</span>
           </button>
-          {menu.length > 0 ? (
-            <div className="conversation-actions">
-              <button
-                aria-expanded={isMenuOpen}
-                aria-haspopup="menu"
-                aria-label={`More actions for ${group.title}`}
-                className="conversation-link-more-button"
-                disabled={disabled}
-                onClick={() => toggleMenu(group.key)}
-                type="button"
-              >
-                <span className="conversation-link-more">•••</span>
-              </button>
-              {isMenuOpen ? renderMenu(menu) : null}
-            </div>
-          ) : null}
+          {menu.length > 0 ? renderActions(group.key, group.title, menu) : null}
         </div>
 
         {isExpanded ? (
@@ -1028,7 +997,7 @@ const ChatSidebar: React.FC<ChatSidebarProps> = ({
                     Show {moreVisibleCount - visibleCount} more
                   </button>
                 ) : null}
-                {canLoadOlder && group.project ? (
+                {canLoadOlder ? (
                   <button
                     className="conversation-group-more"
                     onClick={() => {
@@ -1037,7 +1006,7 @@ const ChatSidebar: React.FC<ChatSidebarProps> = ({
                         ...currentState,
                         [group.key]: total,
                       }));
-                      if (group.project) onLoadOlderProjectChats?.(group.project.id);
+                      if (group.project) onLoadOlderProjectChats(group.project.id);
                     }}
                     type="button"
                   >
@@ -1100,24 +1069,20 @@ const ChatSidebar: React.FC<ChatSidebarProps> = ({
         </button>
 
         <div aria-busy={loading} className="conversation-list min-h-0 flex-1 overflow-y-auto pr-1">
-          {projectGroups.length > 0 || onCreateProject ? (
-            <div className="sidebar-section-header">
-              <h2 className="sidebar-section-title">Projects</h2>
-              {onCreateProject ? (
-                <button
-                  aria-label="New project"
-                  className="sidebar-toggle-button"
-                  data-testid="sidebar-new-project"
-                  disabled={disabled}
-                  onClick={() => onCreateProject()}
-                  title="New project"
-                  type="button"
-                >
-                  <Plus aria-hidden="true" className="h-4 w-4" strokeWidth={1.9} />
-                </button>
-              ) : null}
-            </div>
-          ) : null}
+          <div className="sidebar-section-header">
+            <h2 className="sidebar-section-title">Projects</h2>
+            <button
+              aria-label="New project"
+              className="sidebar-toggle-button"
+              data-testid="sidebar-new-project"
+              disabled={disabled}
+              onClick={() => onProjectDialog({ kind: 'create' })}
+              title="New project"
+              type="button"
+            >
+              <Plus aria-hidden="true" className="h-4 w-4" strokeWidth={1.9} />
+            </button>
+          </div>
           {projectGroups.map(renderGroup)}
 
           {projectGroups.length === 0 || folderGroups.length > 0 ? (

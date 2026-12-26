@@ -195,8 +195,6 @@ export interface ProjectSettings {
 export interface Project extends ProjectSettings {
   id: string;
   conversationCount: number;
-  createdAt: string;
-  updatedAt: string;
 }
 
 export interface CreateProjectRequest extends ProjectSettings {

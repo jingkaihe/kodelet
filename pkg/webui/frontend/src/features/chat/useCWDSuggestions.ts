@@ -2,11 +2,14 @@ import type { KeyboardEvent, RefObject } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import apiService from '../../services/api';
 import type { CWDHint, Runner } from '../../types';
-import { debounce } from '../../utils';
+import { debounce, isRunnerAvailable } from '../../utils';
 
 interface CWDSuggestionsOptions {
-  conversationId: string | null;
-  viewedConversationIdRef: RefObject<string | null>;
+  /** Chosen when the input first appears, so it opens no suggestions. */
+  initialPath?: string;
+  /** The conversation shown, which has its directory already. */
+  conversationId?: string | null;
+  viewedConversationIdRef?: RefObject<string | null>;
   open: boolean;
   runnerId: string;
   environmentProfile: string;
@@ -52,6 +55,7 @@ export const visibleCWDHints = (result: CWDHintsResult | null, query: string): C
 // Own the query, keyboard selection, and request lifetime together: a change of
 // runner, dialog lifetime, or conversation must invalidate old suggestions.
 export const useCWDSuggestions = ({
+  initialPath = '',
   conversationId,
   viewedConversationIdRef,
   open,
@@ -61,25 +65,20 @@ export const useCWDSuggestions = ({
   runners,
   onCommit,
 }: CWDSuggestionsOptions) => {
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(initialPath);
   const [result, setResult] = useState<CWDHintsResult | null>(null);
   const [suggestionsOpen, setSuggestionsOpen] = useState(false);
   // Track the highlighted path, not its index, so refreshed results keep the selection.
   const [activePath, setActivePath] = useState<string | null>(null);
   const requestRef = useRef(0);
   const blurTimerRef = useRef<number | undefined>(undefined);
-  const skipQueryRef = useRef<string | null>(null);
+  const skipQueryRef = useRef<string | null>(initialPath || null);
 
   // Depend on availability rather than the polled runner list, whose refreshes
   // would otherwise reset the open list every few seconds.
   const runner = runners.find((candidate) => candidate.id === runnerId);
   const enabled = Boolean(
-    open &&
-      !conversationId &&
-      runnerId &&
-      runner?.connected &&
-      runner.workspaceDiscovery &&
-      (runner.status === 'idle' || runner.status === 'busy')
+    open && !conversationId && runnerId && runner?.workspaceDiscovery && isRunnerAvailable(runner)
   );
   const suggestions = useMemo(() => visibleCWDHints(result, query), [result, query]);
   const index = activePath
@@ -100,11 +99,11 @@ export const useCWDSuggestions = ({
         void apiService
           .getCWDHints(value, { runnerId, environmentProfile, profile })
           .then((response) => {
-            if (requestRef.current !== requestId || viewedConversationIdRef.current) return;
+            if (requestRef.current !== requestId || viewedConversationIdRef?.current) return;
             setResult({ query: value, hints: response.hints || [] });
           })
           .catch((error) => {
-            if (requestRef.current !== requestId || viewedConversationIdRef.current) return;
+            if (requestRef.current !== requestId || viewedConversationIdRef?.current) return;
             console.error('Failed to load cwd suggestions', error);
             setResult(null);
           });

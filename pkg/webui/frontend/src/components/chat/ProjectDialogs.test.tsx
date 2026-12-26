@@ -1,6 +1,6 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ComponentProps } from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { sampleProfiles, sampleProjects, sampleRunners } from '../../stories/fixtures';
 import ProjectDialogs from './ProjectDialogs';
 
@@ -46,16 +46,25 @@ describe('ProjectDialogs', () => {
     api.getCWDHints.mockResolvedValue({ hints: [] });
   });
 
-  it('creates a project from a folder with the chats that are already there', async () => {
-    api.getConversations.mockResolvedValue({ conversations: [], total: 3 });
+  afterEach(() => vi.useRealTimers());
+
+  it.each([
+    { total: 3, label: 'Add the 3 existing chats from this folder', include: true },
+    { total: 1, label: 'Add the existing chat from this folder', include: false },
+  ])('creates a project from a folder (existing chats: $include)', async ({
+    total,
+    label,
+    include,
+  }) => {
+    api.getConversations.mockResolvedValue({ conversations: [], total });
     const props = renderDialog({
       kind: 'create',
       settings: { name: 'scripts', runnerId: 'runner-laptop', cwd: '/home/me/scripts' },
     });
 
-    expect(
-      await screen.findByRole('checkbox', { name: 'Add the 3 existing chats from this folder' })
-    ).toBeChecked();
+    const box = await screen.findByRole('checkbox', { name: label });
+    expect(box).toBeChecked();
+    if (!include) fireEvent.click(box);
     expect(api.getConversations).toHaveBeenCalledWith(
       { cwd: '/home/me/scripts', runnerId: 'runner-laptop', projectId: 'none', limit: 1 },
       expect.any(AbortSignal)
@@ -75,26 +84,8 @@ describe('ProjectDialogs', () => {
       cwd: '/home/me/scripts',
       profile: 'code-review',
       environmentProfile: '',
-      includeFolderConversations: true,
+      includeFolderConversations: include,
     });
-  });
-
-  it('leaves existing chats alone when the box is cleared', async () => {
-    api.getConversations.mockResolvedValue({ conversations: [], total: 1 });
-    const props = renderDialog({
-      kind: 'create',
-      settings: { name: 'scripts', runnerId: 'runner-laptop', cwd: '/home/me/scripts' },
-    });
-
-    fireEvent.click(
-      await screen.findByRole('checkbox', { name: 'Add the existing chat from this folder' })
-    );
-    fireEvent.click(screen.getByRole('button', { name: 'Create project' }));
-
-    await waitFor(() => expect(props.onSaved).toHaveBeenCalled());
-    expect(api.createProject).toHaveBeenCalledWith(
-      expect.objectContaining({ includeFolderConversations: false })
-    );
   });
 
   it('needs a name, and offers no chats without a folder', async () => {
@@ -125,6 +116,17 @@ describe('ProjectDialogs', () => {
       profile: 'code-review',
       environmentProfile: '',
     });
+  });
+
+  it('suggests folders only once the folder is edited', () => {
+    vi.useFakeTimers();
+    renderDialog({ kind: 'settings', project: webshop });
+
+    act(() => vi.advanceTimersByTime(1000));
+    expect(api.getCWDHints).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByTestId('cwd-input'), { target: { value: '/home/me/s' } });
+    act(() => vi.advanceTimersByTime(1000));
+    expect(api.getCWDHints).toHaveBeenCalledOnce();
   });
 
   it('keeps the dialog open with the reason when a change fails', async () => {

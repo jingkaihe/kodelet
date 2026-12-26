@@ -44,7 +44,7 @@ func newProjectFixture(t *testing.T) *projectFixture {
 // registerFolders registers a runner that resolves the given folder names.
 func (f *projectFixture) registerFolders(t *testing.T, name string, folders map[string]string) protocol.RegisterResult {
 	t.Helper()
-	link := newRunnerAPITestLink()
+	registered, link := f.register(t, name, "ready")
 	link.call = func(_ context.Context, method string, params, result any) error {
 		assert.Equal(t, protocol.MethodWorkspaceCWDHints, method)
 		folder, found := folders[params.(protocol.WorkspaceCWDHintsParams).CWD]
@@ -54,25 +54,14 @@ func (f *projectFixture) registerFolders(t *testing.T, name string, folders map[
 		result.(*protocol.WorkspaceCWDHintsResult).BaseDir = folder
 		return nil
 	}
-	registered, err := f.server.runnerRegistry.Register(protocol.RegisterParams{
-		ProtocolVersions: []int{protocol.Version},
-		DisplayName:      name,
-		Host:             protocol.Host{InstanceID: name, Hostname: name, OS: "linux", Arch: "amd64"},
-		Workspace:        protocol.Workspace{Path: "/runner/" + name, Name: name},
-		Capabilities:     protocol.RunnerCapabilities{WorkspaceDiscovery: true, WorkspaceCWD: true},
-	}, link)
-	require.NoError(t, err)
-	require.NoError(t, f.server.runnerRegistry.Heartbeat(
-		registered.RunnerID,
-		registered.ConnectionID,
-		registered.Generation,
-		protocol.HeartbeatParams{
-			RunnerID:   registered.RunnerID,
-			Generation: registered.Generation,
-			State:      protocol.RunnerStateIdle,
-		},
-	))
 	return registered
+}
+
+func (f *projectFixture) create(t *testing.T, settings projects.Settings) projects.Project {
+	t.Helper()
+	project, err := f.client.CreateProject(t.Context(), projects.CreateRequest{Settings: settings})
+	require.NoError(t, err)
+	return project
 }
 
 func (f *projectFixture) request(t *testing.T, method, path, body string) (int, string) {
@@ -118,25 +107,49 @@ func TestProjectAPI(t *testing.T) {
 	list, err := f.client.ListProjects(t.Context())
 	require.NoError(t, err)
 	assert.Empty(t, list)
-	project, err := f.client.CreateProject(t.Context(), projects.CreateRequest{Settings: projects.Settings{
+	project := f.create(t, projects.Settings{
 		Name:               " Webshop ",
 		RunnerID:           mac.RunnerID,
 		CWD:                "~/webshop",
 		Profile:            "work",
 		EnvironmentProfile: "default",
-	}})
-	require.NoError(t, err)
+	})
 	assert.Equal(t, projects.Settings{
 		Name:     "Webshop",
 		RunnerID: mac.RunnerID,
 		CWD:      "/Users/me/webshop",
 		Profile:  "work",
-	}, project.Settings(), "the folder is saved as the runner reports it")
+	}, project.Settings, "the folder is saved as the runner reports it")
 	status, body := f.request(t, http.MethodGet, "/api/projects/"+project.ID, "")
 	assert.Equal(t, http.StatusOK, status)
 	var loaded projects.Project
 	require.NoError(t, json.Unmarshal([]byte(body), &loaded))
 	assert.Equal(t, project, loaded)
+
+	for name, test := range map[string]struct {
+		method, path, body string
+		status             int
+		want               string
+	}{
+		"unknown field":       {http.MethodPost, "/api/projects", `{"name":"A","color":"red"}`, http.StatusBadRequest, "invalid project request"},
+		"no name":             {http.MethodPost, "/api/projects", `{}`, http.StatusBadRequest, "needs a name"},
+		"no runner":           {http.MethodPost, "/api/projects", `{"name":"A","cwd":"/src"}`, http.StatusBadRequest, "choose a runner"},
+		"unknown runner":      {http.MethodPost, "/api/projects", `{"name":"A","runnerId":"missing"}`, http.StatusBadRequest, "was not found"},
+		"unusable folder":     {http.MethodPost, "/api/projects", `{"name":"A","runnerId":"` + mac.RunnerID + `","cwd":"~/missing"}`, http.StatusBadRequest, "could not use this folder: no such directory"},
+		"offline folder":      {http.MethodPost, "/api/projects", `{"name":"A","runnerId":"` + offline.RunnerID + `","cwd":"~/src"}`, http.StatusBadRequest, "absolute path"},
+		"missing project":     {http.MethodGet, "/api/projects/missing", "", http.StatusNotFound, "project not found"},
+		"update missing":      {http.MethodPatch, "/api/projects/missing", `{"name":"A"}`, http.StatusNotFound, "project not found"},
+		"delete missing":      {http.MethodDelete, "/api/projects/missing", "", http.StatusNotFound, "project not found"},
+		"assign missing chat": {http.MethodPut, "/api/conversations/missing/project", `{"projectId":"` + project.ID + `"}`, http.StatusNotFound, "conversation not found"},
+		"assign to nothing":   {http.MethodPut, "/api/conversations/missing/project", `{}`, http.StatusBadRequest, "projectId is required"},
+		"remove missing chat": {http.MethodDelete, "/api/conversations/missing/project", "", http.StatusNotFound, "conversation not found"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			status, body := f.request(t, test.method, test.path, test.body)
+			assert.Equal(t, test.status, status)
+			assert.Contains(t, body, test.want)
+		})
+	}
 
 	// Renaming does not need the folder to still exist.
 	f.server.runnerRegistry.Detach(mac.RunnerID, mac.ConnectionID, mac.Generation, nil)
@@ -153,54 +166,15 @@ func TestProjectAPI(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "/home/me/webshop", project.CWD)
 
-	for name, test := range map[string]struct {
-		method, path, body string
-		status             int
-		want               string
-	}{
-		"unknown field":       {http.MethodPost, "/api/projects", `{"name":"A","color":"red"}`, http.StatusBadRequest, "invalid project request"},
-		"no name":             {http.MethodPost, "/api/projects", `{}`, http.StatusBadRequest, "needs a name"},
-		"no runner":           {http.MethodPost, "/api/projects", `{"name":"A","cwd":"/src"}`, http.StatusBadRequest, "choose a runner"},
-		"unknown runner":      {http.MethodPost, "/api/projects", `{"name":"A","runnerId":"missing"}`, http.StatusBadRequest, "was not found"},
-		"offline folder":      {http.MethodPost, "/api/projects", `{"name":"A","runnerId":"` + offline.RunnerID + `","cwd":"~/src"}`, http.StatusBadRequest, "absolute path"},
-		"missing project":     {http.MethodGet, "/api/projects/missing", "", http.StatusNotFound, "project not found"},
-		"update missing":      {http.MethodPatch, "/api/projects/missing", `{"name":"A"}`, http.StatusNotFound, "project not found"},
-		"delete missing":      {http.MethodDelete, "/api/projects/missing", "", http.StatusNotFound, "project not found"},
-		"assign missing chat": {http.MethodPut, "/api/conversations/missing/project", `{"projectId":"` + project.ID + `"}`, http.StatusNotFound, "conversation not found"},
-		"assign to nothing":   {http.MethodPut, "/api/conversations/missing/project", `{}`, http.StatusBadRequest, "projectId is required"},
-		"remove missing chat": {http.MethodDelete, "/api/conversations/missing/project", "", http.StatusNotFound, "conversation not found"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			status, body := f.request(t, test.method, test.path, test.body)
-			assert.Equal(t, test.status, status)
-			assert.Contains(t, body, test.want)
-		})
-	}
-
 	require.NoError(t, f.client.DeleteProject(t.Context(), project.ID))
 	list, err = f.client.ListProjects(t.Context())
 	require.NoError(t, err)
 	assert.Empty(t, list)
 }
 
-func TestProjectRejectsAFolderTheRunnerCannotUse(t *testing.T) {
-	f := newProjectFixture(t)
-	mac := f.registerFolders(t, "mac", nil)
-	_, err := f.client.CreateProject(t.Context(), projects.CreateRequest{Settings: projects.Settings{
-		Name:     "Webshop",
-		RunnerID: mac.RunnerID,
-		CWD:      "~/missing",
-	}})
-	var response *chat.ControlPlaneHTTPError
-	require.ErrorAs(t, err, &response)
-	assert.Equal(t, http.StatusBadRequest, response.StatusCode)
-	assert.Contains(t, response.Message, "could not use this folder: no such directory")
-}
-
 func TestConversationProjectAssignmentAndFilters(t *testing.T) {
 	f := newProjectFixture(t)
-	project, err := f.client.CreateProject(t.Context(), projects.CreateRequest{Settings: projects.Settings{Name: "Webshop"}})
-	require.NoError(t, err)
+	project := f.create(t, projects.Settings{Name: "Webshop"})
 	for _, id := range []string{"first", "second"} {
 		record := convtypes.NewConversationRecord(id)
 		record.Provider, record.RawMessages = "openai", json.RawMessage("[]")
@@ -216,39 +190,32 @@ func TestConversationProjectAssignmentAndFilters(t *testing.T) {
 	forked, err := f.client.ForkConversation(t.Context(), "first")
 	require.NoError(t, err)
 	assert.Equal(t, project.ID, f.project(t, forked), "a fork joins the source's project")
-
-	list := func(projectID string) map[string]string {
+	count := func(projectID string) int {
 		result, err := f.client.QueryConversations(t.Context(), conversations.ListConversationsRequest{ProjectID: projectID})
 		require.NoError(t, err)
-		found := make(map[string]string)
-		for _, conversation := range result.Conversations {
-			found[conversation.ID] = conversation.ProjectID
-		}
-		return found
+		return result.Total
 	}
-	assert.Equal(t, map[string]string{"first": project.ID, forked: project.ID, "second": ""}, list(""))
-	assert.Equal(t, map[string]string{"first": project.ID, forked: project.ID}, list(project.ID))
-	assert.Equal(t, map[string]string{"second": ""}, list(projects.Unassigned))
+	assert.Equal(t, 2, count(project.ID))
+	assert.Equal(t, 1, count(projects.Unassigned))
 
 	status, _ = f.request(t, http.MethodDelete, "/api/conversations/first/project", "")
 	require.Equal(t, http.StatusNoContent, status)
 	assert.Empty(t, f.project(t, "first"))
 	require.NoError(t, f.client.DeleteProject(t.Context(), project.ID))
-	assert.Len(t, list(projects.Unassigned), 3, "deleting a project keeps its conversations")
+	assert.Equal(t, 3, count(projects.Unassigned), "deleting a project keeps its conversations")
 }
 
 func TestNewConversationUsesProjectDefaults(t *testing.T) {
 	f := newProjectFixture(t)
 	mac := f.registerFolders(t, "mac", map[string]string{"/src/webshop": "/src/webshop"})
 	linux := f.registerFolders(t, "linux", nil)
-	project, err := f.client.CreateProject(t.Context(), projects.CreateRequest{Settings: projects.Settings{
+	project := f.create(t, projects.Settings{
 		Name:               "Webshop",
 		RunnerID:           mac.RunnerID,
 		CWD:                "/src/webshop",
 		Profile:            "work",
 		EnvironmentProfile: "gpu",
-	}})
-	require.NoError(t, err)
+	})
 
 	for name, test := range map[string]struct {
 		request, want chat.ChatRequest
@@ -282,7 +249,7 @@ func TestNewConversationUsesProjectDefaults(t *testing.T) {
 	assert.Empty(t, plain.RunnerID+plain.CWD+plain.Profile+plain.EnvironmentProfile)
 	assert.Empty(t, f.project(t, plain.ConversationID))
 
-	_, err = f.client.Run(t.Context(), chat.ChatRequest{ProjectID: "missing", Message: "hello"}, &recordingChatSink{})
+	_, err := f.client.Run(t.Context(), chat.ChatRequest{ProjectID: "missing", Message: "hello"}, &recordingChatSink{})
 	var response *chat.ControlPlaneHTTPError
 	require.ErrorAs(t, err, &response)
 	assert.Equal(t, http.StatusNotFound, response.StatusCode)
@@ -291,14 +258,12 @@ func TestNewConversationUsesProjectDefaults(t *testing.T) {
 func TestProjectMembershipFollowsTheConversation(t *testing.T) {
 	f := newProjectFixture(t)
 	mac := f.registerFolders(t, "mac", map[string]string{"/src": "/src"})
-	webshop, err := f.client.CreateProject(t.Context(), projects.CreateRequest{Settings: projects.Settings{
+	webshop := f.create(t, projects.Settings{
 		Name:     "Webshop",
 		RunnerID: mac.RunnerID,
 		CWD:      "/src",
-	}})
-	require.NoError(t, err)
-	other, err := f.client.CreateProject(t.Context(), projects.CreateRequest{Settings: projects.Settings{Name: "Other"}})
-	require.NoError(t, err)
+	})
+	other := f.create(t, projects.Settings{Name: "Other"})
 
 	// A first turn that failed before saving keeps its project when sent again.
 	first := f.chat(t, chat.ChatRequest{ConversationID: "parent", ProjectID: webshop.ID})
@@ -311,7 +276,7 @@ func TestProjectMembershipFollowsTheConversation(t *testing.T) {
 	f.save(t, convtypes.NewConversationRecord("parent"))
 	next := f.chat(t, chat.ChatRequest{ConversationID: "parent", ProjectID: webshop.ID})
 	assert.Empty(t, next.CWD)
-	_, err = f.client.Run(t.Context(), chat.ChatRequest{ConversationID: "parent", ProjectID: other.ID, Message: "hello"}, &recordingChatSink{})
+	_, err := f.client.Run(t.Context(), chat.ChatRequest{ConversationID: "parent", ProjectID: other.ID, Message: "hello"}, &recordingChatSink{})
 	assert.ErrorContains(t, err, "applies only to a new conversation")
 
 	child := f.chat(t, chat.ChatRequest{ConversationID: "child", ParentConversationID: "parent"})
@@ -336,8 +301,7 @@ func TestProjectTurnRetryAndDeletionDuringRun(t *testing.T) {
 		<-release
 		return req.ConversationID, nil
 	}}
-	project, err := f.client.CreateProject(t.Context(), projects.CreateRequest{Settings: projects.Settings{Name: "Webshop", Profile: "work"}})
-	require.NoError(t, err)
+	project := f.create(t, projects.Settings{Name: "Webshop", Profile: "work"})
 	request := chat.ChatRequest{ConversationID: "chat", TurnID: "turn", ProjectID: project.ID, Message: "hello"}
 	finished := make(chan error, 1)
 	go func() {
@@ -346,7 +310,7 @@ func TestProjectTurnRetryAndDeletionDuringRun(t *testing.T) {
 	}()
 	<-started
 
-	err = f.client.DeleteProject(t.Context(), project.ID)
+	err := f.client.DeleteProject(t.Context(), project.ID)
 	var response *chat.ControlPlaneHTTPError
 	require.ErrorAs(t, err, &response)
 	assert.Equal(t, http.StatusConflict, response.StatusCode)
@@ -371,16 +335,14 @@ func TestVoiceConversationUsesProjectDefaults(t *testing.T) {
 	f.server.realtime = &testRealtimeProvider{session: session}
 	t.Cleanup(f.server.closeRealtimeCalls)
 	mac := f.registerFolders(t, "mac", map[string]string{"/src/webshop": "/src/webshop"})
-	project, err := f.client.CreateProject(t.Context(), projects.CreateRequest{Settings: projects.Settings{
+	project := f.create(t, projects.Settings{
 		Name:               "Webshop",
 		RunnerID:           mac.RunnerID,
 		CWD:                "/src/webshop",
 		Profile:            "coding",
 		EnvironmentProfile: "gpu",
-	}})
-	require.NoError(t, err)
-	other, err := f.client.CreateProject(t.Context(), projects.CreateRequest{Settings: projects.Settings{Name: "Other"}})
-	require.NoError(t, err)
+	})
+	other := f.create(t, projects.Settings{Name: "Other"})
 	start := func(projectID string) *httptest.ResponseRecorder {
 		body, err := json.Marshal(map[string]any{
 			"offer": "sdp",

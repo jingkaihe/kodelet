@@ -11,6 +11,7 @@ import type { UIWidgetEvent } from '../../types';
 import { showToast } from '../../utils';
 import ChatComposer from './ChatComposer';
 import ChatSidebar from './ChatSidebar';
+import chatSidebarStories from './ChatSidebar.stories';
 import ChatTranscript from './ChatTranscript';
 import ConversationTabs, { type ConversationTab } from './ConversationTabs';
 import ExtensionWidgets from './ExtensionWidgets';
@@ -352,7 +353,7 @@ export const InWorkspace: Story = {
     <div className="flex h-dvh">
       <div className="hidden w-80 shrink-0 border-r border-black/10 lg:block">
         <ChatSidebar
-          activeConversationId="conv-active"
+          {...chatSidebarStories.args}
           authPrincipal={{
             id: 'https://issuer.example.com|jingkai-he',
             issuer: 'https://issuer.example.com',
@@ -370,13 +371,6 @@ export const InWorkspace: Story = {
               metadata: { parent_conversation_id: 'conv-active' },
             },
           ]}
-          loading={false}
-          onDeleteConversation={fn()}
-          onForkConversation={fn()}
-          onHide={fn()}
-          onNewChat={fn()}
-          onSearch={fn()}
-          onSelectConversation={fn()}
         />
       </div>
       <main className="chat-main-panel flex min-w-0 flex-1 flex-col overflow-hidden">

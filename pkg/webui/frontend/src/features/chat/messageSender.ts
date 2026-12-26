@@ -13,7 +13,7 @@ import {
   buildConversationPreview,
   type DraftWorkspace,
   mergeConversationUsage,
-  newChatTarget,
+  type newChatTarget,
   normalizeConversation,
   type OptimisticRemoteConversation,
   reconcileStreamCWDForDisplay,
@@ -37,10 +37,9 @@ export interface MessageSenderOptions {
   draftConversationId: string;
 
   // Settings a new conversation starts with.
-  selectedProjectID: string;
+  draftTarget: ReturnType<typeof newChatTarget>;
   selectedRunnerID: string;
   selectedEnvironmentProfile: string;
-  selectedCWD: string;
   selectedProfile: string;
   selectedModel: string;
   selectedReasoningEffort: string;
@@ -103,10 +102,9 @@ export interface MessageSenderOptions {
 export const createMessageSender = ({
   conversationId,
   draftConversationId,
-  selectedProjectID,
+  draftTarget,
   selectedRunnerID,
   selectedEnvironmentProfile,
-  selectedCWD,
   selectedProfile,
   selectedModel,
   selectedReasoningEffort,
@@ -175,16 +173,7 @@ export const createMessageSender = ({
         : null;
     // A saved conversation keeps its own project and workspace, so its turns name neither.
     const target =
-      existingOptimisticRemoteConversation ??
-      (isNewConversation
-        ? newChatTarget({
-            projectId: selectedProjectID,
-            runnerId: selectedRunnerID,
-            environmentProfile: selectedEnvironmentProfile,
-            cwd: selectedCWD,
-            runner: currentRunner,
-          })
-        : undefined);
+      existingOptimisticRemoteConversation ?? (isNewConversation ? draftTarget : undefined);
     if (isNewConversation) {
       if (draftWorkspaceRef.current?.conversationId === targetConversationId) {
         draftWorkspaceRef.current.submitted = true;
@@ -224,7 +213,7 @@ export const createMessageSender = ({
         summary: userPreview,
         preview: userPreview,
         cwd: currentCWDLabel,
-        projectId: selectedProjectID || undefined,
+        projectId: draftTarget.projectId,
         runnerId: selectedRunnerID || undefined,
         environmentProfile: selectedRunnerID ? selectedEnvironmentProfile || undefined : undefined,
         runner: selectedRunnerID ? currentRunner : undefined,
@@ -362,7 +351,7 @@ export const createMessageSender = ({
                       summary: userPreview,
                       preview: userPreview,
                       cwd: effectiveCWD,
-                      projectId: selectedProjectID || undefined,
+                      projectId: draftTarget.projectId,
                       runnerId: selectedRunnerID || undefined,
                       environmentProfile: selectedRunnerID
                         ? selectedEnvironmentProfile || undefined

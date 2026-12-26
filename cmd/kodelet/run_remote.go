@@ -14,7 +14,6 @@ import (
 	"github.com/jingkaihe/kodelet/pkg/chat"
 	"github.com/jingkaihe/kodelet/pkg/extensions"
 	llmbase "github.com/jingkaihe/kodelet/pkg/llm/base"
-	"github.com/jingkaihe/kodelet/pkg/projects"
 	"github.com/jingkaihe/kodelet/pkg/runner/localstate"
 	"github.com/jingkaihe/kodelet/pkg/tools/renderers"
 	convtypes "github.com/jingkaihe/kodelet/pkg/types/conversations"
@@ -254,14 +253,11 @@ func prepareOneShotRunner(ctx context.Context, cmd *cobra.Command, server, token
 		// Omitted CWD stays omitted: the server validates the stored affinity.
 		request.RunnerID = history.RunnerID
 	} else {
-		var project projects.Project
-		if cmd.Flags().Changed("project") {
-			query, _ := cmd.Flags().GetString("project")
-			if project, err = findProject(ctx, runner, query); err != nil {
-				return nil, err
-			}
-			request.ProjectID = project.ID
+		project, err := projectFromFlags(ctx, cmd, runner)
+		if err != nil {
+			return nil, err
 		}
+		request.ProjectID = project.ID
 		// The server fills in omitted settings from a project that has a runner,
 		// so the invoking directory must not take the place of its folder.
 		if strings.TrimSpace(selector) == "" && project.RunnerID == "" {

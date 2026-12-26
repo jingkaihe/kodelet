@@ -8,6 +8,7 @@ import { cn } from '../../utils';
 import GitDiffModal from '../workspace/GitDiffModal';
 import ChatComposer from './ChatComposer';
 import ChatSidebar from './ChatSidebar';
+import chatSidebarStories from './ChatSidebar.stories';
 import ChatTranscript from './ChatTranscript';
 import ConversationTabs, {
   adjacentConversationTabId,
@@ -255,22 +256,16 @@ const ChatShell = ({ workspacePanelOpen = false }: ShellProps) => {
     <div className="flex h-screen bg-transparent">
       <section className="relative z-20 h-full w-[300px] shrink-0">
         <ChatSidebar
+          {...chatSidebarStories.args}
           activeConversationId={activeIsDraft ? null : activeId}
           authPrincipal={null}
           conversations={conversations.map((conversation) => ({
             ...conversation,
             isRunning: statuses[conversation.id] === 'running',
           }))}
-          loading={false}
-          onDeleteConversation={fn()}
-          onForkConversation={fn()}
-          onHide={fn()}
           onNewChat={openNew}
           onNewChatFromConversation={newChatFrom}
-          onOpenAbout={fn()}
-          onSearch={fn()}
           onSelectConversation={openConversation}
-          searchActive={false}
         />
       </section>
 

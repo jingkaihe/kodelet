@@ -204,8 +204,9 @@ export const useConversationList = ({
 
   /** Lists a project's conversations that are too old for the recent list. */
   const loadOlderProjectConversations = (projectId: string) => {
-    const limit = projectLimitsRef.current.get(projectId) ?? 0;
-    projectLimitsRef.current.set(projectId, limit + SIDEBAR_CONVERSATION_LIMIT);
+    // Count from those listed, which can already include the project's newest page.
+    const listed = conversations.filter((item) => item.projectId === projectId).length;
+    projectLimitsRef.current.set(projectId, listed + SIDEBAR_CONVERSATION_LIMIT);
     return refreshConversations();
   };
 

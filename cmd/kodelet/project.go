@@ -1,10 +1,8 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"fmt"
-	"io"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -186,9 +184,12 @@ func runProjectDelete(ctx context.Context, cmd *cobra.Command, client *chat.Clie
 	if err != nil {
 		return err
 	}
-	if noConfirm, _ := cmd.Flags().GetBool("no-confirm"); !noConfirm && !confirmProjectDeletion(cmd.InOrStdin(), cmd.OutOrStdout(), project) {
-		fmt.Fprintln(cmd.OutOrStdout(), "Deletion cancelled.")
-		return nil
+	if noConfirm, _ := cmd.Flags().GetBool("no-confirm"); !noConfirm {
+		fmt.Fprintf(cmd.OutOrStdout(), "Delete project %s? Its %d conversation(s) will be kept. [y/N]: ", project.Name, project.ConversationCount)
+		if !readConfirmation(cmd.InOrStdin()) {
+			fmt.Fprintln(cmd.OutOrStdout(), "Deletion cancelled.")
+			return nil
+		}
 	}
 	// The prompt has no time limit, so it must not use up the request's.
 	ctx, cancel := context.WithTimeout(cmd.Context(), projectCommandTimeout)
@@ -198,13 +199,6 @@ func runProjectDelete(ctx context.Context, cmd *cobra.Command, client *chat.Clie
 	}
 	fmt.Fprintf(cmd.OutOrStdout(), "Deleted project %s. Its conversations were kept.\n", project.Name)
 	return nil
-}
-
-func confirmProjectDeletion(input io.Reader, output io.Writer, project projects.Project) bool {
-	fmt.Fprintf(output, "Delete project %s? Its %d conversation(s) will be kept. [y/N]: ", project.Name, project.ConversationCount)
-	response, _ := bufio.NewReader(input).ReadString('\n')
-	response = strings.ToLower(strings.TrimSpace(response))
-	return response == "y" || response == "yes"
 }
 
 // projectSettingsFromFlags returns only the settings that were given.
@@ -238,6 +232,15 @@ func projectSettingsFromFlags(ctx context.Context, cmd *cobra.Command) (projects
 	}
 	request.RunnerID = &runner.ID
 	return request, nil
+}
+
+// projectFromFlags returns the project named by --project, or an empty one.
+func projectFromFlags(ctx context.Context, cmd *cobra.Command, client *chat.Client) (projects.Project, error) {
+	if !cmd.Flags().Changed("project") {
+		return projects.Project{}, nil
+	}
+	query, _ := cmd.Flags().GetString("project")
+	return findProject(ctx, client, query)
 }
 
 func findProject(ctx context.Context, client *chat.Client, query string) (projects.Project, error) {

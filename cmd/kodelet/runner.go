@@ -526,6 +526,10 @@ func confirmRunnerRemoval(input io.Reader, output io.Writer, runner runnerregist
 	fmt.Fprintf(output, "Remove runner %s (%s on %s)? ", runner.ID, runner.Workspace.Path, runner.Host.Hostname)
 	fmt.Fprint(output, "This deletes its registration, credentials, and runner run history. Conversation transcripts are preserved, while bindings to this runner are cleared; future remote execution requires selecting a compatible runner. ")
 	fmt.Fprint(output, "[y/N]: ")
+	return readConfirmation(input)
+}
+
+func readConfirmation(input io.Reader) bool {
 	response, _ := bufio.NewReader(input).ReadString('\n')
 	response = strings.ToLower(strings.TrimSpace(response))
 	return response == "y" || response == "yes"

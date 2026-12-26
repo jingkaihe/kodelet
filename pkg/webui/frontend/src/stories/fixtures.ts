@@ -65,14 +65,8 @@ export const sampleRunners: Runner[] = [
   sampleRunner('runner-gpu', 'gpu-box', 'gpu-box.lan'),
 ];
 
-const sampleProjectDates = {
-  createdAt: '2026-05-01T00:00:00Z',
-  updatedAt: '2026-05-01T00:00:00Z',
-};
-
 export const sampleProjects: Project[] = [
   {
-    ...sampleProjectDates,
     id: 'project-webshop',
     name: 'Webshop',
     runnerId: 'runner-laptop',
@@ -82,7 +76,6 @@ export const sampleProjects: Project[] = [
     conversationCount: 4,
   },
   {
-    ...sampleProjectDates,
     id: 'project-kodelet',
     name: 'Kodelet',
     runnerId: 'runner-laptop',
@@ -90,7 +83,6 @@ export const sampleProjects: Project[] = [
     conversationCount: 2,
   },
   {
-    ...sampleProjectDates,
     id: 'project-pipeline',
     name: 'Data pipeline',
     runnerId: 'runner-gpu',
@@ -99,26 +91,38 @@ export const sampleProjects: Project[] = [
   },
 ];
 
+const sampleProjectChats: (Pick<Conversation, 'id' | 'summary'> & Partial<Conversation>)[] = [
+  { id: 'apple-pay', summary: 'Add Apple Pay to checkout', projectId: 'project-webshop' },
+  {
+    id: 'apple-pay-tests',
+    summary: 'Write payment tests',
+    projectId: 'project-webshop',
+    parentConversationId: 'apple-pay',
+    isRunning: true,
+  },
+  { id: 'basket', summary: 'Fix basket totals with discounts', projectId: 'project-webshop' },
+  { id: 'panels', summary: 'Design extension panels', projectId: 'project-kodelet' },
+  { id: 'release', summary: 'Prepare release notes', projectId: 'project-kodelet' },
+  {
+    id: 'backup',
+    summary: 'Clean up old backups',
+    cwd: '/home/me/scripts',
+    runnerId: 'runner-laptop',
+  },
+  {
+    id: 'drivers',
+    summary: 'Check GPU driver versions',
+    cwd: '/home/me/scripts',
+    runnerId: 'runner-gpu',
+  },
+];
+
 /** Chats in projects, and in a folder that has the same path on two runners. */
-export const sampleProjectConversations: Conversation[] = [
-  ['apple-pay', 'Add Apple Pay to checkout', { projectId: 'project-webshop' }],
-  [
-    'apple-pay-tests',
-    'Write payment tests',
-    { projectId: 'project-webshop', parentConversationId: 'apple-pay', isRunning: true },
-  ],
-  ['basket', 'Fix basket totals with discounts', { projectId: 'project-webshop' }],
-  ['panels', 'Design extension panels', { projectId: 'project-kodelet' }],
-  ['release', 'Prepare release notes', { projectId: 'project-kodelet' }],
-  ['backup', 'Clean up old backups', { cwd: '/home/me/scripts', runnerId: 'runner-laptop' }],
-  ['drivers', 'Check GPU driver versions', { cwd: '/home/me/scripts', runnerId: 'runner-gpu' }],
-].map(([id, summary, details], index) => ({
-  id: id as string,
-  summary: summary as string,
+export const sampleProjectConversations: Conversation[] = sampleProjectChats.map((chat, index) => ({
   createdAt: '2026-05-20T10:00:00Z',
   updatedAt: `2026-05-20T10:${59 - index}:00Z`,
   messageCount: 4,
-  ...(details as Partial<Conversation>),
+  ...chat,
 }));
 
 export const sampleSlashCommands: SlashCommandOption[] = [

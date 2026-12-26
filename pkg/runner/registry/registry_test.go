@@ -2062,7 +2062,7 @@ func TestRemoveRunnerDeletesDurableState(t *testing.T) {
 	assert.Equal(t, 1, result.RemovedConversationAffinities)
 	project, err = projectStore.Get(t.Context(), project.ID)
 	require.NoError(t, err)
-	assert.Equal(t, projects.Settings{Name: "Webshop", Profile: "work"}, project.Settings(),
+	assert.Equal(t, projects.Settings{Name: "Webshop", Profile: "work"}, project.Settings,
 		"a folder and environment profile mean nothing without their runner")
 	require.NoError(t, firstRegistry.Close())
 

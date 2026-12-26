@@ -98,6 +98,8 @@ const meta = {
     ],
     runnerIdDraft: 'runner-1',
     environmentProfileDraft: '',
+    projects: [],
+    projectIdDraft: '',
     onCancel: fn(),
     onCommit: fn(),
     onCwdInputBlur: fn(),
@@ -105,6 +107,7 @@ const meta = {
     onCwdInputFocus: fn(),
     onCwdInputKeyDown: fn(),
     onProfileDraftChange: fn(),
+    onProjectDraftChange: fn(),
     onModelDraftChange: fn(),
     onReasoningEffortDraftChange: fn(),
     onRunnerDraftChange: fn(),
@@ -138,7 +141,6 @@ export const InProject: Story = {
     projects: sampleProjects,
     runnerIdDraft: 'runner-laptop',
     runners: sampleRunners,
-    onProjectDraftChange: fn(),
   },
 };
 

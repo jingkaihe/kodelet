@@ -1,4 +1,5 @@
 import type { Conversation, PendingImageAttachment, Runner } from '../../types';
+import type { ChatContextSettings } from './useChatSettings';
 
 /** Conversation data helpers for the chat page. */
 
@@ -12,25 +13,14 @@ export interface OptimisticRemoteConversation {
   confirmed: boolean;
 }
 
-interface NewChatTargetOptions {
-  projectId: string;
-  runnerId: string;
-  environmentProfile: string;
-  cwd: string;
-  runner?: Runner;
-}
-
 /**
  * The project and workspace of a new chat. The server takes omitted settings from the project, so
  * settings the user left at the runner's defaults must be stated.
  */
-export const newChatTarget = ({
-  projectId,
-  runnerId,
-  environmentProfile,
-  cwd,
-  runner,
-}: NewChatTargetOptions) => ({
+export const newChatTarget = (
+  { projectId, runnerId, environmentProfile, cwd }: ChatContextSettings,
+  runner: Runner | undefined
+) => ({
   projectId: projectId || undefined,
   runnerId: runnerId || undefined,
   environmentProfile: environmentProfile || (projectId ? 'default' : undefined),

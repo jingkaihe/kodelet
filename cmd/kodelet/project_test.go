@@ -47,7 +47,7 @@ func newProjectDaemon(t *testing.T, hostID string, saved ...projects.Project) *p
 		case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/api/projects/"):
 			w.WriteHeader(http.StatusNoContent)
 		case strings.HasPrefix(r.URL.Path, "/api/projects"):
-			respond(w, projects.Project{ID: "saved", Name: "Saved", CWD: "/src/saved"})
+			respond(w, projects.Project{ID: "saved", Settings: projects.Settings{Name: "Saved", CWD: "/src/saved"}})
 		case r.URL.Path == "/api/runners":
 			respond(w, runnerListAPIResponse{Runners: []runnerregistry.Runner{
 				{ID: "runner-mac", DisplayName: "mac", Connected: true, Status: runnerregistry.RunnerStatusIdle},
@@ -94,17 +94,28 @@ func (d *projectDaemon) run(t *testing.T, input string, args ...string) (string,
 	return output.String(), err
 }
 
-func TestProjectCommands(t *testing.T) {
+// thisHost returns the identity and directory a same-machine runner would share.
+func thisHost(t *testing.T) (hostID, cwd string) {
+	t.Helper()
 	t.Setenv("KODELET_BASE_PATH", t.TempDir())
 	store, err := localstate.NewStore()
 	require.NoError(t, err)
 	identity, err := store.LoadOrCreateHostIdentity()
 	require.NoError(t, err)
-	cwd, err := os.Getwd()
+	cwd, err = os.Getwd()
 	require.NoError(t, err)
+	return identity.InstanceID, cwd
+}
+
+func TestProjectCommands(t *testing.T) {
+	hostID, cwd := thisHost(t)
 	encodedCWD, err := json.Marshal(cwd)
 	require.NoError(t, err)
-	webshop := projects.Project{ID: "20261226T1-aa", Name: "Webshop", RunnerID: "runner-mac", CWD: "/src/webshop", ConversationCount: 3}
+	webshop := projects.Project{
+		ID:                "20261226T1-aa",
+		Settings:          projects.Settings{Name: "Webshop", RunnerID: "runner-mac", CWD: "/src/webshop"},
+		ConversationCount: 3,
+	}
 
 	for name, test := range map[string]struct {
 		hostID, input, want, wantErr string
@@ -118,17 +129,17 @@ func TestProjectCommands(t *testing.T) {
 		"show missing":     {args: []string{"show", "api"}, wantErr: "was not found"},
 		"create elsewhere": {args: []string{"create", "API"}, requests: []string{`POST /api/projects {"name":"API"}`}},
 		"create here": {
-			hostID:   identity.InstanceID,
+			hostID:   hostID,
 			args:     []string{"create", "API", "--include-conversations"},
 			requests: []string{`POST /api/projects {"name":"API","cwd":` + string(encodedCWD) + `,"includeFolderConversations":true}`},
 		},
 		"create without a folder": {
-			hostID:   identity.InstanceID,
+			hostID:   hostID,
 			args:     []string{"create", "API", "--cwd="},
 			requests: []string{`POST /api/projects {"name":"API"}`},
 		},
 		"create on a runner": {
-			hostID:   identity.InstanceID,
+			hostID:   hostID,
 			args:     []string{"create", "API", "--runner=linux", "--profile=work", "--runner-profile=gpu"},
 			requests: []string{`POST /api/projects {"name":"API","runnerId":"runner-linux","profile":"work","environmentProfile":"gpu"}`},
 		},
@@ -161,9 +172,9 @@ func TestProjectCommands(t *testing.T) {
 
 func TestSelectProjectRequiresOneMatch(t *testing.T) {
 	list := []projects.Project{
-		{ID: "aa-1", Name: "Webshop"},
-		{ID: "aa-2", Name: "webshop"},
-		{ID: "webshop", Name: "Other"},
+		{ID: "aa-1", Settings: projects.Settings{Name: "Webshop"}},
+		{ID: "aa-2", Settings: projects.Settings{Name: "webshop"}},
+		{ID: "webshop", Settings: projects.Settings{Name: "Other"}},
 	}
 	project, err := selectProject(list, "webshop")
 	require.NoError(t, err)
@@ -178,22 +189,18 @@ func TestSelectProjectRequiresOneMatch(t *testing.T) {
 }
 
 func TestNewConversationsUseTheChosenProject(t *testing.T) {
-	t.Setenv("KODELET_BASE_PATH", t.TempDir())
-	store, err := localstate.NewStore()
-	require.NoError(t, err)
-	identity, err := store.LoadOrCreateHostIdentity()
-	require.NoError(t, err)
-	cwd, err := os.Getwd()
-	require.NoError(t, err)
+	hostID, cwd := thisHost(t)
 	webshop := projects.Project{
-		ID:                 "webshop",
-		Name:               "Webshop",
-		RunnerID:           "runner-mac",
-		CWD:                "/src/webshop",
-		Profile:            "work",
-		EnvironmentProfile: "gpu",
+		ID: "webshop",
+		Settings: projects.Settings{
+			Name:               "Webshop",
+			RunnerID:           "runner-mac",
+			CWD:                "/src/webshop",
+			Profile:            "work",
+			EnvironmentProfile: "gpu",
+		},
 	}
-	plain := projects.Project{ID: "plain", Name: "Plain"}
+	plain := projects.Project{ID: "plain", Settings: projects.Settings{Name: "Plain"}}
 
 	for name, test := range map[string]struct {
 		args []string
@@ -235,7 +242,7 @@ func TestNewConversationsUseTheChosenProject(t *testing.T) {
 		}
 		sink := &remoteRunSink{output: io.Discard, diagnostics: io.Discard}
 		t.Run("run/"+name, func(t *testing.T) {
-			daemon := newProjectDaemon(t, identity.InstanceID, webshop, plain)
+			daemon := newProjectDaemon(t, hostID, webshop, plain)
 			cmd := remoteRunCommandForTest()
 			require.NoError(t, cmd.ParseFlags(test.args))
 			request := withDevNullStdin(t, func() chat.ChatRequest {
@@ -250,7 +257,7 @@ func TestNewConversationsUseTheChosenProject(t *testing.T) {
 			assert.Equal(t, test.run, sent(t, daemon))
 		})
 		t.Run("chat/"+name, func(t *testing.T) {
-			daemon := newProjectDaemon(t, identity.InstanceID, webshop, plain)
+			daemon := newProjectDaemon(t, hostID, webshop, plain)
 			args := append(slices.Clone(test.args), "--server="+daemon.URL)
 			config, err := prepareDaemonChat(t.Context(), daemonChatCommandForTest(t, args...))
 			require.NoError(t, err)

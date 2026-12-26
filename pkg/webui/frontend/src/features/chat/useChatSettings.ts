@@ -2,7 +2,7 @@ import type { RefObject } from 'react';
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import apiService from '../../services/api';
 import type { ChatSettings, Conversation, Project, Runner } from '../../types';
-import { showToast } from '../../utils';
+import { isRunnerAvailable, showToast } from '../../utils';
 import { useCWDSuggestions } from './useCWDSuggestions';
 
 const DEFAULT_REASONING_EFFORT = 'medium';
@@ -82,15 +82,6 @@ export interface ChatContextSeed {
   model?: string;
   reasoningEffort?: string;
 }
-
-/** A new chat in a project starts from the project's defaults. */
-export const projectChatSeed = (project: Project | undefined): ChatContextSeed => ({
-  projectId: project?.id,
-  runnerId: project?.runnerId,
-  environmentProfile: project?.environmentProfile,
-  cwd: project?.cwd,
-  profile: project?.profile,
-});
 
 // Seeded choices are explicit, so discovery keeps each one the runner still offers.
 // A runner that no longer exists falls back to the default one, without the
@@ -255,9 +246,7 @@ export const useChatSettings = ({
 
   const defaultRunner = runners.find((runner) => runner.id === settings.defaultRunnerId);
   const defaultRunnerId =
-    settings.defaultRunnerReady &&
-    defaultRunner?.connected &&
-    (defaultRunner.status === 'idle' || defaultRunner.status === 'busy')
+    settings.defaultRunnerReady && defaultRunner && isRunnerAvailable(defaultRunner)
       ? defaultRunner.id
       : '';
 
@@ -573,7 +562,10 @@ export const useChatSettings = ({
   return {
     settings,
     loaded,
-    selected,
+    // The project may have been deleted since these settings were chosen.
+    selected: projects.some((project) => project.id === selected.projectId)
+      ? selected
+      : { ...selected, projectId: '' },
     dialogOpen,
     resetForNewChat,
     openDialog,
@@ -618,7 +610,7 @@ export const useChatSettings = ({
       returnFocusRef,
       onCancel: closeDialog,
       onProjectDraftChange: (projectId: string) => {
-        resetDraft(projectChatSeed(projects.find((project) => project.id === projectId)));
+        resetDraft({ ...projects.find((project) => project.id === projectId), projectId });
       },
       onProfileDraftChange: (profile: string) => {
         commitRequestRef.current += 1;

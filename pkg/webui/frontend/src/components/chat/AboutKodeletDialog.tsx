@@ -3,6 +3,7 @@ import React from 'react';
 import { useDialogFocus } from '../../features/chat/useDialogFocus';
 import apiService from '../../services/api';
 import type { Runner, ServerStatus, ToolInventory, ToolInventoryTarget, Usage } from '../../types';
+import { isRunnerAvailable } from '../../utils';
 import KodeletBrand from '../KodeletBrand';
 import Spinner from '../Spinner';
 import AboutToolsPanel from './AboutToolsPanel';
@@ -57,9 +58,7 @@ const AboutKodeletDialog: React.FC<AboutKodeletDialogProps> = ({
     };
   }, [attempt]);
 
-  const runnerAvailable = Boolean(
-    runner?.connected && (runner.status === 'idle' || runner.status === 'busy')
-  );
+  const runnerAvailable = isRunnerAvailable(runner);
   const inventoryKey = toolInventoryTarget ? JSON.stringify(toolInventoryTarget) : '';
   const inventoryAvailable = Boolean(runnerAvailable && runner?.workspaceInventory);
   const [inventory, setInventory] = React.useState<{ key: string; data: ToolInventory } | null>(
