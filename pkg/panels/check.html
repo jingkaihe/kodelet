@@ -14,7 +14,7 @@
 <script>
   // Stands in for Kodelet's page while a panel is tried. Changes are kept here
   // and reported, never saved.
-  const { document: address, width, height, theme } = JSON.parse(CHECK_OPTIONS);
+  const { document: address, sandbox, width, height, theme } = JSON.parse(CHECK_OPTIONS);
   const report = { errors: [], blocked: [], changes: [], result: undefined };
   const collections = new Map();
   const add = (list, value) => {
@@ -26,7 +26,7 @@
   let nextVersion = 1e9;
 
   const frame = document.createElement("iframe");
-  frame.setAttribute("sandbox", "allow-scripts allow-forms");
+  frame.setAttribute("sandbox", sandbox);
   frame.style.cssText = `width:${width}px;height:${height}px`;
   frame.src = address;
 

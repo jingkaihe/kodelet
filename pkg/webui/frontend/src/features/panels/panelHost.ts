@@ -1,4 +1,5 @@
-import type { ProjectItem, ProjectPanel } from '../../types';
+import type apiService from '../../services/api';
+import type { ProjectPanel } from '../../types';
 
 /**
  * The page's side of the bridge in pkg/panels/bridge.js. An agent wrote the
@@ -9,10 +10,14 @@ import type { ProjectItem, ProjectPanel } from '../../types';
 const MAX_UNANSWERED = 32;
 const MAX_ITEM_BYTES = 64 * 1024;
 const MAX_ERRORS = 20;
-const DELETES_BEFORE_ASKING = 10;
-const DELETE_WINDOW_MS = 10_000;
-const CHANGES_BEFORE_PAUSE = 120;
-const CHANGE_WINDOW_MS = 60_000;
+
+/** How much a panel can do within a time before the user is asked. */
+const LIMITS = {
+  // A panel that saves in a loop is paused.
+  changes: { count: 120, windowMs: 60_000 },
+  // Deleting many items may be a mistake.
+  deletes: { count: 10, windowMs: 10_000 },
+};
 
 /** Colors and font for a panel, which its bridge sets as --kodelet-* variables. */
 export type PanelTheme = Record<
@@ -33,21 +38,13 @@ export interface DeletedPanelItem {
   version: number;
 }
 
-export interface PanelHostApi {
-  getPanelItems: (panelId: string, collection: string) => Promise<ProjectItem[]>;
-  applyPanelItem: (
-    panelId: string,
-    collection: string,
-    item: { id: string; version?: number; data: Record<string, unknown> }
-  ) => Promise<number>;
-  deletePanelItem: (panelId: string, item: DeletedPanelItem) => Promise<void>;
-  reportPanelError: (panelId: string, version: number, message: string) => Promise<void>;
-}
-
 export interface PanelHostOptions {
   panel: ProjectPanel;
   frame: HTMLIFrameElement;
-  api: PanelHostApi;
+  api: Pick<
+    typeof apiService,
+    'getPanelItems' | 'applyPanelItem' | 'deletePanelItem' | 'reportPanelError'
+  >;
   theme: PanelTheme;
   /** The item that the page's address names. */
   item?: string;
@@ -56,7 +53,6 @@ export interface PanelHostOptions {
   onDeleted: (item: DeletedPanelItem) => void;
   /** The frame loaded something else, so the panel was disconnected. */
   onReplaced: () => void;
-  now?: () => number;
 }
 
 type Values = Record<string, unknown>;
@@ -96,8 +92,7 @@ export class PanelHost {
   private unanswered = 0;
   private reported = 0;
   private readonly watched = new Map<string, { loading: boolean; stale: boolean }>();
-  private deletes: number[] = [];
-  private changes: number[] = [];
+  private readonly recent: Record<keyof typeof LIMITS, number[]> = { changes: [], deletes: [] };
   /** Questions and what waits for them are answered in order. */
   private turn: Promise<unknown> = Promise.resolve();
 
@@ -178,7 +173,7 @@ export class PanelHost {
   }
 
   private async perform(op: unknown, values: Values): Promise<unknown> {
-    const { api, panel, onDeleted } = this.options;
+    const { api, ask, panel, onDeleted } = this.options;
     switch (op) {
       case 'watch':
         return this.watch(text(values, 'collection'));
@@ -192,7 +187,7 @@ export class PanelHost {
         }
         if (JSON.stringify(data).length > MAX_ITEM_BYTES)
           throw new Refusal('the item is too large');
-        await this.allowChange();
+        await this.allow('changes');
         return {
           version: await api.applyPanelItem(panel.id, collection, {
             id,
@@ -205,15 +200,16 @@ export class PanelHost {
         const version = versionOf(values);
         if (!version) throw new Refusal('the item is not saved yet');
         const item = { collection: text(values, 'collection'), id: text(values, 'id'), version };
-        await this.allowChange();
-        await this.allowDelete();
+        await this.allow('changes');
+        await this.allow('deletes');
         await api.deletePanelItem(panel.id, item);
         onDeleted(item);
         return undefined;
       }
       case 'openLink': {
         const url = webAddress(text(values, 'url', 2000));
-        if (!(await this.ask({ kind: 'link', url: url.href }))) throw new Refusal('not opened');
+        const allowed = await this.inTurn(() => ask({ kind: 'link', url: url.href }));
+        if (!allowed) throw new Refusal('not opened');
         window.open(url.href, '_blank', 'noopener,noreferrer');
         return undefined;
       }
@@ -260,35 +256,23 @@ export class PanelHost {
     }
   }
 
-  private ask(question: PanelQuestion): Promise<boolean> {
-    return this.inTurn(() => this.options.ask(question));
-  }
-
   private inTurn<Result>(work: () => Promise<Result>): Promise<Result> {
     const result = this.turn.then(work);
     this.turn = result.catch(() => {});
     return result;
   }
 
-  /** Pauses a panel that saves in a loop until the user lets it go on. */
-  private allowChange(): Promise<void> {
-    return this.limit('changes', CHANGES_BEFORE_PAUSE, CHANGE_WINDOW_MS);
-  }
-
-  /** Asks before a panel deletes many items, by mistake or not. */
-  private allowDelete(): Promise<void> {
-    return this.limit('deletes', DELETES_BEFORE_ASKING, DELETE_WINDOW_MS);
-  }
-
-  private limit(kind: 'changes' | 'deletes', limit: number, window: number): Promise<void> {
+  /** Counts something the panel does, and asks the user once it is a lot. */
+  private allow(kind: keyof typeof LIMITS): Promise<void> {
+    const { count, windowMs } = LIMITS[kind];
     return this.inTurn(async () => {
-      const now = (this.options.now ?? Date.now)();
-      this[kind] = this[kind].filter((time) => now - time < window);
-      if (this[kind].length >= limit) {
+      const now = Date.now();
+      this.recent[kind] = this.recent[kind].filter((time) => now - time < windowMs);
+      if (this.recent[kind].length >= count) {
         if (!(await this.options.ask({ kind }))) throw new Refusal('the user did not allow this');
-        this[kind] = [];
+        this.recent[kind] = [];
       }
-      this[kind].push((this.options.now ?? Date.now)());
+      this.recent[kind].push(Date.now());
     });
   }
 }

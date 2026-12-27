@@ -56,6 +56,8 @@ type CheckReport struct {
 	Blocked []string          `json:"blocked"`
 	Changes []json.RawMessage `json:"changes"`
 	Result  json.RawMessage   `json:"result,omitempty"`
+	// Note says why a panel was not tried.
+	Note string `json:"note,omitempty"`
 }
 
 // themes approximate the Web UI's default light and dark themes.
@@ -86,7 +88,7 @@ func Check(ctx context.Context, chrome Browser, options CheckOptions) (CheckRepo
 	}
 	document := NewDocument(html, options.Sites)
 	settings, err := json.Marshal(map[string]any{
-		"document": "document", "width": options.Width, "height": checkHeight, "theme": themes[options.Dark],
+		"document": "document", "sandbox": sandbox, "width": options.Width, "height": checkHeight, "theme": themes[options.Dark],
 	})
 	if err != nil {
 		return report, nil, errors.Wrap(err, "failed to prepare the check")

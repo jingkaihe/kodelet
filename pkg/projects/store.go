@@ -49,12 +49,26 @@ func (s *Store) Get(ctx context.Context, id string) (Project, error) {
 }
 
 func get(ctx context.Context, queryer sqlx.QueryerContext, id string) (Project, error) {
-	var project Project
-	err := sqlx.GetContext(ctx, queryer, &project, selectProjects+" WHERE id = ?", strings.TrimSpace(id))
+	return load[Project](ctx, queryer, ErrNotFound, selectProjects+" WHERE id = ?", strings.TrimSpace(id))
+}
+
+// find reads one row, or returns nil when there is none.
+func find[Row any](ctx context.Context, queryer sqlx.QueryerContext, query string, arguments ...any) (*Row, error) {
+	var row Row
+	err := sqlx.GetContext(ctx, queryer, &row, query, arguments...)
 	if errors.Is(err, sql.ErrNoRows) {
-		return Project{}, ErrNotFound
+		return nil, nil //nolint:nilnil // A missing row is an ordinary answer.
 	}
-	return project, errors.Wrap(err, "failed to load project")
+	return &row, errors.Wrap(err, "failed to load from the project store")
+}
+
+// load reads one row, or returns missing when there is none.
+func load[Row any](ctx context.Context, queryer sqlx.QueryerContext, missing error, query string, arguments ...any) (Row, error) {
+	row, err := find[Row](ctx, queryer, query, arguments...)
+	if row == nil {
+		return *new(Row), missing
+	}
+	return *row, err
 }
 
 // requireProject reports ErrNotFound when a write matched no project.

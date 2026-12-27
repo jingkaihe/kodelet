@@ -92,6 +92,7 @@ describe('PanelHost with the real bridge', () => {
     vi.resetAllMocks();
     version = 10;
     clock = 0;
+    vi.spyOn(Date, 'now').mockImplementation(() => clock);
     saved = new Map([
       ['pay', { id: 'pay', version: 3, data: { title: 'Pay', size: { w: 1, h: 2 } } }],
       ['test', { id: 'test', version: 4, data: { title: 'Test' } }],
@@ -122,12 +123,14 @@ describe('PanelHost with the real bridge', () => {
       theme,
       item: 'pay',
       ask,
-      now: () => clock,
       ...on,
     });
   });
 
-  afterEach(() => host.close());
+  afterEach(() => {
+    host.close();
+    vi.restoreAllMocks();
+  });
 
   it('connects once and supplies the theme, the linked item and the items', async () => {
     const kodelet = startPanel();

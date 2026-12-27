@@ -3,6 +3,7 @@ package tools
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -114,16 +115,10 @@ type projectTool[Input, Output any] struct {
 	description string
 	// untrusted marks results that contain what others wrote.
 	untrusted bool
-	// run does what the runner must do itself. Without it the input is forwarded.
-	run       func(context.Context, tooltypes.State, Input) (projectAnswer, error)
+	// run does what the runner must do itself, and returns an Output as JSON with
+	// an optional PNG. Without it the daemon gets the input and returns the Output.
+	run       func(context.Context, tooltypes.State, Input) (output json.RawMessage, image []byte, err error)
 	summarize func(Input, Output) string
-}
-
-// projectAnswer is the daemon's reply, or the runner's own in the same form.
-type projectAnswer struct {
-	reply tooltypes.ProjectReply
-	// image is a base64 PNG.
-	image string
 }
 
 func (t *projectTool[Input, Output]) Name() string        { return t.name }
@@ -173,27 +168,27 @@ func (t *projectTool[Input, Output]) Execute(ctx context.Context, state tooltype
 		result.Error, result.FailureKind, result.FailureOutcome = err.Error(), "invalid_input", "not_started"
 		return result
 	}
-	var answer projectAnswer
+	var answer json.RawMessage
+	var image []byte
 	if t.run != nil {
-		answer, err = t.run(ctx, state, input)
+		answer, image, err = t.run(ctx, state, input)
 	} else {
-		answer.reply, err = tooltypes.CallProject(ctx, json.RawMessage(parameters))
+		answer, err = tooltypes.CallProject(ctx, json.RawMessage(parameters))
 	}
 	if err != nil {
 		result.Error = err.Error()
-		return result
-	}
-	reply := answer.reply
-	if reply.Error != "" {
-		result.Error, result.data = reply.Error, reply.Details
+		var refused *tooltypes.ProjectRefusedError
+		if errors.As(err, &refused) {
+			result.data = refused.Details
+		}
 		return result
 	}
 	var output Output
-	if err := json.Unmarshal(reply.Result, &output); err != nil {
+	if err := json.Unmarshal(answer, &output); err != nil {
 		result.Error = "the daemon returned an answer that this runner does not understand"
 		return result
 	}
-	result.data, result.summary, result.image = reply.Result, t.summarize(input, output), answer.image
+	result.data, result.summary, result.image = answer, t.summarize(input, output), base64.StdEncoding.EncodeToString(image)
 	if t.untrusted {
 		result.note = untrustedProjectData
 	}
@@ -207,7 +202,8 @@ type projectToolResult struct {
 	data    json.RawMessage
 	summary string
 	// note precedes the data that a model sees.
-	note  string
+	note string
+	// image is a base64 PNG.
 	image string
 }
 

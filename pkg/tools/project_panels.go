@@ -3,7 +3,6 @@ package tools
 import (
 	"context"
 	_ "embed"
-	"encoding/base64"
 	"encoding/json"
 	"io"
 	"os"
@@ -66,15 +65,6 @@ type PanelGetOutput struct {
 	Path   string                `json:"path,omitempty"`
 }
 
-// PanelCheckOutput reports what a panel did when it was tried.
-type PanelCheckOutput struct {
-	Errors  []string        `json:"errors"`
-	Blocked []string        `json:"blocked"`
-	Changes []any           `json:"changes"`
-	Result  json.RawMessage `json:"result,omitempty"`
-	Note    string          `json:"note,omitempty"`
-}
-
 // panelTools returns the tools that read, try and publish panels. A panel's
 // HTML is always a file, which an agent edits with its ordinary tools.
 func panelTools(chrome panels.Browser) []tooltypes.Tool {
@@ -94,16 +84,16 @@ Without arguments this lists the panels and returns the guide for writing one. R
 				return "Read the panel " + input.Name
 			},
 		},
-		&projectTool[PanelCheckInput, PanelCheckOutput]{
+		&projectTool[PanelCheckInput, panels.CheckReport]{
 			name:  PanelCheckToolName,
 			short: "Try a panel's HTML file in a real browser and see a screenshot.",
 			description: `Try a panel's HTML file in the runner's Chrome, in the same sandbox and with a copy of the project's data. Changes that the panel makes are reported but not saved.
 
 Returns a screenshot, the errors, the addresses that the sandbox blocked, and the changes. Use script to try what a user would do. Check a panel, and look at the screenshot, before you publish it.`,
-			run: func(ctx context.Context, state tooltypes.State, input PanelCheckInput) (projectAnswer, error) {
+			run: func(ctx context.Context, state tooltypes.State, input PanelCheckInput) (json.RawMessage, []byte, error) {
 				return checkPanel(ctx, state, chrome, input)
 			},
-			summarize: func(input PanelCheckInput, output PanelCheckOutput) string {
+			summarize: func(input PanelCheckInput, output panels.CheckReport) string {
 				if problems := len(output.Errors) + len(output.Blocked); problems > 0 {
 					return "Tried " + filepath.Base(input.Path) + " and found " + count(problems, "problem")
 				}
@@ -161,24 +151,20 @@ func readPanel(state tooltypes.State, path string) (html, compressed []byte, err
 	return html, compressed, err
 }
 
-func getPanel(ctx context.Context, state tooltypes.State, input PanelGetInput) (projectAnswer, error) {
+func getPanel(ctx context.Context, state tooltypes.State, input PanelGetInput) (json.RawMessage, []byte, error) {
 	if input.Name == "" && (input.Path != "" || input.Version != 0) {
-		return projectAnswer{}, errors.New("name the panel to read")
+		return nil, nil, errors.New("name the panel to read")
 	}
 	path := ""
 	if input.Path != "" {
 		var err error
 		if path, err = panelPath(state, input.Path); err != nil {
-			return projectAnswer{}, err
+			return nil, nil, err
 		}
 	}
-	reply, err := callProject(ctx, projects.PanelGetRequest{Name: input.Name, Version: input.Version, HTML: path != ""})
-	if err != nil || reply.Error != "" {
-		return projectAnswer{reply: reply}, err
-	}
-	var found projects.PanelGetResult
-	if err := json.Unmarshal(reply.Result, &found); err != nil {
-		return projectAnswer{}, errors.Wrap(err, "invalid answer from the daemon")
+	found, err := askProject[projects.PanelGetResult](ctx, projects.PanelGetRequest{Name: input.Name, Version: input.Version, HTML: path != ""})
+	if err != nil {
+		return nil, nil, err
 	}
 	output := PanelGetOutput{Panels: found.Panels, Panel: found.Panel, Errors: found.Errors}
 	if input.Name == "" {
@@ -187,47 +173,49 @@ func getPanel(ctx context.Context, state tooltypes.State, input PanelGetInput) (
 	if path != "" {
 		html, err := panels.Decompress(found.HTML)
 		if err != nil {
-			return projectAnswer{}, err
+			return nil, nil, err
 		}
 		file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 		if err != nil {
-			return projectAnswer{}, errors.Wrap(err, "failed to create the file")
+			return nil, nil, errors.Wrap(err, "failed to create the file")
 		}
 		_, writeErr := file.Write(html)
 		if closeErr := file.Close(); writeErr != nil || closeErr != nil {
-			return projectAnswer{}, errors.New("failed to write the panel's HTML")
+			return nil, nil, errors.New("failed to write the panel's HTML")
 		}
 		output.Path = path
 	}
-	return answerWith(output, nil)
+	answer, err := json.Marshal(output)
+	return answer, nil, err
 }
 
-func applyPanel(ctx context.Context, state tooltypes.State, input PanelApplyInput) (projectAnswer, error) {
+func applyPanel(ctx context.Context, state tooltypes.State, input PanelApplyInput) (json.RawMessage, []byte, error) {
 	_, compressed, err := readPanel(state, input.Path)
 	if err != nil {
-		return projectAnswer{}, err
+		return nil, nil, err
 	}
-	reply, err := callProject(ctx, projects.PanelApplyRequest{
+	answer, err := askProject[json.RawMessage](ctx, projects.PanelApplyRequest{
 		Name: input.Name, Version: input.Version, Title: input.Title, Icon: input.Icon,
 		Sites: input.Sites, Note: input.Note, HTML: compressed,
 	})
-	return projectAnswer{reply: reply}, err
+	return answer, nil, err
 }
 
-func checkPanel(ctx context.Context, state tooltypes.State, chrome panels.Browser, input PanelCheckInput) (projectAnswer, error) {
+func checkPanel(ctx context.Context, state tooltypes.State, chrome panels.Browser, input PanelCheckInput) (json.RawMessage, []byte, error) {
 	html, _, err := readPanel(state, input.Path)
 	if err != nil {
-		return projectAnswer{}, err
+		return nil, nil, err
 	}
 	sites, err := panels.NormalizeSites(input.Sites)
 	if err != nil {
-		return projectAnswer{}, err
+		return nil, nil, err
 	}
 	if chrome == nil || !chrome.Enabled() {
-		return answerWith(PanelCheckOutput{
-			Errors: []string{}, Blocked: []string{}, Changes: []any{},
+		answer, err := json.Marshal(panels.CheckReport{
+			Errors: []string{}, Blocked: []string{}, Changes: []json.RawMessage{},
 			Note: "This runner has no Chrome, so only the file's size and sites were checked. Ask the user to look at the panel after you publish it.",
-		}, nil)
+		})
+		return answer, nil, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
@@ -240,29 +228,24 @@ func checkPanel(ctx context.Context, state tooltypes.State, chrome panels.Browse
 		Load: loadPanelItems,
 	})
 	if err != nil {
-		return projectAnswer{}, err
+		return nil, nil, err
 	}
-	return answerWith(report, screenshot)
+	answer, err := json.Marshal(report)
+	return answer, screenshot, err
 }
 
 // loadPanelItems reads a whole collection for a panel that is being tried.
 func loadPanelItems(ctx context.Context, collection string) (json.RawMessage, error) {
+	type itemsPage struct {
+		Items []json.RawMessage `json:"items"`
+		Next  string            `json:"next"`
+	}
 	items := []json.RawMessage{}
 	request := projects.GetRequest{Collection: collection, Limit: 200}
 	for {
-		reply, err := callProject(ctx, request)
+		page, err := askProject[itemsPage](ctx, request)
 		if err != nil {
 			return nil, err
-		}
-		if reply.Error != "" {
-			return nil, errors.New(reply.Error)
-		}
-		var page struct {
-			Items []json.RawMessage `json:"items"`
-			Next  string            `json:"next"`
-		}
-		if err := json.Unmarshal(reply.Result, &page); err != nil {
-			return nil, errors.Wrap(err, "invalid answer from the daemon")
 		}
 		items = append(items, page.Items...)
 		if page.Next == "" {
@@ -272,18 +255,15 @@ func loadPanelItems(ctx context.Context, collection string) (json.RawMessage, er
 	}
 }
 
-func callProject(ctx context.Context, request any) (tooltypes.ProjectReply, error) {
+// askProject sends the daemon a request that the runner made itself.
+func askProject[Answer any](ctx context.Context, request any) (answer Answer, err error) {
 	payload, err := json.Marshal(request)
 	if err != nil {
-		return tooltypes.ProjectReply{}, errors.Wrap(err, "failed to encode the request")
+		return answer, errors.Wrap(err, "failed to encode the request")
 	}
-	return tooltypes.CallProject(ctx, payload)
-}
-
-func answerWith(output any, image []byte) (projectAnswer, error) {
-	payload, err := json.Marshal(output)
-	return projectAnswer{
-		reply: tooltypes.ProjectReply{Result: payload},
-		image: base64.StdEncoding.EncodeToString(image),
-	}, errors.Wrap(err, "failed to encode the answer")
+	reply, err := tooltypes.CallProject(ctx, payload)
+	if err != nil {
+		return answer, err
+	}
+	return answer, errors.Wrap(json.Unmarshal(reply, &answer), "invalid answer from the daemon")
 }

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"database/sql"
 	"encoding/json"
 	"reflect"
 	"slices"
@@ -21,6 +20,8 @@ const selectCollections = `SELECT name, version, description, CAST(schema_json A
 		WHERE item.project_id = project_collections.project_id AND item.collection = project_collections.name
 	) AS count
 	FROM project_collections WHERE project_id = ?`
+
+const selectCollection = selectCollections + " AND name = ?"
 
 const selectItems = `SELECT rowid, id, version, CAST(data AS BLOB) AS data, updated_by, created_at, updated_at
 	FROM project_items WHERE project_id = ? AND collection = ?`
@@ -193,23 +194,21 @@ func matchesFields(data []byte, where map[string]any) (bool, error) {
 // findCollection returns a collection that is not deleted. Its error names the
 // ones that exist, so an agent does not create a duplicate.
 func findCollection(ctx context.Context, queryer sqlx.QueryerContext, projectID, name string) (Collection, error) {
-	var collection Collection
-	err := sqlx.GetContext(ctx, queryer, &collection, selectCollections+" AND name = ?", projectID, name)
-	if err == nil && collection.DeletedAt == nil {
-		return collection, nil
-	}
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return Collection{}, errors.Wrap(err, "failed to load the collection")
-	}
-	if err == nil {
-		return Collection{}, deletedCollectionError(collection)
+	collection, err := find[Collection](ctx, queryer, selectCollection, projectID, name)
+	switch {
+	case err != nil:
+		return Collection{}, err
+	case collection != nil && collection.DeletedAt != nil:
+		return Collection{}, deletedCollectionError(*collection)
+	case collection != nil:
+		return *collection, nil
 	}
 	others, err := collectionNames(ctx, queryer, projectID, name)
 	if err != nil {
 		return Collection{}, err
 	}
 	if len(others) == 0 {
-		return Collection{}, Invalidf("there is no collection %q; this project has none yet", name)
+		others = []string{"none yet"}
 	}
 	return Collection{}, Invalidf("there is no collection %q; this project has %s", name, strings.Join(others, ", "))
 }
@@ -227,12 +226,7 @@ func collectionNames(ctx context.Context, queryer sqlx.QueryerContext, projectID
 }
 
 func findItem(ctx context.Context, queryer sqlx.QueryerContext, projectID, collection, id string) (*Item, error) {
-	var item Item
-	err := sqlx.GetContext(ctx, queryer, &item, selectItems+" AND id = ?", projectID, collection, id)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil //nolint:nilnil // A missing item is an ordinary answer.
-	}
-	return &item, errors.Wrap(err, "failed to load an item")
+	return find[Item](ctx, queryer, selectItems+" AND id = ?", projectID, collection, id)
 }
 
 // dataChange is one request's transaction. Its revision becomes the version of
@@ -244,6 +238,8 @@ type dataChange struct {
 	revision  int64
 	now       time.Time
 	saved     bool
+	// conflicts refuse the request once all of them are known.
+	conflicts []Conflict
 }
 
 // changeData runs one request that changes project data. All of it is saved, or
@@ -264,15 +260,18 @@ func (s *Store) changeData(ctx context.Context, projectID, actor string, apply f
 			return errors.Wrap(err, "failed to remove expired project data")
 		}
 	}
-	err = tx.GetContext(ctx, &change.revision, "UPDATE projects SET revision = revision + 1 WHERE id = ? RETURNING revision", projectID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrNotFound
-	}
+	change.revision, err = load[int64](ctx, tx, ErrNotFound, "UPDATE projects SET revision = revision + 1 WHERE id = ? RETURNING revision", projectID)
 	if err != nil {
-		return errors.Wrap(err, "failed to number the change")
-	}
-	if err := apply(change); err != nil || !change.saved {
 		return err
+	}
+	if err := apply(change); err != nil {
+		return err
+	}
+	if len(change.conflicts) > 0 {
+		return &ConflictError{Conflicts: change.conflicts}
+	}
+	if !change.saved {
+		return nil
 	}
 	if err := change.checkLimits(ctx); err != nil {
 		return err
@@ -368,7 +367,7 @@ func (c *dataChange) remove(ctx context.Context, collection string, item Item) e
 // Leaving out a version means create; giving one means update that version.
 func (s *Store) Apply(ctx context.Context, projectID, actor string, request ApplyRequest) (ApplyResult, error) {
 	result := ApplyResult{Items: []ItemVersion{}}
-	if err := validateCollectionName(request.Collection); err != nil {
+	if err := validateName("collection", request.Collection); err != nil {
 		return result, err
 	}
 	if request.Definition == nil && len(request.Items) == 0 {
@@ -378,21 +377,15 @@ func (s *Store) Apply(ctx context.Context, projectID, actor string, request Appl
 		return result, Invalidf("one request can change at most %d items", maxChangesPerRequest)
 	}
 	err := s.changeData(ctx, projectID, actor, func(change *dataChange) error {
-		var conflicts []Conflict
-		collection := Collection{}
+		var collection Collection
+		var err error
 		if request.Definition == nil {
-			var err error
-			if collection, err = findCollection(ctx, change, projectID, request.Collection); err != nil {
-				return err
-			}
+			collection, err = findCollection(ctx, change, projectID, request.Collection)
 		} else {
-			conflict, err := change.define(ctx, request.Collection, *request.Definition, &collection, &result)
-			if err != nil {
-				return err
-			}
-			if conflict != nil {
-				return &ConflictError{Conflicts: []Conflict{*conflict}}
-			}
+			collection, err = change.define(ctx, request.Collection, *request.Definition, &result)
+		}
+		if err != nil {
+			return err
 		}
 		schema, err := compileSchema(collection.Schema)
 		if err != nil {
@@ -410,51 +403,43 @@ func (s *Store) Apply(ctx context.Context, projectID, actor string, request Appl
 				return Invalidf("item %q appears twice in one request", next.ID)
 			}
 			seen[next.ID] = true
-			version, conflict, err := change.applyItem(ctx, request.Collection, next, schema)
+			version, err := change.applyItem(ctx, request.Collection, next, schema)
 			if err != nil {
 				return err
 			}
-			if conflict != nil {
-				conflicts = append(conflicts, *conflict)
-			}
 			result.Items = append(result.Items, ItemVersion{ID: next.ID, Version: version})
-		}
-		if len(conflicts) > 0 {
-			return &ConflictError{Conflicts: conflicts}
 		}
 		return nil
 	})
 	return result, err
 }
 
-// define creates or updates a collection's definition and leaves the saved one
-// in collection.
-func (c *dataChange) define(ctx context.Context, name string, next DefinitionChange, collection *Collection, result *ApplyResult) (*Conflict, error) {
-	err := c.GetContext(ctx, collection, selectCollections+" AND name = ?", c.projectID, name)
-	exists := err == nil
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return nil, errors.Wrap(err, "failed to load the collection")
+// define creates or updates a collection's definition and returns it as saved.
+func (c *dataChange) define(ctx context.Context, name string, next DefinitionChange, result *ApplyResult) (Collection, error) {
+	current, err := find[Collection](ctx, c, selectCollection, c.projectID, name)
+	if err != nil {
+		return Collection{}, err
 	}
 	next.Description = strings.TrimSpace(next.Description)
 	switch {
-	case exists && collection.DeletedAt != nil:
-		return nil, deletedCollectionError(*collection)
-	case !exists && next.Version != 0:
-		_, err := findCollection(ctx, c, c.projectID, name)
-		return nil, err
-	case exists && next.Version != collection.Version:
+	case current == nil && next.Version != 0, current != nil && current.DeletedAt != nil:
+		// Its error explains why there is no such collection.
+		return findCollection(ctx, c, c.projectID, name)
+	case current != nil && next.Version != current.Version:
 		reason := "the definition of " + name + " changed since you read it"
 		if next.Version == 0 {
 			reason = "the collection " + name + " already exists; use it, or give its definition's version to change what it means"
 		}
-		return &Conflict{Collection: name, Reason: reason, Definition: collection}, nil
-	case !exists && next.Description == "":
-		return nil, Invalidf("a new collection needs a description that tells every agent what an item means")
+		return Collection{}, &ConflictError{Conflicts: []Conflict{{Collection: name, Reason: reason, Definition: current}}}
+	case current == nil && next.Description == "":
+		return Collection{}, Invalidf("a new collection needs a description that tells every agent what an item means")
 	case len(next.Description) > maxDescriptionBytes:
-		return nil, Invalidf("a description can have at most %d KiB", maxDescriptionBytes>>10)
+		return Collection{}, Invalidf("a description can have at most %d KiB", maxDescriptionBytes>>10)
 	}
-	before := *collection
-	collection.Name = name
+	collection := Collection{Name: name}
+	if current != nil {
+		collection = *current
+	}
 	if next.Description != "" {
 		collection.Description = next.Description
 	}
@@ -462,14 +447,14 @@ func (c *dataChange) define(ctx context.Context, name string, next DefinitionCha
 		collection.Schema = nil
 		if len(next.Schema) > 0 {
 			if collection.Schema, err = encodeObject(next.Schema); err != nil {
-				return nil, err
+				return Collection{}, err
 			}
 		}
 		if len(collection.Schema) > maxSchemaBytes {
-			return nil, Invalidf("a schema can have at most %d KiB", maxSchemaBytes>>10)
+			return Collection{}, Invalidf("a schema can have at most %d KiB", maxSchemaBytes>>10)
 		}
 	}
-	if !exists || collection.Description != before.Description || !bytes.Equal(collection.Schema, before.Schema) {
+	if current == nil || collection.Description != current.Description || !bytes.Equal(collection.Schema, current.Schema) {
 		c.saved = true
 		collection.Version = c.revision
 		_, err = c.ExecContext(ctx, `INSERT INTO project_collections
@@ -478,16 +463,16 @@ func (c *dataChange) define(ctx context.Context, name string, next DefinitionCha
 				schema_json = excluded.schema_json, version = excluded.version, updated_at = excluded.updated_at`,
 			c.projectID, name, collection.Description, string(collection.Schema), c.revision, c.now, c.now)
 		if err != nil {
-			return nil, errors.Wrap(err, "failed to save the definition")
+			return Collection{}, errors.Wrap(err, "failed to save the definition")
 		}
 	}
 	result.Definition = &DefinitionVersion{Version: collection.Version}
-	if !exists {
+	if current == nil {
 		result.Collections, err = collectionNames(ctx, c, c.projectID, name)
-		return nil, err
+	} else {
+		result.Definition.NotMatching, err = c.countNotMatching(ctx, collection)
 	}
-	result.Definition.NotMatching, err = c.countNotMatching(ctx, *collection)
-	return nil, err
+	return collection, err
 }
 
 func (c *dataChange) countNotMatching(ctx context.Context, collection Collection) (int, error) {
@@ -508,56 +493,57 @@ func (c *dataChange) countNotMatching(ctx context.Context, collection Collection
 	return count, nil
 }
 
-func (c *dataChange) applyItem(ctx context.Context, collection string, next ItemChange, schema itemSchema) (int64, *Conflict, error) {
+// applyItem saves one change and returns the item's version.
+func (c *dataChange) applyItem(ctx context.Context, collection string, next ItemChange, schema itemSchema) (int64, error) {
 	if (next.Data == nil) == (next.Restore == 0) {
-		return 0, nil, Invalidf("item %q needs either data or restore", next.ID)
+		return 0, Invalidf("item %q needs either data or restore", next.ID)
 	}
-	current, err := findItem(ctx, c, c.projectID, collection, next.ID)
-	if err != nil {
-		return 0, nil, err
-	}
-	if conflict := versionConflict(collection, next.ID, next.Version, current); conflict != nil {
-		return 0, conflict, nil
+	current, matches, err := c.itemAt(ctx, collection, next.ID, next.Version)
+	if err != nil || !matches {
+		return 0, err
 	}
 	var data []byte
 	if next.Restore != 0 {
-		err := c.GetContext(ctx, &data, `SELECT data FROM project_item_history
-			WHERE project_id = ? AND collection = ? AND id = ? AND version = ?`, c.projectID, collection, next.ID, next.Restore)
-		if errors.Is(err, sql.ErrNoRows) {
-			return 0, nil, Invalidf("item %q has no earlier version %d; read its history to see the ones that are kept", next.ID, next.Restore)
-		}
-		if err != nil {
-			return 0, nil, errors.Wrap(err, "failed to load an earlier value")
-		}
+		data, err = load[[]byte](
+			ctx, c, Invalidf("item %q has no earlier version %d; read its history to see the ones that are kept", next.ID, next.Restore),
+			"SELECT data FROM project_item_history WHERE project_id = ? AND collection = ? AND id = ? AND version = ?",
+			c.projectID, collection, next.ID, next.Restore,
+		)
 	} else {
 		fields := map[string]any{}
 		if current != nil {
 			if fields, err = decodeObject(current.Data); err != nil {
-				return 0, nil, err
+				return 0, err
 			}
 		}
-		if data, err = encodeObject(mergePatch(fields, next.Data)); err != nil {
-			return 0, nil, err
-		}
+		data, err = encodeObject(mergePatch(fields, next.Data))
+	}
+	if err != nil {
+		return 0, err
 	}
 	// A change that changes nothing only checks the item's version.
 	if current != nil && bytes.Equal(data, current.Data) {
-		return current.Version, nil, nil
+		return current.Version, nil
 	}
 	if len(data) > maxItemBytes {
-		return 0, nil, Invalidf("item %q is %d KiB; one item can have at most %d KiB", next.ID, len(data)>>10, maxItemBytes>>10)
+		return 0, Invalidf("item %q is %d KiB; one item can have at most %d KiB", next.ID, len(data)>>10, maxItemBytes>>10)
 	}
 	if problems := schema.check(data); problems != "" {
-		return 0, nil, Invalidf("item %q does not match the definition of %s: %s", next.ID, collection, problems)
+		return 0, Invalidf("item %q does not match the definition of %s: %s", next.ID, collection, problems)
 	}
-	return c.revision, nil, c.save(ctx, collection, next.ID, current, data, next.Restore == 0)
+	return c.revision, c.save(ctx, collection, next.ID, current, data, next.Restore == 0)
 }
 
-func versionConflict(collection, id string, version int64, current *Item) *Conflict {
+// itemAt returns an item, nil when there is none. Unless it matches the version
+// that its sender read, it is a conflict.
+func (c *dataChange) itemAt(ctx context.Context, collection, id string, version int64) (current *Item, matches bool, err error) {
+	current, err = findItem(ctx, c, c.projectID, collection, id)
 	conflict := Conflict{Collection: collection, ID: id, Item: current}
 	switch {
+	case err != nil:
+		return nil, false, err
 	case current == nil && version == 0, current != nil && current.Version == version:
-		return nil
+		return current, true, nil
 	case current == nil:
 		conflict.Reason = "item " + id + " does not exist; it may have been deleted"
 	case version == 0:
@@ -565,7 +551,8 @@ func versionConflict(collection, id string, version int64, current *Item) *Confl
 	default:
 		conflict.Reason = "item " + id + " changed since you read it"
 	}
-	return &conflict
+	c.conflicts = append(c.conflicts, conflict)
+	return current, false, nil
 }
 
 // DeleteItems deletes items at the versions their sender read.
@@ -578,29 +565,24 @@ func (s *Store) DeleteItems(ctx context.Context, projectID, actor string, reques
 		if _, err := findCollection(ctx, change, projectID, request.Collection); err != nil {
 			return err
 		}
-		var conflicts []Conflict
 		for _, item := range request.Items {
 			if slices.Contains(result.Deleted, item.ID) {
 				return Invalidf("item %q appears twice in one request", item.ID)
 			}
-			current, err := findItem(ctx, change, projectID, request.Collection, item.ID)
-			if err != nil {
-				return err
-			}
 			if item.Version == 0 {
 				return Invalidf("give the version of item %q that you read", item.ID)
 			}
-			if conflict := versionConflict(request.Collection, item.ID, item.Version, current); conflict != nil {
-				conflicts = append(conflicts, *conflict)
+			current, matches, err := change.itemAt(ctx, request.Collection, item.ID, item.Version)
+			if err != nil {
+				return err
+			}
+			if !matches {
 				continue
 			}
 			if err := change.remove(ctx, request.Collection, *current); err != nil {
 				return err
 			}
 			result.Deleted = append(result.Deleted, item.ID)
-		}
-		if len(conflicts) > 0 {
-			return &ConflictError{Conflicts: conflicts}
 		}
 		return nil
 	})
@@ -615,20 +597,11 @@ func (s *Store) SetCollectionDeleted(ctx context.Context, projectID, name string
 		if deleted {
 			deletedAt = change.now
 		}
-		result, err := change.ExecContext(ctx, `UPDATE project_collections SET deleted_at = ?
-			WHERE project_id = ? AND name = ? AND (deleted_at IS NULL) = ?`, deletedAt, projectID, name, deleted)
-		if err != nil {
-			return errors.Wrap(err, "failed to change the collection")
-		}
-		count, err := result.RowsAffected()
-		if err != nil {
-			return errors.Wrap(err, "failed to inspect the collection change")
-		}
-		if count == 0 {
-			return Invalidf("there is no such collection %q; it may have changed or expired", name)
-		}
-		change.saved = true
-		return nil
+		_, err := load[string](ctx, change, Invalidf("there is no such collection %q; it may have changed or expired", name),
+			`UPDATE project_collections SET deleted_at = ?
+			WHERE project_id = ? AND name = ? AND (deleted_at IS NULL) = ? RETURNING name`, deletedAt, projectID, name, deleted)
+		change.saved = err == nil
+		return err
 	})
 }
 

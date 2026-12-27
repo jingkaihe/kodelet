@@ -1,6 +1,6 @@
-import { GitCompareArrows, Globe, PanelRight, SquareTerminal } from 'lucide-react';
+import { GitCompareArrows, Globe, type LucideIcon, PanelRight, SquareTerminal } from 'lucide-react';
 import { type CSSProperties, lazy, Suspense } from 'react';
-import type { useChatLayout } from '../../features/chat/useChatLayout';
+import type { useChatLayout, WorkspacePanelView } from '../../features/chat/useChatLayout';
 import type { useWorkspaceResize } from '../../features/chat/useWorkspaceResize';
 import type {
   BrowserTarget,
@@ -16,6 +16,15 @@ const GitDiffModal = lazy(() => import('../workspace/GitDiffModal'));
 const TerminalModal = lazy(() => import('../workspace/TerminalModal'));
 const BrowserPanel = lazy(() => import('../workspace/BrowserPanel'));
 const ProjectPanelView = lazy(() => import('../panels/ProjectPanelView'));
+
+/** Something the workspace panel can show, with a button in its rail. */
+interface WorkspaceView {
+  view: WorkspacePanelView;
+  name: string;
+  title: string;
+  Icon: LucideIcon;
+  onClick: () => void;
+}
 
 interface ChatWorkspacePanelProps {
   layout: Pick<
@@ -88,66 +97,57 @@ const ChatWorkspacePanel = ({
   onSelectBrowser,
   onRefreshGitDiff,
 }: ChatWorkspacePanelProps) => {
-  const workspaceViewButtons = [
+  const panel = panels.find(({ id }) => workspacePanelView === `panel:${id}`);
+  const viewButton = ({ view, name, title, Icon, onClick }: WorkspaceView) => (
+    <button
+      aria-controls="workspace-tools"
+      aria-label={`Show ${name}`}
+      aria-pressed={workspacePanelView === view}
+      className={cn('sidebar-toggle-button', workspacePanelView === view && 'is-active')}
+      data-testid={`workspace-tools-${view}-tab`}
+      key={view}
+      onClick={onClick}
+      title={title}
+      type="button"
+    >
+      <Icon aria-hidden="true" className="h-4 w-4" strokeWidth={1.9} />
+    </button>
+  );
+  const toolViews: (WorkspaceView & { available: boolean })[] = [
     {
       view: 'terminal',
-      label: 'Terminal',
+      name: 'terminal',
+      title: 'Terminal',
       Icon: SquareTerminal,
       available: terminalAvailable,
       onClick: onSelectTerminal,
     },
     {
       view: 'diff',
-      label: 'Changes',
+      name: 'changes',
+      title: 'Changes',
       Icon: GitCompareArrows,
       available: gitDiffAvailable,
       onClick: onSelectGitDiff,
     },
     {
       view: 'browser',
-      label: 'Browser',
+      name: 'browser',
+      title: 'Browser',
       Icon: Globe,
       available: browserAvailable,
       onClick: onSelectBrowser,
     },
-  ].map(({ view, label, Icon, available, onClick }) =>
-    available ? (
-      <button
-        aria-controls="workspace-tools"
-        aria-label={`Show ${label.toLowerCase()}`}
-        aria-pressed={workspacePanelView === view}
-        className={cn('sidebar-toggle-button', workspacePanelView === view && 'is-active')}
-        data-testid={`workspace-tools-${view}-tab`}
-        key={view}
-        onClick={onClick}
-        title={label}
-        type="button"
-      >
-        <Icon aria-hidden="true" className="h-4 w-4" strokeWidth={1.9} />
-      </button>
-    ) : null
+  ];
+  const panelViews = panels.map(
+    ({ id, title, icon }): WorkspaceView => ({
+      view: `panel:${id}`,
+      name: title,
+      title,
+      Icon: panelIcon(icon),
+      onClick: () => onSelectPanel(id),
+    })
   );
-
-  const panel = panels.find(({ id }) => workspacePanelView === `panel:${id}`);
-  const panelButtons = panels.map(({ id, name, title, icon }) => {
-    const Icon = panelIcon(icon);
-    const active = panel?.id === id;
-    return (
-      <button
-        aria-controls="workspace-tools"
-        aria-label={`Show ${title}`}
-        aria-pressed={active}
-        className={cn('sidebar-toggle-button', active && 'is-active')}
-        data-testid={`workspace-tools-panel-${name}`}
-        key={id}
-        onClick={() => onSelectPanel(id)}
-        title={title}
-        type="button"
-      >
-        <Icon aria-hidden="true" className="h-4 w-4" strokeWidth={1.9} />
-      </button>
-    );
-  });
 
   return (
     <aside
@@ -242,11 +242,11 @@ const ChatWorkspacePanel = ({
         </button>
         {workspacePanelOpen || !workspaceOverlayLayout ? (
           <>
-            {workspaceViewButtons}
-            {panels.length > 0 ? (
+            {toolViews.filter(({ available }) => available).map(viewButton)}
+            {panelViews.length > 0 ? (
               <hr className="my-1 w-5 shrink-0 border-0 border-t border-[var(--sidebar-stroke-strong)]" />
             ) : null}
-            {panelButtons}
+            {panelViews.map(viewButton)}
           </>
         ) : null}
       </div>

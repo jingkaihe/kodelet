@@ -2,7 +2,7 @@ package projects
 
 import (
 	"context"
-	"database/sql"
+	"database/sql/driver"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -77,22 +77,20 @@ func (l *siteList) Scan(value any) error {
 	return errors.Wrap(json.Unmarshal([]byte(text), (*[]string)(l)), "failed to read a panel's sites")
 }
 
-func encodeSites(sites []string) string {
-	encoded, _ := json.Marshal(append([]string{}, sites...))
-	return string(encoded)
+func (l siteList) Value() (driver.Value, error) {
+	encoded, err := json.Marshal(append([]string{}, l...))
+	return string(encoded), err
 }
 
 // UnapprovedSites are the sites that a user has not allowed yet.
-func (p Panel) UnapprovedSites() []string {
-	return slices.DeleteFunc(slices.Clone([]string(p.Sites)), func(site string) bool {
-		return slices.Contains(p.ApprovedSites, site)
-	})
-}
+func (p Panel) UnapprovedSites() []string { return p.sitesWhere(false) }
 
 // UsableSites are the approved sites that the current version asks for.
-func (p Panel) UsableSites() []string {
+func (p Panel) UsableSites() []string { return p.sitesWhere(true) }
+
+func (p Panel) sitesWhere(approved bool) []string {
 	return slices.DeleteFunc(slices.Clone([]string(p.Sites)), func(site string) bool {
-		return !slices.Contains(p.ApprovedSites, site)
+		return slices.Contains(p.ApprovedSites, site) != approved
 	})
 }
 
@@ -142,13 +140,12 @@ const selectPanels = `SELECT panel.id, panel.project_id, panel.name, panel.title
 	FROM project_panels panel
 	JOIN project_panel_versions version ON version.panel_id = panel.id AND version.version = panel.version`
 
-func getPanel(ctx context.Context, queryer sqlx.QueryerContext, filter string, arguments ...any) (Panel, error) {
-	var panel Panel
-	err := sqlx.GetContext(ctx, queryer, &panel, selectPanels+" WHERE "+filter, arguments...)
-	if errors.Is(err, sql.ErrNoRows) {
-		return Panel{}, ErrPanelNotFound
-	}
-	return panel, errors.Wrap(err, "failed to load the panel")
+func getPanel(ctx context.Context, queryer sqlx.QueryerContext, id string) (Panel, error) {
+	return load[Panel](ctx, queryer, ErrPanelNotFound, selectPanels+" WHERE panel.id = ?", id)
+}
+
+func findPanel(ctx context.Context, queryer sqlx.QueryerContext, projectID, name string) (Panel, error) {
+	return load[Panel](ctx, queryer, ErrPanelNotFound, selectPanels+" WHERE panel.project_id = ? AND panel.name = ?", projectID, name)
 }
 
 // ListPanels returns a project's panels in the order that users arranged.
@@ -163,12 +160,12 @@ func (s *Store) ListPanels(ctx context.Context, projectID string) ([]Panel, erro
 
 // GetPanel returns a panel by its ID.
 func (s *Store) GetPanel(ctx context.Context, id string) (Panel, error) {
-	return getPanel(ctx, s.db.Reader, "panel.id = ?", id)
+	return getPanel(ctx, s.db.Reader, id)
 }
 
 // FindPanel returns a project's panel by its name.
 func (s *Store) FindPanel(ctx context.Context, projectID, name string) (Panel, error) {
-	return getPanel(ctx, s.db.Reader, "panel.project_id = ? AND panel.name = ?", projectID, name)
+	return findPanel(ctx, s.db.Reader, projectID, name)
 }
 
 // PanelVersions lists the versions that are kept, newest first.
@@ -181,12 +178,10 @@ func (s *Store) PanelVersions(ctx context.Context, id string) ([]PanelVersion, e
 
 // PanelHTML returns the compressed document of one version.
 func (s *Store) PanelHTML(ctx context.Context, id string, version int64) ([]byte, error) {
-	var html []byte
-	err := s.db.Reader.GetContext(ctx, &html, "SELECT html_gzip FROM project_panel_versions WHERE panel_id = ? AND version = ?", id, version)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, Invalidf("the panel has no version %d; it may be older than the %d that are kept", version, maxPanelVersions)
-	}
-	return html, errors.Wrap(err, "failed to load the panel's document")
+	return load[[]byte](
+		ctx, s.db.Reader, Invalidf("the panel has no version %d; it may be older than the %d that are kept", version, maxPanelVersions),
+		"SELECT html_gzip FROM project_panel_versions WHERE panel_id = ? AND version = ?", id, version,
+	)
 }
 
 func normalizePanelText(title, icon *string) error {
@@ -204,8 +199,8 @@ func normalizePanelText(title, icon *string) error {
 // SavePanel publishes a panel's next version, or creates the panel when the
 // change has no version. What a change leaves out stays as it is.
 func (s *Store) SavePanel(ctx context.Context, projectID, actor string, change PanelApplyRequest) (Panel, error) {
-	if !collectionNamePattern.MatchString(change.Name) {
-		return Panel{}, Invalidf("%q is not a panel name; use up to 63 lowercase letters, numbers and dashes", change.Name)
+	if err := validateName("panel", change.Name); err != nil {
+		return Panel{}, err
 	}
 	if err := normalizePanelText(change.Title, change.Icon); err != nil {
 		return Panel{}, err
@@ -224,7 +219,7 @@ func (s *Store) SavePanel(ctx context.Context, projectID, actor string, change P
 		change.Sites = sites
 	}
 	return s.changePanel(ctx, func(tx *sqlx.Tx, now time.Time) (string, error) {
-		current, err := getPanel(ctx, tx, "panel.project_id = ? AND panel.name = ?", projectID, change.Name)
+		current, err := findPanel(ctx, tx, projectID, change.Name)
 		exists := err == nil
 		switch {
 		case err != nil && !errors.Is(err, ErrPanelNotFound):
@@ -283,7 +278,7 @@ func createPanel(ctx context.Context, tx *sqlx.Tx, projectID string, change Pane
 func publishPanel(ctx context.Context, tx *sqlx.Tx, panel Panel, actor, note string, html []byte, now time.Time) error {
 	version := panel.Version + 1
 	_, err := tx.ExecContext(ctx, `INSERT INTO project_panel_versions (panel_id, version, html_gzip, sites_json, note, created_by, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?)`, panel.ID, version, html, encodeSites(panel.Sites), note, actor, now)
+		VALUES (?, ?, ?, ?, ?, ?, ?)`, panel.ID, version, html, panel.Sites, note, actor, now)
 	if err != nil {
 		return errors.Wrap(err, "failed to save the panel's version")
 	}
@@ -319,7 +314,7 @@ func (s *Store) changePanel(ctx context.Context, apply func(*sqlx.Tx, time.Time)
 	if err != nil {
 		return Panel{}, err
 	}
-	panel, err := getPanel(ctx, tx, "panel.id = ?", id)
+	panel, err := getPanel(ctx, tx, id)
 	if err != nil {
 		return Panel{}, err
 	}
@@ -330,20 +325,18 @@ func (s *Store) changePanel(ctx context.Context, apply func(*sqlx.Tx, time.Time)
 // touched.
 func (s *Store) RestorePanel(ctx context.Context, id, actor string, version int64) (Panel, error) {
 	return s.changePanel(ctx, func(tx *sqlx.Tx, now time.Time) (string, error) {
-		panel, err := getPanel(ctx, tx, "panel.id = ?", id)
+		panel, err := getPanel(ctx, tx, id)
 		if err != nil {
 			return "", err
 		}
-		var earlier struct {
+		type document struct {
 			HTML  []byte   `db:"html_gzip"`
 			Sites siteList `db:"sites_json"`
 		}
-		err = tx.GetContext(ctx, &earlier, "SELECT html_gzip, sites_json FROM project_panel_versions WHERE panel_id = ? AND version = ?", id, version)
-		if errors.Is(err, sql.ErrNoRows) {
-			return "", Invalidf("version %d is no longer kept", version)
-		}
+		earlier, err := load[document](ctx, tx, Invalidf("version %d is no longer kept", version),
+			"SELECT html_gzip, sites_json FROM project_panel_versions WHERE panel_id = ? AND version = ?", id, version)
 		if err != nil {
-			return "", errors.Wrap(err, "failed to load the earlier version")
+			return "", err
 		}
 		panel.Sites = earlier.Sites
 		return id, publishPanel(ctx, tx, panel, actor, fmt.Sprintf("Restored version %d", version), earlier.HTML, now)
@@ -356,7 +349,7 @@ func (s *Store) UpdatePanel(ctx context.Context, id string, settings PanelSettin
 		return Panel{}, err
 	}
 	return s.changePanel(ctx, func(tx *sqlx.Tx, _ time.Time) (string, error) {
-		panel, err := getPanel(ctx, tx, "panel.id = ?", id)
+		panel, err := getPanel(ctx, tx, id)
 		if err != nil {
 			return "", err
 		}
@@ -388,19 +381,13 @@ func (s *Store) ApproveSites(ctx context.Context, id string, sites []string) (Pa
 		return Panel{}, Invalidf("%v", err)
 	}
 	return s.changePanel(ctx, func(tx *sqlx.Tx, _ time.Time) (string, error) {
-		_, err := tx.ExecContext(ctx, "UPDATE project_panels SET approved_sites_json = ? WHERE id = ?", encodeSites(sites), id)
+		_, err := tx.ExecContext(ctx, "UPDATE project_panels SET approved_sites_json = ? WHERE id = ?", siteList(sites), id)
 		return id, errors.Wrap(err, "failed to approve the panel's sites")
 	})
 }
 
-// DeletePanel deletes a panel and its versions. The project's data stays.
-func (s *Store) DeletePanel(ctx context.Context, id string) error {
-	result, err := s.db.Writer.ExecContext(ctx, "DELETE FROM project_panels WHERE id = ?", id)
-	if err != nil {
-		return errors.Wrap(err, "failed to delete the panel")
-	}
-	if count, err := result.RowsAffected(); err != nil || count == 0 {
-		return ErrPanelNotFound
-	}
-	return nil
+// DeletePanel deletes a panel with its versions, and returns the ID of its
+// project, whose data stays.
+func (s *Store) DeletePanel(ctx context.Context, id string) (projectID string, err error) {
+	return load[string](ctx, s.db.Writer, ErrPanelNotFound, "DELETE FROM project_panels WHERE id = ? RETURNING project_id", id)
 }

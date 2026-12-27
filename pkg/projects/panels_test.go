@@ -32,22 +32,24 @@ func document(t *testing.T, html string) []byte {
 	return compressed
 }
 
-func (f panelFixture) save(change PanelApplyRequest) Panel {
+func (f panelFixture) try(change PanelApplyRequest) (Panel, error) {
 	f.Helper()
 	if change.HTML == nil {
 		change.HTML = document(f.T, "<p>Board</p>")
 	}
-	panel, err := f.store.SavePanel(f.Context(), f.project, "conversation:chat", change)
+	return f.store.SavePanel(f.Context(), f.project, "conversation:chat", change)
+}
+
+func (f panelFixture) save(change PanelApplyRequest) Panel {
+	f.Helper()
+	panel, err := f.try(change)
 	require.NoError(f, err)
 	return panel
 }
 
 func (f panelFixture) refused(change PanelApplyRequest, want string) error {
 	f.Helper()
-	if change.HTML == nil {
-		change.HTML = document(f.T, "<p>Board</p>")
-	}
-	_, err := f.store.SavePanel(f.Context(), f.project, "conversation:chat", change)
+	_, err := f.try(change)
 	require.ErrorContains(f, err, want)
 	return err
 }
@@ -134,10 +136,13 @@ func TestPanelOrderAndDeletion(t *testing.T) {
 	assert.Equal(t, "Alpha", renamed.Title)
 	assert.EqualValues(t, 1, renamed.Version, "a rename is not a version")
 
-	require.NoError(t, f.store.DeletePanel(t.Context(), created["c"].ID))
+	project, err := f.store.DeletePanel(t.Context(), created["c"].ID)
+	require.NoError(t, err)
+	assert.Equal(t, f.project, project)
 	assert.Equal(t, "b a", names())
 	assert.Empty(t, f.versions(created["c"].ID))
-	assert.ErrorIs(t, f.store.DeletePanel(t.Context(), created["c"].ID), ErrPanelNotFound)
+	_, err = f.store.DeletePanel(t.Context(), created["c"].ID)
+	assert.ErrorIs(t, err, ErrPanelNotFound)
 	for i := range maxPanels - 2 {
 		f.save(PanelApplyRequest{Name: "more-" + strings.Repeat("x", i+1), Title: new("More")})
 	}

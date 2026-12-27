@@ -35,16 +35,21 @@ func newDataFixture(t *testing.T) dataFixture {
 	database := dbtest.OpenTemp(t)
 	store := projects.NewStore(database)
 	f := dataFixture{T: t, db: database, store: store, project: createProject(t, store, projects.Settings{Name: "Webshop"}).ID}
-	f.apply(agent, projects.ApplyRequest{Collection: "tasks", Definition: &projects.DefinitionChange{Description: "Work to do."}})
+	f.apply(agent, projects.ApplyRequest{Definition: &projects.DefinitionChange{Description: "Work to do."}})
 	return f
+}
+
+// try sends a request, which is about tasks unless it names another collection.
+func (f dataFixture) try(actor string, request projects.ApplyRequest) (projects.ApplyResult, error) {
+	if request.Collection == "" {
+		request.Collection = "tasks"
+	}
+	return f.store.Apply(f.Context(), f.project, actor, request)
 }
 
 func (f dataFixture) apply(actor string, request projects.ApplyRequest) projects.ApplyResult {
 	f.Helper()
-	if request.Collection == "" {
-		request.Collection = "tasks"
-	}
-	result, err := f.store.Apply(f.Context(), f.project, actor, request)
+	result, err := f.try(actor, request)
 	require.NoError(f, err)
 	return result
 }
@@ -59,7 +64,7 @@ func (f dataFixture) save(actor string, items ...projects.ItemChange) int64 {
 func (f dataFixture) refused(items ...projects.ItemChange) error {
 	f.Helper()
 	before := f.items()
-	_, err := f.store.Apply(f.Context(), f.project, agent, projects.ApplyRequest{Collection: "tasks", Items: items})
+	_, err := f.try(agent, projects.ApplyRequest{Items: items})
 	require.Error(f, err)
 	assert.Equal(f, before, f.items(), "a refused request must save nothing")
 	return err
@@ -81,6 +86,20 @@ func (f dataFixture) items() map[string]string {
 		items[item.ID] = fmt.Sprintf("%s@%d", item.Data, item.Version)
 	}
 	return items
+}
+
+func (f dataFixture) changes() []projects.Change {
+	f.Helper()
+	changes, err := f.store.Changes(f.Context(), f.project)
+	require.NoError(f, err)
+	return changes
+}
+
+func (f dataFixture) undo(revision int64) projects.UndoResult {
+	f.Helper()
+	result, err := f.store.Undo(f.Context(), f.project, anna, revision)
+	require.NoError(f, err)
+	return result
 }
 
 func (f dataFixture) delete(actor, id string, version int64) {
@@ -140,6 +159,7 @@ func TestDataUpdatesMergeAndCheckVersions(t *testing.T) {
 	assert.Equal(t, "item pay changed since you read it", conflict.Conflicts[0].Reason)
 	assert.Equal(t, second, conflict.Conflicts[0].Item.Version)
 	assert.Equal(t, "item test2 does not exist; it may have been deleted", conflict.Conflicts[1].Reason)
+	requireInvalid(t, f.refused(change("pay", first, object{}), projects.ItemChange{ID: "new", Restore: 5}), "no earlier version 5")
 	require.ErrorAs(t, f.refused(change("pay", 0, object{"title": "Again"})), &conflict)
 	assert.Equal(t, "item pay already exists", conflict.Conflicts[0].Reason)
 
@@ -161,9 +181,9 @@ func TestDataRefusesInvalidRequests(t *testing.T) {
 	requireInvalid(t, f.refused(projects.ItemChange{ID: "pay", Version: version, Restore: 99}), "no earlier version 99")
 	requireInvalid(t, f.refused(change("big", 0, object{"text": strings.Repeat("x", 64<<10)})), "at most 64 KiB")
 
-	_, err := f.store.Apply(t.Context(), f.project, agent, projects.ApplyRequest{Collection: "Tasks!", Items: []projects.ItemChange{{Data: object{}}}})
+	_, err := f.try(agent, projects.ApplyRequest{Collection: "Tasks!", Items: []projects.ItemChange{{Data: object{}}}})
 	requireInvalid(t, err, "is not a collection name")
-	_, err = f.store.Apply(t.Context(), f.project, agent, projects.ApplyRequest{Collection: "todos", Items: []projects.ItemChange{{Data: object{}}}})
+	_, err = f.try(agent, projects.ApplyRequest{Collection: "todos", Items: []projects.ItemChange{{Data: object{}}}})
 	requireInvalid(t, err, `there is no collection "todos"; this project has tasks`)
 	_, err = f.store.Apply(t.Context(), "missing", agent, projects.ApplyRequest{Collection: "tasks", Items: []projects.ItemChange{{Data: object{}}}})
 	require.ErrorIs(t, err, projects.ErrNotFound)
@@ -172,29 +192,29 @@ func TestDataRefusesInvalidRequests(t *testing.T) {
 func TestDataLimits(t *testing.T) {
 	f := newDataFixture(t)
 	batch := func(prefix string, size int, value object) projects.ApplyRequest {
-		request := projects.ApplyRequest{Collection: "tasks"}
+		var request projects.ApplyRequest
 		for i := range size {
 			request.Items = append(request.Items, change(fmt.Sprintf("%s-%d", prefix, i), 0, value))
 		}
 		return request
 	}
-	_, err := f.store.Apply(t.Context(), f.project, agent, batch("many", 201, object{}))
+	_, err := f.try(agent, batch("many", 201, object{}))
 	requireInvalid(t, err, "at most 200 items")
 	large := object{"text": strings.Repeat("x", 60<<10)}
 	f.apply(agent, batch("large", 170, large))
-	_, err = f.store.Apply(t.Context(), f.project, agent, batch("more", 10, large))
+	_, err = f.try(agent, batch("more", 10, large))
 	requireInvalid(t, err, "at most 10 MiB")
 	for i := range 4 {
 		f.apply(agent, batch(fmt.Sprintf("small%d", i), 200, object{}))
 	}
-	_, err = f.store.Apply(t.Context(), f.project, agent, batch("last", 31, object{}))
+	_, err = f.try(agent, batch("last", 31, object{}))
 	requireInvalid(t, err, `"tasks" can have at most 1000 items`)
 
 	definition := &projects.DefinitionChange{Description: "Another."}
 	for i := range 19 {
 		f.apply(agent, projects.ApplyRequest{Collection: fmt.Sprintf("other-%d", i), Definition: definition})
 	}
-	_, err = f.store.Apply(t.Context(), f.project, agent, projects.ApplyRequest{Collection: "one-more", Definition: definition})
+	_, err = f.try(agent, projects.ApplyRequest{Collection: "one-more", Definition: definition})
 	requireInvalid(t, err, "at most 20 collections")
 }
 
@@ -215,7 +235,7 @@ func TestDataDefinitions(t *testing.T) {
 
 	// Creating a collection that exists is refused with what it means.
 	define := func(definition projects.DefinitionChange, items ...projects.ItemChange) (projects.ApplyResult, error) {
-		return f.store.Apply(t.Context(), f.project, agent, projects.ApplyRequest{Collection: "tasks", Definition: &definition, Items: items})
+		return f.try(agent, projects.ApplyRequest{Definition: &definition, Items: items})
 	}
 	_, err := define(projects.DefinitionChange{Description: "Mine."})
 	var conflict *projects.ConflictError
@@ -243,10 +263,10 @@ func TestDataDefinitions(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, describe().Schema)
 
-	other, err := f.store.Apply(t.Context(), f.project, agent, projects.ApplyRequest{Collection: "todos", Definition: &projects.DefinitionChange{Description: "Things."}})
+	other, err := f.try(agent, projects.ApplyRequest{Collection: "todos", Definition: &projects.DefinitionChange{Description: "Things."}})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"tasks"}, other.Collections, "a new collection names the others")
-	_, err = f.store.Apply(t.Context(), f.project, agent, projects.ApplyRequest{Collection: "notes", Definition: &projects.DefinitionChange{}})
+	_, err = f.try(agent, projects.ApplyRequest{Collection: "notes", Definition: &projects.DefinitionChange{}})
 	requireInvalid(t, err, "needs a description")
 }
 
@@ -324,8 +344,7 @@ func TestDataUndoRequest(t *testing.T) {
 	revision := request.Items[0].Version
 	since := f.save(anna, change("moved", revision, object{"title": "Fixed by hand"}))
 
-	changes, err := f.store.Changes(t.Context(), f.project)
-	require.NoError(t, err)
+	changes := f.changes()
 	require.Len(t, changes, 2, "a creation is listed only while nothing has replaced it")
 	assert.Equal(t, anna, changes[0].By)
 	assert.Equal(t, agent, changes[1].By)
@@ -335,8 +354,7 @@ func TestDataUndoRequest(t *testing.T) {
 		{Collection: "tasks", ID: "moved", Action: "updated", Title: "Moved"},
 	}, changes[1].Items)
 
-	result, err := f.store.Undo(t.Context(), f.project, anna, revision)
-	require.NoError(t, err)
+	result := f.undo(revision)
 	assert.Equal(t, "kept", result.Restored[0].ID)
 	assert.Equal(t, "added", result.Deleted[0].ID)
 	assert.Equal(t, "moved", result.Skipped[0].ID)
@@ -347,24 +365,21 @@ func TestDataUndoRequest(t *testing.T) {
 	}, f.items())
 
 	// Undo is a change like any other, so it can be undone.
-	_, err = f.store.Undo(t.Context(), f.project, anna, undo)
-	require.NoError(t, err)
+	f.undo(undo)
 	assert.Contains(t, f.items()["kept"], `{"junk":1,"title":"Broken"}@`)
 	assert.Contains(t, f.items()["added"], `{"name":"Added"}@`)
 
 	// A deletion can be undone until the item is back.
 	version := f.get(projects.GetRequest{IDs: []string{"moved"}}).Items[0].Version
 	f.delete(agent, "moved", version)
-	changes, err = f.store.Changes(t.Context(), f.project)
-	require.NoError(t, err)
+	changes = f.changes()
 	assert.Equal(t, "deleted", changes[0].Items[0].Action)
 	for range 2 {
-		result, err = f.store.Undo(t.Context(), f.project, anna, changes[0].Revision)
-		require.NoError(t, err)
+		result = f.undo(changes[0].Revision)
 	}
 	assert.Equal(t, "moved", result.Skipped[0].ID)
 	assert.Contains(t, f.items()["moved"], `{"title":"Fixed by hand"}@`)
-	_, err = f.store.Undo(t.Context(), f.project, anna, 999)
+	_, err := f.store.Undo(t.Context(), f.project, anna, 999)
 	requireInvalid(t, err, "can no longer be undone")
 }
 
@@ -383,8 +398,7 @@ func TestDataRapidEditsKeepTheValueFromBefore(t *testing.T) {
 	version = drag(anna, version)
 	require.Len(t, history(), 1)
 	assert.JSONEq(t, `{"x":-1}`, string(history()[0].Data))
-	_, err := f.store.Undo(t.Context(), f.project, anna, version)
-	require.NoError(t, err)
+	f.undo(version)
 	assert.Contains(t, f.items()["card"], `{"x":-1}@`)
 
 	// After a pause it is a new edit, and deleting keeps the latest value.
@@ -410,11 +424,9 @@ func TestDataDeletedCollectionAndExpiry(t *testing.T) {
 	requireInvalid(t, hide(true), "no such collection")
 	_, err := f.store.GetItems(t.Context(), f.project, projects.GetRequest{Collection: "tasks"}, 0)
 	requireInvalid(t, err, "a user deleted the collection")
-	_, err = f.store.Apply(t.Context(), f.project, agent, projects.ApplyRequest{Collection: "tasks", Definition: &projects.DefinitionChange{Description: "Mine now."}})
+	_, err = f.try(agent, projects.ApplyRequest{Definition: &projects.DefinitionChange{Description: "Mine now."}})
 	requireInvalid(t, err, "its name cannot be reused")
-	changes, err := f.store.Changes(t.Context(), f.project)
-	require.NoError(t, err)
-	assert.Empty(t, changes)
+	assert.Empty(t, f.changes())
 	for withDeleted, want := range map[bool]int{false: 0, true: 1} {
 		description, err := f.store.Describe(t.Context(), f.project, projects.DescribeRequest{}, withDeleted)
 		require.NoError(t, err)
@@ -427,15 +439,14 @@ func TestDataDeletedCollectionAndExpiry(t *testing.T) {
 	f.save(agent, change("new", 0, object{}))
 	history := f.get(projects.GetRequest{IDs: []string{"pay"}, History: true}).Items[0]
 	assert.Empty(t, history.History)
-	changes, err = f.store.Changes(t.Context(), f.project)
-	require.NoError(t, err)
+	changes := f.changes()
 	require.Len(t, changes, 1, "an expired change must not look like a creation that undo would delete")
 	assert.Equal(t, "new", changes[0].Items[0].ID)
 
 	require.NoError(t, hide(true))
 	f.age(31 * 24 * time.Hour)
 	requireInvalid(t, hide(false), "no such collection")
-	f.apply(agent, projects.ApplyRequest{Collection: "tasks", Definition: &projects.DefinitionChange{Description: "Mine now."}})
+	f.apply(agent, projects.ApplyRequest{Definition: &projects.DefinitionChange{Description: "Mine now."}})
 	assert.Empty(t, f.items())
 }
 
@@ -459,10 +470,7 @@ func TestDataConcurrentUpdatesHaveOneWinner(t *testing.T) {
 	var group sync.WaitGroup
 	for i := range errs {
 		group.Go(func() {
-			_, errs[i] = f.store.Apply(t.Context(), f.project, agent, projects.ApplyRequest{
-				Collection: "tasks",
-				Items:      []projects.ItemChange{change("pay", version, object{"by": i})},
-			})
+			_, errs[i] = f.try(agent, projects.ApplyRequest{Items: []projects.ItemChange{change("pay", version, object{"by": i})}})
 		})
 	}
 	group.Wait()

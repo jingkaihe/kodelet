@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
 import { PanelSettingsDialog } from '../components/panels/PanelDialogs';
 import ProjectPanelView from '../components/panels/ProjectPanelView';
+import { useLoaded } from '../features/panels/useLoaded';
 import { useProjectPanels } from '../features/panels/useProjectPanels';
 import apiService from '../services/api';
 import type { Project } from '../types';
@@ -10,18 +11,12 @@ import type { Project } from '../types';
 const ProjectPanelPage = () => {
   const { id = '', name = '' } = useParams();
   const [params] = useSearchParams();
-  const [project, setProject] = useState<Project>();
+  const project = useLoaded<Project | null>(`project ${id}`, null, () => apiService.getProject(id));
   const [settingsOpen, setSettingsOpen] = useState(false);
   const { panels, loading, error } = useProjectPanels(id);
   const panel = panels.find((candidate) => candidate.name === name);
   const title = panel?.title;
 
-  useEffect(() => {
-    apiService
-      .getProject(id)
-      .then(setProject)
-      .catch((failure) => console.error('Failed to load the project', failure));
-  }, [id]);
   useEffect(() => {
     if (!title) return;
     const previous = document.title;

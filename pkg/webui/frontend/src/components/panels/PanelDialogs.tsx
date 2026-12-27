@@ -1,36 +1,12 @@
 import React from 'react';
+import { useLoaded } from '../../features/panels/useLoaded';
 import apiService from '../../services/api';
 import type { Project, ProjectPanel, ProjectPanelVersion } from '../../types';
-import { formatCompactRelativeTime, showToast } from '../../utils';
-import { Actor, Muted, SectionTitle, SmallButton } from '../chat/projectParts';
-import { SettingsDialog, SettingsSelect, SettingsTextField } from '../chat/SettingsDialog';
+import { formatCompactRelativeTime } from '../../utils';
+import { ActionDialog, useAction } from '../chat/ActionDialog';
+import { Actor, Muted, Row, Section, SmallButton } from '../chat/projectParts';
+import { SettingsSelect, SettingsTextField } from '../chat/SettingsDialog';
 import { PANEL_ICONS } from './panelIcons';
-
-/** Runs one change at a time and reports how it went. */
-const useAction = () => {
-  const [busy, setBusy] = React.useState(false);
-  const [error, setError] = React.useState('');
-  const run = async (action: () => Promise<unknown>, success: string): Promise<boolean> => {
-    setBusy(true);
-    setError('');
-    try {
-      await action();
-      showToast(success, 'success');
-      return true;
-    } catch (failure) {
-      setError(failure instanceof Error ? failure.message : 'Could not save the change');
-      return false;
-    } finally {
-      setBusy(false);
-    }
-  };
-  const alert = error ? (
-    <p className="composer-error" role="alert">
-      {error}
-    </p>
-  ) : null;
-  return { busy, run, alert };
-};
 
 interface PanelSettingsDialogProps {
   /** The project's panels, which include the one to change. */
@@ -46,55 +22,33 @@ export const PanelSettingsDialog = ({ panels, panelId, onClose }: PanelSettingsD
   const [title, setTitle] = React.useState(panel.title);
   const [icon, setIcon] = React.useState(panel.icon ?? '');
   const [place, setPlace] = React.useState(String(position));
-  const [versions, setVersions] = React.useState<ProjectPanelVersion[]>([]);
   const [deleting, setDeleting] = React.useState(false);
-  const { busy, run, alert } = useAction();
+  const action = useAction();
+  const { busy, run } = action;
+  const versions = useLoaded<ProjectPanelVersion[]>(
+    `versions of panel ${panelId}, now at ${panel.version}`,
+    [],
+    () => apiService.getProjectPanelVersions(panelId)
+  );
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: A new version joins the list.
-  React.useEffect(() => {
-    let current = true;
-    apiService
-      .getProjectPanelVersions(panelId)
-      .then((loaded) => current && setVersions(loaded))
-      .catch((failure) => console.error('Failed to load panel versions', failure));
-    return () => {
-      current = false;
-    };
-  }, [panelId, panel.version]);
-
-  const save = async () => {
-    const saved = await run(
-      () =>
+  return (
+    <ActionDialog
+      action={action}
+      disabled={!title.trim()}
+      initialFocus="#panel-title"
+      onClose={onClose}
+      onSubmit={() =>
         apiService.updateProjectPanel(panel.id, {
           title: title.trim(),
           icon,
           ...(place === String(position) ? {} : { position: Number(place) }),
-        }),
-      'Panel saved'
-    );
-    if (saved) onClose();
-  };
-
-  return (
-    <SettingsDialog
-      actions={
-        <button
-          className="new-chat-primary-button"
-          disabled={busy || !title.trim()}
-          onClick={() => void save()}
-          type="button"
-        >
-          Save
-        </button>
+        })
       }
-      closeLabel="Close dialog"
-      initialFocus="#panel-title"
-      onClose={onClose}
       returnFocusSelector="[data-testid='panel-settings-button']"
-      testId="panel-dialog"
+      submitLabel="Save"
+      success="Panel saved"
       title="Panel settings"
     >
-      {alert}
       <div className="new-chat-dialog-grid">
         <SettingsTextField
           id="panel-title"
@@ -128,10 +82,9 @@ export const PanelSettingsDialog = ({ panels, panelId, onClose }: PanelSettingsD
         />
       </div>
       {panel.approved_sites.length > 0 ? (
-        <section aria-label="Allowed sites" className="mt-4 flex flex-col gap-2">
-          <SectionTitle>Allowed sites</SectionTitle>
+        <Section title="Allowed sites">
           {panel.approved_sites.map((site) => (
-            <div className="flex items-center justify-between gap-3 text-[0.76rem]" key={site}>
+            <Row key={site}>
               {site}
               <SmallButton
                 aria-label={`Stop allowing ${site}`}
@@ -149,15 +102,14 @@ export const PanelSettingsDialog = ({ panels, panelId, onClose }: PanelSettingsD
               >
                 Stop allowing
               </SmallButton>
-            </div>
+            </Row>
           ))}
-        </section>
+        </Section>
       ) : null}
-      <section aria-label="Versions" className="mt-4 flex flex-col gap-2">
-        <SectionTitle>Versions</SectionTitle>
+      <Section title="Versions">
         {versions.map((version) => (
-          <div className="flex items-center justify-between gap-3" key={version.version}>
-            <span className="min-w-0 text-[0.76rem] leading-5">
+          <Row key={version.version}>
+            <span className="min-w-0 leading-5">
               {version.version}. {version.note || 'No note'}{' '}
               <Muted>
                 by <Actor by={version.created_by} onOpen={onClose} />,{' '}
@@ -180,10 +132,10 @@ export const PanelSettingsDialog = ({ panels, panelId, onClose }: PanelSettingsD
                 Restore
               </SmallButton>
             )}
-          </div>
+          </Row>
         ))}
         <Muted>Restoring a version does not change the project's data.</Muted>
-      </section>
+      </Section>
       <section aria-label="Delete" className="mt-4 flex flex-wrap items-center gap-2">
         {deleting ? (
           <>
@@ -207,7 +159,7 @@ export const PanelSettingsDialog = ({ panels, panelId, onClose }: PanelSettingsD
           <SmallButton onClick={() => setDeleting(true)}>Delete panel</SmallButton>
         )}
       </section>
-    </SettingsDialog>
+    </ActionDialog>
   );
 };
 
@@ -228,43 +180,27 @@ export const UploadPanelDialog = ({ project, onClose }: UploadPanelDialogProps) 
   const [title, setTitle] = React.useState('');
   const [sites, setSites] = React.useState('');
   const [file, setFile] = React.useState<File | null>(null);
-  const { busy, run, alert } = useAction();
 
   const upload = async () => {
     if (!file) return;
-    const uploaded = await run(
-      () =>
-        apiService.uploadProjectPanel(project.id, {
-          name: nameFrom(title) || 'panel',
-          title: title.trim(),
-          sites: sites.split(/[\s,]+/).filter(Boolean),
-          html: file,
-        }),
-      'Panel added'
-    );
-    if (uploaded) onClose();
+    await apiService.uploadProjectPanel(project.id, {
+      name: nameFrom(title) || 'panel',
+      title: title.trim(),
+      sites: sites.split(/[\s,]+/).filter(Boolean),
+      html: file,
+    });
   };
 
   return (
-    <SettingsDialog
-      actions={
-        <button
-          className="new-chat-primary-button"
-          disabled={busy || !file || !title.trim()}
-          onClick={() => void upload()}
-          type="button"
-        >
-          Add panel
-        </button>
-      }
-      closeLabel="Close dialog"
+    <ActionDialog
+      disabled={!file || !title.trim()}
       initialFocus="#panel-title"
       onClose={onClose}
-      returnFocusSelector="[data-testid='sidebar-new-project']"
-      testId="panel-dialog"
+      onSubmit={upload}
+      submitLabel="Add panel"
+      success="Panel added"
       title={`Add a panel to ${project.name}`}
     >
-      {alert}
       <p className="m-0 mb-4 text-[0.8rem] leading-6">
         A panel is a web page that shows and changes this project's data. You can also ask an agent
         in the project to make one.
@@ -294,6 +230,6 @@ export const UploadPanelDialog = ({ project, onClose }: UploadPanelDialogProps) 
           value={sites}
         />
       </div>
-    </SettingsDialog>
+    </ActionDialog>
   );
 };

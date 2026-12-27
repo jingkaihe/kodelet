@@ -31,9 +31,9 @@ func (s *Server) setupProjectPanelRoutes(api *mux.Router) {
 	api.HandleFunc("/project-panels/{id}/sites", s.projectHandler(s.approvePanelSites)).Methods("PUT")
 	api.HandleFunc("/project-panels/{id}/errors", s.projectHandler(s.reportPanelError)).Methods("POST")
 	api.HandleFunc("/project-panels/{id}/items", s.projectHandler(s.getPanelItems)).Methods("GET")
-	api.HandleFunc("/project-panels/{id}/items/apply", s.projectHandler(s.applyPanelItems)).Methods("POST")
-	api.HandleFunc("/project-panels/{id}/items/delete", s.projectHandler(s.deletePanelItems)).Methods("POST")
-	api.HandleFunc("/project-panels/{id}/document/{fingerprint}", s.requireRole(RoleUser, s.servePanelDocument)).Methods("GET")
+	api.HandleFunc("/project-panels/{id}/items/apply", s.projectHandler(userRequest(s.applyPanelItems))).Methods("POST")
+	api.HandleFunc("/project-panels/{id}/items/delete", s.projectHandler(userRequest(s.deletePanelItems))).Methods("POST")
+	api.HandleFunc("/project-panels/{id}/document/{fingerprint}", s.projectHandler(s.getPanelDocument)).Methods("GET")
 }
 
 // shownPanel is a panel with the address of the document that shows it now,
@@ -51,24 +51,21 @@ func (s *Server) showPanel(ctx context.Context, panel projects.Panel) (shownPane
 	}, err
 }
 
-func (s *Server) servePanelDocument(w http.ResponseWriter, r *http.Request) {
+func (s *Server) getPanelDocument(_ http.ResponseWriter, r *http.Request) (any, error) {
 	panel, err := s.projects.GetPanel(r.Context(), mux.Vars(r)["id"])
-	var compressed, html []byte
-	if err == nil {
-		compressed, err = s.projects.PanelHTML(r.Context(), panel.ID, panel.Version)
-	}
-	if err == nil && panels.Fingerprint(compressed, panel.UsableSites()) != mux.Vars(r)["fingerprint"] {
-		// Never answer with other content under an address that browsers keep.
-		err = projects.ErrPanelNotFound
-	}
-	if err == nil {
-		html, err = panels.Decompress(compressed)
-	}
 	if err != nil {
-		s.writeProjectError(w, err)
-		return
+		return nil, err
 	}
-	panels.NewDocument(html, panel.UsableSites()).ServeHTTP(w, r)
+	compressed, err := s.projects.PanelHTML(r.Context(), panel.ID, panel.Version)
+	if err != nil {
+		return nil, err
+	}
+	if panels.Fingerprint(compressed, panel.UsableSites()) != mux.Vars(r)["fingerprint"] {
+		// Never answer with other content under an address that browsers keep.
+		return nil, projects.ErrPanelNotFound
+	}
+	html, err := panels.Decompress(compressed)
+	return panels.NewDocument(html, panel.UsableSites()), err
 }
 
 func (s *Server) listPanels(_ http.ResponseWriter, r *http.Request) (any, error) {
@@ -96,25 +93,19 @@ func (s *Server) uploadPanel(w http.ResponseWriter, r *http.Request) (any, error
 		return nil, projects.Invalidf("%v", err)
 	}
 	title := r.URL.Query().Get("title")
-	panel, err := s.savePanel(r.Context(), mux.Vars(r)["id"], projectActor(r), projects.PanelApplyRequest{
+	panel, err := s.projects.SavePanel(r.Context(), mux.Vars(r)["id"], projectActor(r), projects.PanelApplyRequest{
 		Name: mux.Vars(r)["name"], Title: &title, Sites: r.URL.Query()["site"], HTML: compressed,
 	})
+	return s.changedPanel(r.Context(), panel, err)
+}
+
+// changedPanel tells open pages about a saved change, and answers with the panel.
+func (s *Server) changedPanel(ctx context.Context, panel projects.Panel, err error) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return s.showPanel(r.Context(), panel)
-}
-
-func (s *Server) savePanel(ctx context.Context, projectID, actor string, request projects.PanelApplyRequest) (projects.Panel, error) {
-	return s.changedPanel(s.projects.SavePanel(ctx, projectID, actor, request))
-}
-
-// changedPanel tells open pages about a saved change.
-func (s *Server) changedPanel(panel projects.Panel, err error) (projects.Panel, error) {
-	if err == nil {
-		s.projectWatchers.publishPanels(panel.ProjectID)
-	}
-	return panel, err
+	s.projectWatchers.publishPanels(panel.ProjectID)
+	return s.showPanel(ctx, panel)
 }
 
 func (s *Server) updatePanel(w http.ResponseWriter, r *http.Request) (any, error) {
@@ -122,19 +113,15 @@ func (s *Server) updatePanel(w http.ResponseWriter, r *http.Request) (any, error
 	if err := decodeProjectRequest(w, r, &settings); err != nil {
 		return nil, err
 	}
-	panel, err := s.changedPanel(s.projects.UpdatePanel(r.Context(), mux.Vars(r)["id"], settings))
-	if err != nil {
-		return nil, err
-	}
-	return s.showPanel(r.Context(), panel)
+	panel, err := s.projects.UpdatePanel(r.Context(), mux.Vars(r)["id"], settings)
+	return s.changedPanel(r.Context(), panel, err)
 }
 
 func (s *Server) deletePanel(_ http.ResponseWriter, r *http.Request) (any, error) {
-	panel, err := s.projects.GetPanel(r.Context(), mux.Vars(r)["id"])
+	projectID, err := s.projects.DeletePanel(r.Context(), mux.Vars(r)["id"])
 	if err == nil {
-		err = s.projects.DeletePanel(r.Context(), panel.ID)
+		s.projectWatchers.publishPanels(projectID)
 	}
-	_, err = s.changedPanel(panel, err)
 	return nil, err
 }
 
@@ -150,11 +137,8 @@ func (s *Server) restorePanel(w http.ResponseWriter, r *http.Request) (any, erro
 	if err := decodeProjectRequest(w, r, &request); err != nil {
 		return nil, err
 	}
-	panel, err := s.changedPanel(s.projects.RestorePanel(r.Context(), mux.Vars(r)["id"], projectActor(r), request.Version))
-	if err != nil {
-		return nil, err
-	}
-	return s.showPanel(r.Context(), panel)
+	panel, err := s.projects.RestorePanel(r.Context(), mux.Vars(r)["id"], projectActor(r), request.Version)
+	return s.changedPanel(r.Context(), panel, err)
 }
 
 // approvePanelSites is how a user lets a panel reach sites. No tool calls it.
@@ -165,11 +149,8 @@ func (s *Server) approvePanelSites(w http.ResponseWriter, r *http.Request) (any,
 	if err := decodeProjectRequest(w, r, &request); err != nil {
 		return nil, err
 	}
-	panel, err := s.changedPanel(s.projects.ApproveSites(r.Context(), mux.Vars(r)["id"], request.Sites))
-	if err != nil {
-		return nil, err
-	}
-	return s.showPanel(r.Context(), panel)
+	panel, err := s.projects.ApproveSites(r.Context(), mux.Vars(r)["id"], request.Sites)
+	return s.changedPanel(r.Context(), panel, err)
 }
 
 func (s *Server) getPanelItems(_ http.ResponseWriter, r *http.Request) (any, error) {
@@ -182,31 +163,23 @@ func (s *Server) getPanelItems(_ http.ResponseWriter, r *http.Request) (any, err
 
 // applyPanelItems and deletePanelItems take the project from the panel, so a
 // panel cannot name another one. A panel cannot change definitions either.
-func (s *Server) applyPanelItems(w http.ResponseWriter, r *http.Request) (any, error) {
-	request, err := decodeProjectData[projects.ApplyRequest](http.MaxBytesReader(w, r.Body, maxProjectDataRequestBytes))
-	if err == nil && request.Definition != nil {
-		err = projects.Invalidf("a panel cannot change what a collection means")
+func (s *Server) applyPanelItems(ctx context.Context, panelID, actor string, request projects.ApplyRequest) (any, error) {
+	if request.Definition != nil {
+		return nil, projects.Invalidf("a panel cannot change what a collection means")
 	}
+	panel, err := s.projects.GetPanel(ctx, panelID)
 	if err != nil {
 		return nil, err
 	}
-	panel, err := s.projects.GetPanel(r.Context(), mux.Vars(r)["id"])
-	if err != nil {
-		return nil, err
-	}
-	return s.applyProjectData(r.Context(), panel.ProjectID, projectActor(r), request)
+	return s.applyProjectData(ctx, panel.ProjectID, actor, request)
 }
 
-func (s *Server) deletePanelItems(w http.ResponseWriter, r *http.Request) (any, error) {
-	request, err := decodeProjectData[projects.DeleteRequest](http.MaxBytesReader(w, r.Body, maxProjectDataRequestBytes))
+func (s *Server) deletePanelItems(ctx context.Context, panelID, actor string, request projects.DeleteRequest) (any, error) {
+	panel, err := s.projects.GetPanel(ctx, panelID)
 	if err != nil {
 		return nil, err
 	}
-	panel, err := s.projects.GetPanel(r.Context(), mux.Vars(r)["id"])
-	if err != nil {
-		return nil, err
-	}
-	return s.deleteProjectItems(r.Context(), panel.ProjectID, projectActor(r), request)
+	return s.deleteProjectItems(ctx, panel.ProjectID, actor, request)
 }
 
 func (s *Server) reportPanelError(w http.ResponseWriter, r *http.Request) (any, error) {
@@ -274,7 +247,7 @@ func (e *panelErrors) list(panel projects.Panel) []projects.PanelError {
 	return nil
 }
 
-func (s *Server) getPanelForAgent(ctx context.Context, projectID string, request projects.PanelGetRequest) (projects.PanelGetResult, error) {
+func (s *Server) getPanelForAgent(ctx context.Context, projectID, _ string, request projects.PanelGetRequest) (projects.PanelGetResult, error) {
 	var result projects.PanelGetResult
 	if request.Name == "" {
 		var err error
@@ -299,10 +272,11 @@ func (s *Server) getPanelForAgent(ctx context.Context, projectID string, request
 }
 
 func (s *Server) applyPanelForAgent(ctx context.Context, projectID, actor string, request projects.PanelApplyRequest) (projects.PanelApplyResult, error) {
-	panel, err := s.savePanel(ctx, projectID, actor, request)
+	panel, err := s.projects.SavePanel(ctx, projectID, actor, request)
 	if err != nil {
 		return projects.PanelApplyResult{}, err
 	}
+	s.projectWatchers.publishPanels(projectID)
 	base := ""
 	if s.config != nil {
 		base = strings.TrimRight(s.config.PublicBaseURL, "/")

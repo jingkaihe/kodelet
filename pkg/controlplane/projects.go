@@ -31,16 +31,20 @@ func (s *Server) setupProjectRoutes(api *mux.Router) {
 	api.HandleFunc("/conversations/{id}/project", s.projectHandler(s.removeConversationProject)).Methods("DELETE")
 }
 
-// projectHandler answers a signed-in user with the result of handle, which has
-// no body when nil, or with its error.
+// projectHandler answers a signed-in user with the result of handle, or with its
+// error. A result is sent as JSON unless it is nil or writes its own response.
 func (s *Server) projectHandler(handle func(http.ResponseWriter, *http.Request) (any, error)) http.HandlerFunc {
 	return s.requireRole(RoleUser, func(w http.ResponseWriter, r *http.Request) {
 		result, err := handle(w, r)
-		switch {
-		case err != nil:
+		if err != nil {
 			s.writeProjectError(w, err)
-		case result == nil:
+			return
+		}
+		switch result := result.(type) {
+		case nil:
 			w.WriteHeader(http.StatusNoContent)
+		case http.Handler:
+			result.ServeHTTP(w, r)
 		default:
 			s.writeJSONResponse(w, result)
 		}

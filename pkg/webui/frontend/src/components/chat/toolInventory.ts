@@ -8,6 +8,7 @@ import type {
   InventoryTool,
   ToolInventory,
 } from '../../types';
+import { plural } from '../../utils';
 
 export type {
   InventoryExtension,
@@ -57,9 +58,6 @@ export const SECTION_IDS = {
   plugins: 'section:plugins',
   standalone: 'section:standalone',
 } as const;
-
-export const plural = (count: number, singular: string, pluralForm = `${singular}s`) =>
-  `${count} ${count === 1 ? singular : pluralForm}`;
 
 const byName = <T extends { name: string }>(items: T[]) =>
   [...items].sort((a, b) => a.name.localeCompare(b.name));

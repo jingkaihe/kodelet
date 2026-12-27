@@ -298,13 +298,18 @@ class ApiService {
     return this.request<Conversation>(`/api/conversations/${id}`, { signal });
   }
 
+  /** Escapes each part of an address below /api. */
+  private url(...path: (string | number)[]): string {
+    return `/api/${path.map(encodeURIComponent).join('/')}`;
+  }
+
   async getProjects(signal?: AbortSignal): Promise<Project[]> {
     const response = await this.request<{ projects: Project[] }>('/api/projects', { signal });
     return response.projects;
   }
 
   async getProject(id: string): Promise<Project> {
-    return this.request<Project>(this.projectURL(id));
+    return this.request<Project>(this.url('projects', id));
   }
 
   async createProject(request: CreateProjectRequest): Promise<Project> {
@@ -315,31 +320,27 @@ class ApiService {
   }
 
   async updateProject(id: string, settings: ProjectSettings): Promise<Project> {
-    return this.request<Project>(`/api/projects/${encodeURIComponent(id)}`, {
+    return this.request<Project>(this.url('projects', id), {
       method: 'PATCH',
       body: JSON.stringify(settings),
     });
   }
 
   async deleteProject(id: string): Promise<void> {
-    await this.request(`/api/projects/${encodeURIComponent(id)}`, { method: 'DELETE' });
-  }
-
-  private projectURL(id: string, ...path: (string | number)[]): string {
-    return ['/api/projects', ...[id, ...path].map(encodeURIComponent)].join('/');
+    await this.request(this.url('projects', id), { method: 'DELETE' });
   }
 
   /** Lists collections, including those a user can still bring back. */
   async getProjectCollections(id: string): Promise<ProjectCollection[]> {
     const response = await this.request<{ collections: ProjectCollection[] }>(
-      this.projectURL(id, 'data')
+      this.url('projects', id, 'data')
     );
     return response.collections;
   }
 
   async getProjectItems(id: string, collection: string): Promise<ProjectItem[]> {
     const response = await this.request<{ items: ProjectItem[] }>(
-      this.projectURL(id, 'data', collection)
+      this.url('projects', id, 'data', collection)
     );
     return response.items;
   }
@@ -350,7 +351,7 @@ class ApiService {
     itemId: string
   ): Promise<ProjectItemValue[]> {
     const response = await this.request<{ items: ProjectItem[] }>(
-      `${this.projectURL(id, 'data', collection)}?${new URLSearchParams({ id: itemId, history: 'true' })}`
+      `${this.url('projects', id, 'data', collection)}?${new URLSearchParams({ id: itemId, history: 'true' })}`
     );
     return response.items[0]?.history ?? [];
   }
@@ -360,37 +361,36 @@ class ApiService {
     collection: string,
     items: ProjectItemChange[]
   ): Promise<void> {
-    await this.request(this.projectURL(id, 'data', 'apply'), {
+    await this.request(this.url('projects', id, 'data', 'apply'), {
       method: 'POST',
       body: JSON.stringify({ collection, items }),
     });
   }
 
   async deleteProjectCollection(id: string, collection: string): Promise<void> {
-    await this.request(this.projectURL(id, 'data', collection), { method: 'DELETE' });
+    await this.request(this.url('projects', id, 'data', collection), { method: 'DELETE' });
   }
 
   async restoreProjectCollection(id: string, collection: string): Promise<void> {
-    await this.request(this.projectURL(id, 'data', collection, 'restore'), { method: 'POST' });
+    await this.request(this.url('projects', id, 'data', collection, 'restore'), { method: 'POST' });
   }
 
   async getProjectChanges(id: string): Promise<ProjectChange[]> {
     const response = await this.request<{ changes: ProjectChange[] }>(
-      this.projectURL(id, 'changes')
+      this.url('projects', id, 'changes')
     );
     return response.changes;
   }
 
   async undoProjectChange(id: string, revision: number): Promise<ProjectUndoResult> {
-    return this.request<ProjectUndoResult>(this.projectURL(id, 'changes', revision, 'undo'), {
+    return this.request<ProjectUndoResult>(this.url('projects', id, 'changes', revision, 'undo'), {
       method: 'POST',
     });
   }
 
-  async getProjectPanels(projectId: string, signal?: AbortSignal): Promise<ProjectPanel[]> {
+  async getProjectPanels(projectId: string): Promise<ProjectPanel[]> {
     const response = await this.request<{ panels: ProjectPanel[] }>(
-      this.projectURL(projectId, 'panels'),
-      { signal }
+      this.url('projects', projectId, 'panels')
     );
     return response.panels;
   }
@@ -403,38 +403,34 @@ class ApiService {
     const query = new URLSearchParams({ title: panel.title });
     for (const site of panel.sites) query.append('site', site);
     return this.request<ProjectPanel>(
-      `${this.projectURL(projectId, 'panels', panel.name)}?${query}`,
+      `${this.url('projects', projectId, 'panels', panel.name)}?${query}`,
       { method: 'PUT', headers: { 'Content-Type': 'text/html' }, body: panel.html }
     );
-  }
-
-  private panelURL(id: string, path = ''): string {
-    return `/api/project-panels/${encodeURIComponent(id)}${path}`;
   }
 
   async updateProjectPanel(
     id: string,
     settings: { title?: string; icon?: string; position?: number }
   ): Promise<ProjectPanel> {
-    return this.request<ProjectPanel>(this.panelURL(id), {
+    return this.request<ProjectPanel>(this.url('project-panels', id), {
       method: 'PATCH',
       body: JSON.stringify(settings),
     });
   }
 
   async deleteProjectPanel(id: string): Promise<void> {
-    await this.request(this.panelURL(id), { method: 'DELETE' });
+    await this.request(this.url('project-panels', id), { method: 'DELETE' });
   }
 
   async getProjectPanelVersions(id: string): Promise<ProjectPanelVersion[]> {
     const response = await this.request<{ versions: ProjectPanelVersion[] }>(
-      this.panelURL(id, '/versions')
+      this.url('project-panels', id, 'versions')
     );
     return response.versions;
   }
 
   async restoreProjectPanel(id: string, version: number): Promise<ProjectPanel> {
-    return this.request<ProjectPanel>(this.panelURL(id, '/restore'), {
+    return this.request<ProjectPanel>(this.url('project-panels', id, 'restore'), {
       method: 'POST',
       body: JSON.stringify({ version }),
     });
@@ -442,14 +438,14 @@ class ApiService {
 
   /** Lets a panel reach exactly these hosts. */
   async approvePanelSites(id: string, sites: string[]): Promise<ProjectPanel> {
-    return this.request<ProjectPanel>(this.panelURL(id, '/sites'), {
+    return this.request<ProjectPanel>(this.url('project-panels', id, 'sites'), {
       method: 'PUT',
       body: JSON.stringify({ sites }),
     });
   }
 
   async reportPanelError(id: string, version: number, message: string): Promise<void> {
-    await this.request(this.panelURL(id, '/errors'), {
+    await this.request(this.url('project-panels', id, 'errors'), {
       method: 'POST',
       body: JSON.stringify({ version, message }),
     });
@@ -458,14 +454,14 @@ class ApiService {
   /** Panels use these routes, which take the project from the panel. */
   async getPanelItems(id: string, collection: string): Promise<ProjectItem[]> {
     const response = await this.request<{ items: ProjectItem[] }>(
-      this.panelURL(id, `/items?${new URLSearchParams({ collection })}`)
+      `${this.url('project-panels', id, 'items')}?${new URLSearchParams({ collection })}`
     );
     return response.items;
   }
 
   async applyPanelItem(id: string, collection: string, item: ProjectItemChange): Promise<number> {
     const response = await this.request<{ items: { version: number }[] }>(
-      this.panelURL(id, '/items/apply'),
+      this.url('project-panels', id, 'items', 'apply'),
       { method: 'POST', body: JSON.stringify({ collection, items: [item] }) }
     );
     return response.items[0].version;
@@ -475,7 +471,7 @@ class ApiService {
     id: string,
     { collection, ...item }: { collection: string; id: string; version: number }
   ): Promise<void> {
-    await this.request(this.panelURL(id, '/items/delete'), {
+    await this.request(this.url('project-panels', id, 'items', 'delete'), {
       method: 'POST',
       body: JSON.stringify({ collection, items: [item] }),
     });
@@ -493,7 +489,7 @@ class ApiService {
   /** Moves a conversation, and those started below it, to a project or out of one. */
   async setConversationProject(conversationId: string, projectId: string | null): Promise<void> {
     await this.request(
-      `/api/conversations/${encodeURIComponent(conversationId)}/project`,
+      this.url('conversations', conversationId, 'project'),
       projectId ? { method: 'PUT', body: JSON.stringify({ projectId }) } : { method: 'DELETE' }
     );
   }

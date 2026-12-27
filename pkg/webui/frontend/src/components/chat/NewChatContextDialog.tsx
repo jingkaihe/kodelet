@@ -91,6 +91,7 @@ const NewChatContextDialog = ({
         </button>
       }
       closeLabel="Close new chat dialog"
+      error={settingsError}
       initialFocus="#new-chat-cwd"
       onClose={onCancel}
       returnFocusRef={returnFocusRef}
@@ -98,11 +99,6 @@ const NewChatContextDialog = ({
       testId="new-chat-dialog"
       title="New chat"
     >
-      {settingsError ? (
-        <p className="composer-error" role="alert">
-          {settingsError}
-        </p>
-      ) : null}
       <div className="new-chat-dialog-grid">
         {projects.length > 0 ? (
           <SettingsSelect

@@ -26,11 +26,11 @@ const maxProjectDataRequestBytes = 16 << 20
 
 func (s *Server) setupProjectDataRoutes(api *mux.Router) {
 	api.HandleFunc("/projects/{id}/data", s.projectHandler(s.describeProjectData)).Methods("GET")
-	api.HandleFunc("/projects/{id}/data/apply", s.projectHandler(s.postProjectData)).Methods("POST")
-	api.HandleFunc("/projects/{id}/data/delete", s.projectHandler(s.postProjectDataDelete)).Methods("POST")
+	api.HandleFunc("/projects/{id}/data/apply", s.projectHandler(userRequest(s.applyProjectData))).Methods("POST")
+	api.HandleFunc("/projects/{id}/data/delete", s.projectHandler(userRequest(s.deleteProjectItems))).Methods("POST")
 	api.HandleFunc("/projects/{id}/data/{collection}", s.projectHandler(s.getProjectItems)).Methods("GET")
-	api.HandleFunc("/projects/{id}/data/{collection}", s.projectHandler(s.deleteCollection)).Methods("DELETE")
-	api.HandleFunc("/projects/{id}/data/{collection}/restore", s.projectHandler(s.restoreCollection)).Methods("POST")
+	api.HandleFunc("/projects/{id}/data/{collection}", s.projectHandler(s.setCollectionDeleted(true))).Methods("DELETE")
+	api.HandleFunc("/projects/{id}/data/{collection}/restore", s.projectHandler(s.setCollectionDeleted(false))).Methods("POST")
 	api.HandleFunc("/projects/{id}/changes", s.projectHandler(s.listProjectChanges)).Methods("GET")
 	api.HandleFunc("/projects/{id}/changes/{revision}/undo", s.projectHandler(s.undoProjectChange)).Methods("POST")
 }
@@ -57,37 +57,15 @@ func (s *Server) getProjectItems(_ http.ResponseWriter, r *http.Request) (any, e
 	}, 0)
 }
 
-func (s *Server) postProjectData(w http.ResponseWriter, r *http.Request) (any, error) {
-	request, err := decodeProjectData[projects.ApplyRequest](http.MaxBytesReader(w, r.Body, maxProjectDataRequestBytes))
-	if err != nil {
+func (s *Server) setCollectionDeleted(deleted bool) func(http.ResponseWriter, *http.Request) (any, error) {
+	return func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		projectID, collection := mux.Vars(r)["id"], mux.Vars(r)["collection"]
+		err := s.projects.SetCollectionDeleted(r.Context(), projectID, collection, deleted)
+		if err == nil {
+			s.projectWatchers.publish(projectID, collection)
+		}
 		return nil, err
 	}
-	return s.applyProjectData(r.Context(), mux.Vars(r)["id"], projectActor(r), request)
-}
-
-func (s *Server) postProjectDataDelete(w http.ResponseWriter, r *http.Request) (any, error) {
-	request, err := decodeProjectData[projects.DeleteRequest](http.MaxBytesReader(w, r.Body, maxProjectDataRequestBytes))
-	if err != nil {
-		return nil, err
-	}
-	return s.deleteProjectItems(r.Context(), mux.Vars(r)["id"], projectActor(r), request)
-}
-
-func (s *Server) deleteCollection(_ http.ResponseWriter, r *http.Request) (any, error) {
-	return nil, s.setCollectionDeleted(r, true)
-}
-
-func (s *Server) restoreCollection(_ http.ResponseWriter, r *http.Request) (any, error) {
-	return nil, s.setCollectionDeleted(r, false)
-}
-
-func (s *Server) setCollectionDeleted(r *http.Request, deleted bool) error {
-	projectID, collection := mux.Vars(r)["id"], mux.Vars(r)["collection"]
-	err := s.projects.SetCollectionDeleted(r.Context(), projectID, collection, deleted)
-	if err == nil {
-		s.projectWatchers.publish(projectID, collection)
-	}
-	return err
 }
 
 func (s *Server) listProjectChanges(_ http.ResponseWriter, r *http.Request) (any, error) {
@@ -127,16 +105,30 @@ func (s *Server) deleteProjectItems(ctx context.Context, projectID, actor string
 	return result, err
 }
 
-// decodeProjectData reads one request and keeps its numbers exactly.
-func decodeProjectData[T any](body io.Reader) (T, error) {
-	var request T
+// performRequest reads one request, keeping its numbers exactly, and performs it
+// for actor. The ID is that of a project, or of the panel that a user has open.
+func performRequest[Request, Result any](
+	ctx context.Context, id, actor string, body io.Reader,
+	perform func(ctx context.Context, id, actor string, request Request) (Result, error),
+) (any, error) {
+	var request Request
 	decoder := json.NewDecoder(body)
 	decoder.DisallowUnknownFields()
 	decoder.UseNumber()
 	if err := decoder.Decode(&request); err != nil {
-		return request, projects.Invalidf("invalid request: %v", err)
+		return nil, projects.Invalidf("invalid request: %v", err)
 	}
-	return request, nil
+	return perform(ctx, id, actor, request)
+}
+
+// userRequest performs the requests that a signed-in user sends to a route.
+func userRequest[Request, Result any](
+	perform func(ctx context.Context, id, actor string, request Request) (Result, error),
+) func(http.ResponseWriter, *http.Request) (any, error) {
+	return func(w http.ResponseWriter, r *http.Request) (any, error) {
+		body := http.MaxBytesReader(w, r.Body, maxProjectDataRequestBytes)
+		return performRequest(r.Context(), mux.Vars(r)["id"], projectActor(r), body, perform)
+	}
 }
 
 // HandleRunnerProjectRequest answers a project tool on a runner. The active
@@ -174,49 +166,33 @@ func (s *Server) HandleRunnerProjectRequest(ctx context.Context, identity runner
 }
 
 func (s *Server) callProjectTool(ctx context.Context, tool runnerregistry.ActiveTool, input json.RawMessage) (any, error) {
-	projectID, actor := tool.Project.ID, projects.ConversationActor(tool.ConversationID)
+	projectID, actor, body := tool.Project.ID, projects.ConversationActor(tool.ConversationID), bytes.NewReader(input)
 	if strings.HasPrefix(tool.Name, "panel_") && !tool.Project.Panels {
 		return nil, projects.Invalidf("%s is not available to this conversation", tool.Name)
 	}
 	switch tool.Name {
 	case tools.PanelGetToolName:
-		request, err := decodeProjectData[projects.PanelGetRequest](bytes.NewReader(input))
-		if err != nil {
-			return nil, err
-		}
-		return s.getPanelForAgent(ctx, projectID, request)
+		return performRequest(ctx, projectID, actor, body, s.getPanelForAgent)
 	case tools.PanelApplyToolName:
-		request, err := decodeProjectData[projects.PanelApplyRequest](bytes.NewReader(input))
-		if err != nil {
-			return nil, err
-		}
-		return s.applyPanelForAgent(ctx, projectID, actor, request)
+		return performRequest(ctx, projectID, actor, body, s.applyPanelForAgent)
 	case tools.ProjectDataDescribeToolName:
-		request, err := decodeProjectData[projects.DescribeRequest](bytes.NewReader(input))
-		if err != nil {
-			return nil, err
-		}
-		return s.projects.Describe(ctx, projectID, request, false)
+		return performRequest(ctx, projectID, actor, body, s.describeForAgent)
 	case tools.ProjectDataGetToolName, tools.PanelCheckToolName:
-		request, err := decodeProjectData[projects.GetRequest](bytes.NewReader(input))
-		if err != nil {
-			return nil, err
-		}
-		return s.projects.GetItems(ctx, projectID, request, projects.MaxAgentAnswerBytes)
+		return performRequest(ctx, projectID, actor, body, s.getItemsForAgent)
 	case tools.ProjectDataApplyToolName:
-		request, err := decodeProjectData[projects.ApplyRequest](bytes.NewReader(input))
-		if err != nil {
-			return nil, err
-		}
-		return s.applyProjectData(ctx, projectID, actor, request)
+		return performRequest(ctx, projectID, actor, body, s.applyProjectData)
 	case tools.ProjectDataDeleteToolName:
-		request, err := decodeProjectData[projects.DeleteRequest](bytes.NewReader(input))
-		if err != nil {
-			return nil, err
-		}
-		return s.deleteProjectItems(ctx, projectID, actor, request)
+		return performRequest(ctx, projectID, actor, body, s.deleteProjectItems)
 	}
 	return nil, projects.Invalidf("%s cannot use project data", tool.Name)
+}
+
+func (s *Server) describeForAgent(ctx context.Context, projectID, _ string, request projects.DescribeRequest) (projects.Description, error) {
+	return s.projects.Describe(ctx, projectID, request, false)
+}
+
+func (s *Server) getItemsForAgent(ctx context.Context, projectID, _ string, request projects.GetRequest) (projects.GetResult, error) {
+	return s.projects.GetItems(ctx, projectID, request, projects.MaxAgentAnswerBytes)
 }
 
 // refusedProjectReply explains a refusal to an agent, or reports that err is an
@@ -243,10 +219,9 @@ type projectWatchers struct {
 }
 
 type projectWatcher struct {
-	mu      sync.Mutex
+	changed chan struct{}
 	pending projectNotice
 	ended   bool
-	changed chan struct{}
 }
 
 // projectNotice names what changed since the previous one.
@@ -297,9 +272,7 @@ func (w *projectWatchers) update(projectID string, apply func(*projectWatcher)) 
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	for watcher := range w.watchers[projectID] {
-		watcher.mu.Lock()
 		apply(watcher)
-		watcher.mu.Unlock()
 		select {
 		case watcher.changed <- struct{}{}:
 		default:
@@ -307,9 +280,10 @@ func (w *projectWatchers) update(projectID string, apply func(*projectWatcher)) 
 	}
 }
 
-func (w *projectWatcher) take() (notice projectNotice, ended bool) {
+// take returns what a watcher has not been told yet.
+func (w *projectWatchers) take(watcher *projectWatcher) (notice projectNotice, ended bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	notice, w.pending = w.pending, projectNotice{}
-	return notice, w.ended
+	notice, watcher.pending = watcher.pending, projectNotice{}
+	return notice, watcher.ended
 }

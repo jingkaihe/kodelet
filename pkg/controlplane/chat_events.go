@@ -599,7 +599,7 @@ func (c *chatEventConnection) watchProject(message chatEventClientMessage) error
 			case <-subscription.ctx.Done():
 				open = false
 			case <-watcher.changed:
-				notice, ended := watcher.take()
+				notice, ended := c.server.projectWatchers.take(watcher)
 				open = c.send(chatEventServerMessage{Type: "project", ID: subscription.id, Event: notice}) && !ended
 			}
 		}

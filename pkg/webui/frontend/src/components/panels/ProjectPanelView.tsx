@@ -10,8 +10,10 @@ import { useProjectWatch } from '../../features/panels/useProjectWatch';
 import apiService from '../../services/api';
 import { subscribeTheme } from '../../theme';
 import type { Project, ProjectPanel } from '../../types';
-import { showToast } from '../../utils';
-import { Actor, plural, SmallButton } from '../chat/projectParts';
+import { plural, showToast } from '../../utils';
+import { useAction } from '../chat/ActionDialog';
+import { Actor, SmallButton } from '../chat/projectParts';
+import { ErrorText } from '../chat/SettingsDialog';
 
 const UNDO_MS = 10_000;
 
@@ -214,12 +216,12 @@ const ProjectPanelView = ({
 }: ProjectPanelViewProps) => {
   const [shown, setShown] = React.useState(panel);
   const [reloads, setReloads] = React.useState(0);
-  const [approving, setApproving] = React.useState(false);
-  const [error, setError] = React.useState('');
+  const { busy, error, run } = useAction();
   /** The version that the user chose to open without some of its sites. */
   const [openedWithout, setOpenedWithout] = React.useState(0);
   const waiting = shown.sites.filter((site) => !shown.approved_sites.includes(site));
   const askForSites = waiting.length > 0 && openedWithout !== shown.version;
+  const [these, them] = waiting.length === 1 ? ['this site', 'it'] : ['these sites', 'them'];
   // Nothing is lost by replacing a page that has not been opened.
   const current = askForSites ? panel : shown;
 
@@ -227,18 +229,8 @@ const ProjectPanelView = ({
     setShown(next);
     setReloads((count) => count + 1);
   };
-  const approve = async () => {
-    setApproving(true);
-    setError('');
-    try {
-      reload(
-        await apiService.approvePanelSites(current.id, [...current.approved_sites, ...waiting])
-      );
-    } catch (failure) {
-      setError(failure instanceof Error ? failure.message : 'Could not save your answer');
-    }
-    setApproving(false);
-  };
+  const approve = async () =>
+    reload(await apiService.approvePanelSites(current.id, [...current.approved_sites, ...waiting]));
 
   return (
     <section aria-label={`${panel.title} panel`} className="workspace-side-panel">
@@ -273,7 +265,7 @@ const ProjectPanelView = ({
       {askForSites ? (
         <div className="flex flex-1 flex-col items-start gap-3 overflow-auto p-4">
           <p className="m-0 font-semibold">
-            {current.title} wants to use {waiting.length === 1 ? 'this site' : 'these sites'}:
+            {current.title} wants to use {these}:
           </p>
           <ul className="m-0 pl-4">
             {waiting.map((site) => (
@@ -281,20 +273,15 @@ const ProjectPanelView = ({
             ))}
           </ul>
           <p className="m-0 text-[var(--kodelet-muted)]">
-            It can load code from {waiting.length === 1 ? 'it' : 'them'}, and send this project's
-            data there. Later versions of the panel can use {waiting.length === 1 ? 'it' : 'them'}{' '}
-            too, until you change this in its settings.
+            It can load code from {them}, and send this project's data there. Later versions of the
+            panel can use {them} too, until you change this in its settings.
           </p>
-          {error ? (
-            <p className="composer-error" role="alert">
-              {error}
-            </p>
-          ) : null}
+          {error ? <ErrorText>{error}</ErrorText> : null}
           <div className="flex flex-wrap gap-2">
             <SmallButton onClick={() => setOpenedWithout(shown.version)}>
-              Open without {waiting.length === 1 ? 'it' : 'them'}
+              Open without {them}
             </SmallButton>
-            <SmallButton disabled={approving} onClick={() => void approve()} primary>
+            <SmallButton disabled={busy} onClick={() => void run(approve)} primary>
               Allow
             </SmallButton>
           </div>

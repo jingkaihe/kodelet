@@ -1,4 +1,5 @@
 import React from 'react';
+import { useLoaded } from '../../features/panels/useLoaded';
 import { useProjectWatch } from '../../features/panels/useProjectWatch';
 import apiService from '../../services/api';
 import type {
@@ -9,8 +10,9 @@ import type {
   ProjectItem,
   ProjectItemValue,
 } from '../../types';
-import { formatCompactRelativeTime, showToast } from '../../utils';
-import { Actor, Disclosure, Muted, plural, SectionTitle, SmallButton } from './projectParts';
+import { formatCompactRelativeTime, plural } from '../../utils';
+import { useAction } from './ActionDialog';
+import { Actor, Disclosure, Muted, Row, Section, SmallButton } from './projectParts';
 import { SettingsDialog } from './SettingsDialog';
 
 const CHANGES_SHOWN = 5;
@@ -42,7 +44,7 @@ const Value = ({ data }: { data: unknown }) => (
   </pre>
 );
 
-type Act = (action: () => Promise<unknown>, success: string) => void;
+type Act = (action: () => Promise<unknown>, success: string) => Promise<void>;
 
 interface ItemProps {
   projectId: string;
@@ -54,19 +56,11 @@ interface ItemProps {
 
 const Item = ({ projectId, collection, item, onAct, onLeave }: ItemProps) => {
   const [open, setOpen] = React.useState(false);
-  const [history, setHistory] = React.useState<ProjectItemValue[]>([]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: A new version has a new earlier value.
-  React.useEffect(() => {
-    if (!open) return;
-    let current = true;
-    apiService
-      .getProjectItemHistory(projectId, collection, item.id)
-      .then((values) => current && setHistory(values))
-      .catch((error) => console.error('Failed to load the item history', error));
-    return () => {
-      current = false;
-    };
-  }, [open, projectId, collection, item.id, item.version]);
+  const history = useLoaded<ProjectItemValue[]>(
+    open ? `history of ${item.id} in ${collection}, now at ${item.version}` : null,
+    [],
+    () => apiService.getProjectItemHistory(projectId, collection, item.id)
+  );
 
   return (
     <Disclosure
@@ -81,7 +75,7 @@ const Item = ({ projectId, collection, item, onAct, onLeave }: ItemProps) => {
       </Muted>
       {history.map((value) => (
         <div className="flex flex-col gap-1.5" key={value.version}>
-          <div className="flex items-center justify-between gap-3">
+          <Row>
             <Muted>
               Until {formatCompactRelativeTime(value.replaced_at)}, by{' '}
               <Actor by={value.updated_by} onOpen={onLeave} />
@@ -100,7 +94,7 @@ const Item = ({ projectId, collection, item, onAct, onLeave }: ItemProps) => {
             >
               Restore
             </SmallButton>
-          </div>
+          </Row>
           <Value data={value.data} />
         </div>
       ))}
@@ -119,19 +113,11 @@ interface CollectionProps {
 
 const Collection = ({ projectId, collection, refresh, onAct, onLeave }: CollectionProps) => {
   const [open, setOpen] = React.useState(false);
-  const [items, setItems] = React.useState<ProjectItem[] | null>(null);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: refresh asks for the current items.
-  React.useEffect(() => {
-    if (!open) return;
-    let current = true;
-    apiService
-      .getProjectItems(projectId, collection.name)
-      .then((loaded) => current && setItems(loaded))
-      .catch((error) => console.error('Failed to load project items', error));
-    return () => {
-      current = false;
-    };
-  }, [open, projectId, collection.name, refresh]);
+  const items = useLoaded<ProjectItem[]>(
+    open ? `items in ${collection.name}, refresh ${refresh}` : null,
+    [],
+    () => apiService.getProjectItems(projectId, collection.name)
+  );
 
   return (
     <Disclosure
@@ -141,7 +127,7 @@ const Collection = ({ projectId, collection, refresh, onAct, onLeave }: Collecti
       title={collection.name}
     >
       <Muted>{collection.description}</Muted>
-      {items?.length ? (
+      {items.length > 0 ? (
         <ul className="m-0 p-0">
           {items.map((item) => (
             <Item
@@ -182,7 +168,7 @@ const ProjectDataDialog = ({ project, onClose }: ProjectDataDialogProps) => {
     collections: ProjectCollection[];
     changes: ProjectChange[];
   } | null>(null);
-  const [error, setError] = React.useState('');
+  const { error, setError, run } = useAction();
   const [refresh, setRefresh] = React.useState(0);
   const [showAll, setShowAll] = React.useState(false);
 
@@ -196,16 +182,8 @@ const ProjectDataDialog = ({ project, onClose }: ProjectDataDialogProps) => {
   };
   useProjectWatch(project.id, load, { onError: setError });
 
-  const act: Act = (action, success) => {
-    const run = async () => {
-      setError('');
-      await action();
-      showToast(success, 'success');
-      await load();
-    };
-    run().catch((failure) =>
-      setError(failure instanceof Error ? failure.message : 'Could not save the change')
-    );
+  const act: Act = async (action, success) => {
+    if (await run(action, success)) await run(load);
   };
 
   const undo = (change: ProjectChange) =>
@@ -222,18 +200,13 @@ const ProjectDataDialog = ({ project, onClose }: ProjectDataDialogProps) => {
 
   return (
     <SettingsDialog
-      closeLabel="Close dialog"
+      error={error}
       initialFocus=".new-chat-secondary-button"
       onClose={onClose}
       returnFocusSelector="[data-testid='sidebar-new-project']"
       testId="project-data-dialog"
       title={`${project.name} data`}
     >
-      {error ? (
-        <p className="composer-error" role="alert">
-          {error}
-        </p>
-      ) : null}
       {data && data.collections.length === 0 ? (
         <p className="m-0 text-[0.8rem] leading-6">
           There is no data yet. Ask an agent in this project to keep something here, such as tasks
@@ -241,21 +214,22 @@ const ProjectDataDialog = ({ project, onClose }: ProjectDataDialogProps) => {
         </p>
       ) : null}
       {changes.length > 0 ? (
-        <section aria-label="Recent changes" className="flex flex-col gap-2">
-          <SectionTitle>Recent changes</SectionTitle>
+        <Section className="gap-2" title="Recent changes">
           <ul className="m-0 flex flex-col gap-2 p-0">
             {changes.slice(0, showAll ? undefined : CHANGES_SHOWN).map((change) => (
-              <li className="flex items-center justify-between gap-3" key={change.revision}>
-                <span className="min-w-0 text-[0.76rem] leading-5">
-                  <Actor by={change.by} first onOpen={onClose} /> {describeChange(change.items)}{' '}
-                  <Muted>{formatCompactRelativeTime(change.at)}</Muted>
-                </span>
-                <SmallButton
-                  aria-label={`Undo: ${describeChange(change.items)}`}
-                  onClick={() => undo(change)}
-                >
-                  Undo
-                </SmallButton>
+              <li key={change.revision}>
+                <Row>
+                  <span className="min-w-0 leading-5">
+                    <Actor by={change.by} first onOpen={onClose} /> {describeChange(change.items)}{' '}
+                    <Muted>{formatCompactRelativeTime(change.at)}</Muted>
+                  </span>
+                  <SmallButton
+                    aria-label={`Undo: ${describeChange(change.items)}`}
+                    onClick={() => undo(change)}
+                  >
+                    Undo
+                  </SmallButton>
+                </Row>
               </li>
             ))}
           </ul>
@@ -264,11 +238,10 @@ const ProjectDataDialog = ({ project, onClose }: ProjectDataDialogProps) => {
               <SmallButton onClick={() => setShowAll(true)}>Show earlier changes</SmallButton>
             </div>
           ) : null}
-        </section>
+        </Section>
       ) : null}
       {shown.length > 0 ? (
-        <section aria-label="Collections" className="mt-4 flex flex-col gap-1">
-          <SectionTitle>Collections</SectionTitle>
+        <Section className="mt-4 gap-1" title="Collections">
           <ul className="m-0 p-0">
             {shown.map((collection) => (
               <Collection
@@ -281,14 +254,13 @@ const ProjectDataDialog = ({ project, onClose }: ProjectDataDialogProps) => {
               />
             ))}
           </ul>
-        </section>
+        </Section>
       ) : null}
       {deleted.length > 0 ? (
-        <section aria-label="Deleted collections" className="mt-4 flex flex-col gap-2">
-          <SectionTitle>Deleted collections</SectionTitle>
+        <Section title="Deleted collections">
           {deleted.map((collection) => (
-            <div className="flex items-center justify-between gap-3" key={collection.name}>
-              <span className="text-[0.76rem]">
+            <Row key={collection.name}>
+              <span>
                 {collection.name}{' '}
                 <Muted>
                   {plural(collection.count, 'item')}, deleted{' '}
@@ -306,9 +278,9 @@ const ProjectDataDialog = ({ project, onClose }: ProjectDataDialogProps) => {
               >
                 Bring back
               </SmallButton>
-            </div>
+            </Row>
           ))}
-        </section>
+        </Section>
       ) : null}
     </SettingsDialog>
   );

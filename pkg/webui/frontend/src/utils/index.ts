@@ -348,6 +348,10 @@ export const cn = (...inputs: (string | undefined | null | boolean)[]): string =
   return inputs.filter(Boolean).join(' ');
 };
 
+/** Counts things in words, such as "1 item" and "2 items". */
+export const plural = (count: number, singular: string, pluralForm = `${singular}s`): string =>
+  `${count} ${count === 1 ? singular : pluralForm}`;
+
 // Truncate text utility
 export const truncateText = (text: string, maxLength: number): string => {
   if (text.length <= maxLength) return text;

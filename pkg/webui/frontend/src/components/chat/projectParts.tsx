@@ -7,8 +7,6 @@ import { cn } from '../../utils';
 
 const CONVERSATION_ACTOR = 'conversation:';
 
-export const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`;
-
 interface ActorProps {
   by: string;
   /** Begins a sentence. */
@@ -33,8 +31,22 @@ export const Actor = ({ by, first, onOpen }: ActorProps) => {
   return by.replace(/^user:?/, '') || `${article} user`;
 };
 
-export const SectionTitle = ({ children }: { children: React.ReactNode }) => (
-  <h3 className="m-0 font-mono text-[0.82rem] font-semibold">{children}</h3>
+interface SectionProps {
+  title: string;
+  className?: string;
+  children: React.ReactNode;
+}
+
+export const Section = ({ title, className = 'mt-4 gap-2', children }: SectionProps) => (
+  <section aria-label={title} className={cn('flex flex-col', className)}>
+    <h3 className="m-0 font-mono text-[0.82rem] font-semibold">{title}</h3>
+    {children}
+  </section>
+);
+
+/** Text with what can be done about it at the end of the line. */
+export const Row = ({ children }: { children: React.ReactNode }) => (
+  <div className="flex items-center justify-between gap-3 text-[0.76rem]">{children}</div>
 );
 
 export const Muted = ({

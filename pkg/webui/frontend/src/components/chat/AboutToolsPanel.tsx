@@ -10,6 +10,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import React from 'react';
+import { plural } from '../../utils';
 import {
   ancestorIds,
   buildInventoryTree,
@@ -20,7 +21,6 @@ import {
   type InventoryNode,
   type InventoryRow,
   matchesQuery,
-  plural,
   scopeLabel,
   summarizeInventory,
   type ToolInventory,

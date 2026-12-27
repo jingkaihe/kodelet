@@ -1,12 +1,11 @@
 import type { ChatRenderToolCall, CodeExecutionMetadata } from '../../types';
+import { plural } from '../../utils';
 import { getFileChangeSummary } from '../tool-renderers/ApplyPatchRenderer';
 import { fileToolChanges } from '../tool-renderers/fileChanges';
 import { normalizeToolName } from '../tool-renderers/reference';
 import { codeCallDetails, codeCallStatus, toolOutcome } from '../tool-renderers/toolOutcome';
 
 type Outcome = 'failed' | 'blocked' | 'cancelled' | 'unknown';
-
-const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`;
 
 const editTools = new Set(['apply_patch', 'file_edit', 'file_write']);
 

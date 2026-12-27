@@ -10,7 +10,9 @@ import ListboxSelect, { type ListboxOption } from '../ListboxSelect';
 interface SettingsDialogProps {
   title: string;
   testId: string;
-  closeLabel: string;
+  closeLabel?: string;
+  /** What went wrong, above everything else in the dialog. */
+  error?: string | null;
   /** Selector for the control that takes focus when the dialog opens. */
   initialFocus: string;
   returnFocusRef?: React.RefObject<HTMLElement | null>;
@@ -22,10 +24,17 @@ interface SettingsDialogProps {
   onClose: () => void;
 }
 
+export const ErrorText = ({ children }: { children: string }) => (
+  <p className="composer-error" role="alert">
+    {children}
+  </p>
+);
+
 export const SettingsDialog = ({
   title,
   testId,
-  closeLabel,
+  closeLabel = 'Close dialog',
+  error,
   initialFocus,
   returnFocusRef,
   returnFocusSelector,
@@ -117,6 +126,7 @@ export const SettingsDialog = ({
         </header>
 
         <div className="new-chat-context-panel" data-testid="new-chat-context-panel">
+          {error ? <ErrorText>{error}</ErrorText> : null}
           {children}
         </div>
 

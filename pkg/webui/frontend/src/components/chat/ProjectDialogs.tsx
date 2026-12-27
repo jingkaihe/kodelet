@@ -10,15 +10,11 @@ import {
   type ProjectSettings,
   type Runner,
 } from '../../types';
-import { cn, runnerOptionLabel, showToast } from '../../utils';
+import { runnerOptionLabel } from '../../utils';
 import { PanelSettingsDialog, UploadPanelDialog } from '../panels/PanelDialogs';
+import { ActionDialog } from './ActionDialog';
 import ProjectDataDialog from './ProjectDataDialog';
-import {
-  SettingsDialog,
-  SettingsSelect,
-  SettingsTextField,
-  WorkingDirectoryField,
-} from './SettingsDialog';
+import { SettingsSelect, SettingsTextField, WorkingDirectoryField } from './SettingsDialog';
 
 export type ProjectDialogRequest =
   | { kind: 'create'; settings?: Partial<ProjectSettings> }
@@ -42,78 +38,6 @@ interface ProjectDialogsProps {
   /** Reloads the sidebar after a change. */
   onSaved: () => Promise<unknown>;
 }
-
-interface ProjectActionDialogProps {
-  title: string;
-  submitLabel: string;
-  success: string;
-  initialFocus: string;
-  danger?: boolean;
-  disabled?: boolean;
-  children: React.ReactNode;
-  onClose: () => void;
-  onSaved: () => Promise<unknown>;
-  onSubmit: () => Promise<unknown>;
-}
-
-const ProjectActionDialog = ({
-  title,
-  submitLabel,
-  success,
-  initialFocus,
-  danger,
-  disabled,
-  children,
-  onClose,
-  onSaved,
-  onSubmit,
-}: ProjectActionDialogProps) => {
-  const [submitting, setSubmitting] = React.useState(false);
-  const [error, setError] = React.useState('');
-
-  const submit = async () => {
-    setSubmitting(true);
-    setError('');
-    try {
-      await onSubmit();
-    } catch (submitError) {
-      setError(submitError instanceof Error ? submitError.message : 'Could not save the change');
-      setSubmitting(false);
-      return;
-    }
-    showToast(success, 'success');
-    onClose();
-    void onSaved();
-  };
-
-  return (
-    <SettingsDialog
-      actions={
-        <button
-          className={cn('new-chat-primary-button', danger && 'is-danger')}
-          disabled={disabled || submitting}
-          onClick={() => void submit()}
-          type="button"
-        >
-          {submitLabel}
-        </button>
-      }
-      closeLabel="Close dialog"
-      initialFocus={initialFocus}
-      onClose={onClose}
-      returnFocusSelector="[data-testid='sidebar-new-project']"
-      testId="project-dialog"
-      title={title}
-    >
-      {error ? (
-        <p className="composer-error" role="alert">
-          {error}
-        </p>
-      ) : null}
-      {children}
-    </SettingsDialog>
-  );
-};
 
 type DialogProps<Kind extends ProjectDialogRequest['kind']> = Omit<
   ProjectDialogsProps,
@@ -190,7 +114,7 @@ const ProjectSettingsDialog = ({
   };
 
   return (
-    <ProjectActionDialog
+    <ActionDialog
       disabled={!draft.name.trim()}
       initialFocus="#project-name"
       onClose={onClose}
@@ -278,12 +202,12 @@ const ProjectSettingsDialog = ({
           </label>
         ) : null}
       </div>
-    </ProjectActionDialog>
+    </ActionDialog>
   );
 };
 
 const DeleteProjectDialog = ({ request: { project }, onClose, onSaved }: DialogProps<'delete'>) => (
-  <ProjectActionDialog
+  <ActionDialog
     danger
     initialFocus=".new-chat-secondary-button"
     onClose={onClose}
@@ -296,7 +220,7 @@ const DeleteProjectDialog = ({ request: { project }, onClose, onSaved }: DialogP
     <p className="m-0 text-[0.8rem] leading-6">
       Its chats are kept, outside any project. Its settings, data and panels are deleted for good.
     </p>
-  </ProjectActionDialog>
+  </ActionDialog>
 );
 
 const ConversationProjectDialog = ({
@@ -309,7 +233,7 @@ const ConversationProjectDialog = ({
   const [projectId, setProjectId] = React.useState(current?.id ?? '');
 
   return (
-    <ProjectActionDialog
+    <ActionDialog
       disabled={projectId === (current?.id ?? '')}
       initialFocus=".new-chat-select-trigger"
       onClose={onClose}
@@ -333,7 +257,7 @@ const ConversationProjectDialog = ({
           wide
         />
       </div>
-    </ProjectActionDialog>
+    </ActionDialog>
   );
 };
 

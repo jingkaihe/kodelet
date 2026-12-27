@@ -93,22 +93,10 @@ func TestPanelErrorsAreGroupedForTheCurrentVersion(t *testing.T) {
 }
 
 func TestPanelToolsInARun(t *testing.T) {
-	agent := &scriptedAgent{}
-	server, client := startAgentServer(t, agent, nil)
-	project, err := client.CreateProject(t.Context(), projects.CreateRequest{Settings: projects.Settings{Name: "Webshop"}})
-	require.NoError(t, err)
-	folder := server.config.EmbeddedRunner.Workspace
+	f := newAgentFixture(t, nil)
+	folder := f.server.config.EmbeddedRunner.Workspace
 	require.NoError(t, os.WriteFile(filepath.Join(folder, "board.html"), []byte("<p>First</p>"), 0o600))
-	run := func(request chat.ChatRequest, calls ...func(string) (string, string)) []string {
-		agent.mu.Lock()
-		agent.calls, agent.answers = calls, nil
-		agent.mu.Unlock()
-		request.Message = "Work."
-		_, err := client.Run(t.Context(), request, &recordingChatSink{})
-		require.NoError(t, err)
-		return agent.answers[1:]
-	}
-	answers := run(chat.ChatRequest{ConversationID: "chat", ProjectID: project.ID},
+	answers := f.run(chat.ChatRequest{ConversationID: "chat", ProjectID: f.project},
 		calls("panel_get", `{}`),
 		calls("panel_check", `{"path":"board.html","sites":["unpkg.com"]}`),
 		calls("panel_apply", `{"name":"board","path":"board.html","title":"Board","icon":"board","sites":["unpkg.com"]}`),
@@ -118,9 +106,9 @@ func TestPanelToolsInARun(t *testing.T) {
 			return "panel_apply", `{"name":"board","path":"board.html","version":1,"note":"Say more"}`
 		},
 		func(string) (string, string) {
-			panel, err := server.projects.FindPanel(t.Context(), project.ID, "board")
+			panel, err := f.server.projects.FindPanel(t.Context(), f.project, "board")
 			assert.NoError(t, err)
-			server.panelErrors.add(panel, "draw is not defined")
+			f.server.panelErrors.add(panel, "draw is not defined")
 			return "panel_get", `{"name":"board","version":1,"path":"copy.html"}`
 		},
 		calls("panel_get", `{"name":"board","path":"copy.html"}`),
@@ -129,7 +117,7 @@ func TestPanelToolsInARun(t *testing.T) {
 	)
 	assert.Contains(t, answers[0], "kodelet.items.watch")
 	assert.Contains(t, answers[1], "This runner has no Chrome")
-	assert.Contains(t, answers[2], `{"version":1,"url":"/projects/`+project.ID+`/panels/board","needs_approval":["unpkg.com"]}`)
+	assert.Contains(t, answers[2], `{"version":1,"url":"/projects/`+f.project+`/panels/board","needs_approval":["unpkg.com"]}`)
 	assert.Contains(t, answers[3], "already exists")
 	assert.Contains(t, answers[4], `"version":2`)
 	assert.Contains(t, answers[5], "draw is not defined")
@@ -142,9 +130,9 @@ func TestPanelToolsInARun(t *testing.T) {
 
 	// A subagent shares the data but does not make panels, now or later.
 	for _, request := range []chat.ChatRequest{{ConversationID: "child", ParentConversationID: "chat"}, {ConversationID: "child"}} {
-		run(request)
-		assert.Contains(t, agent.tools, tools.ProjectDataApplyToolName)
-		assert.NotContains(t, strings.Join(agent.tools, " "), "panel_")
+		f.run(request)
+		assert.Contains(t, f.tools, tools.ProjectDataApplyToolName)
+		assert.NotContains(t, strings.Join(f.tools, " "), "panel_")
 	}
 }
 

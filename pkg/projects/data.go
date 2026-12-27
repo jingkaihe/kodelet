@@ -32,8 +32,8 @@ const (
 )
 
 var (
-	collectionNamePattern = regexp.MustCompile("^[a-z0-9][a-z0-9-]{0,62}$")
-	itemIDPattern         = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+	namePattern   = regexp.MustCompile("^[a-z0-9][a-z0-9-]{0,62}$")
+	itemIDPattern = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 )
 
 // InvalidError reports a request that its sender can correct.
@@ -218,9 +218,9 @@ func UserActor(name string) string {
 // ConversationActor names the conversation whose agent made a change.
 func ConversationActor(id string) string { return "conversation:" + id }
 
-func validateCollectionName(name string) error {
-	if !collectionNamePattern.MatchString(name) {
-		return Invalidf("%q is not a collection name; use up to 63 lowercase letters, numbers and dashes", name)
+func validateName(kind, name string) error {
+	if !namePattern.MatchString(name) {
+		return Invalidf("%q is not a %s name; use up to 63 lowercase letters, numbers and dashes", name, kind)
 	}
 	return nil
 }

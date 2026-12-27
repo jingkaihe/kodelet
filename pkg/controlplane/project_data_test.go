@@ -173,9 +173,19 @@ func calls(tool, input string) func(string) (string, string) {
 	return func(string) (string, string) { return tool, input }
 }
 
-// startAgentServer runs a real daemon and embedded runner with a scripted model.
-func startAgentServer(t *testing.T, agent *scriptedAgent, settings map[string]any) (*Server, *chat.Client) {
+// agentFixture is a real daemon and embedded runner with a scripted model and a
+// project.
+type agentFixture struct {
+	*testing.T
+	*scriptedAgent
+	server  *Server
+	client  *chat.Client
+	project string
+}
+
+func newAgentFixture(t *testing.T, settings map[string]any) agentFixture {
 	t.Helper()
+	agent := &scriptedAgent{}
 	checkpointTestModelPolicy(t)
 	config := embeddedRunnerTestConfig(t)
 	for name, value := range settings {
@@ -192,31 +202,33 @@ func startAgentServer(t *testing.T, agent *scriptedAgent, settings map[string]an
 	require.Eventually(t, func() bool { return server.EmbeddedRunnerStatus().Ready }, 5*time.Second, 10*time.Millisecond)
 	client, err := chat.NewClient(endpoint, "web-secret", "")
 	require.NoError(t, err)
-	return server, client
+	project, err := client.CreateProject(t.Context(), projects.CreateRequest{Settings: projects.Settings{Name: "Webshop"}})
+	require.NoError(t, err)
+	return agentFixture{T: t, scriptedAgent: agent, server: server, client: client, project: project.ID}
+}
+
+// run makes the model's calls in one turn and returns the answers to them.
+func (f agentFixture) run(request chat.ChatRequest, calls ...func(string) (string, string)) []string {
+	f.Helper()
+	f.mu.Lock()
+	f.calls, f.prefixes, f.answers = calls, nil, nil
+	f.mu.Unlock()
+	request.Message = "Work."
+	_, err := f.client.Run(f.Context(), request, &recordingChatSink{})
+	require.NoError(f, err)
+	return f.answers[1:]
 }
 
 func TestProjectToolsInARun(t *testing.T) {
-	agent := &scriptedAgent{}
-	server, client := startAgentServer(t, agent, nil)
-	project, err := client.CreateProject(t.Context(), projects.CreateRequest{Settings: projects.Settings{Name: "Webshop"}})
-	require.NoError(t, err)
-	run := func(request chat.ChatRequest, calls ...func(string) (string, string)) []string {
-		agent.mu.Lock()
-		agent.calls, agent.prefixes, agent.answers = calls, nil, nil
-		agent.mu.Unlock()
-		request.Message = "Work."
-		_, err := client.Run(t.Context(), request, &recordingChatSink{})
-		require.NoError(t, err)
-		return agent.answers[1:]
-	}
+	f := newAgentFixture(t, nil)
 
 	// Outside a project the tools are not offered and the instruction is absent.
-	run(chat.ChatRequest{ConversationID: "outside"})
-	assert.NotContains(t, agent.tools, tools.ProjectDataDescribeToolName)
-	assert.NotContains(t, agent.prefixes[0], tools.ProjectInstructions)
+	f.run(chat.ChatRequest{ConversationID: "outside"})
+	assert.NotContains(t, f.tools, tools.ProjectDataDescribeToolName)
+	assert.NotContains(t, f.prefixes[0], tools.ProjectInstructions)
 
 	var version int64
-	answers := run(chat.ChatRequest{ConversationID: "inside", ProjectID: project.ID},
+	answers := f.run(chat.ChatRequest{ConversationID: "inside", ProjectID: f.project},
 		calls("project_data_describe", `{}`),
 		calls("project_data_apply", `{"collection":"tasks","definition":{"description":"Work to do."},"items":[{"id":"pay","data":{"title":"Pay"}}]}`),
 		calls("project_data_get", `{"collection":"tasks","where":{"title":"Pay"}}`),
@@ -226,7 +238,7 @@ func TestProjectToolsInARun(t *testing.T) {
 			assert.NoError(t, json.NewDecoder(strings.NewReader(data)).Decode(&result))
 			version = result.Items[0].Version
 			// A user changes the item before the agent does.
-			_, err := server.applyProjectData(t.Context(), project.ID, "user:Anna", projects.ApplyRequest{
+			_, err := f.server.applyProjectData(t.Context(), f.project, "user:Anna", projects.ApplyRequest{
 				Collection: "tasks",
 				Items:      []projects.ItemChange{{ID: "pay", Version: version, Data: map[string]any{"title": "Pay by card"}}},
 			})
@@ -239,39 +251,36 @@ func TestProjectToolsInARun(t *testing.T) {
 		calls("project_data_delete", `{"collection":"tasks","items":[{"id":"pay","version":99}]}`),
 		calls("project_data_get", `{"collection":"todos"}`),
 	)
-	assert.Subset(t, agent.tools, []string{"project_data_describe", "project_data_get", "project_data_apply", "project_data_delete"})
+	assert.Subset(t, f.tools, []string{"project_data_describe", "project_data_get", "project_data_apply", "project_data_delete"})
 	assert.Contains(t, answers[0], `{"project":"Webshop","collections":[]}`)
 	assert.Contains(t, answers[2], `"updated_by":"conversation:inside"`)
 	assert.Contains(t, answers[3], "nothing was saved: item pay changed since you read it")
 	assert.Contains(t, answers[3], `"title":"Pay by card"`, "a conflict shows the current state")
 	assert.Contains(t, answers[5], "changed since you read it")
 	assert.Contains(t, answers[6], `there is no collection "todos"; this project has tasks`)
-	items, err := server.projects.GetItems(t.Context(), project.ID, projects.GetRequest{Collection: "tasks"}, 0)
+	items, err := f.server.projects.GetItems(t.Context(), f.project, projects.GetRequest{Collection: "tasks"}, 0)
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"title":"Pay by card","status":"done"}`, string(items.Items[0].Data))
 
 	// Data changed throughout, but what precedes the conversation did not.
-	assert.Contains(t, agent.prefixes[0], tools.ProjectInstructions)
-	for _, prefix := range agent.prefixes {
-		assert.Equal(t, agent.prefixes[0], prefix)
+	assert.Contains(t, f.prefixes[0], tools.ProjectInstructions)
+	for _, prefix := range f.prefixes {
+		assert.Equal(t, f.prefixes[0], prefix)
 	}
 
 	// A child keeps the tools and names itself. Once a conversation leaves the
 	// project, its next run has no access.
-	answers = run(chat.ChatRequest{ConversationID: "child", ParentConversationID: "inside"},
+	answers = f.run(chat.ChatRequest{ConversationID: "child", ParentConversationID: "inside"},
 		calls("project_data_apply", `{"collection":"tasks","items":[{"id":"test","data":{"title":"Test"}}]}`),
 		calls("project_data_get", `{"collection":"tasks","ids":["test"]}`))
 	assert.Contains(t, answers[1], `"updated_by":"conversation:child"`)
-	require.NoError(t, server.projects.Assign(t.Context(), "inside", ""))
-	run(chat.ChatRequest{ConversationID: "inside"})
-	assert.NotContains(t, agent.tools, tools.ProjectDataDescribeToolName)
+	require.NoError(t, f.server.projects.Assign(t.Context(), "inside", ""))
+	f.run(chat.ChatRequest{ConversationID: "inside"})
+	assert.NotContains(t, f.tools, tools.ProjectDataDescribeToolName)
 }
 
 func TestProjectToolsInCodeMode(t *testing.T) {
-	agent := &scriptedAgent{}
-	server, client := startAgentServer(t, agent, map[string]any{"code_mode": "only"})
-	project, err := client.CreateProject(t.Context(), projects.CreateRequest{Settings: projects.Settings{Name: "Webshop"}})
-	require.NoError(t, err)
+	f := newAgentFixture(t, map[string]any{"code_mode": "only"})
 	script, err := json.Marshal(map[string]string{"code": `
 		await tools.project_data_apply({collection: "tasks", definition: {description: "Work."}, items: [{id: "a", data: {n: 1}}, {id: "b", data: {n: 2}}]});
 		const {data} = await tools.project_data_get({collection: "tasks"});
@@ -280,30 +289,24 @@ func TestProjectToolsInCodeMode(t *testing.T) {
 		return {kind: failure.kind, current: failure.result.data.conflicts[0].item.data};
 	`})
 	require.NoError(t, err)
-	agent.calls = append(agent.calls, calls("code_execute", string(script)))
-	_, err = client.Run(t.Context(), chat.ChatRequest{ConversationID: "code", ProjectID: project.ID, Message: "Work."}, &recordingChatSink{})
-	require.NoError(t, err)
-	assert.Contains(t, agent.answers[1], `{"kind":"tool_error","current":{"n":10}}`)
-	items, err := server.projects.GetItems(t.Context(), project.ID, projects.GetRequest{Collection: "tasks"}, 0)
+	answers := f.run(chat.ChatRequest{ConversationID: "code", ProjectID: f.project}, calls("code_execute", string(script)))
+	assert.Contains(t, answers[0], `{"kind":"tool_error","current":{"n":10}}`)
+	items, err := f.server.projects.GetItems(t.Context(), f.project, projects.GetRequest{Collection: "tasks"}, 0)
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"n":20}`, string(items.Items[1].Data))
 }
 
 func TestProjectToolsNeedTheirOwnActiveCall(t *testing.T) {
-	agent := &scriptedAgent{}
-	server, client := startAgentServer(t, agent, nil)
-	project, err := client.CreateProject(t.Context(), projects.CreateRequest{Settings: projects.Settings{Name: "Webshop"}})
-	require.NoError(t, err)
+	f := newAgentFixture(t, nil)
+	server := f.server
 	runner, found := server.runnerRegistry.Runner(server.EmbeddedRunnerStatus().RunnerID)
 	require.True(t, found)
 	identity := runnerregistry.UIRequestIdentity{RunnerID: runner.ID, ConnectionID: runner.ConnectionID, Generation: runner.Generation}
 	attempts := map[string]string{}
-	agent.calls = append(agent.calls, func(string) (string, string) {
-		return "bash", `{"description":"wait","command":"until [ -e finish ]; do sleep 0.01; done","timeout":10}`
-	})
+	f.calls = append(f.calls, calls("bash", `{"description":"wait","command":"until [ -e finish ]; do sleep 0.01; done","timeout":10}`))
 	finished := make(chan error, 1)
 	go func() {
-		_, err := client.Run(t.Context(), chat.ChatRequest{ConversationID: "chat", TurnID: "turn", ProjectID: project.ID, Message: "Work."}, &recordingChatSink{})
+		_, err := f.client.Run(t.Context(), chat.ChatRequest{ConversationID: "chat", TurnID: "turn", ProjectID: f.project, Message: "Work."}, &recordingChatSink{})
 		finished <- err
 	}()
 	var runID string
