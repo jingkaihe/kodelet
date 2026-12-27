@@ -1,7 +1,5 @@
-import { ChevronRight } from 'lucide-react';
 import React from 'react';
-import { Link } from 'react-router';
-import { useProjectWatch } from '../../features/chat/useProjectWatch';
+import { useProjectWatch } from '../../features/panels/useProjectWatch';
 import apiService from '../../services/api';
 import type {
   Project,
@@ -11,13 +9,11 @@ import type {
   ProjectItem,
   ProjectItemValue,
 } from '../../types';
-import { cn, formatCompactRelativeTime, showToast } from '../../utils';
+import { formatCompactRelativeTime, showToast } from '../../utils';
+import { Actor, Disclosure, Muted, plural, SectionTitle, SmallButton } from './projectParts';
 import { SettingsDialog } from './SettingsDialog';
 
 const CHANGES_SHOWN = 5;
-const CONVERSATION_ACTOR = 'conversation:';
-
-const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`;
 
 const itemTitle = (item: { id: string; data?: Record<string, unknown> }): string => {
   const title = item.data?.title ?? item.data?.name;
@@ -39,75 +35,6 @@ const describeChange = (items: ProjectChangedItem[]): string => {
   const verb = actions.size === 1 ? verbs[items[0].action] : 'changed';
   return `${verb} ${describeItems(items)} in ${collections}`;
 };
-
-interface ActorProps {
-  by: string;
-  /** Begins a sentence. */
-  first?: boolean;
-  onOpen: () => void;
-}
-
-const Actor = ({ by, first, onOpen }: ActorProps) => {
-  const article = first ? 'A' : 'a';
-  if (by.startsWith(CONVERSATION_ACTOR)) {
-    return (
-      <Link
-        className="underline underline-offset-2"
-        onClick={onOpen}
-        to={`/c/${encodeURIComponent(by.slice(CONVERSATION_ACTOR.length))}`}
-      >
-        {article}n agent
-      </Link>
-    );
-  }
-  return by.replace(/^user:?/, '') || `${article} user`;
-};
-
-const SectionTitle = ({ children }: { children: React.ReactNode }) => (
-  <h3 className="m-0 font-mono text-[0.82rem] font-semibold">{children}</h3>
-);
-
-const Muted = ({ children, className }: { children: React.ReactNode; className?: string }) => (
-  <span className={cn('text-[0.72rem] leading-5 text-[var(--kodelet-muted)]', className)}>
-    {children}
-  </span>
-);
-
-const SmallButton = (props: Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, 'type'>) => (
-  <button
-    {...props}
-    className="new-chat-secondary-button shrink-0"
-    style={{ minHeight: '1.8rem', padding: '0 0.65rem', fontSize: '0.7rem' }}
-    type="button"
-  />
-);
-
-interface DisclosureProps {
-  title: string;
-  note?: React.ReactNode;
-  open: boolean;
-  onToggle: () => void;
-  children: React.ReactNode;
-}
-
-const Disclosure = ({ title, note, open, onToggle, children }: DisclosureProps) => (
-  <li className="list-none border-t font-mono border-[var(--sidebar-stroke-strong)] first:border-t-0">
-    <button
-      aria-expanded={open}
-      className="flex min-h-10 w-full cursor-pointer items-center gap-2 border-0 bg-transparent p-0 text-left text-[0.78rem]"
-      onClick={onToggle}
-      type="button"
-    >
-      <ChevronRight
-        aria-hidden="true"
-        className={cn('h-3.5 w-3.5 shrink-0 transition-transform', open && 'rotate-90')}
-      />
-      <span className="min-w-0 flex-1 truncate">{title}</span>
-      <Muted className="shrink-0">{note}</Muted>
-    </button>
-    {open ? <div className="flex flex-col gap-2 pb-3 pl-[1.375rem]">{children}</div> : null}
-  </li>
-);
 
 const Value = ({ data }: { data: unknown }) => (
   <pre className="m-0 max-h-60 overflow-auto rounded-md bg-[rgb(var(--kodelet-dark-rgb)/0.05)] p-2.5 font-mono text-[0.7rem] leading-5 whitespace-pre-wrap">
@@ -267,7 +194,7 @@ const ProjectDataDialog = ({ project, onClose }: ProjectDataDialogProps) => {
     setData({ collections, changes });
     setRefresh((count) => count + 1);
   };
-  useProjectWatch(project.id, load, setError);
+  useProjectWatch(project.id, load, { onError: setError });
 
   const act: Act = (action, success) => {
     const run = async () => {

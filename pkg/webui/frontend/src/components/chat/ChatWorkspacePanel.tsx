@@ -2,12 +2,20 @@ import { GitCompareArrows, Globe, PanelRight, SquareTerminal } from 'lucide-reac
 import { type CSSProperties, lazy, Suspense } from 'react';
 import type { useChatLayout } from '../../features/chat/useChatLayout';
 import type { useWorkspaceResize } from '../../features/chat/useWorkspaceResize';
-import type { BrowserTarget, GitDiffResponse, WorkspaceTarget } from '../../types';
+import type {
+  BrowserTarget,
+  GitDiffResponse,
+  Project,
+  ProjectPanel,
+  WorkspaceTarget,
+} from '../../types';
 import { cn } from '../../utils';
+import { panelIcon } from '../panels/panelIcons';
 
 const GitDiffModal = lazy(() => import('../workspace/GitDiffModal'));
 const TerminalModal = lazy(() => import('../workspace/TerminalModal'));
 const BrowserPanel = lazy(() => import('../workspace/BrowserPanel'));
+const ProjectPanelView = lazy(() => import('../panels/ProjectPanelView'));
 
 interface ChatWorkspacePanelProps {
   layout: Pick<
@@ -31,7 +39,12 @@ interface ChatWorkspacePanelProps {
   gitDiff: GitDiffResponse | null;
   gitDiffError: string | null;
   gitDiffLoading: boolean;
+  /** The panels of the chat's project, which work without its runner. */
+  panels: ProjectPanel[];
+  project?: Project;
   onToggle: () => void;
+  onSelectPanel: (id: string) => void;
+  onPanelSettings: (id: string) => void;
   onSelectTerminal: () => void;
   onSelectGitDiff: () => void;
   onSelectBrowser: () => void;
@@ -65,7 +78,11 @@ const ChatWorkspacePanel = ({
   gitDiff,
   gitDiffError,
   gitDiffLoading,
+  panels,
+  project,
   onToggle,
+  onSelectPanel,
+  onPanelSettings,
   onSelectTerminal,
   onSelectGitDiff,
   onSelectBrowser,
@@ -111,6 +128,27 @@ const ChatWorkspacePanel = ({
     ) : null
   );
 
+  const panel = panels.find(({ id }) => workspacePanelView === `panel:${id}`);
+  const panelButtons = panels.map(({ id, name, title, icon }) => {
+    const Icon = panelIcon(icon);
+    const active = panel?.id === id;
+    return (
+      <button
+        aria-controls="workspace-tools"
+        aria-label={`Show ${title}`}
+        aria-pressed={active}
+        className={cn('sidebar-toggle-button', active && 'is-active')}
+        data-testid={`workspace-tools-panel-${name}`}
+        key={id}
+        onClick={() => onSelectPanel(id)}
+        title={title}
+        type="button"
+      >
+        <Icon aria-hidden="true" className="h-4 w-4" strokeWidth={1.9} />
+      </button>
+    );
+  });
+
   return (
     <aside
       aria-label="Workspace tools"
@@ -153,7 +191,11 @@ const ChatWorkspacePanel = ({
       ) : null}
       {workspacePanelOpen ? (
         <div
-          className={cn('workspace-tools-dock', workspacePanelView === 'terminal' && 'is-terminal')}
+          className={cn(
+            'workspace-tools-dock',
+            workspacePanelView === 'terminal' && 'is-terminal',
+            panel && 'is-project-panel'
+          )}
           data-testid="workspace-tools-dock"
         >
           <div className="workspace-tools-content">
@@ -162,7 +204,14 @@ const ChatWorkspacePanel = ({
                 <output className="workspace-modal-placeholder">Loading workspace tool…</output>
               }
             >
-              {workspacePanelView === 'terminal' ? (
+              {panel && project ? (
+                <ProjectPanelView
+                  key={panel.id}
+                  onSettings={() => onPanelSettings(panel.id)}
+                  panel={panel}
+                  project={project}
+                />
+              ) : workspacePanelView === 'terminal' ? (
                 <TerminalModal key={workspaceTargetKey} open target={workspaceTarget} />
               ) : workspacePanelView === 'browser' ? (
                 <BrowserPanel key={browserTargetKey} target={browserTarget} />
@@ -191,7 +240,15 @@ const ChatWorkspacePanel = ({
         >
           <PanelRight aria-hidden="true" className="h-4 w-4" strokeWidth={1.9} />
         </button>
-        {workspacePanelOpen || !workspaceOverlayLayout ? workspaceViewButtons : null}
+        {workspacePanelOpen || !workspaceOverlayLayout ? (
+          <>
+            {workspaceViewButtons}
+            {panels.length > 0 ? (
+              <hr className="my-1 w-5 shrink-0 border-0 border-t border-[var(--sidebar-stroke-strong)]" />
+            ) : null}
+            {panelButtons}
+          </>
+        ) : null}
       </div>
     </aside>
   );

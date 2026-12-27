@@ -5,13 +5,14 @@ import (
 	"context"
 	"crypto/rand"
 	_ "embed"
-	"encoding/base64"
 	"encoding/json"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/gorilla/websocket"
 	"github.com/jingkaihe/kodelet/pkg/browser"
 	"github.com/pkg/errors"
 )
@@ -19,6 +20,8 @@ import (
 const (
 	defaultCheckWidth = 720
 	checkHeight       = 900
+	// commandTimeout exceeds the longest that check.html waits for a panel.
+	commandTimeout = 45 * time.Second
 )
 
 //go:embed check.html
@@ -27,7 +30,8 @@ var checkPage string
 // Browser is the part of a runner's browser that a check needs.
 type Browser interface {
 	Enabled() bool
-	Command(ctx context.Context, scope browser.Scope, method string, params json.RawMessage) (json.RawMessage, error)
+	Open(ctx context.Context, scope browser.Scope) (browser.Info, error)
+	Connect(ctx context.Context, scope browser.Scope, sessionID string) (*websocket.Conn, func(), error)
 	StopConversation(conversationID string) error
 }
 
@@ -57,12 +61,12 @@ type CheckReport struct {
 // themes approximate the Web UI's default light and dark themes.
 var themes = map[bool]map[string]string{
 	false: {
-		"scheme": "light", "background": "#f7f4e9", "surface": "#fffdf5", "text": "#3a3a34", "muted": "#77756a",
-		"accent": "#3f6f8f", "line": "rgb(58 58 52 / 0.14)", "font": "ui-monospace, Menlo, monospace",
+		"scheme": "light", "background": "#faf8ef", "surface": "#f8f5e9", "text": "#3c3836", "muted": "#7c6f64",
+		"accent": "#076678", "line": "rgb(60 56 54 / 0.14)", "font": "ui-monospace, Menlo, monospace",
 	},
 	true: {
-		"scheme": "dark", "background": "#1f2023", "surface": "#292a2e", "text": "#dcdcd6", "muted": "#94938c",
-		"accent": "#8ab4d0", "line": "rgb(220 220 214 / 0.16)", "font": "ui-monospace, Menlo, monospace",
+		"scheme": "dark", "background": "#282828", "surface": "#252525", "text": "#ebdbb2", "muted": "#a89984",
+		"accent": "#83a598", "line": "rgb(235 219 178 / 0.14)", "font": "ui-monospace, Menlo, monospace",
 	},
 }
 
@@ -96,7 +100,8 @@ func Check(ctx context.Context, chrome Browser, options CheckOptions) (CheckRepo
 	routes.Handle(secret+"document", document)
 	routes.HandleFunc(secret+"items", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		items, err := options.Load(r.Context(), r.URL.Query().Get("collection"))
+		// The caller's context carries its permission to read the project.
+		items, err := options.Load(ctx, r.URL.Query().Get("collection"))
 		if err != nil {
 			_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
 			return
@@ -117,37 +122,42 @@ func Check(ctx context.Context, chrome Browser, options CheckOptions) (CheckRepo
 	defer server.Close()
 	defer func() { _ = chrome.StopConversation(options.Scope.ConversationID) }()
 
-	command := func(method string, params map[string]any, result any) error {
-		payload, err := json.Marshal(params)
-		if err != nil {
-			return errors.Wrap(err, "failed to encode a browser command")
-		}
-		response, err := chrome.Command(ctx, options.Scope, method, payload)
-		if err != nil {
-			return err
-		}
-		return errors.Wrap(json.Unmarshal(response, result), "invalid browser response")
+	info, err := chrome.Open(ctx, options.Scope)
+	if err != nil {
+		return report, nil, err
+	}
+	conn, release, err := chrome.Connect(ctx, options.Scope, info.SessionID)
+	if err != nil {
+		return report, nil, err
+	}
+	defer release()
+	// The viewport lasts as long as this connection. Chrome paints a sandboxed
+	// frame only where it fits the viewport, and lays it out at the wrong width
+	// unless the scale stays the one that the runner's browser starts with.
+	tab := devTools{conn: conn}
+	if err := tab.call("Emulation.setDeviceMetricsOverride", map[string]any{
+		"width": options.Width, "height": checkHeight, "deviceScaleFactor": 0, "mobile": false,
+	}, nil); err != nil {
+		return report, nil, err
 	}
 	var navigation struct{ ErrorText string }
-	if err := command("Page.navigate", map[string]any{"url": "http://" + listener.Addr().String() + secret}, &navigation); err != nil {
+	if err := tab.call("Page.navigate", map[string]any{"url": "http://" + listener.Addr().String() + secret}, &navigation); err != nil {
 		return report, nil, err
 	}
 	if navigation.ErrorText != "" {
 		return report, nil, errors.Errorf("the panel could not be opened: %s", navigation.ErrorText)
 	}
-	run := "(async () => { while (!window.runCheck) await new Promise(done => setTimeout(done, 20)); return window.runCheck(false); })()"
-	if options.Script != "" {
-		run = strings.Replace(run, "runCheck(false)", "runCheck(true)", 1)
-	}
 	var evaluation struct {
 		Result           struct{ Value string }
 		ExceptionDetails json.RawMessage
 	}
-	err = command("Runtime.evaluate", map[string]any{
-		"expression": run, "awaitPromise": true, "returnByValue": true, "timeout": 29000,
+	err = tab.call("Runtime.evaluate", map[string]any{
+		"expression": "(async () => { while (!window.runCheck) await new Promise(done => setTimeout(done, 20)); return window.runCheck(" +
+			strconv.FormatBool(options.Script != "") + "); })()",
+		"awaitPromise": true, "returnByValue": true,
 	}, &evaluation)
 	if err != nil {
-		return report, nil, err
+		return report, nil, errors.Wrap(err, "the panel stopped responding")
 	}
 	if len(evaluation.ExceptionDetails) > 0 {
 		return report, nil, errors.New("the check page failed")
@@ -155,16 +165,49 @@ func Check(ctx context.Context, chrome Browser, options CheckOptions) (CheckRepo
 	if err := json.Unmarshal([]byte(evaluation.Result.Value), &report); err != nil {
 		return report, nil, errors.Wrap(err, "invalid check report")
 	}
-	var screenshot struct{ Data string }
-	err = command("Page.captureScreenshot", map[string]any{
-		"format": "png", "captureBeyondViewport": true,
-		"clip": map[string]any{"x": 0, "y": 0, "width": options.Width, "height": checkHeight, "scale": 0.5},
-	}, &screenshot)
-	if err != nil {
+	var screenshot struct{ Data []byte }
+	if err := tab.call("Page.captureScreenshot", map[string]any{
+		"format": "png",
+		"clip":   map[string]any{"x": 0, "y": 0, "width": options.Width, "height": checkHeight, "scale": 1 / browser.DeviceScaleFactor},
+	}, &screenshot); err != nil {
 		return report, nil, err
 	}
-	image, err := base64.StdEncoding.DecodeString(screenshot.Data)
-	return report, image, errors.Wrap(err, "invalid screenshot")
+	return report, screenshot.Data, nil
+}
+
+// devTools sends one command at a time to a page.
+type devTools struct {
+	conn *websocket.Conn
+	last int
+}
+
+func (d *devTools) call(method string, params map[string]any, result any) error {
+	d.last++
+	deadline := time.Now().Add(commandTimeout)
+	_ = d.conn.SetWriteDeadline(deadline)
+	_ = d.conn.SetReadDeadline(deadline)
+	if err := d.conn.WriteJSON(map[string]any{"id": d.last, "method": method, "params": params}); err != nil {
+		return errors.Wrap(err, "failed to send a browser command")
+	}
+	for {
+		var response struct {
+			ID     int
+			Result json.RawMessage
+			Error  *struct{ Message string }
+		}
+		if err := d.conn.ReadJSON(&response); err != nil {
+			return errors.Wrap(err, "failed to read a browser response")
+		}
+		switch {
+		case response.ID != d.last:
+			continue
+		case response.Error != nil:
+			return errors.Errorf("browser command %s failed: %s", method, response.Error.Message)
+		case result == nil:
+			return nil
+		}
+		return errors.Wrap(json.Unmarshal(response.Result, result), "invalid browser response")
+	}
 }
 
 // checkScript adds the caller's script to the document, because a panel's

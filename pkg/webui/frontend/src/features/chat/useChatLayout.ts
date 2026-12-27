@@ -10,8 +10,8 @@ const SIDEBAR_VISIBLE_STORAGE_KEY = 'kodelet.chat.sidebar.visible';
 const MOBILE_LAYOUT_MEDIA_QUERY = '(max-width: 1023px)';
 const WORKSPACE_OVERLAY_MEDIA_QUERY = '(max-width: 1180px)';
 
-type WorkspacePanelView = 'diff' | 'terminal' | 'browser';
-export type WorkspacePanelAvailability = Record<WorkspacePanelView, boolean>;
+/** A tool of the runner's workspace, or a panel of the chat's project. */
+export type WorkspacePanelView = 'diff' | 'terminal' | 'browser' | `panel:${string}`;
 
 const clampSidebarWidth = (width: number): number =>
   Math.min(MAX_SIDEBAR_WIDTH, Math.max(MIN_SIDEBAR_WIDTH, width));
@@ -76,7 +76,7 @@ const readStoredSidebarWidth = (): number => {
 
 export const useChatLayout = (
   higherPriorityDialogOpen: boolean,
-  availableWorkspaceViews: WorkspacePanelAvailability
+  availableWorkspaceViews: readonly WorkspacePanelView[]
 ) => {
   // Keep the requested view across conversation switches. It is shown only while
   // the current workspace supports it, so a conversation that is still loading or
@@ -85,7 +85,7 @@ export const useChatLayout = (
     null
   );
   const workspacePanelView =
-    requestedWorkspacePanelView && availableWorkspaceViews[requestedWorkspacePanelView]
+    requestedWorkspacePanelView && availableWorkspaceViews.includes(requestedWorkspacePanelView)
       ? requestedWorkspacePanelView
       : null;
   const mobileLayout = useMediaQuery(MOBILE_LAYOUT_MEDIA_QUERY);

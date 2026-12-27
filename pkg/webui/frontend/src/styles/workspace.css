@@ -74,9 +74,16 @@
   padding: 0;
 }
 
+.workspace-tools-dock.is-project-panel {
+  border-right: 1px solid var(--sidebar-stroke-strong);
+  padding: 0;
+}
+
 .workspace-tools-rail {
   flex: 0 0 calc(2.75rem - 1px);
   justify-content: flex-start;
+  overflow-y: auto;
+  scrollbar-width: none;
 }
 
 .workspace-tools-rail .sidebar-toggle-button:focus-visible {

@@ -39,8 +39,8 @@ var bridge string
 var baseStyles string
 
 var (
-	doctypePattern = regexp.MustCompile("(?is)^\\s*(?:<!--.*?-->\\s*)*<!doctype[^>]*>")
-	hostPattern    = regexp.MustCompile("^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$")
+	doctypePattern = regexp.MustCompile(`(?is)^\s*(?:<!--.*?-->\s*)*<!doctype[^>]*>`)
+	hostPattern    = regexp.MustCompile(`^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$`)
 )
 
 func checkHTML(html []byte) error {

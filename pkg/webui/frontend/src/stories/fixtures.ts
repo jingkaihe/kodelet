@@ -9,6 +9,7 @@ import type {
   ProjectChange,
   ProjectCollection,
   ProjectItem,
+  ProjectPanel,
   Runner,
   SlashCommandOption,
   ToolResult,
@@ -306,3 +307,22 @@ export const sampleProjectChanges: ProjectChange[] = [
     })),
   },
 ];
+
+export const sampleProjectPanels: ProjectPanel[] = [
+  { id: 'board-id', name: 'board', title: 'Task board', icon: 'board', version: 3, sites: [] },
+  {
+    id: 'timeline-id',
+    name: 'timeline',
+    title: 'Timeline',
+    icon: 'timeline',
+    version: 1,
+    sites: ['cdn.jsdelivr.net'],
+  },
+].map((panel) => ({
+  ...panel,
+  project_id: sampleProjects[0].id,
+  approved_sites: [],
+  created_by: 'conversation:apple-pay',
+  updated_at: '2026-12-26T10:00:00Z',
+  document: `/api/project-panels/${panel.id}/document/${panel.version}`,
+}));

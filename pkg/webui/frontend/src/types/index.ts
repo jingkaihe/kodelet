@@ -264,6 +264,32 @@ export interface ProjectUndoResult {
 /** What changed in a project since the previous notice. */
 export interface ProjectNotice {
   collections?: string[];
+  panels?: boolean;
+}
+
+/** A web page that an agent or a user saved to a project. */
+export interface ProjectPanel {
+  id: string;
+  project_id: string;
+  name: string;
+  title: string;
+  icon?: string;
+  version: number;
+  /** Hosts that the current version asks for, and those that a user allowed. */
+  sites: string[];
+  approved_sites: string[];
+  created_by: string;
+  updated_at: string;
+  /** The address of the sandboxed page, which changes with its version and approved sites. */
+  document: string;
+}
+
+export interface ProjectPanelVersion {
+  version: number;
+  sites: string[];
+  note?: string;
+  created_by: string;
+  created_at: string;
 }
 
 /** Filters conversations that belong to no project. */

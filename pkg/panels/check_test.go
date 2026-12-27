@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"image/color"
 	"image/png"
 	"os"
 	"testing"
@@ -49,34 +50,39 @@ func realBrowser(t *testing.T) *browser.Manager {
 func check(t *testing.T, chrome *browser.Manager, options CheckOptions) CheckReport {
 	t.Helper()
 	options.Scope = browser.Scope{ConversationID: "check", CWD: t.TempDir()}
-	options.Load = func(_ context.Context, collection string) (json.RawMessage, error) {
+	type permission struct{}
+	options.Load = func(ctx context.Context, collection string) (json.RawMessage, error) {
+		assert.NotNil(t, ctx.Value(permission{}), "the caller's context must reach the loader")
 		if collection != "tasks" {
 			return nil, assert.AnError
 		}
 		return json.RawMessage(`[{"id":"pay","version":3,"data":{"title":"Pay","notes":{"a":1}}},{"id":"test","version":4,"data":{"title":"Test"}}]`), nil
 	}
-	report, screenshot, err := Check(t.Context(), chrome, options)
+	report, screenshot, err := Check(context.WithValue(t.Context(), permission{}, true), chrome, options)
 	require.NoError(t, err)
-	image, err := png.DecodeConfig(bytes.NewReader(screenshot))
+	image, err := png.Decode(bytes.NewReader(screenshot))
 	require.NoError(t, err)
 	if options.Width == 0 {
 		options.Width = defaultCheckWidth
 	}
-	assert.Equal(t, options.Width, image.Width)
+	assert.Equal(t, options.Width, image.Bounds().Dx())
+	// The panel's background must reach the far corner.
+	corner := image.At(options.Width-1, checkHeight-1)
+	assert.Equal(t, color.NRGBAModel.Convert(color.NRGBA{R: 0xfa, G: 0xf8, B: 0xef, A: 0xff}), color.NRGBAModel.Convert(corner))
 	return report
 }
 
 func TestCheckRunsAPanelInTheSandbox(t *testing.T) {
 	chrome := realBrowser(t)
-	report := check(t, chrome, CheckOptions{HTML: []byte(boardPanel), Width: 400, Script: `
+	report := check(t, chrome, CheckOptions{HTML: []byte(boardPanel), Width: 1400, Script: `
 		document.querySelector("li").click();
 		document.querySelector("input").value = "New </script> task";
 		document.querySelector("button").click();
 		await new Promise((done) => setTimeout(done, 200));
-		return [...document.querySelectorAll("li")].map((row) => row.textContent);
+		return [innerWidth, ...[...document.querySelectorAll("li")].map((row) => row.textContent)];
 	`})
 	assert.Empty(t, report.Errors)
-	assert.JSONEq(t, `["Pay ✓","Test","New </script> task"]`, string(report.Result))
+	assert.JSONEq(t, `[1400,"Pay ✓","Test","New </script> task"]`, string(report.Result))
 	require.Len(t, report.Changes, 2)
 	assert.JSONEq(t, `{"change":"update","collection":"tasks","id":"pay","data":{"done":true}}`, string(report.Changes[0]))
 	assert.Contains(t, string(report.Changes[1]), `"title":"New </script> task"`)

@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useRef } from 'react';
 import { Route, BrowserRouter as Router, Routes } from 'react-router';
 
 const ChatPage = lazy(() => import('./pages/ChatPage'));
+const ProjectPanelPage = lazy(() => import('./pages/ProjectPanelPage'));
 const TerminalPage = lazy(() => import('./pages/TerminalPage'));
 const UserLoginPage = lazy(() => import('./pages/UserLoginPage'));
 const RunnerEnrollmentPage = lazy(() => import('./pages/RunnerEnrollmentPage'));
@@ -56,6 +57,7 @@ function App() {
           <Routes>
             <Route path="/" element={<ChatPage />} />
             <Route path="/c/:id" element={<ChatPage />} />
+            <Route path="/projects/:id/panels/:name" element={<ProjectPanelPage />} />
             <Route path="/terminal" element={<TerminalPage />} />
             <Route path="/auth/device" element={<UserLoginPage />} />
             <Route path="/auth/signed-out" element={<SignedOutPage />} />

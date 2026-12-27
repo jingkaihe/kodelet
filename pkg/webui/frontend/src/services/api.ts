@@ -26,7 +26,8 @@ import type {
   ProjectItem,
   ProjectItemChange,
   ProjectItemValue,
-  ProjectNotice,
+  ProjectPanel,
+  ProjectPanelVersion,
   ProjectSettings,
   ProjectUndoResult,
   RealtimeCapabilities,
@@ -54,6 +55,7 @@ import {
   type ChatEventResubscription,
   ChatEventSocket,
   EVENT_SOCKET_UNAVAILABLE,
+  type ProjectWatchOptions,
 } from './chatEvents';
 
 class ApiService {
@@ -301,6 +303,10 @@ class ApiService {
     return response.projects;
   }
 
+  async getProject(id: string): Promise<Project> {
+    return this.request<Project>(this.projectURL(id));
+  }
+
   async createProject(request: CreateProjectRequest): Promise<Project> {
     return this.request<Project>('/api/projects', {
       method: 'POST',
@@ -381,14 +387,105 @@ class ApiService {
     });
   }
 
+  async getProjectPanels(projectId: string, signal?: AbortSignal): Promise<ProjectPanel[]> {
+    const response = await this.request<{ panels: ProjectPanel[] }>(
+      this.projectURL(projectId, 'panels'),
+      { signal }
+    );
+    return response.panels;
+  }
+
+  /** Publishes an HTML file as a new panel. */
+  async uploadProjectPanel(
+    projectId: string,
+    panel: { name: string; title: string; sites: string[]; html: Blob }
+  ): Promise<ProjectPanel> {
+    const query = new URLSearchParams({ title: panel.title });
+    for (const site of panel.sites) query.append('site', site);
+    return this.request<ProjectPanel>(
+      `${this.projectURL(projectId, 'panels', panel.name)}?${query}`,
+      { method: 'PUT', headers: { 'Content-Type': 'text/html' }, body: panel.html }
+    );
+  }
+
+  private panelURL(id: string, path = ''): string {
+    return `/api/project-panels/${encodeURIComponent(id)}${path}`;
+  }
+
+  async updateProjectPanel(
+    id: string,
+    settings: { title?: string; icon?: string; position?: number }
+  ): Promise<ProjectPanel> {
+    return this.request<ProjectPanel>(this.panelURL(id), {
+      method: 'PATCH',
+      body: JSON.stringify(settings),
+    });
+  }
+
+  async deleteProjectPanel(id: string): Promise<void> {
+    await this.request(this.panelURL(id), { method: 'DELETE' });
+  }
+
+  async getProjectPanelVersions(id: string): Promise<ProjectPanelVersion[]> {
+    const response = await this.request<{ versions: ProjectPanelVersion[] }>(
+      this.panelURL(id, '/versions')
+    );
+    return response.versions;
+  }
+
+  async restoreProjectPanel(id: string, version: number): Promise<ProjectPanel> {
+    return this.request<ProjectPanel>(this.panelURL(id, '/restore'), {
+      method: 'POST',
+      body: JSON.stringify({ version }),
+    });
+  }
+
+  /** Lets a panel reach exactly these hosts. */
+  async approvePanelSites(id: string, sites: string[]): Promise<ProjectPanel> {
+    return this.request<ProjectPanel>(this.panelURL(id, '/sites'), {
+      method: 'PUT',
+      body: JSON.stringify({ sites }),
+    });
+  }
+
+  async reportPanelError(id: string, version: number, message: string): Promise<void> {
+    await this.request(this.panelURL(id, '/errors'), {
+      method: 'POST',
+      body: JSON.stringify({ version, message }),
+    });
+  }
+
+  /** Panels use these routes, which take the project from the panel. */
+  async getPanelItems(id: string, collection: string): Promise<ProjectItem[]> {
+    const response = await this.request<{ items: ProjectItem[] }>(
+      this.panelURL(id, `/items?${new URLSearchParams({ collection })}`)
+    );
+    return response.items;
+  }
+
+  async applyPanelItem(id: string, collection: string, item: ProjectItemChange): Promise<number> {
+    const response = await this.request<{ items: { version: number }[] }>(
+      this.panelURL(id, '/items/apply'),
+      { method: 'POST', body: JSON.stringify({ collection, items: [item] }) }
+    );
+    return response.items[0].version;
+  }
+
+  async deletePanelItem(
+    id: string,
+    { collection, ...item }: { collection: string; id: string; version: number }
+  ): Promise<void> {
+    await this.request(this.panelURL(id, '/items/delete'), {
+      method: 'POST',
+      body: JSON.stringify({ collection, items: [item] }),
+    });
+  }
+
   /**
    * Reports changes to a project until aborted. onChange is also called without
    * a notice each time watching starts, because changes may have been missed.
    */
-  async watchProject(
-    id: string,
-    options: { signal: AbortSignal; onChange: (notice?: ProjectNotice) => void }
-  ): Promise<void> {
+  async watchProject(id: string, options: ProjectWatchOptions): Promise<void> {
     const socket = await this.eventSocket();
     return socket.watchProject(id, options);
   }

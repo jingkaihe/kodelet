@@ -6,10 +6,12 @@ import {
   type Conversation,
   NO_PROJECT_FILTER,
   type Project,
+  type ProjectPanel,
   type ProjectSettings,
   type Runner,
 } from '../../types';
 import { cn, runnerOptionLabel, showToast } from '../../utils';
+import { PanelSettingsDialog, UploadPanelDialog } from '../panels/PanelDialogs';
 import ProjectDataDialog from './ProjectDataDialog';
 import {
   SettingsDialog,
@@ -22,6 +24,8 @@ export type ProjectDialogRequest =
   | { kind: 'create'; settings?: Partial<ProjectSettings> }
   | { kind: 'settings'; project: Project }
   | { kind: 'data'; project: Project }
+  | { kind: 'upload-panel'; project: Project }
+  | { kind: 'panel'; panelId: string }
   | { kind: 'delete'; project: Project }
   | { kind: 'assign'; conversation: Conversation };
 
@@ -30,6 +34,8 @@ interface ProjectDialogsProps {
   projects: Project[];
   runners: Runner[];
   profiles: ChatProfileOption[];
+  /** The panels of the project shown, for changing one of them. */
+  panels: ProjectPanel[];
   /** Preselected for a project that is not created from a folder. */
   defaultRunnerId?: string;
   onClose: () => void;
@@ -288,7 +294,7 @@ const DeleteProjectDialog = ({ request: { project }, onClose, onSaved }: DialogP
     title={`Delete ${project.name}?`}
   >
     <p className="m-0 text-[0.8rem] leading-6">
-      Its chats are kept, outside any project. Its settings and data are deleted for good.
+      Its chats are kept, outside any project. Its settings, data and panels are deleted for good.
     </p>
   </ProjectActionDialog>
 );
@@ -335,6 +341,16 @@ const ProjectDialogs = ({ request, ...props }: ProjectDialogsProps) => {
   switch (request.kind) {
     case 'data':
       return <ProjectDataDialog onClose={props.onClose} project={request.project} />;
+    case 'upload-panel':
+      return <UploadPanelDialog onClose={props.onClose} project={request.project} />;
+    case 'panel':
+      return (
+        <PanelSettingsDialog
+          onClose={props.onClose}
+          panelId={request.panelId}
+          panels={props.panels}
+        />
+      );
     case 'delete':
       return <DeleteProjectDialog {...props} request={request} />;
     case 'assign':

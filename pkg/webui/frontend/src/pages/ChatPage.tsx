@@ -55,6 +55,7 @@ import {
   MAX_SIDEBAR_WIDTH,
   MIN_SIDEBAR_WIDTH,
   useChatLayout,
+  type WorkspacePanelView,
 } from '../features/chat/useChatLayout';
 import { type ChatContextSeed, useChatSettings } from '../features/chat/useChatSettings';
 import {
@@ -76,6 +77,7 @@ import { useTranscriptAutoScroll } from '../features/chat/useTranscriptAutoScrol
 import { useUIRequestDialog } from '../features/chat/useUIRequestDialog';
 import { useViewedConversationStream } from '../features/chat/useViewedConversationStream';
 import { useWorkspaceResize } from '../features/chat/useWorkspaceResize';
+import { useProjectPanels } from '../features/panels/useProjectPanels';
 import apiService from '../services/api';
 import type {
   AuthPrincipal,
@@ -1091,6 +1093,13 @@ const ChatPage: React.FC = () => {
     [currentRunnerID, runners, workspaceConversation?.runner]
   );
   const draftTarget = newChatTarget(contextSettings.selected, currentRunner);
+  // The list is newer than an open conversation, whose project may have changed since.
+  const listedConversation = conversations.find((item) => item.id === conversationId);
+  const currentProjectId = conversationId
+    ? (listedConversation ?? workspaceConversation)?.projectId
+    : draftTarget.projectId;
+  const currentProject = projects.find((project) => project.id === currentProjectId);
+  const { panels } = useProjectPanels(currentProject?.id);
   const isRemoteConversation = Boolean(currentRunnerID);
   const terminalAuthorized = Boolean(
     authPrincipal?.roles.includes('terminal') || authPrincipal?.roles.includes('admin')
@@ -1199,7 +1208,10 @@ const ChatPage: React.FC = () => {
       runners.some((runner) => runner.id === currentRunnerID && runner.workspaceBrowser)
   );
   const workspaceToolsAvailable =
-    workspaceTerminalAvailable || workspaceGitDiffAvailable || workspaceBrowserAvailable;
+    workspaceTerminalAvailable ||
+    workspaceGitDiffAvailable ||
+    workspaceBrowserAvailable ||
+    panels.length > 0;
 
   // Drafts address their selected directory directly until saved affinity is available.
   const draftWorkspaceCWD =
@@ -1360,11 +1372,14 @@ const ChatPage: React.FC = () => {
     },
   });
   const modalOpen = higherPriorityDialogOpen || dictation.busy;
-  const layout = useChatLayout(modalOpen, {
-    terminal: workspaceTerminalAvailable,
-    diff: workspaceGitDiffAvailable,
-    browser: workspaceBrowserAvailable,
-  });
+  const builtInViews: WorkspacePanelView[] = [];
+  if (workspaceTerminalAvailable) builtInViews.push('terminal');
+  if (workspaceGitDiffAvailable) builtInViews.push('diff');
+  if (workspaceBrowserAvailable) builtInViews.push('browser');
+  const layout = useChatLayout(modalOpen, [
+    ...builtInViews,
+    ...panels.map(({ id }) => `panel:${id}` as const),
+  ]);
   const {
     mobileLayout,
     workspaceOverlayLayout,
@@ -1689,6 +1704,8 @@ const ChatPage: React.FC = () => {
         void fetchGitDiff();
       } else if (workspaceBrowserAvailable) {
         setWorkspacePanelView('browser');
+      } else if (panels.length > 0) {
+        setWorkspacePanelView(`panel:${panels[0].id}`);
       }
       return;
     }
@@ -1915,6 +1932,7 @@ const ChatPage: React.FC = () => {
           onClose={() => setProjectDialog(null)}
           onSaved={refreshConversations}
           profiles={chatSettings.profiles || []}
+          panels={panels}
           projects={projects}
           request={projectDialog}
           runners={runners}
@@ -2139,6 +2157,13 @@ const ChatPage: React.FC = () => {
             onSelectTerminal={handleSelectTerminalPanel}
             onSelectGitDiff={handleSelectGitDiffPanel}
             onSelectBrowser={() => setWorkspacePanelView('browser')}
+            panels={panels}
+            project={currentProject}
+            onSelectPanel={(id) => {
+              if (workspaceOverlayLayout) setSidebarVisible(false);
+              setWorkspacePanelView(`panel:${id}`);
+            }}
+            onPanelSettings={(panelId) => setProjectDialog({ kind: 'panel', panelId })}
             onRefreshGitDiff={() => {
               void fetchGitDiff();
             }}

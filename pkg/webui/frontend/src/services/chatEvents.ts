@@ -90,12 +90,18 @@ interface RealtimeSubscription {
   settlement: Settlement;
 }
 
-interface ProjectSubscription {
+export interface ProjectWatchOptions {
+  signal: AbortSignal;
+  /** Called without a notice when watching starts, or starts again. */
+  onChange: (notice?: ProjectNotice) => void;
+  /** Called when the connection is lost, before the socket tries again. */
+  onDisconnect?: () => void;
+}
+
+interface ProjectSubscription extends Omit<ProjectWatchOptions, 'signal'> {
   kind: 'project';
   id: string;
   projectId: string;
-  /** Called without a notice when watching starts, or starts again. */
-  onChange: (notice?: ProjectNotice) => void;
   settlement: Settlement;
   attached: boolean;
 }
@@ -367,20 +373,17 @@ export class ChatEventSocket {
    * After a disconnect it watches again, and onChange is called without a notice
    * because changes may have been missed.
    */
-  watchProject(
-    projectId: string,
-    options: { signal: AbortSignal; onChange: (notice?: ProjectNotice) => void }
-  ): Promise<void> {
-    if (options.signal.aborted) return Promise.reject(abortError());
+  watchProject(projectId: string, { signal, ...callbacks }: ProjectWatchOptions): Promise<void> {
+    if (signal.aborted) return Promise.reject(abortError());
     const subscription: ProjectSubscription = {
       kind: 'project',
       id: this.newSubscriptionId(),
       projectId,
-      onChange: options.onChange,
+      ...callbacks,
       settlement: { resolve: () => {}, reject: () => {} },
       attached: false,
     };
-    const finished = this.register(subscription, options.signal);
+    const finished = this.register(subscription, signal);
     if (this.connectionId) this.attach(subscription);
     else this.ensureConnection();
     return finished;
@@ -555,7 +558,10 @@ export class ChatEventSocket {
         continue;
       }
       subscription.attached = false;
-      if (subscription.kind === 'project') continue;
+      if (subscription.kind === 'project') {
+        subscription.onDisconnect?.();
+        continue;
+      }
       subscription.held = undefined;
       // The server dismissed this connection's prompts when it closed.
       try {

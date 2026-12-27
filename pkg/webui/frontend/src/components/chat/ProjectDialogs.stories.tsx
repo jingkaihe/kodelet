@@ -8,6 +8,7 @@ import {
   sampleProjectChanges,
   sampleProjectCollections,
   sampleProjectItems,
+  sampleProjectPanels,
   sampleProjects,
   sampleRunners,
 } from '../../stories/fixtures';
@@ -23,6 +24,7 @@ const meta = {
     runners: sampleRunners,
     profiles: sampleProfiles,
     defaultRunnerId: 'runner-laptop',
+    panels: sampleProjectPanels,
     onClose: fn(),
     onSaved: fn(async () => undefined),
   },

@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	stderrors "errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -26,6 +27,9 @@ import (
 
 // DefaultMaxSessions applies when Config.MaxSessions is unset.
 const DefaultMaxSessions = 32
+
+// DeviceScaleFactor is how many pixels Chrome renders for each CSS pixel.
+const DeviceScaleFactor = 2.0
 
 const (
 	maxConnectionLeases = 64
@@ -641,7 +645,7 @@ func (s *session) start(ctx context.Context, executable string, launchUserAgent 
 	// Screencast resolution follows Chrome's native scale, not emulated DPR alone.
 	// Render at 2x while retaining CSS-sized frame metadata for input mapping.
 	args := []string{
-		"--headless", "--force-device-scale-factor=2",
+		"--headless", fmt.Sprintf("--force-device-scale-factor=%g", DeviceScaleFactor),
 		"--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0",
 		"--user-data-dir=" + s.profile, "--no-first-run", "--no-default-browser-check",
 	}
