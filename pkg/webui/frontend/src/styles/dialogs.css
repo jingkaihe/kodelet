@@ -657,6 +657,17 @@
   color: var(--kodelet-dark);
 }
 
+.new-chat-secondary-button.is-danger {
+  border-color: color-mix(in srgb, var(--kodelet-error) 35%, transparent);
+  color: var(--kodelet-error);
+}
+
+.new-chat-secondary-button.is-danger:hover:not(:disabled) {
+  border-color: var(--kodelet-error);
+  background: color-mix(in srgb, var(--kodelet-error) 7%, transparent);
+  color: var(--kodelet-error);
+}
+
 .new-chat-primary-button {
   min-width: 5rem;
   border: 1px solid var(--sidebar-surface-ink);

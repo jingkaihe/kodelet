@@ -142,21 +142,26 @@ export const PanelSettingsDialog = ({ panels, panelId, onClose }: PanelSettingsD
             <span className="text-[0.76rem]">
               Delete the panel and its versions for good? The project's data stays.
             </span>
-            <SmallButton onClick={() => setDeleting(false)}>Keep it</SmallButton>
-            <SmallButton
-              disabled={busy}
-              onClick={() =>
-                void run(() => apiService.deleteProjectPanel(panel.id), 'Panel deleted').then(
-                  (done) => done && onClose()
-                )
-              }
-              primary
-            >
-              Delete for good
-            </SmallButton>
+            <div className="flex gap-2">
+              <SmallButton onClick={() => setDeleting(false)}>Keep it</SmallButton>
+              <SmallButton
+                danger
+                disabled={busy}
+                onClick={() =>
+                  void run(() => apiService.deleteProjectPanel(panel.id), 'Panel deleted').then(
+                    (done) => done && onClose()
+                  )
+                }
+                primary
+              >
+                Delete for good
+              </SmallButton>
+            </div>
           </>
         ) : (
-          <SmallButton onClick={() => setDeleting(true)}>Delete panel</SmallButton>
+          <SmallButton danger onClick={() => setDeleting(true)}>
+            Delete panel
+          </SmallButton>
         )}
       </section>
     </ActionDialog>

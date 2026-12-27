@@ -61,13 +61,20 @@ export const Muted = ({
   </span>
 );
 
-export const SmallButton = ({
-  primary,
-  ...props
-}: Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, 'type'> & { primary?: boolean }) => (
+interface SmallButtonProps extends Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, 'type'> {
+  primary?: boolean;
+  /** Deletes something. */
+  danger?: boolean;
+}
+
+export const SmallButton = ({ primary, danger, ...props }: SmallButtonProps) => (
   <button
     {...props}
-    className={cn(primary ? 'new-chat-primary-button' : 'new-chat-secondary-button', 'shrink-0')}
+    className={cn(
+      primary ? 'new-chat-primary-button' : 'new-chat-secondary-button',
+      danger && 'is-danger',
+      'shrink-0'
+    )}
     style={{ minHeight: '1.8rem', padding: '0 0.65rem', fontSize: '0.7rem' }}
     type="button"
   />

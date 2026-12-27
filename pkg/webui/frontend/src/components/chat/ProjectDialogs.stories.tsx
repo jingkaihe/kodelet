@@ -51,6 +51,17 @@ const meta = {
       spyOn(apiService, 'getProjectItems').mockResolvedValue(sampleProjectItems),
       spyOn(apiService, 'getProjectItemHistory').mockResolvedValue([]),
       spyOn(apiService, 'watchProject').mockResolvedValue(undefined),
+      spyOn(apiService, 'getProjectPanelVersions').mockResolvedValue(
+        ['First version.', 'Add due dates.', 'Show who works on what.']
+          .map((note, index) => ({
+            version: index + 1,
+            sites: [],
+            note,
+            created_by: 'conversation:apple-pay',
+            created_at: '2026-12-26T10:00:00Z',
+          }))
+          .reverse()
+      ),
     ];
     return () => {
       for (const mock of mocks) mock.mockRestore();
@@ -87,16 +98,23 @@ export const DeleteProject: Story = {
   args: { request: { kind: 'delete', project: sampleProjects[0] } },
 };
 
+const withLinks: Story['decorators'] = [
+  (Story) => (
+    <MemoryRouter>
+      <Story />
+    </MemoryRouter>
+  ),
+];
+
 /** Every agent, panel and user in the project shares this data. */
 export const ProjectData: Story = {
   args: { request: { kind: 'data', project: sampleProjects[0] } },
-  decorators: [
-    (Story) => (
-      <MemoryRouter>
-        <Story />
-      </MemoryRouter>
-    ),
-  ],
+  decorators: withLinks,
+};
+
+export const PanelSettings: Story = {
+  args: { request: { kind: 'panel', panelId: sampleProjectPanels[0].id } },
+  decorators: withLinks,
 };
 
 export const AddPanel: Story = {

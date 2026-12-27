@@ -143,6 +143,7 @@ const Collection = ({ projectId, collection, refresh, onAct, onLeave }: Collecti
       ) : null}
       <div>
         <SmallButton
+          danger
           onClick={() =>
             onAct(
               () => apiService.deleteProjectCollection(projectId, collection.name),
