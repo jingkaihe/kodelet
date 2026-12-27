@@ -48,13 +48,13 @@ Keep `port: 0`: the live server may own the default port 1428. Omit OIDC, public
 
 Copy only required provider credentials and referenced files (especially custom `sysprompt`) into the temporary home with private permissions. Rewrite absolute paths if necessary; never symlink mutable state to the live home. Existing managed rg/fd binaries may be copied to avoid downloads.
 
-For Codex, check `.tokens.expires_at` in `~/.kodelet/codex-credentials.json` exceeds `now + 3600` before copying. If not, resolve authentication first: copied refresh tokens can rotate the live grant. Other providers need their own credential checks. Inherited API keys are usable; never copy candidate credentials back.
+For Codex, check `.tokens.expires_at` in `~/.kodelet/codex-credentials.json` exceeds `now + 3600` before copying. If not, resolve authentication first: copied refresh tokens can rotate the live grant. Other providers need their own credential checks. Use only these OAuth sign-ins, never an inherited API key; `candidate` below removes the OpenAI and Anthropic ones. Never copy candidate credentials back.
 
 ## 2. Start the candidate
 
 ```bash
 candidate() {
-  env HOME="$SELF_TEST_ROOT/home" \
+  env -u OPENAI_API_KEY -u ANTHROPIC_API_KEY HOME="$SELF_TEST_ROOT/home" \
     KODELET_BASE_PATH="$SELF_TEST_ROOT/state" \
     KODELET_CONFIG_FILE="$SELF_TEST_ROOT/config.yaml" \
     KODELET_CONFIG_FILE_MODE=isolated \
