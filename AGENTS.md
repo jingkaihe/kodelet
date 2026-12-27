@@ -8,11 +8,7 @@ SDKs live in `sdk/typescript/` and `sdk/go/`. Keep their wire types aligned with
 
 The daemon projects saved conversations into a separate read-only SQL event log (`pkg/conversations/eventlog`, `conversation-events.db` beside `storage.db`); `_conversation/query` and `kodelet conversation query` read it, and the memory extension exposes it to agents. Keep its schema in step with `eventlog.Schema` and the memory extension's tool descriptions; it is a cache, so bump `schemaVersion` or `ProjectionVersion` instead of writing migrations.
 
-Projects live in `pkg/projects`; routes and defaults for new conversations are in `pkg/controlplane/projects.go`. Membership is a separate table, not conversation metadata, which a running thread would overwrite. Any new way of creating a conversation must record it, and a child or fork inherits its source's.
-
-Project data (`pkg/projects/data_store.go`) is changed only through `Store.changeData`, whose revision becomes the version of everything saved, and announced with `projectWatchers.publish`. The tools in `pkg/tools/project_data.go` run on the runner and forward to `HandleRunnerProjectRequest`, which takes the tool, project and author from the active tool call. Their descriptions and `ProjectInstructions` must never contain anything that changes, or they break the prompt cache.
-
-Panels are untrusted pages. `pkg/panels` builds the sandboxed document and its policy; never add `allow-same-origin` there or in `ProjectPanelView.tsx`. `pkg/panels/bridge.js` runs in the panel and has two counterparts that must match it: `features/panels/panelHost.ts` in the Web UI and `pkg/panels/check.html` for `panel_check`. No agent tool may approve sites. Set `KODELET_BROWSER_TEST_EXECUTABLE` to an installed Chrome to run the panel tests that need one.
+Every way of creating a conversation must record its project; children and forks inherit their source's. The project tools' descriptions and `ProjectInstructions` must never contain anything that changes, or they break the prompt cache.
 
 TUI audio uses `audio/` (Rust) and `pkg/audio/` (Go IPC); see [audio/README.md](audio/README.md) for local build/test tasks.
 

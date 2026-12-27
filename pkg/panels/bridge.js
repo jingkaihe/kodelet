@@ -1,6 +1,7 @@
 // The API that Kodelet adds to every panel, before the panel's own code. It
 // talks to the page around the panel over one private port. The page checks
-// everything again, so nothing here is a security boundary.
+// everything again, so nothing here is a security boundary. Its counterparts are
+// panelHost.ts in the Web UI and check.html for panel_check.
 (() => {
   "use strict";
   const MAX_CALLS = 32;
