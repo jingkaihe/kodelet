@@ -1,5 +1,4 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
-import { MemoryRouter } from 'react-router';
 import { fn, spyOn } from 'storybook/test';
 import apiService from '../../services/api';
 import { sampleProjectPanels, sampleProjects } from '../../stories/fixtures';
@@ -21,11 +20,9 @@ const meta = {
   args: { panel: board, project: sampleProjects[0], onSettings: fn() },
   decorators: [
     (Story) => (
-      <MemoryRouter>
-        <div className="flex h-dvh max-w-xl">
-          <Story />
-        </div>
-      </MemoryRouter>
+      <div className="flex h-dvh max-w-xl">
+        <Story />
+      </div>
     ),
   ],
   beforeEach: () => {

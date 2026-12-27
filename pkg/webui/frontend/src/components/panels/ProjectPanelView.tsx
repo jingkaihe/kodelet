@@ -12,7 +12,7 @@ import { subscribeTheme } from '../../theme';
 import type { Project, ProjectPanel } from '../../types';
 import { plural, showToast } from '../../utils';
 import { useAction } from '../chat/ActionDialog';
-import { Actor, SmallButton } from '../chat/projectParts';
+import { SmallButton } from '../chat/projectParts';
 import { ErrorText } from '../chat/SettingsDialog';
 
 const UNDO_MS = 10_000;
@@ -237,7 +237,7 @@ const ProjectPanelView = ({
       <header className="flex h-[var(--workspace-header-height)] shrink-0 items-center gap-2 border-b border-[var(--sidebar-stroke-strong)] px-4">
         <h2 className="m-0 shrink-0 font-mono text-[0.78rem] font-semibold">{panel.title}</h2>
         <span className="min-w-0 flex-1 truncate text-[0.7rem] text-[var(--kodelet-muted)]">
-          {project.name} · made by <Actor by={panel.created_by} />
+          {project.name}
         </span>
         {standalone ? null : (
           <a

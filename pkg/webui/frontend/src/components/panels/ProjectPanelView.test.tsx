@@ -1,5 +1,4 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PanelHostOptions } from '../../features/panels/panelHost';
 import type { ProjectWatchOptions } from '../../services/chatEvents';
@@ -32,9 +31,7 @@ const [board, timeline] = sampleProjectPanels;
 let watch: ProjectWatchOptions;
 
 const view = (panel: ProjectPanel) => (
-  <MemoryRouter>
-    <ProjectPanelView onSettings={vi.fn()} panel={panel} project={sampleProjects[0]} />
-  </MemoryRouter>
+  <ProjectPanelView onSettings={vi.fn()} panel={panel} project={sampleProjects[0]} />
 );
 const frame = () => screen.queryByTitle(/Task board|Timeline/);
 
@@ -52,7 +49,7 @@ describe('ProjectPanelView', () => {
     render(view(board));
     expect(frame()).toHaveAttribute('sandbox', 'allow-scripts allow-forms');
     expect(frame()).toHaveAttribute('src', board.document);
-    expect(screen.getByText(/made by/)).toHaveTextContent('Webshop · made by an agent');
+    expect(screen.getByText('Webshop')).toBeVisible();
     expect(screen.getByRole('link', { name: /on its own page/ })).toHaveAttribute(
       'href',
       `/projects/${sampleProjects[0].id}/panels/board`
