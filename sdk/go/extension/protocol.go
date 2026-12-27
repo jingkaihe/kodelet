@@ -40,6 +40,7 @@ type InitializeResult struct {
 	Name          string                    `json:"name"`
 	Version       string                    `json:"version,omitempty"`
 	Profiles      []ProfileDeclaration      `json:"profiles,omitempty"`
+	Panels        []Panel                   `json:"panels,omitempty"`
 	Tools         []ToolDeclaration         `json:"tools"`
 	Commands      []CommandDeclaration      `json:"commands"`
 	Shortcuts     []ShortcutDeclaration     `json:"shortcuts"`
@@ -51,6 +52,25 @@ type ProfileDeclaration struct {
 	Name    string         `json:"name"`
 	Options map[string]any `json:"options"`
 	Hidden  bool           `json:"hidden"`
+}
+
+// Panel is a web page over a project's data, for projects to copy.
+type Panel struct {
+	Name        string            `json:"name"` // Lowercase letters, numbers and dashes.
+	Title       string            `json:"title"`
+	Description string            `json:"description,omitempty"`
+	Icon        string            `json:"icon,omitempty"`  // Such as "board" or "chart".
+	Sites       []string          `json:"sites,omitempty"` // HTTPS hosts the page loads from.
+	HTML        string            `json:"html"`
+	Collections []PanelCollection `json:"collections,omitempty"`
+}
+
+// PanelCollection defines items that a panel needs. A project that has the
+// collection keeps its own definition.
+type PanelCollection struct {
+	Name        string         `json:"name"`
+	Description string         `json:"description"`
+	Schema      map[string]any `json:"schema"`
 }
 
 // ToolDeclaration is a registered tool.

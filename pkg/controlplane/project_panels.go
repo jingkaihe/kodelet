@@ -93,7 +93,7 @@ func (s *Server) uploadPanel(w http.ResponseWriter, r *http.Request) (any, error
 		return nil, projects.Invalidf("%v", err)
 	}
 	title := r.URL.Query().Get("title")
-	panel, err := s.projects.SavePanel(r.Context(), mux.Vars(r)["id"], projectActor(r), projects.PanelApplyRequest{
+	panel, _, err := s.projects.SavePanel(r.Context(), mux.Vars(r)["id"], projectActor(r), projects.PanelApplyRequest{
 		Name: mux.Vars(r)["name"], Title: &title, Sites: r.URL.Query()["site"], HTML: compressed,
 	})
 	return s.changedPanel(r.Context(), panel, err)
@@ -272,18 +272,22 @@ func (s *Server) getPanelForAgent(ctx context.Context, projectID, _ string, requ
 }
 
 func (s *Server) applyPanelForAgent(ctx context.Context, projectID, actor string, request projects.PanelApplyRequest) (projects.PanelApplyResult, error) {
-	panel, err := s.projects.SavePanel(ctx, projectID, actor, request)
+	panel, created, err := s.projects.SavePanel(ctx, projectID, actor, request)
 	if err != nil {
 		return projects.PanelApplyResult{}, err
 	}
 	s.projectWatchers.publishPanels(projectID)
+	for _, collection := range created {
+		s.projectWatchers.publish(projectID, collection)
+	}
 	base := ""
 	if s.config != nil {
 		base = strings.TrimRight(s.config.PublicBaseURL, "/")
 	}
 	return projects.PanelApplyResult{
-		Version:       panel.Version,
-		URL:           base + "/projects/" + url.PathEscape(projectID) + "/panels/" + panel.Name,
-		NeedsApproval: append([]string{}, panel.UnapprovedSites()...),
+		Version:        panel.Version,
+		NewCollections: created,
+		URL:            base + "/projects/" + url.PathEscape(projectID) + "/panels/" + panel.Name,
+		NeedsApproval:  append([]string{}, panel.UnapprovedSites()...),
 	}, nil
 }

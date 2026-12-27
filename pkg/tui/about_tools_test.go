@@ -41,7 +41,7 @@ func sampleToolInventory() protocol.WorkspaceInventoryResult {
 				ID: "acme@kit/finder", Name: "finder", Version: "1.2.0", Scope: protocol.InventoryScopeGlobal,
 				Path: "/home/user/.kodelet/plugins/acme@kit/extensions/finder", Status: protocol.InventoryStatusReady,
 				Tools: []protocol.InventoryTool{{Name: "search_code", Description: "Search code by concept.", Enabled: true}},
-				Hooks: []string{"turn.end"},
+				Hooks: []string{"turn.end"}, Panels: []string{"Task board"},
 			}},
 			Skills: []protocol.InventorySkill{{Name: "helper", Description: "Help with kits.", Scope: protocol.InventoryScopeGlobal, Path: "/home/user/.kodelet/plugins/acme@kit/skills/helper", Enabled: true}},
 		}},
@@ -76,8 +76,8 @@ func TestBuildInventoryTreeGroupsBySource(t *testing.T) {
 	assert.Equal(t, "1 plugin", plugins.meta)
 	plugin := plugins.children[0]
 	assert.Equal(t, "1 extension · 1 skill", plugin.meta)
-	assert.Equal(t, "1 tool · 1 hook", plugin.children[0].meta)
-	assert.Equal(t, "/home/user/.kodelet/plugins/acme@kit/extensions/finder", plugin.children[0].children[1].path, "tools show their extension's path")
+	assert.Equal(t, "1 tool · 1 hook · 1 panel", plugin.children[0].meta)
+	assert.Equal(t, "/home/user/.kodelet/plugins/acme@kit/extensions/finder", plugin.children[0].children[2].path, "tools show their extension's path")
 	assert.Equal(t, "1 extension · 1 skill", standalone.meta)
 	broken := standalone.children[0]
 	assert.True(t, broken.failed)

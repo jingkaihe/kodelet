@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jingkaihe/kodelet/pkg/panels"
 	"github.com/jmoiron/sqlx"
 	"github.com/pkg/errors"
 )
@@ -250,6 +251,15 @@ func (s *Store) changeData(ctx context.Context, projectID, actor string, apply f
 		return errors.Wrap(err, "failed to begin changing project data")
 	}
 	defer tx.Rollback()
+	saved, err := changeDataIn(ctx, tx, projectID, actor, apply)
+	if err != nil || !saved {
+		return err
+	}
+	return errors.Wrap(tx.Commit(), "failed to save project data")
+}
+
+// changeDataIn is changeData in the caller's transaction.
+func changeDataIn(ctx context.Context, tx *sqlx.Tx, projectID, actor string, apply func(*dataChange) error) (saved bool, err error) {
 	change := &dataChange{Tx: tx, projectID: projectID, actor: actor, now: time.Now().UTC()}
 	expired := change.now.Add(-historyRetention)
 	for _, statement := range []string{
@@ -257,26 +267,23 @@ func (s *Store) changeData(ctx context.Context, projectID, actor string, apply f
 		"DELETE FROM project_collections WHERE deleted_at < ?",
 	} {
 		if _, err := tx.ExecContext(ctx, statement, expired); err != nil {
-			return errors.Wrap(err, "failed to remove expired project data")
+			return false, errors.Wrap(err, "failed to remove expired project data")
 		}
 	}
 	change.revision, err = load[int64](ctx, tx, ErrNotFound, "UPDATE projects SET revision = revision + 1 WHERE id = ? RETURNING revision", projectID)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if err := apply(change); err != nil {
-		return err
+		return false, err
 	}
 	if len(change.conflicts) > 0 {
-		return &ConflictError{Conflicts: change.conflicts}
+		return false, &ConflictError{Conflicts: change.conflicts}
 	}
 	if !change.saved {
-		return nil
+		return false, nil
 	}
-	if err := change.checkLimits(ctx); err != nil {
-		return err
-	}
-	return errors.Wrap(tx.Commit(), "failed to save project data")
+	return true, change.checkLimits(ctx)
 }
 
 func (c *dataChange) checkLimits(ctx context.Context) error {
@@ -473,6 +480,42 @@ func (c *dataChange) define(ctx context.Context, name string, next DefinitionCha
 		result.Definition.NotMatching, err = c.countNotMatching(ctx, collection)
 	}
 	return collection, err
+}
+
+// defineMissing creates the collections that a project lacks and names them.
+func defineMissing(ctx context.Context, tx *sqlx.Tx, projectID, actor string, collections []panels.Collection) ([]string, error) {
+	var missing []panels.Collection
+	for _, collection := range collections {
+		if err := validateName("collection", collection.Name); err != nil {
+			return nil, err
+		}
+		current, err := find[Collection](ctx, tx, selectCollection, projectID, collection.Name)
+		if err != nil {
+			return nil, err
+		}
+		if current == nil || current.DeletedAt != nil {
+			missing = append(missing, collection)
+		}
+	}
+	if len(missing) == 0 {
+		return nil, nil
+	}
+	created := make([]string, 0, len(missing))
+	_, err := changeDataIn(ctx, tx, projectID, actor, func(change *dataChange) error {
+		for _, next := range missing {
+			definition := DefinitionChange{Description: next.Description, Schema: next.Schema}
+			collection, err := change.define(ctx, next.Name, definition, &ApplyResult{})
+			if err != nil {
+				return err
+			}
+			if _, err := compileSchema(collection.Schema); err != nil {
+				return err
+			}
+			created = append(created, next.Name)
+		}
+		return nil
+	})
+	return created, err
 }
 
 func (c *dataChange) countNotMatching(ctx context.Context, collection Collection) (int, error) {

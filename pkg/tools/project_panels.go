@@ -1,12 +1,14 @@
 package tools
 
 import (
+	"cmp"
 	"context"
 	_ "embed"
 	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -36,15 +38,16 @@ type PanelGetInput struct {
 	Path    string `json:"path,omitempty" jsonschema:"description=Write the panel's HTML to this new file\\, relative to the workspace or absolute. Existing files are not overwritten."`
 }
 
-// PanelApplyInput publishes a panel from a file.
+// PanelApplyInput publishes a panel from a file or an extension.
 type PanelApplyInput struct {
-	Name    string   `json:"name" jsonschema:"description=The panel's name in links: lowercase letters\\, numbers and dashes."`
-	Path    string   `json:"path" jsonschema:"description=The HTML file to publish\\, relative to the workspace or absolute."`
-	Version int64    `json:"version,omitempty" jsonschema:"description=The current version you read. Omit it only for a new panel."`
-	Title   *string  `json:"title,omitempty" jsonschema:"description=Shown to users. Required for a new panel."`
-	Icon    *string  `json:"icon,omitempty" jsonschema:"enum=board,enum=calendar,enum=chart,enum=checklist,enum=code,enum=database,enum=diagram,enum=document,enum=flask,enum=image,enum=list,enum=map,enum=note,enum=panel,enum=table,enum=timeline"`
-	Sites   []string `json:"sites,omitempty" jsonschema:"description=Every HTTPS host that the panel loads from\\, such as cdn.jsdelivr.net. The user must approve new ones. Omit it to keep the current list; [] clears it."`
-	Note    string   `json:"note,omitempty" jsonschema:"description=What changed\\, in one short sentence."`
+	Name      string   `json:"name" jsonschema:"description=The panel's name in links: lowercase letters\\, numbers and dashes."`
+	Path      string   `json:"path,omitempty" jsonschema:"description=The HTML file to publish\\, relative to the workspace or absolute."`
+	ReadyMade string   `json:"ready_made,omitempty" jsonschema:"description=Instead of path: the ID of a ready-made panel that panel_get lists."`
+	Version   int64    `json:"version,omitempty" jsonschema:"description=The current version you read. Omit it only for a new panel."`
+	Title     *string  `json:"title,omitempty" jsonschema:"description=Shown to users. Required for a new panel\\, unless it is ready-made."`
+	Icon      *string  `json:"icon,omitempty" jsonschema:"enum=board,enum=calendar,enum=chart,enum=checklist,enum=code,enum=database,enum=diagram,enum=document,enum=flask,enum=image,enum=list,enum=map,enum=note,enum=panel,enum=table,enum=timeline"`
+	Sites     []string `json:"sites,omitempty" jsonschema:"description=Every HTTPS host that the panel loads from\\, such as cdn.jsdelivr.net. The user must approve new ones. Omit it to keep the current list; [] clears it."`
+	Note      string   `json:"note,omitempty" jsonschema:"description=What changed\\, in one short sentence."`
 }
 
 // PanelCheckInput tries a file before it is published.
@@ -58,25 +61,36 @@ type PanelCheckInput struct {
 
 // PanelGetOutput lists a project's panels, or describes one.
 type PanelGetOutput struct {
-	Panels []projects.Panel      `json:"panels,omitempty"`
-	Guide  string                `json:"guide,omitempty"`
-	Panel  *projects.Panel       `json:"panel,omitempty"`
-	Errors []projects.PanelError `json:"errors,omitempty"`
-	Path   string                `json:"path,omitempty"`
+	Panels    []projects.Panel      `json:"panels,omitempty"`
+	Guide     string                `json:"guide,omitempty"`
+	ReadyMade []ReadyMadePanel      `json:"ready_made,omitempty"`
+	Panel     *projects.Panel       `json:"panel,omitempty"`
+	Errors    []projects.PanelError `json:"errors,omitempty"`
+	Path      string                `json:"path,omitempty"`
 }
 
-// panelTools returns the tools that read, try and publish panels. A panel's
-// HTML is always a file, which an agent edits with its ordinary tools.
-func panelTools(chrome panels.Browser) []tooltypes.Tool {
+// ReadyMadePanel describes a panel that an extension offers.
+type ReadyMadePanel struct {
+	ID          string   `json:"id"`
+	Title       string   `json:"title"`
+	Description string   `json:"description,omitempty"`
+	Sites       []string `json:"sites,omitempty"`
+	Collections []string `json:"collections,omitempty"`
+}
+
+// panelTools returns the tools that read, try and publish panels.
+func panelTools(chrome panels.Browser, readyMade []panels.ReadyMade) []tooltypes.Tool {
 	return []tooltypes.Tool{
 		&projectTool[PanelGetInput, PanelGetOutput]{
 			name:  PanelGetToolName,
 			short: "List the project's panels with the guide for writing one, or read a panel into a file.",
 			description: `Read the panels of this conversation's project. A panel is a web page saved to the project, such as a board, a timeline or a diagram, that shows and changes the project's shared data.
 
-Without arguments this lists the panels and returns the guide for writing one. Read the guide before you write or change a panel. With a name it describes one panel, with the errors that it reported to its users; add path to get its HTML as a file to edit.`,
+Without arguments this lists the panels, the ready-made ones that extensions offer, and the guide for writing one. Read the guide before you write or change a panel. With a name it describes one panel, with the errors that it reported to its users; add path to get its HTML as a file to edit.`,
 			untrusted: true,
-			run:       getPanel,
+			run: func(ctx context.Context, state tooltypes.State, input PanelGetInput) (json.RawMessage, []byte, error) {
+				return getPanel(ctx, state, readyMade, input)
+			},
 			summarize: func(input PanelGetInput, output PanelGetOutput) string {
 				if input.Name == "" {
 					return "Looked at " + count(len(output.Panels), "panel")
@@ -102,11 +116,15 @@ Returns a screenshot, the errors, the addresses that the sandbox blocked, and th
 		},
 		&projectTool[PanelApplyInput, projects.PanelApplyResult]{
 			name:  PanelApplyToolName,
-			short: "Publish an HTML file as a panel of the project.",
-			description: `Publish an HTML file as a panel of this conversation's project, or as the next version of one. Make a panel only when the user asks for one.
+			short: "Publish an HTML file or a ready-made panel in the project.",
+			description: `Publish an HTML file, or a ready-made panel from an extension, as a panel of this conversation's project or as the next version of one. Make a panel only when the user asks for one.
+
+A ready-made panel brings its own title, icon and sites, and creates the collections it needs that the project does not have. The project gets its own copy, so to change it, read it into a file with panel_get and publish that.
 
 Users can open it from the panel's icon beside any chat in the project, and can go back to an earlier version. If needs_approval lists sites, tell the user that the panel asks them to allow those when they open it.`,
-			run: applyPanel,
+			run: func(ctx context.Context, state tooltypes.State, input PanelApplyInput) (json.RawMessage, []byte, error) {
+				return applyPanel(ctx, state, readyMade, input)
+			},
 			summarize: func(input PanelApplyInput, output projects.PanelApplyResult) string {
 				if output.Version == 1 {
 					return "Published the panel " + input.Name
@@ -151,7 +169,7 @@ func readPanel(state tooltypes.State, path string) (html, compressed []byte, err
 	return html, compressed, err
 }
 
-func getPanel(ctx context.Context, state tooltypes.State, input PanelGetInput) (json.RawMessage, []byte, error) {
+func getPanel(ctx context.Context, state tooltypes.State, readyMade []panels.ReadyMade, input PanelGetInput) (json.RawMessage, []byte, error) {
 	if input.Name == "" && (input.Path != "" || input.Version != 0) {
 		return nil, nil, errors.New("name the panel to read")
 	}
@@ -169,6 +187,13 @@ func getPanel(ctx context.Context, state tooltypes.State, input PanelGetInput) (
 	output := PanelGetOutput{Panels: found.Panels, Panel: found.Panel, Errors: found.Errors}
 	if input.Name == "" {
 		output.Guide = panelGuide
+		for _, panel := range readyMade {
+			offered := ReadyMadePanel{ID: panel.ID, Title: panel.Title, Description: panel.Description, Sites: panel.Sites}
+			for _, collection := range panel.Collections {
+				offered.Collections = append(offered.Collections, collection.Name)
+			}
+			output.ReadyMade = append(output.ReadyMade, offered)
+		}
 	}
 	if path != "" {
 		html, err := panels.Decompress(found.HTML)
@@ -189,16 +214,47 @@ func getPanel(ctx context.Context, state tooltypes.State, input PanelGetInput) (
 	return answer, nil, err
 }
 
-func applyPanel(ctx context.Context, state tooltypes.State, input PanelApplyInput) (json.RawMessage, []byte, error) {
-	_, compressed, err := readPanel(state, input.Path)
+func applyPanel(ctx context.Context, state tooltypes.State, readyMade []panels.ReadyMade, input PanelApplyInput) (json.RawMessage, []byte, error) {
+	if (input.Path == "") == (input.ReadyMade == "") {
+		return nil, nil, errors.New("give either path or ready_made")
+	}
+	request := projects.PanelApplyRequest{
+		Name: input.Name, Version: input.Version, Title: input.Title, Icon: input.Icon,
+		Sites: input.Sites, Note: input.Note,
+	}
+	var err error
+	if input.ReadyMade != "" {
+		err = fillReadyMade(&request, readyMade, input.ReadyMade)
+	} else {
+		_, request.HTML, err = readPanel(state, input.Path)
+	}
 	if err != nil {
 		return nil, nil, err
 	}
-	answer, err := askProject[json.RawMessage](ctx, projects.PanelApplyRequest{
-		Name: input.Name, Version: input.Version, Title: input.Title, Icon: input.Icon,
-		Sites: input.Sites, Note: input.Note, HTML: compressed,
-	})
+	answer, err := askProject[json.RawMessage](ctx, request)
 	return answer, nil, err
+}
+
+// fillReadyMade completes a request from an extension's panel. An update keeps
+// the title and icon, which a user may have changed.
+func fillReadyMade(request *projects.PanelApplyRequest, readyMade []panels.ReadyMade, id string) error {
+	index := slices.IndexFunc(readyMade, func(panel panels.ReadyMade) bool { return panel.ID == id })
+	if index < 0 {
+		return errors.Errorf("there is no ready-made panel %q; call panel_get without a name to list them", id)
+	}
+	panel := readyMade[index]
+	if request.Version == 0 {
+		request.Title = cmp.Or(request.Title, &panel.Title)
+		request.Icon = cmp.Or(request.Icon, &panel.Icon)
+	}
+	if request.Sites == nil {
+		request.Sites = append([]string{}, panel.Sites...)
+	}
+	request.Note = cmp.Or(request.Note, "Ready-made panel from "+strings.TrimSuffix(id, "/"+panel.Name))
+	request.Collections = panel.Collections
+	var err error
+	request.HTML, err = panels.Compress([]byte(panel.HTML))
+	return err
 }
 
 func checkPanel(ctx context.Context, state tooltypes.State, chrome panels.Browser, input PanelCheckInput) (json.RawMessage, []byte, error) {

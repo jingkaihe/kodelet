@@ -1,7 +1,7 @@
 // Package extension builds Kodelet extensions in Go.
 //
 // An extension registers tools, slash commands, TUI shortcuts, model profiles,
-// and lifecycle event handlers on an [Extension], then serves them either as an
+// panels, and lifecycle event handlers on an [Extension], then serves them either as an
 // installed executable over stdio ([Extension.Main] or [Extension.Run]) or as an
 // inline callback attached to an SDK session (see the agent package).
 //

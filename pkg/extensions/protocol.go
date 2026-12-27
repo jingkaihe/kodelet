@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/jingkaihe/kodelet/pkg/panels"
 	llmtypes "github.com/jingkaihe/kodelet/pkg/types/llm"
 	tooltypes "github.com/jingkaihe/kodelet/pkg/types/tools"
 	"github.com/pkg/errors"
@@ -191,6 +192,7 @@ type InitializeResult struct {
 	Commands      []CommandRegistration  `json:"commands,omitempty"`
 	Shortcuts     []ShortcutRegistration `json:"shortcuts,omitempty"`
 	Subscriptions []Subscription         `json:"subscriptions,omitempty"`
+	Panels        []panels.ReadyMade     `json:"panels,omitempty"`
 }
 
 type executeToolParams struct {

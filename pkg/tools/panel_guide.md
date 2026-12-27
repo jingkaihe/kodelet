@@ -14,6 +14,8 @@ Data, through the global kodelet:
 - Create the collection first with project_data_apply. A panel cannot create collections or change what they mean.
 - Panels in a project share its items. Show what exists instead of copying it into another collection.
 
+If ready_made lists a panel that fits what the user asked for, publish it with panel_apply instead of writing one.
+
 Writing it:
 
 - Redraw everything from the callback, and keep no other copy of the items.

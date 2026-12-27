@@ -31,6 +31,7 @@ type Extension struct {
 	mu        sync.RWMutex
 	metadata  Metadata
 	profiles  []ProfileDeclaration
+	panels    []Panel
 	tools     []*registeredTool
 	commands  []*registeredCommand
 	shortcuts []*registeredShortcut
@@ -339,6 +340,34 @@ func profileOptions(profile ProfileRegistration) (map[string]any, error) {
 	return options, nil
 }
 
+var panelNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+
+// RegisterPanel offers a panel to projects. It panics if the registration is
+// invalid or duplicated.
+func (e *Extension) RegisterPanel(panel Panel) {
+	switch {
+	case !panelNamePattern.MatchString(panel.Name):
+		panic(fmt.Sprintf("extension: panel name %q must have up to 63 lowercase letters, numbers and dashes", panel.Name))
+	case strings.TrimSpace(panel.Title) == "" || strings.TrimSpace(panel.HTML) == "":
+		panic(fmt.Sprintf("extension: panel %q needs a Title and HTML", panel.Name))
+	}
+	for _, collection := range panel.Collections {
+		if collection.Name == "" || collection.Description == "" || len(collection.Schema) == 0 {
+			panic(fmt.Sprintf("extension: panel %q collections need a Name, Description and Schema", panel.Name))
+		}
+	}
+	copied, err := cloneJSON(panel)
+	if err != nil {
+		panic(fmt.Sprintf("extension: panel %q collections must be JSON: %v", panel.Name, err))
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if slices.ContainsFunc(e.panels, func(existing Panel) bool { return existing.Name == panel.Name }) {
+		panic("extension: duplicate panel registration: " + panel.Name)
+	}
+	e.panels = append(e.panels, copied)
+}
+
 // OnInitialize runs fn once, at the first initialization and before
 // registrations are declared, so fn can register from params.Extension.Config.
 // An error or panic fails every initialization.
@@ -391,6 +420,7 @@ func (e *Extension) initialize(ctx context.Context, params InitializeParams) (In
 		Commands:      make([]CommandDeclaration, 0, len(e.commands)),
 		Shortcuts:     make([]ShortcutDeclaration, 0, len(e.shortcuts)),
 		Subscriptions: e.subscriptions(),
+		Panels:        slices.Clone(e.panels),
 	}
 	for _, profile := range e.profiles {
 		profile.Options = mustCloneMap(profile.Options)

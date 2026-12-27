@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jingkaihe/kodelet/pkg/logger"
+	"github.com/jingkaihe/kodelet/pkg/panels"
 	tooltypes "github.com/jingkaihe/kodelet/pkg/types/tools"
 	"github.com/pkg/errors"
 	"golang.org/x/sync/errgroup"
@@ -36,6 +37,7 @@ type Runtime struct {
 	processes           []*Process
 	tools               map[string]*Tool
 	profiles            map[string]Profile
+	panels              []panels.ReadyMade
 	commands            []Command
 	shortcuts           map[string]registeredShortcut
 	subs                []Subscription
@@ -65,6 +67,7 @@ type ExtensionStatus struct {
 	Commands  []string
 	Shortcuts []string
 	Hooks     []string
+	Panels    []string
 	Err       error
 }
 
@@ -354,6 +357,20 @@ func (r *Runtime) register(ctx context.Context, proc *Process, result *Initializ
 		profiles[profile.Name] = profile
 	}
 	status := ExtensionStatus{Extension: proc.Extension, Version: result.Version}
+	offered := make([]panels.ReadyMade, 0, len(result.Panels))
+	for _, panel := range result.Panels {
+		panel.ID = proc.Extension.ID + "/" + panel.Name
+		err := panel.Validate()
+		if slices.ContainsFunc(offered, func(other panels.ReadyMade) bool { return other.ID == panel.ID }) {
+			err = errors.New("another panel has this name")
+		}
+		if err != nil {
+			r.reportDiagnostic(ctx, proc.Extension.ID, fmt.Sprintf("skipped panel %q: %v", panel.Name, err))
+			continue
+		}
+		offered = append(offered, panel)
+		status.Panels = append(status.Panels, panel.Title)
+	}
 	for _, registration := range result.Tools {
 		if !r.toolEnabled(registration.Name) {
 			status.Tools = append(status.Tools, ExtensionTool{Name: registration.Name, Description: registration.Description})
@@ -396,12 +413,12 @@ func (r *Runtime) register(ctx context.Context, proc *Process, result *Initializ
 	for _, registration := range result.Shortcuts {
 		key, err := NormalizeShortcutKey(registration.Key)
 		if err != nil {
-			r.reportShortcutDiagnostic(ctx, proc.Extension.ID, errors.Wrap(err, "invalid extension shortcut").Error())
+			r.reportDiagnostic(ctx, proc.Extension.ID, errors.Wrap(err, "invalid extension shortcut").Error())
 			continue
 		}
 		registration.Key = key
 		if existing, ok := r.shortcuts[key]; ok {
-			r.reportShortcutDiagnostic(ctx, proc.Extension.ID, fmt.Sprintf(
+			r.reportDiagnostic(ctx, proc.Extension.ID, fmt.Sprintf(
 				"shortcut %q conflicts with extension %s; using %s",
 				key,
 				existing.ExtensionID,
@@ -437,6 +454,7 @@ func (r *Runtime) register(ctx context.Context, proc *Process, result *Initializ
 	for name, profile := range profiles {
 		r.profiles[name] = profile
 	}
+	r.panels = append(r.panels, offered...)
 	r.statuses = append(r.statuses, status)
 	return nil
 }
@@ -455,12 +473,13 @@ func (r *Runtime) ExtensionStatuses() []ExtensionStatus {
 		status.Commands = slices.Clone(status.Commands)
 		status.Shortcuts = slices.Clone(status.Shortcuts)
 		status.Hooks = slices.Clone(status.Hooks)
+		status.Panels = slices.Clone(status.Panels)
 		statuses[i] = status
 	}
 	return statuses
 }
 
-func (r *Runtime) reportShortcutDiagnostic(ctx context.Context, extensionID, message string) {
+func (r *Runtime) reportDiagnostic(ctx context.Context, extensionID, message string) {
 	logger.G(ctx).WithField("extension", extensionID).Warn(message)
 	if sink, ok := DiagnosticSinkFromContext(ctx); ok {
 		sink.ReportDiagnostic(ctx, Diagnostic{
@@ -564,6 +583,16 @@ func (r *Runtime) Profiles() []Profile {
 	}
 	sort.Slice(profiles, func(i, j int) bool { return profiles[i].Name < profiles[j].Name })
 	return profiles
+}
+
+// Panels returns the ready-made panels that extensions offer, sorted by ID.
+func (r *Runtime) Panels() []panels.ReadyMade {
+	if r == nil {
+		return nil
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return slices.SortedFunc(slices.Values(r.panels), func(a, b panels.ReadyMade) int { return strings.Compare(a.ID, b.ID) })
 }
 
 // Commands returns registered extension commands.

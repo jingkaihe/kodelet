@@ -51,6 +51,7 @@ type InventoryExtension struct {
 	Commands  []string        `json:"commands,omitempty"`
 	Shortcuts []string        `json:"shortcuts,omitempty"`
 	Hooks     []string        `json:"hooks,omitempty"`
+	Panels    []string        `json:"panels,omitempty"`
 }
 
 // InventorySkill is a discovered skill. Enabled is false when configuration excludes it.

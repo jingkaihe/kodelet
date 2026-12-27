@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed, December 26, 2026. [Projects](#1-projects), [project data](#2-project-data) and [panels](#3-panels) are implemented; see the [manual](MANUAL.md#projects). [Sharing](#4-sharing) is not.
+Proposed, December 26, 2026. All four [workstreams](#workstreams) are implemented; see the [manual](MANUAL.md#projects).
 
 This builds on the [daemon-first](daemon-first-design.md) and [runner](runner-design.md) designs and keeps their split: the daemon owns conversations, persistence and clients; runners own workspaces.
 
@@ -333,7 +333,7 @@ A panel can change items in existing collections, but not definitions, itself or
 
 Panels appear beside a conversation, after Terminal, Changes and Browser. Each also has a full-width page at `/projects/{id}/panels/{name}`, which needs no conversation; agents can link to it, optionally naming an item with `?item={id}`.
 
-Kodelet draws the header outside the frame, showing the title, the project and who made the panel. Questions, undo and a lost connection also appear there. Its settings rename, reorder, restore and delete the panel, and show approved sites. An open panel offers to reload when a new version arrives.
+Kodelet draws the header outside the frame, showing the title and the project. Questions, undo and a lost connection also appear there. Its settings rename, reorder, restore and delete the panel, and show approved sites. An open panel offers to reload when a new version arrives.
 
 ### Limits of panels
 
@@ -394,19 +394,21 @@ panel_get({
 }) => {
   panels?: { name, title, version }[],
   guide?: string,
+  ready_made?: { id, title, description, sites, collections }[],
   panel?: { name, title, icon, version, sites, approved_sites },
   errors?: { message, count, last_seen }[],
 }
 
 panel_apply({
   name: string,
-  path: string,
+  path?: string,             // either this,
+  ready_made?: string,       // or the ID of an extension's panel
   version?: number,          // omit only for a new panel
-  title?: string,            // required for a new panel
+  title?: string,            // required for a new panel, unless it is ready-made
   icon?: string,             // from a fixed list
   sites?: string[],          // omit to keep the current list
   note?: string,             // what changed
-}) => { version: number, url: string, needs_approval: string[] }
+}) => { version: number, url: string, needs_approval: string[], new_collections?: string[] }
 
 panel_check({
   path: string,
@@ -505,11 +507,18 @@ Each can ship alone, and is done only when it works in a running daemon and brow
 
 **Done when** a user asks for a board and gets one, the user and an agent see each other's changes without reloading, a second panel shows the same tasks, and both open with the runner stopped.
 
-### 4. Sharing
+### 4. Ready-made panels
 
-Copy a panel and its definitions to another project, then let extensions offer ready-made panels. Either way the project gets **its own copy**, which survives removing the extension but does not receive later improvements. Publish a board and a Mermaid diagram panel as examples.
+**Implemented.** An extension [registers panels](extension-design.md#ready-made-panels) with their HTML, sites and collections. `panel_get` lists them, and `panel_apply` publishes one when a user asks.
 
-**Done when** a copied panel works in a second project unchanged.
+- **The project gets its own copy,** which survives removing the extension but does not receive later improvements until someone asks for them.
+- **Missing collections are created in the same transaction.** Ones that exist keep what they mean, and one that a user deleted is refused.
+- **Nothing else is different.** The panel runs in the same sandbox, and a user still approves its sites.
+- **The list is a tool's answer,** never part of its description, so installing an extension does not change the tools of a conversation.
+
+Copying a panel between projects and publishing example panels were considered and dropped.
+
+**Done when** an agent publishes an extension's panel on request, and it still works after the extension is removed.
 
 ## Testing
 

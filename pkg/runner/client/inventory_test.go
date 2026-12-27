@@ -54,6 +54,7 @@ func TestBuildWorkspaceInventoryGroupsPluginsAndStandaloneItems(t *testing.T) {
 			Tools:    []extensions.ExtensionTool{{Name: "search_code", Description: "Search code by concept.", Enabled: true}, {Name: "hidden", Description: "Turned off."}},
 			Commands: []string{"find"},
 			Hooks:    []string{"turn.end"},
+			Panels:   []string{"Task board"},
 		},
 		{
 			Extension: extensions.Extension{
@@ -100,6 +101,7 @@ func TestBuildWorkspaceInventoryGroupsPluginsAndStandaloneItems(t *testing.T) {
 		},
 		Commands: []string{"/find"},
 		Hooks:    []string{"turn.end"},
+		Panels:   []string{"Task board"},
 	}, plugin.Extensions[0])
 	assert.Equal(t, []protocol.InventorySkill{
 		{Name: "helper", Description: "Help with kits.", Scope: protocol.InventoryScopeGlobal, Path: pluginSkill.Directory, Enabled: true},

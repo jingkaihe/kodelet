@@ -46,8 +46,7 @@
   outline-offset: -2px;
 }
 
-/* A frame takes the pointer without telling this page, which would leave the
-   resizer highlighted. So the page itself gets the next move after the resizer. */
+/* A frame takes the pointer without ending this hover. */
 @media (hover: hover) {
   .workspace-tools-resizer:hover ~ .workspace-tools-dock iframe {
     pointer-events: none;

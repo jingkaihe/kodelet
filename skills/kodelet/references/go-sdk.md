@@ -55,6 +55,13 @@ ext.RegisterShortcut("ctrl+g", extension.Shortcut{Description: "Greet", Handler:
 	return extension.Submit("hello"), nil
 }})
 profile := ext.RegisterProfile(extension.ProfileRegistration{Name: "code-search", Provider: "openai", Model: "gpt-5", Hidden: true, Settings: map[string]any{"max_tokens": 512}})
+ext.RegisterPanel(extension.Panel{ // agents publish it in a project when a user asks
+	Name: "board", Title: "Task board", Description: "Tasks in columns by status.", Icon: "board",
+	HTML: boardHTML, // a string, for example from a file with go:embed
+	Collections: []extension.PanelCollection{{Name: "tasks", Description: "One item is one piece of work.", Schema: map[string]any{
+		"type": "object", "required": []string{"title"}, "properties": map[string]any{"title": map[string]any{"type": "string"}},
+	}}},
+})
 extension.On(ext, extension.EventAgentInit, func(ctx context.Context, ev extension.AgentInitEvent, ec *extension.EventContext) (extension.EventResult, error) {
 	return extension.EventResult{SystemPrompt: &extension.SystemPromptPatch{Append: extension.Ptr("Be concise.")}}, nil
 }, extension.WithPriority(10))

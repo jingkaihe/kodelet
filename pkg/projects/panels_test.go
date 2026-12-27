@@ -37,7 +37,8 @@ func (f panelFixture) try(change PanelApplyRequest) (Panel, error) {
 	if change.HTML == nil {
 		change.HTML = document(f.T, "<p>Board</p>")
 	}
-	return f.store.SavePanel(f.Context(), f.project, "conversation:chat", change)
+	panel, _, err := f.store.SavePanel(f.Context(), f.project, "conversation:chat", change)
+	return panel, err
 }
 
 func (f panelFixture) save(change PanelApplyRequest) Panel {
@@ -179,4 +180,52 @@ func TestPanelVersionsAreLimitedButCurrentOnesSurvive(t *testing.T) {
 	assert.Equal(t, []int64{6, 5}, f.versions(busy.ID))
 	assert.Equal(t, []int64{1}, f.versions(old.ID), "a panel never loses its current version")
 	assert.EqualValues(t, []int64{25}, f.versions(panel.ID))
+}
+
+func TestPanelBringsTheCollectionsItNeeds(t *testing.T) {
+	f := newPanelFixture(t)
+	described := func() map[string]string {
+		result, err := f.store.Describe(t.Context(), f.project, DescribeRequest{}, false)
+		require.NoError(t, err)
+		found := map[string]string{}
+		for _, collection := range result.Collections {
+			found[collection.Name] = collection.Description + string(collection.Schema)
+		}
+		return found
+	}
+	define := func(name, description string) {
+		_, err := f.store.Apply(t.Context(), f.project, "user", ApplyRequest{Collection: name, Definition: &DefinitionChange{Description: description}})
+		require.NoError(t, err)
+	}
+	define("notes", "Our notes.")
+	define("old", "Deleted.")
+	require.NoError(t, f.store.SetCollectionDeleted(t.Context(), f.project, "old", true))
+	publish := func(name string, collections ...panels.Collection) ([]string, error) {
+		_, created, err := f.store.SavePanel(t.Context(), f.project, "conversation:chat", PanelApplyRequest{
+			Name: name, Title: new("Board"), HTML: document(t, "<p>Board</p>"), Collections: collections,
+		})
+		return created, err
+	}
+	tasks := panels.Collection{Name: "tasks", Description: "Work to do.", Schema: map[string]any{"type": "object"}}
+
+	// A refusal saves neither the panel nor any collection.
+	for want, bad := range map[string]panels.Collection{
+		"a user deleted the collection": {Name: "old", Description: "Mine now."},
+		"the schema cannot be used":     {Name: "bad", Description: "Bad.", Schema: map[string]any{"type": 5}},
+		"is not a collection name":      {Name: "Bad!", Description: "Bad."},
+	} {
+		_, err := publish("board", tasks, bad)
+		assert.ErrorContains(t, err, want)
+		_, err = f.store.FindPanel(t.Context(), f.project, "board")
+		require.ErrorIs(t, err, ErrPanelNotFound)
+		assert.Equal(t, map[string]string{"notes": "Our notes."}, described())
+	}
+
+	created, err := publish("board", tasks, panels.Collection{Name: "notes", Description: "Other notes."})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"tasks"}, created)
+	assert.Equal(t, map[string]string{"notes": "Our notes.", "tasks": `Work to do.{"type":"object"}`}, described(), "what exists keeps its meaning")
+	created, err = publish("second", tasks)
+	require.NoError(t, err)
+	assert.Empty(t, created)
 }

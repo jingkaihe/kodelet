@@ -27,12 +27,6 @@ const (
 // lower it.
 var maxPanelBytes = 100 << 20
 
-// PanelIcons are the icons a panel can have in the Web UI.
-var PanelIcons = []string{
-	"board", "calendar", "chart", "checklist", "code", "database", "diagram", "document",
-	"flask", "image", "list", "map", "note", "panel", "table", "timeline",
-}
-
 // ErrPanelNotFound reports an unknown panel.
 var ErrPanelNotFound = errors.New("panel not found")
 
@@ -117,7 +111,7 @@ type PanelGetResult struct {
 	HTML   []byte       `json:"html,omitempty"`
 }
 
-// PanelApplyRequest publishes a document that a runner read from a file.
+// PanelApplyRequest publishes a document from a file or an extension.
 type PanelApplyRequest struct {
 	Name    string   `json:"name"`
 	Version int64    `json:"version,omitempty"`
@@ -126,13 +120,16 @@ type PanelApplyRequest struct {
 	Sites   []string `json:"sites"`
 	Note    string   `json:"note,omitempty"`
 	HTML    []byte   `json:"html"`
+	// Collections are created unless they exist.
+	Collections []panels.Collection `json:"collections,omitempty"`
 }
 
 // PanelApplyResult reports a published version.
 type PanelApplyResult struct {
-	Version       int64    `json:"version"`
-	URL           string   `json:"url"`
-	NeedsApproval []string `json:"needs_approval"`
+	Version        int64    `json:"version"`
+	URL            string   `json:"url"`
+	NeedsApproval  []string `json:"needs_approval"`
+	NewCollections []string `json:"new_collections,omitempty"`
 }
 
 const selectPanels = `SELECT panel.id, panel.project_id, panel.name, panel.title, panel.icon, panel.version,
@@ -190,35 +187,35 @@ func normalizePanelText(title, icon *string) error {
 			return Invalidf("a panel needs a title of at most %d characters", maxPanelTitle)
 		}
 	}
-	if icon != nil && *icon != "" && !slices.Contains(PanelIcons, *icon) {
-		return Invalidf("%q is not a panel icon; use one of %s", *icon, strings.Join(PanelIcons, ", "))
+	if icon != nil && *icon != "" && !slices.Contains(panels.Icons, *icon) {
+		return Invalidf("%q is not a panel icon; use one of %s", *icon, strings.Join(panels.Icons, ", "))
 	}
 	return nil
 }
 
 // SavePanel publishes a panel's next version, or creates the panel when the
 // change has no version. What a change leaves out stays as it is.
-func (s *Store) SavePanel(ctx context.Context, projectID, actor string, change PanelApplyRequest) (Panel, error) {
+func (s *Store) SavePanel(ctx context.Context, projectID, actor string, change PanelApplyRequest) (panel Panel, created []string, err error) {
 	if err := validateName("panel", change.Name); err != nil {
-		return Panel{}, err
+		return Panel{}, nil, err
 	}
 	if err := normalizePanelText(change.Title, change.Icon); err != nil {
-		return Panel{}, err
+		return Panel{}, nil, err
 	}
 	if utf8.RuneCountInString(change.Note) > maxPanelNote {
-		return Panel{}, Invalidf("a note can have at most %d characters", maxPanelNote)
+		return Panel{}, nil, Invalidf("a note can have at most %d characters", maxPanelNote)
 	}
 	if _, err := panels.Decompress(change.HTML); err != nil {
-		return Panel{}, Invalidf("%v", err)
+		return Panel{}, nil, Invalidf("%v", err)
 	}
 	if change.Sites != nil {
 		sites, err := panels.NormalizeSites(change.Sites)
 		if err != nil {
-			return Panel{}, Invalidf("%v", err)
+			return Panel{}, nil, Invalidf("%v", err)
 		}
 		change.Sites = sites
 	}
-	return s.changePanel(ctx, func(tx *sqlx.Tx, now time.Time) (string, error) {
+	panel, err = s.changePanel(ctx, func(tx *sqlx.Tx, now time.Time) (string, error) {
 		current, err := findPanel(ctx, tx, projectID, change.Name)
 		exists := err == nil
 		switch {
@@ -247,8 +244,12 @@ func (s *Store) SavePanel(ctx context.Context, projectID, actor string, change P
 		if change.Sites != nil {
 			current.Sites = change.Sites
 		}
+		if created, err = defineMissing(ctx, tx, projectID, actor, change.Collections); err != nil {
+			return "", err
+		}
 		return current.ID, publishPanel(ctx, tx, current, actor, change.Note, change.HTML, now)
 	})
+	return panel, created, err
 }
 
 func panelConflict(reason string, current Panel) error {

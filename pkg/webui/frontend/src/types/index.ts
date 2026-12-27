@@ -559,6 +559,7 @@ export interface InventoryExtension {
   commands?: string[];
   shortcuts?: string[];
   hooks?: string[];
+  panels?: string[];
 }
 
 export interface InventorySkill {

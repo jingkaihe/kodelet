@@ -115,6 +115,8 @@ export type {
   InitializeResult,
   JSONSchema,
   LogContext,
+  PanelCollection,
+  PanelRegistration,
   PathContext,
   ProcessExecOptions,
   ProcessContext,

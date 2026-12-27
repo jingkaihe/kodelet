@@ -572,13 +572,34 @@ export type ExtensionProfileRegistration = ExtensionProfileOptions & {
   hidden?: boolean;
 };
 
+/** Items that a panel needs. A project that has the collection keeps its own definition. */
+export interface PanelCollection {
+  name: string;
+  description: string;
+  schema: JSONSchema;
+}
+
+/** A web page over a project's data, for projects to copy. */
+export interface PanelRegistration {
+  /** Lowercase letters, numbers and dashes. */
+  name: string;
+  title: string;
+  description?: string;
+  /** Such as "board" or "chart". */
+  icon?: string;
+  /** HTTPS hosts the page loads from. */
+  sites?: string[];
+  html: string;
+  collections?: PanelCollection[];
+}
+
 /** Context passed to initialize handlers. */
 export interface InitializeContext {
   /** Aborted when the host cancels initialization or disconnects. */
   signal: AbortSignal;
 }
 
-/** Registers tools, profiles, commands, shortcuts, or event handlers from initialize parameters such as `params.extension.config`. */
+/** Registers tools, profiles, panels, commands, shortcuts, or event handlers from initialize parameters such as `params.extension.config`. */
 export type InitializeHandler = (params: InitializeParams, ctx: InitializeContext) => Awaitable<void>;
 
 export interface ExtensionAPI {
@@ -591,6 +612,8 @@ export interface ExtensionAPI {
   onInitialize(handler: InitializeHandler): void;
   /** Declare a self-contained profile with native snake_case configuration and return its name unchanged. */
   registerProfile(registration: ExtensionProfileRegistration): string;
+  /** Offer a panel to projects. */
+  registerPanel(registration: PanelRegistration): void;
   registerTool<Schema extends ToolInputSchema>(registration: ToolRegistration<Schema>): void;
   registerCommand<Schema extends AnyZodSchema | undefined = undefined>(
     registration: CommandRegistration<Schema>,
@@ -623,6 +646,7 @@ export interface InitializeResult {
     options: ExtensionProfileOptions;
     hidden: boolean;
   }>;
+  panels?: PanelRegistration[];
   tools: Array<{
     name: string;
     description: string;

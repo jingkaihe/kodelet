@@ -1122,7 +1122,7 @@ func (s *Service) initializeRunEnvironment(ctx context.Context, run *activeRun, 
 		InvokedBy:      run.invokedBy,
 	}
 	if params.Project != nil {
-		spec.Tools = tools.ProjectTools(*params.Project, s.browserManager)
+		spec.Tools = tools.ProjectTools(*params.Project, s.browserManager, runtime.Panels())
 	}
 	localManifest, err := environment.Open(ctx, spec)
 	if err != nil {

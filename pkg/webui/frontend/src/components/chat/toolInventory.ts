@@ -89,6 +89,7 @@ const extensionMeta = (extension: InventoryExtension) => {
     extension.tools.length > 0 ? plural(extension.tools.length, 'tool') : '',
     extension.commands?.length ? plural(extension.commands.length, 'command') : '',
     extension.hooks?.length ? plural(extension.hooks.length, 'hook') : '',
+    extension.panels?.length ? plural(extension.panels.length, 'panel') : '',
   ].filter(Boolean);
   return parts.length > 0 ? parts.join(' · ') : 'No tools';
 };
@@ -104,6 +105,7 @@ const extensionNode = (
     ['commands', 'Commands', extension.commands],
     ['shortcuts', 'Shortcuts', extension.shortcuts],
     ['hooks', 'Hooks', extension.hooks],
+    ['panels', 'Panels', extension.panels],
   ];
   return {
     id,

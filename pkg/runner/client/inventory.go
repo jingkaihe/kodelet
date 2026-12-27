@@ -194,6 +194,7 @@ func inventoryExtension(status extensions.ExtensionStatus, extensionOwners map[s
 		Tools:     []protocol.InventoryTool{},
 		Shortcuts: status.Shortcuts,
 		Hooks:     status.Hooks,
+		Panels:    status.Panels,
 	}
 	if status.Err != nil {
 		item.Status = protocol.InventoryStatusFailed

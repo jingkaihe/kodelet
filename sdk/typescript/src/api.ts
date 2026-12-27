@@ -23,6 +23,7 @@ import type {
   InitializeHandler,
   InitializeParams,
   InitializeResult,
+  PanelRegistration,
   ShortcutOptions,
   ShortcutResult,
   ToolExecutionResult,
@@ -58,6 +59,7 @@ interface RegisteredEventHandler {
 export class ExtensionHost implements ExtensionAPI {
   private metadata: ExtensionMetadata = {};
   private profiles = new Map<string, NonNullable<InitializeResult["profiles"]>[number]>();
+  private panels = new Map<string, PanelRegistration>();
   private tools = new Map<string, RegisteredTool>();
   private commands = new Map<string, RegisteredCommand>();
   private shortcuts = new Map<string, RegisteredShortcut>();
@@ -90,6 +92,23 @@ export class ExtensionHost implements ExtensionAPI {
       hidden: z.boolean().parse(hidden),
     });
     return name;
+  }
+
+  registerPanel(registration: PanelRegistration): void {
+    const { name, title, html, collections = [] } = registration;
+    if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(name)) {
+      throw new Error("Panel names must have up to 63 lowercase letters, numbers and dashes");
+    }
+    if (!title?.trim() || !html?.trim()) {
+      throw new Error(`Panel ${name} needs a title and html`);
+    }
+    if (collections.some(({ name, description, schema }) => !name || !description || !isRecord(schema) || !Object.keys(schema).length)) {
+      throw new Error(`Panel ${name} collections need a name, description and schema`);
+    }
+    if (this.panels.has(name)) {
+      throw new Error(`Duplicate extension panel registration: ${name}`);
+    }
+    this.panels.set(name, clonePayload(registration));
   }
 
   registerTool<Schema extends ToolInputSchema>(registration: ToolRegistration<Schema>): void {
@@ -169,6 +188,7 @@ export class ExtensionHost implements ExtensionAPI {
       name: this.metadata.name ?? params.extension.id,
       version: this.metadata.version,
       ...(this.profiles.size ? { profiles: structuredClone([...this.profiles.values()]) } : {}),
+      ...(this.panels.size ? { panels: structuredClone([...this.panels.values()]) } : {}),
       tools: [...this.tools.values()].map(({ registration, inputSchema, outputSchema }) => ({
         name: registration.name,
         description: registration.description,

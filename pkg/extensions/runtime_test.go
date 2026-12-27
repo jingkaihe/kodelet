@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/jingkaihe/kodelet/pkg/logger"
+	"github.com/jingkaihe/kodelet/pkg/panels"
 	kodelettools "github.com/jingkaihe/kodelet/pkg/tools"
 	llmtypes "github.com/jingkaihe/kodelet/pkg/types/llm"
 	tooltypes "github.com/jingkaihe/kodelet/pkg/types/tools"
@@ -1120,6 +1121,42 @@ func TestRuntimeProfilesBindSourceSortAndClone(t *testing.T) {
 			assert.Equal(t, map[string]any{"values": []any{false, nil}}, profiles[1].Options["future"])
 		})
 	}
+}
+
+func TestRuntimePanelsBindSourceAndSkipInvalidOnes(t *testing.T) {
+	var nilRuntime *Runtime
+	assert.Empty(t, nilRuntime.Panels())
+	runtime := EmptyRuntime()
+	t.Cleanup(func() { require.NoError(t, runtime.Close()) })
+	sink := newRecordingDiagnosticSink()
+	ctx := ContextWithDiagnosticSink(t.Context(), sink)
+	register := func(extensionID, payload string) error {
+		var result InitializeResult
+		require.NoError(t, json.Unmarshal([]byte(payload), &result))
+		return runtime.register(ctx, &Process{Extension: Extension{ID: extensionID}}, &result)
+	}
+	// The SDKs' tests expect the same JSON.
+	require.NoError(t, register("org@plugin/work", `{"name":"work","panels":[{
+		"name":"board","title":"Task board","description":"Tasks by status.","icon":"board","sites":["unpkg.com"],"html":"<p>Board</p>",
+		"collections":[{"name":"tasks","description":"Work to do.","schema":{"type":"object"}}]
+	},{"name":"a","title":"A","html":"<p>A</p>"}]}`))
+	require.NoError(t, register("also", `{"panels":[{"name":"board","title":"Another","html":"<p>B</p>"}]}`), "extensions can use the same name")
+	require.NoError(t, register("typo", `{"panels":[
+		{"name":"untitled","html":"<p>B</p>"},{"name":"b","title":"B","html":"<p>B</p>"},{"name":"b","title":"Again","html":"<p>B</p>"}
+	]}`), "a bad panel must not stop its extension, or the runner")
+	assert.Equal(t, `skipped panel "untitled": a panel needs a title`, receiveDiagnostic(t, sink.ch).Message)
+	assert.Equal(t, `skipped panel "b": another panel has this name`, receiveDiagnostic(t, sink.ch).Message)
+
+	offered := runtime.Panels()
+	require.Len(t, offered, 4)
+	assert.Equal(t, []string{"also/board", "org@plugin/work/a", "org@plugin/work/board", "typo/b"}, []string{offered[0].ID, offered[1].ID, offered[2].ID, offered[3].ID})
+	board := offered[2]
+	board.ID = ""
+	assert.Equal(t, panels.ReadyMade{
+		Name: "board", Title: "Task board", Description: "Tasks by status.", Icon: "board", Sites: []string{"unpkg.com"}, HTML: "<p>Board</p>",
+		Collections: []panels.Collection{{Name: "tasks", Description: "Work to do.", Schema: map[string]any{"type": "object"}}},
+	}, board)
+	assert.Equal(t, []string{"Task board", "A"}, runtime.ExtensionStatuses()[0].Panels)
 }
 
 func TestRuntimeRejectsProfileCollisionsWithoutPublishingPartialProfiles(t *testing.T) {

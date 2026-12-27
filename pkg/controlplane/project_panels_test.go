@@ -1,6 +1,7 @@
 package controlplane
 
 import (
+	"bufio"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -10,6 +11,8 @@ import (
 	"testing"
 
 	"github.com/jingkaihe/kodelet/pkg/chat"
+	"github.com/jingkaihe/kodelet/pkg/extensions"
+	"github.com/jingkaihe/kodelet/pkg/panels"
 	"github.com/jingkaihe/kodelet/pkg/projects"
 	"github.com/jingkaihe/kodelet/pkg/runner/protocol"
 	runnerregistry "github.com/jingkaihe/kodelet/pkg/runner/registry"
@@ -136,8 +139,89 @@ func TestPanelToolsInARun(t *testing.T) {
 	}
 }
 
+// TestPanelExtensionProcess is a real extension that offers a panel.
+func TestPanelExtensionProcess(_ *testing.T) {
+	if os.Getenv("KODELET_PANEL_EXTENSION") != "1" {
+		return
+	}
+	reader := bufio.NewReader(os.Stdin)
+	for {
+		request, err := readNativeReleaseMessage(reader)
+		if err != nil {
+			os.Exit(0)
+		}
+		if len(request.ID) == 0 {
+			continue
+		}
+		var result any = extensions.EventResult{}
+		if request.Method == "extension.initialize" {
+			result = extensions.InitializeResult{Name: "work", Panels: []panels.ReadyMade{{
+				Name: "board", Title: "Task board", Description: "Tasks by status.", Icon: "board", Sites: []string{"unpkg.com"}, HTML: "<p>Ready</p>",
+				Collections: []panels.Collection{
+					{Name: "tasks", Description: "Work to do.", Schema: map[string]any{"type": "object", "required": []string{"title"}}},
+					{Name: "notes", Description: "The extension's notes.", Schema: map[string]any{"type": "object"}},
+				},
+			}}}
+		}
+		data, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": request.ID, "result": result})
+		_, _ = fmt.Fprintf(os.Stdout, "Content-Length: %d\r\n\r\n%s", len(data), data)
+	}
+}
+
+func TestReadyMadePanelInARun(t *testing.T) {
+	f := newAgentFixture(t, map[string]any{"extensions": map[string]any{"enabled": true, "discover_path": false}})
+	workspace := f.server.config.EmbeddedRunner.Workspace
+	directory := filepath.Join(workspace, ".kodelet", "extensions")
+	require.NoError(t, os.MkdirAll(directory, 0o700))
+	executable, err := os.Executable()
+	require.NoError(t, err)
+	script := fmt.Sprintf("#!/bin/sh\nKODELET_PANEL_EXTENSION=1 exec %q -test.run '^TestPanelExtensionProcess$'\n", executable)
+	require.NoError(t, os.WriteFile(filepath.Join(directory, "kodelet-extension-work"), []byte(script), 0o700))
+
+	watcher, stop := f.server.projectWatchers.watch(f.project)
+	defer stop()
+
+	answers := f.run(chat.ChatRequest{ConversationID: "chat", ProjectID: f.project},
+		calls("project_data_apply", `{"collection":"notes","definition":{"description":"Our notes."}}`),
+		calls("panel_get", `{}`),
+		calls("panel_apply", `{"name":"tasks","ready_made":"work/board","path":"board.html"}`),
+		calls("panel_apply", `{"name":"tasks","ready_made":"work/other"}`),
+		calls("panel_apply", `{"name":"tasks","ready_made":"work/board"}`),
+		calls("project_data_describe", `{}`),
+		calls("project_data_apply", `{"collection":"tasks","items":[{"data":{"done":true}}]}`),
+		calls("panel_get", `{"name":"tasks","path":"copy.html"}`),
+		func(string) (string, string) {
+			// A user renames the panel before a newer version is published.
+			panel, err := f.server.projects.FindPanel(t.Context(), f.project, "tasks")
+			assert.NoError(t, err)
+			_, err = f.server.projects.UpdatePanel(t.Context(), panel.ID, projects.PanelSettings{Title: new("Our board")})
+			assert.NoError(t, err)
+			return "panel_apply", `{"name":"tasks","ready_made":"work/board","version":1}`
+		},
+	)
+	assert.Contains(t, answers[1], `"ready_made":[{"id":"work/board","title":"Task board","description":"Tasks by status.","sites":["unpkg.com"],"collections":["tasks","notes"]}]`)
+	assert.NotContains(t, answers[1], "<p>Ready</p>", "listing a panel must not fill the context with its page")
+	assert.NotContains(t, f.prefixes[0], "work/board", "what an extension offers must not change the tool definitions")
+	assert.Contains(t, answers[2], "either path or ready_made")
+	assert.Contains(t, answers[3], `there is no ready-made panel "work/other"`)
+	assert.Contains(t, answers[4], `"needs_approval":["unpkg.com"],"new_collections":["tasks"]`)
+	assert.Contains(t, answers[5], "Our notes.")
+	assert.Contains(t, answers[6], "missing property 'title'")
+	notice, _ := f.server.projectWatchers.take(watcher)
+	assert.Equal(t, projectNotice{Collections: []string{"notes", "tasks"}, Panels: true}, notice, "open pages must hear about a new collection")
+	copied, err := os.ReadFile(filepath.Join(workspace, "copy.html"))
+	require.NoError(t, err)
+	assert.Equal(t, "<p>Ready</p>", string(copied))
+	panel, err := f.server.projects.FindPanel(t.Context(), f.project, "tasks")
+	require.NoError(t, err)
+	assert.Equal(t, []any{"Our board", "board", int64(2)}, []any{panel.Title, panel.Icon, panel.Version})
+	versions, err := f.server.projects.PanelVersions(t.Context(), panel.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "Ready-made panel from work", versions[1].Note)
+}
+
 func TestPanelIconsMatchTheTool(t *testing.T) {
-	for _, tool := range tools.ProjectTools(protocol.ProjectGrant{Panels: true}, nil) {
+	for _, tool := range tools.ProjectTools(protocol.ProjectGrant{Panels: true}, nil, nil) {
 		if tool.Name() != tools.PanelApplyToolName {
 			continue
 		}
@@ -149,7 +233,7 @@ func TestPanelIconsMatchTheTool(t *testing.T) {
 			}
 		}
 		require.NoError(t, json.Unmarshal(payload, &schema))
-		assert.Equal(t, projects.PanelIcons, schema.Properties.Icon.Enum)
+		assert.Equal(t, panels.Icons, schema.Properties.Icon.Enum)
 		return
 	}
 	t.Fatal("panel_apply is missing")

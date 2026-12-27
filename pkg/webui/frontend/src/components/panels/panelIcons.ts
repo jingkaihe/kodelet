@@ -18,7 +18,7 @@ import {
   Workflow,
 } from 'lucide-react';
 
-/** The icons a panel can have; see PanelIcons in pkg/projects/panels.go. */
+/** The icons a panel can have; see Icons in pkg/panels/ready_made.go. */
 export const PANEL_ICONS: Record<string, LucideIcon> = {
   board: Columns3,
   calendar: CalendarDays,

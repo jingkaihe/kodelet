@@ -249,6 +249,31 @@ Profiles use ordinary snake_case configuration and built-in defaults, not daemon
 
 Set `tool_mode: "full"` or `"patch"` to select the profile's file tools; omit it to inherit the runner's mode. Runner permission restrictions still apply.
 
+### Ready-made panels
+
+Offer a web page over a project's data. Agents list it with `panel_get` and publish it with `panel_apply` when a user asks, and the project gets its own copy:
+
+```typescript
+ext.registerPanel({
+  name: "board",
+  title: "Task board",
+  description: "Tasks in columns by status.",
+  icon: "board",
+  html: await readFile(new URL("./board.html", import.meta.url), "utf8"),
+  collections: [{
+    name: "tasks",
+    description: "One item is one piece of work.",
+    schema: {
+      type: "object",
+      required: ["title", "status"],
+      properties: { title: { type: "string" }, status: { enum: ["todo", "doing", "done"] } },
+    },
+  }],
+});
+```
+
+The page is one HTML document that uses the global `kodelet`; ask an agent in a project for the panel guide, or call `panel_get`. List every HTTPS host it loads from in `sites`. Collections that a project lacks are created with the panel, and ones it has keep their meaning.
+
 ### Background extension work
 
 Acquire a host lifetime lease before starting work that can continue after the current handler returns, and release it only after the worker and its final state or UI updates finish:
