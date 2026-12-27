@@ -9,6 +9,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/gorilla/websocket"
 	"github.com/jingkaihe/kodelet/pkg/browser"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -86,7 +87,36 @@ func TestCheckRunsAPanelInTheSandbox(t *testing.T) {
 	require.Len(t, report.Changes, 2)
 	assert.JSONEq(t, `{"change":"update","collection":"tasks","id":"pay","data":{"done":true}}`, string(report.Changes[0]))
 	assert.Contains(t, string(report.Changes[1]), `"title":"New </script> task"`)
-	assert.False(t, chrome.HasConversation("check"), "the check's browser must stop")
+}
+
+// recordingBrowser notes the browsers that checks start and stop.
+type recordingBrowser struct{ started, stopped []string }
+
+func (b *recordingBrowser) Enabled() bool { return true }
+
+func (b *recordingBrowser) Open(_ context.Context, scope browser.Scope) (browser.Info, error) {
+	b.started = append(b.started, scope.ConversationID)
+	return browser.Info{}, nil
+}
+
+func (b *recordingBrowser) Connect(context.Context, browser.Scope, string) (*websocket.Conn, func(), error) {
+	return nil, nil, assert.AnError
+}
+
+func (b *recordingBrowser) StopConversation(id string) error {
+	b.stopped = append(b.stopped, id)
+	return nil
+}
+
+func TestCheckStartsAndStopsItsOwnBrowser(t *testing.T) {
+	var chrome recordingBrowser
+	for range 2 {
+		_, _, err := Check(t.Context(), &chrome, CheckOptions{HTML: []byte("<p>Board</p>"), Scope: browser.Scope{ConversationID: "chat"}})
+		require.ErrorIs(t, err, assert.AnError)
+	}
+	assert.NotContains(t, chrome.started, "chat", "a check must not use the browser that the chat shares with its user")
+	assert.NotEqual(t, chrome.started[0], chrome.started[1], "checks can run at the same time")
+	assert.Equal(t, chrome.started, chrome.stopped)
 }
 
 func TestCheckReportsWhatIsWrong(t *testing.T) {

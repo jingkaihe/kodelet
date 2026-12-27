@@ -222,7 +222,7 @@ func checkPanel(ctx context.Context, state tooltypes.State, chrome panels.Browse
 	report, screenshot, err := panels.Check(ctx, chrome, panels.CheckOptions{
 		HTML: html, Sites: sites, Script: input.Script, Width: input.Width, Dark: input.Dark,
 		Scope: browser.Scope{
-			ConversationID: ToolContextFromContext(ctx).ConversationID + ":panel-check",
+			ConversationID: ToolContextFromContext(ctx).ConversationID,
 			CWD:            state.WorkingDirectory(),
 		},
 		Load: loadPanelItems,

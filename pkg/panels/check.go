@@ -43,8 +43,8 @@ type CheckOptions struct {
 	Script string
 	Width  int
 	Dark   bool
-	// Scope names the browser to start, which is separate from the one that the
-	// conversation shares with its user.
+	// Scope names who the check is for. It starts a browser of its own, not the
+	// one that the conversation shares with its user or with another check.
 	Scope browser.Scope
 	// Load returns a collection's items as JSON.
 	Load func(ctx context.Context, collection string) (json.RawMessage, error)
@@ -96,6 +96,7 @@ func Check(ctx context.Context, chrome Browser, options CheckOptions) (CheckRepo
 	literal, _ := json.Marshal(string(settings))
 	page := strings.Replace(checkPage, "CHECK_OPTIONS", string(literal), 1)
 
+	options.Scope.ConversationID += ":panel-check:" + rand.Text()
 	// Only the browser started here is told the address.
 	secret := "/" + rand.Text() + "/"
 	routes := http.NewServeMux()
