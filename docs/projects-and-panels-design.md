@@ -331,7 +331,7 @@ A panel can change items in existing collections, but not definitions, itself or
 
 ### Showing panels
 
-Panels appear beside a conversation, after Terminal, Changes and Browser. Each also has a full-width page at `/projects/{id}/panels/{name}`, which needs no conversation; agents can link to it, optionally naming an item.
+Panels appear beside a conversation, after Terminal, Changes and Browser. Each also has a full-width page at `/projects/{id}/panels/{name}`, which needs no conversation; agents can link to it, optionally naming an item with `?item={id}`.
 
 Kodelet draws the header outside the frame, showing the title, the project and who made the panel. Questions, undo and a lost connection also appear there. Its settings rename, reorder, restore and delete the panel, and show approved sites. An open panel offers to reload when a new version arrives.
 
