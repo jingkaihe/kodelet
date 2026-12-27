@@ -54,7 +54,7 @@ func Run(ctx context.Context, config Config) error {
 		}()
 	}
 
-	options := []tea.ProgramOption{tea.WithFilter(skipIdleHover)}
+	options := []tea.ProgramOption{tea.WithFilter(filterMessage)}
 	imageOutput := enableImages(initialModel.images, imageSetting)
 	if imageOutput != nil {
 		options = append(options, tea.WithOutput(imageOutput))
@@ -166,6 +166,7 @@ func newModel(ctx context.Context, config Config) model {
 		textarea:            ta,
 		clipboard:           readClipboardHelper,
 		pointer:             &tea.Mouse{Y: -1},
+		wheel:               &wheelBatch{},
 		writeClipboard:      writeLocalClipboard,
 		spinner:             sp,
 		runs:                map[int]*conversationRun{},

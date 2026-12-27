@@ -60,7 +60,7 @@ func normalizeSingleLinePaste(text string) string {
 	return strings.Join(strings.Fields(text), " ")
 }
 
-func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg.(type) {
 	case tea.KeyPressMsg, tea.PasteMsg:
 		m.finishWelcomeAnimation()

@@ -103,8 +103,7 @@ func (m model) overlayCopyLabel(transcript string) string {
 	return strings.Join(lines, "\n")
 }
 
-// skipIdleHover drops pointer movement that leaves the copy label unchanged,
-// because each message Bubble Tea handles redraws the whole screen.
+// skipIdleHover drops pointer movement that leaves the copy label unchanged.
 func skipIdleHover(current tea.Model, msg tea.Msg) tea.Msg {
 	motion, ok := msg.(tea.MouseMotionMsg)
 	if !ok || motion.Button != tea.MouseNone {

@@ -238,7 +238,9 @@ func TestAboutDialogScrollsOnShortTerminals(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			cmd := m.step(test.msg)
-			assert.Nil(t, cmd)
+			if _, wheel := test.msg.(tea.MouseWheelMsg); !wheel { // A wheel event starts a batch.
+				assert.Nil(t, cmd)
+			}
 			assert.Equal(t, test.offset, m.aboutDialog.scrollOffset)
 			view := xansi.Strip(m.View().Content)
 			assert.Contains(t, view, "About Kodelet")

@@ -337,8 +337,9 @@ type model struct {
 	terminalTitleEpoch time.Time
 
 	terminalBackground tea.BackgroundColorMsg
-	pointer            *tea.Mouse // Shared with skipIdleHover; Y is -1 while hidden.
-	transcriptLines    []string   // The viewport's content.
+	pointer            *tea.Mouse  // Shared with filterMessage; Y is -1 while hidden.
+	wheel              *wheelBatch // Shared with filterMessage.
+	transcriptLines    []string    // The viewport's content.
 	messageRegions     []messageRegion
 	copied             *copiedMessage
 	writeClipboard     func(context.Context, string) error
