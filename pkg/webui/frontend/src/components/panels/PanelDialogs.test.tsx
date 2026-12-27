@@ -100,7 +100,7 @@ describe('panel dialogs', () => {
     fireEvent.change(screen.getByRole('textbox', { name: 'Title' }), {
       target: { value: 'Q3 Board!' },
     });
-    fireEvent.change(screen.getByRole('textbox', { name: 'Sites it uses' }), {
+    fireEvent.change(screen.getByRole('textbox', { name: 'External sites to use' }), {
       target: { value: 'unpkg.com,  cdn.jsdelivr.net' },
     });
     fireEvent.change(screen.getByLabelText('HTML file'), { target: { files: [html] } });
