@@ -12,6 +12,8 @@ Projects live in `pkg/projects`; routes and defaults for new conversations are i
 
 Project data (`pkg/projects/data_store.go`) is changed only through `Store.changeData`, whose revision becomes the version of everything saved, and announced with `projectWatchers.publish`. The tools in `pkg/tools/project_data.go` run on the runner and forward to `HandleRunnerProjectRequest`, which takes the tool, project and author from the active tool call. Their descriptions and `ProjectInstructions` must never contain anything that changes, or they break the prompt cache.
 
+Panels are untrusted pages. `pkg/panels` builds the sandboxed document and its policy; never add `allow-same-origin` there or in `ProjectPanelView.tsx`. `pkg/panels/bridge.js` runs in the panel and has two counterparts that must match it: `features/panels/panelHost.ts` in the Web UI and `pkg/panels/check.html` for `panel_check`. No agent tool may approve sites. Set `KODELET_BROWSER_TEST_EXECUTABLE` to an installed Chrome to run the panel tests that need one.
+
 TUI audio uses `audio/` (Rust) and `pkg/audio/` (Go IPC); see [audio/README.md](audio/README.md) for local build/test tasks.
 
 The optional [clipboard helper](clipboard/README.md) is a separate Go module excluded from root `./...` checks. Keep native clipboard dependencies there, not in the TUI.

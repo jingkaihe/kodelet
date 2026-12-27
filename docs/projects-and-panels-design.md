@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed, December 26, 2026. [Projects](#1-projects) and [project data](#2-project-data) are implemented; see the [manual](MANUAL.md#projects). Panels are not, and their names may change. Mock-ups of a panel are in Storybook under `Proposals/Panels`.
+Proposed, December 26, 2026. [Projects](#1-projects), [project data](#2-project-data) and [panels](#3-panels) are implemented; see the [manual](MANUAL.md#projects). [Sharing](#4-sharing) is not.
 
 This builds on the [daemon-first](daemon-first-design.md) and [runner](runner-design.md) designs and keeps their split: the daemon owns conversations, persistence and clients; runners own workspaces.
 
@@ -316,7 +316,7 @@ await kodelet.items.delete(task);
 await kodelet.openLink("https://example.com/docs");      // the user sees the address and confirms
 ```
 
-It adds the version each item was read at, shows a change at once, and corrects it if refused. It also supplies the theme, the linked item and the connection state, and reports uncaught errors; the daemon keeps the latest 20 for the current version.
+It adds the version each item was read at, shows a change at once, and corrects it if refused. Rapid changes to one item go together in the next request, so a panel does not conflict with itself. It also supplies the theme and the linked item, and reports uncaught errors and blocked addresses; the daemon keeps the latest 20 in memory for the current version.
 
 1. The bridge posts `ready`. The page accepts it only from that frame's window and answers once with a private `MessagePort`.
 2. The page accepts only the operations above, checks their shape and size, and allows 32 unanswered requests.
@@ -331,9 +331,9 @@ A panel can change items in existing collections, but not definitions, itself or
 
 ### Showing panels
 
-Panels appear beside a conversation, after Terminal, Changes and Browser. The first six have icons and the rest are in a menu. Each also has a full-width page at `/projects/{id}/panels/{name}`, which needs no conversation; agents can link to it, optionally naming an item.
+Panels appear beside a conversation, after Terminal, Changes and Browser. Each also has a full-width page at `/projects/{id}/panels/{name}`, which needs no conversation; agents can link to it, optionally naming an item.
 
-Kodelet draws the header outside the frame, showing the title, the project and who made the panel. Its menu reorders, renames, restores and deletes panels, and shows approved sites. An open panel offers to reload when a new version arrives.
+Kodelet draws the header outside the frame, showing the title, the project and who made the panel. Questions, undo and a lost connection also appear there. Its settings rename, reorder, restore and delete the panel, and show approved sites. An open panel offers to reload when a new version arrives.
 
 ### Limits of panels
 
@@ -422,7 +422,7 @@ panel_check({
 }
 ```
 
-- **Panel HTML is always a file,** written and edited with the agent's normal tools. The runner uploads it with a single-use ticket, extending the route used for images.
+- **Panel HTML is always a file,** written and edited with the agent's normal tools. The runner sends it compressed over its own connection, whose 4 MiB limit a panel cannot reach.
 - **`panel_check` tries a file in the runner's Chrome,** with the real sandbox and a copy of the project's data. Changes are reported, not saved. Requested sites are reachable, which adds nothing the agent could not already do from the runner. Without Chrome it checks only the size, HTML and sites, and says so.
 - **Checking and publishing belong in separate code mode scripts,** because the agent sees a screenshot only when a script ends.
 - **Subagents get only the data tools.**
@@ -501,10 +501,7 @@ Each can ship alone, and is done only when it works in a running daemon and brow
 
 ### 3. Panels
 
-1. Publish, restore and show a fixed page in the sandbox.
-2. Live, read-only items.
-3. Changes with safeguards, and `panel_check`.
-4. Approved sites, links and full-width pages.
+**Implemented.** Storage and versions, the sandboxed document and its bridge, changes with safeguards, `panel_check`, approved sites, links and full-width pages.
 
 **Done when** a user asks for a board and gets one, the user and an agent see each other's changes without reloading, a second panel shows the same tasks, and both open with the runner stopped.
 
@@ -522,7 +519,9 @@ Copy a panel and its definitions to another project, then let extensions offer r
 - **Access:** ended tool calls, replaced runner connections, conversations outside a project, and every way a conversation is created.
 - **Agents:** a small evaluation of finding the right collection, following its definition, handling a conflict and ignoring instructions in an item.
 - **Prompt cache:** instructions and tool definitions stay identical while data and panels change.
-- **Sandbox:** a hostile panel in Chromium, Firefox and WebKit tries to reach the page, the API and unapproved sites, including from a worker and through a redirect, and to navigate, open pop-ups and forge messages. jsdom does not enforce these rules. Gaps such as WebRTC are documented.
+- **Sandbox:** a hostile panel in Chromium, Firefox and WebKit tries to reach the page, the API and unapproved sites, including from a worker and through a redirect, and to navigate, open pop-ups and forge messages. jsdom does not enforce these rules.
+
+This was done by hand for the first version, with about 30 attempts in each browser and a local server standing in for the unapproved site, which received nothing. **WebRTC is a known gap:** a separate test showed that a panel's peer connection can send packets to any address in Chromium and WebKit. `connect-src` does not cover it, and `webrtc 'block'` has no effect in either. Removing the constructor in the bridge would not help, because a nested frame has its own.
 
 ## Open questions
 

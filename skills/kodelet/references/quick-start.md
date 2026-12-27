@@ -49,6 +49,8 @@ kodelet run --project webshop "fix the basket total"
 kodelet chat --project webshop
 ```
 
+Agents in a project share data that outlives a chat (`project_data_describe`, `project_data_get`, `project_data_apply`, `project_data_delete`) and can publish web pages over it (`panel_get`, `panel_check`, `panel_apply`). Ask for them in the chat, for example "keep a task list for this project" or "make a board of our tasks". The Web UI shows panels beside every chat in the project, and **Project data** in the project's menu undoes changes.
+
 ### Interactive/IDE mode (ACP)
 
 ACP starts the local daemon and embedded runner automatically when needed:

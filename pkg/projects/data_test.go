@@ -439,6 +439,19 @@ func TestDataDeletedCollectionAndExpiry(t *testing.T) {
 	assert.Empty(t, f.items())
 }
 
+func TestDataUndoNeverMistakesAnUpdateForACreation(t *testing.T) {
+	f := newDataFixture(t)
+	version := f.save(anna, change("pay", 0, object{"title": "Pay"}))
+	f.save(anna, change("pay", version, object{"title": "Paid"}))
+	// A long edit's earlier value expires while the item itself is recent.
+	_, err := f.db.Writer.ExecContext(t.Context(), "UPDATE project_item_history SET replaced_at = ?", time.Now().UTC().Add(-31*24*time.Hour))
+	require.NoError(t, err)
+	f.save(agent, change("other", 0, object{}))
+	_, err = f.store.Undo(t.Context(), f.project, anna, version+1)
+	requireInvalid(t, err, "can no longer be undone")
+	assert.Contains(t, f.items()["pay"], "Paid")
+}
+
 func TestDataConcurrentUpdatesHaveOneWinner(t *testing.T) {
 	f := newDataFixture(t)
 	version := f.save(agent, change("pay", 0, object{"title": "Pay"}))

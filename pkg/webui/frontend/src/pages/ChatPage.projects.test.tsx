@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { sampleProjectPanels } from '../stories/fixtures';
 import type { Project } from '../types';
@@ -82,7 +83,11 @@ describe('ChatPage projects', () => {
       makeConversation('inside', { projectId: 'webshop', runnerId: 'runner-1' })
     );
     setRouteParams({ id: 'inside' });
-    render(<ChatPage />);
+    render(
+      <MemoryRouter>
+        <ChatPage />
+      </MemoryRouter>
+    );
     await flushAsyncUpdates();
 
     expect(mockGetProjectPanels).toHaveBeenCalledWith('webshop');

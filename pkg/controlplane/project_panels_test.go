@@ -12,6 +12,7 @@ import (
 	"github.com/jingkaihe/kodelet/pkg/chat"
 	"github.com/jingkaihe/kodelet/pkg/projects"
 	"github.com/jingkaihe/kodelet/pkg/runner/protocol"
+	runnerregistry "github.com/jingkaihe/kodelet/pkg/runner/registry"
 	"github.com/jingkaihe/kodelet/pkg/tools"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -164,4 +165,16 @@ func TestPanelIconsMatchTheTool(t *testing.T) {
 		return
 	}
 	t.Fatal("panel_apply is missing")
+}
+
+func TestPanelToolsNeedAGrantForPanels(t *testing.T) {
+	f := newProjectFixture(t)
+	project := f.create(t, projects.Settings{Name: "Webshop"})
+	for _, name := range []string{tools.PanelGetToolName, tools.PanelApplyToolName, tools.PanelCheckToolName} {
+		// The daemon refuses a subagent even if its runner offers the tool.
+		_, err := f.server.callProjectTool(t.Context(), runnerregistry.ActiveTool{
+			Name: name, ConversationID: "child", Project: &protocol.ProjectGrant{ID: project.ID},
+		}, json.RawMessage(`{}`))
+		assert.ErrorContains(t, err, "not available to this conversation")
+	}
 }

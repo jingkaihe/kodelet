@@ -69,7 +69,7 @@ func newProjectCommand() *cobra.Command {
 	addProjectSettingsFlags(update)
 	remove := &cobra.Command{
 		Use:   "delete <project>",
-		Short: "Delete a project and keep its conversations",
+		Short: "Delete a project with its data and panels, and keep its conversations",
 		Args:  cobra.ExactArgs(1),
 		RunE:  projectCommand(runProjectDelete),
 	}
@@ -185,7 +185,7 @@ func runProjectDelete(ctx context.Context, cmd *cobra.Command, client *chat.Clie
 		return err
 	}
 	if noConfirm, _ := cmd.Flags().GetBool("no-confirm"); !noConfirm {
-		fmt.Fprintf(cmd.OutOrStdout(), "Delete project %s? Its %d conversation(s) will be kept. [y/N]: ", project.Name, project.ConversationCount)
+		fmt.Fprintf(cmd.OutOrStdout(), "Delete project %s with its data and panels for good? Its %d conversation(s) will be kept. [y/N]: ", project.Name, project.ConversationCount)
 		if !readConfirmation(cmd.InOrStdin()) {
 			fmt.Fprintln(cmd.OutOrStdout(), "Deletion cancelled.")
 			return nil

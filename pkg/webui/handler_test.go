@@ -193,3 +193,13 @@ func TestHandlerIdentifiesPublicStaticResources(t *testing.T) {
 	assert.False(t, handler.IsPublicPath("/"))
 	assert.False(t, handler.IsPublicPath("/api/chat"))
 }
+
+func TestHandlerKeepsFramesOnThisServer(t *testing.T) {
+	handler, err := NewHandler()
+	require.NoError(t, err)
+	recorder := httptest.NewRecorder()
+	recorder.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
+	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/projects/webshop/panels/board", nil))
+	// A policy that the server set for this page must survive.
+	assert.Equal(t, []string{"frame-ancestors 'none'", "frame-src 'self'"}, recorder.Header().Values("Content-Security-Policy"))
+}

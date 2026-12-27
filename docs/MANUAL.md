@@ -755,7 +755,7 @@ kodelet project list
 kodelet project show webshop
 kodelet project update webshop --name shop --cwd /srv/shop
 kodelet project update shop --profile ""         # clear a default
-kodelet project delete shop                      # keeps its conversations
+kodelet project delete shop                      # deletes its data and panels, keeps its conversations
 
 kodelet run --project webshop "fix the basket total"
 kodelet chat --project webshop
@@ -773,9 +773,23 @@ A project can keep shared data, such as tasks or decisions, that every agent and
 
 Data is kept as JSON items in named collections. The agent that creates a collection also describes what its items mean, which is how other agents know how to use it. When two of them change the same item, the second is told and must take the first change into account; nothing is overwritten silently.
 
-To see or fix the data in the Web UI, choose **Project data** in the project's menu. **Undo** reverses one request as a whole, however many items it changed, and leaves alone anything that changed since. Open an item to restore one earlier value. Earlier values are kept for 30 days, up to 50 for each item. A deleted collection can be brought back for 30 days. Deleting the project deletes its data for good.
+To see or fix the data in the Web UI, choose **Project data** in the project's menu. **Undo** reverses one request as a whole, however many items it changed, and leaves alone anything that changed since. Open an item to restore one earlier value. Earlier values are kept for 30 days, up to 50 for each item. A deleted collection can be brought back for 30 days. Deleting the project deletes its data and panels for good.
 
 Agents use the tools `project_data_describe`, `project_data_get`, `project_data_apply` and `project_data_delete`, which only conversations in a project have. A collection holds up to 1,000 items of 64 KiB each, and a project 20 collections and 10 MiB. Every agent in a project can read and change all of its data, so treat a project as one shared space.
+
+#### Panels
+
+A panel is a web page saved to a project, such as a board, a chart or a timeline, that shows and changes the project's data. Ask for one in a project's chat: "make a board of our tasks", and later "add due dates". The agent writes the page, tries it in the runner's Chrome, looks at a screenshot, and publishes it. You can also choose **Add panel from file** in the project's menu.
+
+Panels appear as icons beside every chat in the project, below the terminal, changes and browser, and work while the runner is offline. Each also has a page of its own, at `/projects/ID/panels/NAME`, to open in another tab or share with someone who can sign in. Add `?item=ID` to point at one item. What you change in a panel is seen at once by agents, other panels and other users, and the other way round.
+
+The controls above a panel are Kodelet's, and the panel cannot change them. **Panel settings** renames, reorders and deletes a panel, and restores an earlier version: the newest 20 of each panel are kept, within 100 MiB for a project. An open panel offers to reload when there is a new version. After a panel deletes something, **Undo** stays for ten seconds, and later you can undo it in **Project data**.
+
+An agent wrote the page and may have read hostile text, so it runs in a sandbox. It cannot reach your sign-in, chats, files or other projects, and it has no ordinary access to websites. If a panel needs a site, for example to load a chart library, Kodelet names it and asks you first, and an agent cannot answer for you. **Allow a site only if you would let it see the project's data.** Later versions of the panel can use it too, until you stop allowing it in the panel's settings. Kodelet also asks before a panel opens a link, deletes more than ten items in ten seconds, or changes more than 120 in a minute.
+
+The sandbox is strong protection for your account, but not a guarantee for the project's data. In Chrome and Safari a hostile panel could still send that data out through WebRTC, which browsers do not let a page turn off. Do not keep passwords or other secrets as project data.
+
+Agents use the tools `panel_get`, `panel_check` and `panel_apply`. Subagents have only the data tools. `panel_check` needs a [runner browser](#runner-browser); without one it checks only the file, and the agent cannot see the result. A page can be 10 MiB, or 2 MiB compressed, and a project can have 20 panels.
 
 ### Database Management
 
