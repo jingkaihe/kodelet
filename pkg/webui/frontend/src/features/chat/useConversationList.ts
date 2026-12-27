@@ -34,6 +34,9 @@ export const useConversationList = ({
 }: ConversationListOptions) => {
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
+  const [hasMore, setHasMore] = useState(false);
+  // Poll the requested window, independent of separately loaded project history.
+  const recentLimitRef = useRef(SIDEBAR_CONVERSATION_LIMIT);
   // Projects whose older conversations were asked for, with how many to list.
   const projectLimitsRef = useRef(new Map<string, number>());
   const [total, setTotal] = useState(0);
@@ -53,7 +56,7 @@ export const useConversationList = ({
   }, []);
 
   const refreshConversations = useCallback(
-    async ({ silent = false } = {}) => {
+    async ({ silent = false, limit = recentLimitRef.current } = {}) => {
       if (silent && conversationListControllerRef.current) {
         return true;
       }
@@ -75,7 +78,7 @@ export const useConversationList = ({
             controller.signal
           );
         const [response, nextProjects, ...older] = await Promise.all([
-          list({ limit: SIDEBAR_CONVERSATION_LIMIT }),
+          list({ limit }),
           apiService.getProjects(controller.signal),
           ...Array.from(projectLimitsRef.current, ([projectId, limit]) =>
             list({ limit, projectId })
@@ -85,11 +88,14 @@ export const useConversationList = ({
           return true;
         }
 
-        const nextConversations = response.conversations || [];
+        recentLimitRef.current = limit;
+        const nextConversations = [...(response.conversations || [])];
         const recentIds = new Set(nextConversations.map((conversation) => conversation.id));
         for (const page of older) {
           for (const conversation of page.conversations) {
-            if (!recentIds.has(conversation.id)) nextConversations.push(conversation);
+            if (recentIds.has(conversation.id)) continue;
+            recentIds.add(conversation.id);
+            nextConversations.push(conversation);
           }
         }
         setProjects((currentProjects) =>
@@ -120,6 +126,7 @@ export const useConversationList = ({
             ? currentConversations
             : mergedConversations;
         });
+        setHasMore(response.hasMore && nextConversations.length < response.total);
         setTotal(response.total ?? nextConversations.length);
         const responseCWDs = (
           response.cwds?.length
@@ -214,6 +221,9 @@ export const useConversationList = ({
     conversations,
     setConversations,
     projects,
+    loadOlderConversations: hasMore
+      ? () => refreshConversations({ limit: recentLimitRef.current + SIDEBAR_CONVERSATION_LIMIT })
+      : undefined,
     loadOlderProjectConversations,
     total,
     cwdOptions,

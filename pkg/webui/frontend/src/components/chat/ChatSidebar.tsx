@@ -46,6 +46,8 @@ interface ChatSidebarProps {
   /** Starts a new chat in a project or folder. */
   onNewChatWith: (seed: ChatContextSeed) => void;
   onProjectDialog: (request: ProjectDialogRequest) => void;
+  /** Present while there are older chats outside the sidebar's current window. */
+  onLoadOlderChats?: () => void;
   /** Lists a project's chats that are too old for the recent list. */
   onLoadOlderProjectChats: (projectId: string) => void;
   searchActive?: boolean;
@@ -632,6 +634,7 @@ const ChatSidebar: React.FC<ChatSidebarProps> = ({
   onDeleteConversation,
   onNewChatWith,
   onProjectDialog,
+  onLoadOlderChats,
   onLoadOlderProjectChats,
   searchActive = false,
 }) => {
@@ -1008,6 +1011,7 @@ const ChatSidebar: React.FC<ChatSidebarProps> = ({
                 {canLoadOlder ? (
                   <button
                     className="conversation-group-more"
+                    disabled={disabled || loading}
                     onClick={() => {
                       // Show the loaded chats without another click.
                       setVisibleGroupCounts((currentState) => ({
@@ -1109,6 +1113,16 @@ const ChatSidebar: React.FC<ChatSidebarProps> = ({
           ) : null}
 
           {folderGroups.map(renderGroup)}
+          {onLoadOlderChats ? (
+            <button
+              className="conversation-group-more"
+              disabled={disabled || loading}
+              onClick={onLoadOlderChats}
+              type="button"
+            >
+              {loading ? 'Loading…' : 'Load older chats'}
+            </button>
+          ) : null}
         </div>
       </div>
 

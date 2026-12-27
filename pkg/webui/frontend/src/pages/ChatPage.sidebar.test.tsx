@@ -448,6 +448,65 @@ describe('ChatPage sidebar polling and conversation management', () => {
     expect(screen.getByRole('button', { name: 'Show less' })).toBeInTheDocument();
   });
 
+  it('loads older folders on demand and keeps them across polls without reopening collapsed groups', async () => {
+    const recent = Array.from({ length: 100 }, (_, index) =>
+      makeConversation(`recent-${index}`, { summary: `Recent ${index}`, cwd: '/workspace/current' })
+    );
+    const older = makeConversation('old', { summary: 'Old task', cwd: '/workspace/archive' });
+    const page = createDeferred<ConversationListResponse>();
+    mockGetConversations
+      .mockResolvedValueOnce(conversationList(recent, { hasMore: true, total: 101 }))
+      .mockReturnValueOnce(page.promise)
+      .mockResolvedValue(conversationList([...recent, older]));
+
+    render(<ChatPage />);
+    const load = await screen.findByRole('button', { name: 'Load older chats' });
+    expect(screen.queryByText('archive')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /^current/, expanded: true }));
+    fireEvent.click(load);
+    expect(load).toBeDisabled();
+    expect(mockGetConversations).toHaveBeenLastCalledWith(
+      { limit: 200, sortBy: 'updated', sortOrder: 'desc' },
+      expect.any(AbortSignal)
+    );
+    await act(async () => page.resolve(conversationList([...recent, older])));
+    expect(screen.queryByRole('button', { name: 'Load older chats' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /^archive/, expanded: false }));
+    expect(screen.getByText('Old task')).toBeVisible();
+
+    fireEvent(document, new Event('visibilitychange'));
+    await flushAsyncUpdates();
+    expect(mockGetConversations).toHaveBeenCalledTimes(3);
+    expect(mockGetConversations).toHaveBeenLastCalledWith(
+      expect.objectContaining({ limit: 200 }),
+      expect.any(AbortSignal)
+    );
+    expect(screen.getByText('Old task')).toBeVisible();
+    expect(screen.queryByText('Recent 0')).not.toBeInTheDocument();
+  });
+
+  it('keeps the same history page available for retry after an error', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    mockGetConversations
+      .mockResolvedValueOnce(conversationList([saved], { hasMore: true, total: 101 }))
+      .mockRejectedValueOnce(new Error('Disconnected'))
+      .mockResolvedValue(conversationList([saved]));
+    try {
+      render(<ChatPage />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Load older chats' }));
+      const retry = await screen.findByRole('button', { name: 'Load older chats' });
+      expect(screen.getByText('Saved task')).toBeVisible();
+      expect(retry).toBeEnabled();
+      fireEvent.click(retry);
+      await flushAsyncUpdates();
+      expect(mockGetConversations.mock.calls.map(([query]) => query.limit)).toEqual([
+        100, 200, 200,
+      ]);
+    } finally {
+      error.mockRestore();
+    }
+  });
+
   it('disables delete for the active conversation while it is streaming', async () => {
     setRouteParams({ id: saved.id });
     mockGetConversations.mockResolvedValue(conversationList([saved]));

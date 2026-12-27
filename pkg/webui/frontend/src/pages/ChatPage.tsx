@@ -193,6 +193,7 @@ const ChatPage: React.FC = () => {
     conversations,
     setConversations,
     projects,
+    loadOlderConversations,
     loadOlderProjectConversations,
     total: conversationTotal,
     cwdOptions: conversationCWDOptions,
@@ -1993,6 +1994,7 @@ const ChatPage: React.FC = () => {
               onForkConversation={handleForkConversation}
               onNewChatFromConversation={handleStartFreshChat}
               onHide={handleSidebarToggle}
+              onLoadOlderChats={loadOlderConversations}
               onLoadOlderProjectChats={(projectId) => void loadOlderProjectConversations(projectId)}
               onNewChat={handleNewChat}
               onNewChatWith={startNewChat}
