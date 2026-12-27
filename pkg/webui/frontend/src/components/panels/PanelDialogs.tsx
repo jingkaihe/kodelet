@@ -226,7 +226,7 @@ export const UploadPanelDialog = ({ project, onClose }: UploadPanelDialogProps) 
           label="External sites to use"
           note="Optional. Sites the panel loads libraries or data from, separated by commas. You are asked to allow them when you open the panel."
           onChange={setSites}
-          placeholder="e.g. cdn.jsdelivr.net, unpkg.com"
+          placeholder="cdn.jsdelivr.net,unpkg.com"
           testId="panel-sites-input"
           value={sites}
         />
