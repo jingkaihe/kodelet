@@ -99,6 +99,10 @@ export const ProjectData: Story = {
   ],
 };
 
+export const AddPanel: Story = {
+  args: { request: { kind: 'upload-panel', project: sampleProjects[0] } },
+};
+
 export const AddToProject: Story = {
   args: { request: { kind: 'assign', conversation: sampleConversations[2] } },
 };

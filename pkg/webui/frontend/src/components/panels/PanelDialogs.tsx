@@ -224,8 +224,9 @@ export const UploadPanelDialog = ({ project, onClose }: UploadPanelDialogProps) 
         </label>
         <SettingsTextField
           label="Sites it uses"
-          note="Optional. HTTPS hosts such as cdn.jsdelivr.net. You are asked to allow them when you open the panel."
+          note="Optional. Separate sites with commas. You are asked to allow them when you open the panel."
           onChange={setSites}
+          placeholder="cdn.jsdelivr.net, unpkg.com"
           testId="panel-sites-input"
           value={sites}
         />
