@@ -1,12 +1,18 @@
 import {
   ChevronDown,
   ChevronRight,
+  CornerDownRight,
+  Ellipsis,
+  Folder,
+  FolderPlus,
   Info,
   Keyboard,
+  Layers,
   LogOut,
   PanelLeft,
   Plus,
   Search,
+  Settings,
   Settings2,
   SquarePen,
   X,
@@ -23,6 +29,9 @@ import type { ProjectDialogRequest } from './ProjectDialogs';
 
 const DEFAULT_VISIBLE_CONVERSATIONS_PER_GROUP = 10;
 const VISIBLE_CONVERSATIONS_STEP = 10;
+const NEW_CHAT_SHORTCUT = globalThis.navigator?.platform?.startsWith('Mac')
+  ? '⇧⌘O'
+  : 'Ctrl+Shift+O';
 
 interface ChatSidebarProps {
   authPrincipal?: AuthPrincipal | null;
@@ -58,6 +67,7 @@ interface ChatSidebarCollapsedRailProps {
   inert?: boolean;
   searchActive?: boolean;
   onNewChat: () => void;
+  onNewProject: () => void;
   onOpen: () => void;
   onSearch: () => void;
 }
@@ -86,6 +96,7 @@ export const ChatSidebarCollapsedRail: React.FC<ChatSidebarCollapsedRailProps> =
   inert = false,
   searchActive = false,
   onNewChat,
+  onNewProject,
   onOpen,
   onSearch,
 }) => (
@@ -104,7 +115,6 @@ export const ChatSidebarCollapsedRail: React.FC<ChatSidebarCollapsedRailProps> =
       >
         <PanelLeft aria-hidden="true" className="h-4 w-4" strokeWidth={1.9} />
       </button>
-      <ThemePicker />
       <button
         aria-controls="conversation-search-dialog"
         aria-expanded={searchActive}
@@ -122,6 +132,7 @@ export const ChatSidebarCollapsedRail: React.FC<ChatSidebarCollapsedRailProps> =
         <Search aria-hidden="true" className="h-4 w-4" strokeWidth={1.9} />
       </button>
       <button
+        aria-keyshortcuts="Control+Shift+O Meta+Shift+O"
         aria-label="New chat"
         className="sidebar-toggle-button sidebar-collapsed-action"
         data-testid="sidebar-collapsed-new-chat"
@@ -132,6 +143,17 @@ export const ChatSidebarCollapsedRail: React.FC<ChatSidebarCollapsedRailProps> =
       >
         <SquarePen aria-hidden="true" className="h-4 w-4" strokeWidth={1.75} />
       </button>
+      <button
+        aria-label="New project"
+        className="sidebar-toggle-button sidebar-collapsed-action"
+        disabled={disabled}
+        onClick={onNewProject}
+        title="New project"
+        type="button"
+      >
+        <FolderPlus aria-hidden="true" className="h-4 w-4" strokeWidth={1.75} />
+      </button>
+      <ThemePicker />
     </div>
   </div>
 );
@@ -424,8 +446,6 @@ interface ConversationTreeNode {
 type SidebarConversation = Conversation & {
   depth: number;
   parentId: string;
-  isLastChild: boolean;
-  ancestorGuides: boolean[];
 };
 
 interface ConversationGroup {
@@ -553,25 +573,17 @@ export const groupConversations = (
     }
     group.latestActivity = Math.max(group.latestActivity, root.latestActivity);
 
-    const stack = [{ node: root, depth: 0, isLastChild: true, ancestorGuides: [] as boolean[] }];
+    const stack = [{ node: root, depth: 0 }];
     while (stack.length) {
-      const { node, depth, isLastChild, ancestorGuides } = stack[stack.length - 1];
+      const { node, depth } = stack[stack.length - 1];
       stack.pop();
       group.conversations.push({
         ...node.conversation,
         depth,
         parentId: node.parentId,
-        isLastChild,
-        ancestorGuides,
       });
-      const childGuides = depth ? [...ancestorGuides, !isLastChild].slice(-5) : [];
       for (let index = node.children.length - 1; index >= 0; index--) {
-        stack.push({
-          node: node.children[index],
-          depth: depth + 1,
-          isLastChild: index === node.children.length - 1,
-          ancestorGuides: childGuides,
-        });
+        stack.push({ node: node.children[index], depth: depth + 1 });
       }
     }
   }
@@ -614,6 +626,37 @@ interface SidebarMenuItem {
   onSelect: () => void;
 }
 
+// A stable ref reveals selections made via tabs and search, not on every poll.
+const revealSelection = (button: HTMLButtonElement | null) => {
+  button?.scrollIntoView?.({ block: 'nearest' });
+};
+
+const navigateMenu = (event: React.KeyboardEvent<HTMLDivElement>) => {
+  const items = Array.from(
+    event.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)')
+  );
+  const index = items.indexOf(document.activeElement as HTMLElement);
+  let next: number;
+  switch (event.key) {
+    case 'ArrowDown':
+      next = (index + 1) % items.length;
+      break;
+    case 'ArrowUp':
+      next = (index + items.length - 1) % items.length;
+      break;
+    case 'Home':
+      next = 0;
+      break;
+    case 'End':
+      next = items.length - 1;
+      break;
+    default:
+      return;
+  }
+  event.preventDefault();
+  items[next]?.focus();
+};
+
 const ChatSidebar: React.FC<ChatSidebarProps> = ({
   authPrincipal,
   conversations,
@@ -646,10 +689,32 @@ const ChatSidebar: React.FC<ChatSidebarProps> = ({
   const menuRef = React.useRef<HTMLDivElement | null>(null);
   const accountMenuRef = React.useRef<HTMLDivElement | null>(null);
 
+  React.useLayoutEffect(() => {
+    if (!openMenu && !accountMenuOpen) return;
+    const row = openMenu ? menuRef.current : accountMenuRef.current;
+    const menu = row?.querySelector<HTMLElement>('[role="menu"]');
+    if (!row || !menu) return;
+
+    // The list clips overflow. Open towards the roomier side near its bottom edge.
+    const list = row.closest('.conversation-list');
+    if (list) {
+      const bounds = list.getBoundingClientRect();
+      const anchor = row.getBoundingClientRect();
+      const above = anchor.top - bounds.top;
+      const below = bounds.bottom - anchor.bottom;
+      const opensAbove = below < menu.offsetHeight && above > below;
+      menu.classList.toggle('opens-above', opensAbove);
+      menu.style.maxHeight = `${opensAbove ? above : below}px`;
+    }
+    menu
+      .querySelector<HTMLElement>('[role="menuitem"]:not(:disabled)')
+      ?.focus({ preventScroll: true });
+  }, [accountMenuOpen, openMenu]);
+
   React.useEffect(() => {
     if (!openMenu && !accountMenuOpen) return;
 
-    const handlePointerDown = (event: MouseEvent) => {
+    const dismissOutside = (event: Event) => {
       if (openMenu && !menuRef.current?.contains(event.target as Node)) {
         setOpenMenu(null);
       }
@@ -659,16 +724,20 @@ const ChatSidebar: React.FC<ChatSidebarProps> = ({
     };
     const handleEscape = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        const row = openMenu ? menuRef.current : accountMenuRef.current;
+        row?.querySelector<HTMLElement>('[aria-haspopup="menu"]')?.focus();
         setOpenMenu(null);
         setAccountMenuOpen(false);
       }
     };
 
-    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('pointerdown', dismissOutside);
+    document.addEventListener('focusin', dismissOutside);
     document.addEventListener('keydown', handleEscape);
 
     return () => {
-      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('pointerdown', dismissOutside);
+      document.removeEventListener('focusin', dismissOutside);
       document.removeEventListener('keydown', handleEscape);
     };
   }, [openMenu, accountMenuOpen]);
@@ -679,6 +748,11 @@ const ChatSidebar: React.FC<ChatSidebarProps> = ({
   );
   const projectGroups = groupedConversations.filter((group) => group.project);
   const folderGroups = groupedConversations.filter((group) => !group.project);
+  // Only repeat paths inline when the folder names alone are ambiguous.
+  const folderCounts = new Map<string, number>();
+  for (const group of folderGroups) {
+    folderCounts.set(group.title, (folderCounts.get(group.title) ?? 0) + 1);
+  }
   // The most recently used group starts open.
   const defaultGroupKey = [...groupedConversations].sort(byLatestActivity)[0]?.key;
 
@@ -733,7 +807,8 @@ const ChatSidebar: React.FC<ChatSidebarProps> = ({
     onOpen ? (
       <button
         aria-haspopup="dialog"
-        className="sidebar-account-menu-item"
+        aria-label={label}
+        className={account ? 'sidebar-account-menu-item' : 'sidebar-toggle-button'}
         data-testid={`sidebar-${id}`}
         key={id}
         onClick={() => {
@@ -741,13 +816,21 @@ const ChatSidebar: React.FC<ChatSidebarProps> = ({
           onOpen();
         }}
         role={account ? 'menuitem' : undefined}
+        title={account ? undefined : label}
         type="button"
       >
         <Icon aria-hidden="true" className="h-4 w-4" strokeWidth={1.8} />
-        <span>{label}</span>
+        {account ? <span>{label}</span> : null}
       </button>
     ) : null
   );
+
+  const openContextMenu = (event: React.MouseEvent, key: string) => {
+    if (disabled) return;
+    event.preventDefault();
+    setAccountMenuOpen(false);
+    setOpenMenu(key);
+  };
 
   const renderActions = (key: string, name: string, items: SidebarMenuItem[]) => (
     <div className="conversation-actions">
@@ -763,11 +846,16 @@ const ChatSidebar: React.FC<ChatSidebarProps> = ({
         }}
         type="button"
       >
-        <span className="conversation-link-more">•••</span>
+        <Ellipsis aria-hidden="true" size={16} />
       </button>
 
       {openMenu === key ? (
-        <div className="conversation-action-menu" role="menu">
+        <div
+          aria-label={`More actions for ${name}`}
+          className="conversation-action-menu"
+          onKeyDown={navigateMenu}
+          role="menu"
+        >
           {items.map(({ label, danger, disabled: itemDisabled, onSelect }) => (
             <button
               className={cn('conversation-action-menu-item', danger && 'danger')}
@@ -870,29 +958,25 @@ const ChatSidebar: React.FC<ChatSidebarProps> = ({
         )}
         ref={isMenuOpen ? menuRef : undefined}
       >
-        {conversation.depth > 0 ? (
-          <span aria-hidden="true" className="conversation-tree-guide">
-            {conversation.ancestorGuides.map((continued, index) => (
-              <span
-                // biome-ignore lint/suspicious/noArrayIndexKey: Each decorative guide represents a fixed ancestor depth, not a reorderable conversation.
-                key={index}
-                className={cn('conversation-ancestor', continued && 'continued')}
-              />
-            ))}
-            <span className={cn('conversation-branch', conversation.isLastChild && 'last-child')} />
-          </span>
-        ) : null}
         <button
+          aria-current={isActive ? 'page' : undefined}
+          aria-description={conversation.parentId ? `Child of ${conversation.parentId}` : undefined}
           className="conversation-link"
           disabled={disabled}
           onClick={() => {
             setOpenMenu(null);
             onSelectConversation(conversation.id);
           }}
-          title={conversation.parentId ? `Child of ${conversation.parentId}` : undefined}
+          onContextMenu={(event) => openContextMenu(event, conversation.id)}
+          ref={isActive ? revealSelection : undefined}
+          style={{ '--chat-depth': Math.min(conversation.depth, 4) } as React.CSSProperties}
+          title={preview}
           type="button"
         >
-          <span className="conversation-link-title">{truncateText(preview, 80)}</span>
+          {conversation.depth > 0 ? (
+            <CornerDownRight aria-hidden="true" className="conversation-child-arrow" size={12} />
+          ) : null}
+          <span className="conversation-link-title">{preview}</span>
           {conversation.parentId && conversation.depth === 0 ? (
             <span
               className="conversation-orphan-label"
@@ -937,22 +1021,28 @@ const ChatSidebar: React.FC<ChatSidebarProps> = ({
     const canLoadOlder = !canShowMore && total > group.conversations.length;
     const menu = groupMenuItems(group);
     const isMenuOpen = openMenu === group.key;
+    const GroupIcon = group.project ? Layers : Folder;
+    const showPath = !group.project && (folderCounts.get(group.title) ?? 0) > 1;
+    const count = `${total} ${total === 1 ? 'chat' : 'chats'}`;
 
     return (
       <section className="conversation-group" key={group.key}>
         <div
-          className={cn('conversation-link-row', isMenuOpen && 'menu-open')}
+          className={cn('conversation-group-row', isMenuOpen && 'menu-open')}
           ref={isMenuOpen ? menuRef : undefined}
         >
           <button
             aria-expanded={isExpanded}
-            className="conversation-group-header min-w-0 flex-1"
-            onClick={() =>
+            className="conversation-group-header"
+            onClick={() => {
+              setOpenMenu(null);
               setExpandedGroups((currentState) => ({
                 ...currentState,
                 [group.key]: !isExpanded,
-              }))
-            }
+              }));
+            }}
+            onContextMenu={menu.length ? (event) => openContextMenu(event, group.key) : undefined}
+            title={`${group.path || group.title} · ${count}`}
             type="button"
           >
             <span className="conversation-group-chevron" aria-hidden="true">
@@ -961,11 +1051,20 @@ const ChatSidebar: React.FC<ChatSidebarProps> = ({
                 strokeWidth={1.9}
               />
             </span>
-            <span className="conversation-group-labels" title={group.path || group.title}>
-              <span className="conversation-group-title">{group.title}</span>
-              {group.path ? <span className="conversation-group-path">{group.path}</span> : null}
-            </span>
-            <span className="conversation-group-count">{total}</span>
+            <GroupIcon
+              aria-hidden="true"
+              className="conversation-group-icon"
+              size={15}
+              strokeWidth={1.6}
+            />
+            <span className="conversation-group-title">{group.title}</span>
+            {group.path ? (
+              <span className={showPath ? 'conversation-group-context' : 'sr-only'}>
+                {' '}
+                {group.path}
+              </span>
+            ) : null}
+            <span className="sr-only"> {count}</span>
           </button>
           {menu.length > 0 ? renderActions(group.key, group.title, menu) : null}
         </div>
@@ -973,7 +1072,7 @@ const ChatSidebar: React.FC<ChatSidebarProps> = ({
         {isExpanded ? (
           <div className="conversation-group-list">
             {group.project && total === 0 ? (
-              <p className="m-0 px-2 py-1.5 text-xs text-[var(--kodelet-muted)]">No chats yet.</p>
+              <p className="conversation-group-empty">No chats yet.</p>
             ) : null}
             {group.conversations.slice(0, visibleCount).map(renderConversation)}
 
@@ -1034,7 +1133,7 @@ const ChatSidebar: React.FC<ChatSidebarProps> = ({
   };
 
   return (
-    <aside className="chat-sidebar-surface relative flex h-full flex-col overflow-visible border-b border-kodelet-dark/[0.08] px-4 py-4 lg:border-b-0">
+    <aside className="chat-sidebar-surface relative flex h-full flex-col">
       <div className="sidebar-header">
         <KodeletBrand label="Kodelet conversations" />
 
@@ -1070,6 +1169,7 @@ const ChatSidebar: React.FC<ChatSidebarProps> = ({
 
       <div className="flex min-h-0 flex-1 flex-col">
         <button
+          aria-keyshortcuts="Control+Shift+O Meta+Shift+O"
           className="sidebar-action-link"
           data-testid="sidebar-new-chat-button"
           disabled={disabled}
@@ -1078,9 +1178,12 @@ const ChatSidebar: React.FC<ChatSidebarProps> = ({
         >
           <SquarePen aria-hidden="true" className="sidebar-action-icon" strokeWidth={1.9} />
           <span className="sidebar-action-label">New chat</span>
+          <span className="sidebar-key-hint" aria-hidden="true">
+            {NEW_CHAT_SHORTCUT}
+          </span>
         </button>
 
-        <div aria-busy={loading} className="conversation-list min-h-0 flex-1 overflow-y-auto pr-1">
+        <div aria-busy={loading} className="conversation-list min-h-0 flex-1 overflow-y-auto">
           <div className="sidebar-section-header">
             <h2 className="sidebar-section-title">Projects</h2>
             <button
@@ -1103,14 +1206,10 @@ const ChatSidebar: React.FC<ChatSidebarProps> = ({
             </h2>
           ) : null}
           {conversations.length === 0 && !showLoadingState ? (
-            <div className="px-2 py-2 text-sm text-kodelet-dark/65">
-              No saved conversations yet.
-            </div>
+            <div className="conversation-list-message">No saved conversations yet.</div>
           ) : null}
 
-          {showLoadingState ? (
-            <div className="px-2 py-2 text-sm text-kodelet-dark/65">Loading…</div>
-          ) : null}
+          {showLoadingState ? <div className="conversation-list-message">Loading…</div> : null}
 
           {folderGroups.map(renderGroup)}
           {onLoadOlderChats ? (
@@ -1133,6 +1232,7 @@ const ChatSidebar: React.FC<ChatSidebarProps> = ({
               aria-label="Account options"
               className="sidebar-account-menu"
               data-testid="sidebar-account-menu"
+              onKeyDown={navigateMenu}
               role="menu"
             >
               {canManageProviders ? (
@@ -1179,6 +1279,12 @@ const ChatSidebar: React.FC<ChatSidebarProps> = ({
               {account.initials}
             </span>
             <span className="sidebar-account-name">{account.shortName}</span>
+            <Settings
+              aria-hidden="true"
+              className="sidebar-account-settings"
+              size={16}
+              strokeWidth={1.8}
+            />
           </button>
         </div>
       ) : onOpenAbout || onOpenShortcuts ? (

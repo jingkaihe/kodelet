@@ -51,6 +51,8 @@ const meta = {
     onHide: fn(),
     onNewChat: fn(),
     onOpenAbout: fn(),
+    onOpenShortcuts: fn(),
+    onOpenProviderSettings: fn(),
     onSearch: fn(),
     onSelectConversation: fn(),
     searchActive: false,
@@ -110,6 +112,7 @@ export const Projects: Story = {
   args: {
     activeConversationId: 'apple-pay',
     conversations: sampleProjectConversations,
+    onLoadOlderChats: fn(),
     projects: sampleProjects,
     runners: sampleRunners,
   },
@@ -211,6 +214,7 @@ export const CollapsedRail: Story = {
     <ChatSidebarCollapsedRail
       disabled={args.disabled}
       onNewChat={args.onNewChat}
+      onNewProject={() => args.onProjectDialog({ kind: 'create' })}
       onOpen={() => args.onHide?.()}
       onSearch={args.onSearch}
       searchActive={true}

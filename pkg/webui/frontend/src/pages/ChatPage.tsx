@@ -2030,6 +2030,7 @@ const ChatPage: React.FC = () => {
             <ChatSidebarCollapsedRail
               inert={workspaceOverlayOpen}
               onNewChat={handleNewChat}
+              onNewProject={() => setProjectDialog({ kind: 'create' })}
               onOpen={handleSidebarToggle}
               onSearch={handleOpenSidebarSearch}
               searchActive={sidebarSearchOpen}

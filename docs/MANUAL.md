@@ -284,6 +284,8 @@ Start the browser-based chat UI with:
 kodelet serve
 ```
 
+The sidebar groups chats by project or working directory. Open a chat's **•••** menu or right-click its title for actions. Choose **Load older chats** below the folders to include earlier conversations. The keyboard and info icons at the bottom open keyboard shortcuts and About. When signed in with OIDC, open the account menu there for the same options and to sign out.
+
 By default, `kodelet serve` uses token authentication and generates separate browser/API and runner tokens when they are not supplied. A generated browser token is not printed for loopback servers; run `kodelet server url [--open]` to get the `?token=...` address, which stores the token in an HTTP-only cookie. Non-loopback servers still print it at startup. To use a stable browser/API token:
 
 ```bash

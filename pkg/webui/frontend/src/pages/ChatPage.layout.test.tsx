@@ -132,6 +132,15 @@ describe('ChatPage layout and accessibility', () => {
     expect(screen.getByTestId('new-chat-dialog')).toBeInTheDocument();
   });
 
+  it('starts a project from the collapsed rail without expanding the sidebar', async () => {
+    await renderChatWithRunner();
+    fireEvent.click(screen.getByTestId('sidebar-hide-button'));
+    const rail = within(screen.getByTestId('sidebar-collapsed-rail'));
+    fireEvent.click(rail.getByRole('button', { name: 'New project' }));
+    expect(await screen.findByRole('textbox', { name: 'Name' })).toBeVisible();
+    expect(screen.queryByTestId('chat-sidebar-shell')).not.toBeInTheDocument();
+  });
+
   it.each([
     'ctrlKey',
     'metaKey',

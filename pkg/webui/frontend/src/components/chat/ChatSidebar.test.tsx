@@ -184,10 +184,13 @@ describe('ChatSidebar hierarchy', () => {
     expect(child).toHaveAttribute('data-depth', '1');
     expect(child).toHaveClass('active', 'is-child');
     expect(screen.getByTestId('conversation-row-parent')).not.toHaveClass('is-child');
-    expect(child.querySelector('.conversation-branch')).toHaveClass('last-child');
+    expect(child.querySelector('.conversation-child-arrow')).toHaveAttribute('aria-hidden', 'true');
     const indicator = within(child).getByTestId('conversation-running-indicator-child');
     expect(indicator.querySelector('.spinner-glyph')).toHaveTextContent('⣾');
-    fireEvent.click(within(child).getByRole('button', { name: /^child ?Running$/ }));
+    const select = within(child).getByRole('button', { name: /^child ?Running$/ });
+    expect(select).toHaveAttribute('aria-current', 'page');
+    expect(select).toHaveAccessibleDescription('Child of parent');
+    fireEvent.click(select);
     expect(props.onSelectConversation).toHaveBeenCalledWith('child');
     fireEvent.click(within(child).getByRole('button', { name: 'More actions for child' }));
     expect(screen.getByRole('menuitem', { name: 'Delete' })).toBeDisabled();
@@ -196,6 +199,36 @@ describe('ChatSidebar hierarchy', () => {
     expect(
       within(screen.getByTestId('conversation-row-orphan')).getByText('Child')
     ).toBeInTheDocument();
+  });
+
+  it('keeps deep chats readable without changing their depth or truncating their accessible title', () => {
+    const conversations = Array.from({ length: 7 }, (_, i) =>
+      conversation(`chat-${i}`, i ? `chat-${i - 1}` : undefined)
+    );
+    const summary = 'A long conversation title '.repeat(6).trim();
+    conversations[6].summary = summary;
+    renderSidebar({ conversations });
+    const deep = screen.getByRole('button', { name: summary });
+    expect(deep).toHaveAttribute('title', summary);
+    expect(deep.style.getPropertyValue('--chat-depth')).toBe('4');
+    expect(screen.getByTestId('conversation-row-chat-6')).toHaveAttribute('data-depth', '6');
+  });
+
+  it('opens the same actions on right click without selecting the chat and skips disabled actions', async () => {
+    const user = userEvent.setup();
+    const props = sidebarProps();
+    render(
+      <ChatSidebar {...props} conversations={[{ ...conversation('work'), isRunning: true }]} />
+    );
+    fireEvent.contextMenu(screen.getByText('work'));
+    const copy = screen.getByRole('menuitem', { name: 'Copy' });
+    expect(copy).toHaveFocus();
+    await user.keyboard('{ArrowDown}');
+    expect(copy).toHaveFocus();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'More actions for work' })).toHaveFocus();
+    expect(props.onSelectConversation).not.toHaveBeenCalled();
   });
 
   it('keeps whole trees together at Show more boundaries and reveals active descendants', () => {
@@ -239,6 +272,40 @@ describe('ChatSidebar projects', () => {
     fireEvent.click(menu);
     fireEvent.click(screen.getByRole('menuitem', { name }));
   };
+
+  it('keeps paths and counts accessible and distinguishes identical folder names across runners', () => {
+    renderProjects();
+    const project = screen.getByRole('button', { name: /^Webshop/ });
+    expect(project).toHaveAttribute(
+      'title',
+      'laptop · /home/jingkaihe/workspace/webshop · 4 chats'
+    );
+    expect(within(project).getByText('laptop · /home/jingkaihe/workspace/webshop')).toHaveClass(
+      'sr-only'
+    );
+    expect(within(project).getByText('4 chats')).toHaveClass('sr-only');
+    expect(project.querySelector('svg.lucide-layers')).toBeInTheDocument();
+    for (const runner of ['laptop', 'gpu-box']) {
+      const folder = screen.getByRole('button', { name: new RegExp(`^scripts.*${runner}`) });
+      expect(folder.querySelector('svg.lucide-folder')).toBeInTheDocument();
+      expect(within(folder).getByText(new RegExp(runner))).not.toHaveClass('sr-only');
+    }
+  });
+
+  it('navigates a project menu without toggling the project', async () => {
+    const user = userEvent.setup();
+    renderProjects();
+    const project = screen.getByRole('button', { name: /^Webshop/ });
+    fireEvent.contextMenu(project);
+    expect(screen.getByRole('menuitem', { name: 'New chat' })).toHaveFocus();
+    await user.keyboard('{ArrowUp}');
+    expect(screen.getByRole('menuitem', { name: 'Delete project' })).toHaveFocus();
+    await user.keyboard('{Home}{ArrowDown}');
+    expect(screen.getByRole('menuitem', { name: 'Project data' })).toHaveFocus();
+    await user.keyboard('{Escape}');
+    expect(project).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('button', { name: 'More actions for Webshop' })).toHaveFocus();
+  });
 
   it('offers project actions, and turns a folder into a project', () => {
     const props = renderProjects();
@@ -303,6 +370,30 @@ describe('ChatSidebar projects', () => {
 });
 
 describe('ChatSidebar account menu', () => {
+  it.each([
+    null,
+    { id: 'token', roles: ['admin'] },
+  ])('renders only two labelled icon controls without an OIDC identity: %j', (authPrincipal) => {
+    const onOpenShortcuts = vi.fn();
+    const onOpenAbout = vi.fn();
+    const { container } = renderSidebar({
+      authPrincipal,
+      onOpenShortcuts,
+      onOpenAbout,
+      onOpenProviderSettings: vi.fn(),
+    });
+    const footer = container.querySelector<HTMLElement>('.sidebar-account');
+    expect(footer?.textContent).toBe('');
+    const controls = within(footer as HTMLElement).getAllByRole('button');
+    expect(controls).toHaveLength(2);
+    expect(controls[0]).toHaveAccessibleName('Keyboard shortcuts');
+    expect(controls[1]).toHaveAccessibleName('About Kodelet');
+    for (const button of controls) fireEvent.click(button);
+    expect(onOpenShortcuts).toHaveBeenCalledOnce();
+    expect(onOpenAbout).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+  });
+
   it('only renders the account control for an OIDC principal', () => {
     const { rerender } = renderSidebar();
 
@@ -331,6 +422,7 @@ describe('ChatSidebar account menu', () => {
     });
     expect(within(accountButton).getByText('JH')).toBeInTheDocument();
     expect(within(accountButton).getByText('J He')).toBeInTheDocument();
+    expect(accountButton.querySelector('svg.lucide-settings')).toBeInTheDocument();
 
     await user.click(accountButton);
 
