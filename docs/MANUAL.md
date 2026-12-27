@@ -745,51 +745,36 @@ Moves support legacy history and offline runners, preserving history, usage, mod
 
 ### Projects
 
-A project groups conversations and supplies defaults for new ones: a runner, a folder, a model profile, and a runner profile. The defaults are not limits. Any setting can be changed when a conversation starts, so one project can hold work from several folders, Git worktrees, and machines. Existing conversations keep the settings they started with.
+A project groups conversations and supplies defaults for new ones: a runner, a folder, a model profile, and a runner profile. You can change any of them when you start a conversation.
 
 ```bash
-kodelet project create webshop                   # uses your current directory with the default local runner
+kodelet project create webshop                           # uses your current directory
 kodelet project create webshop --include-conversations   # also add the folder's existing conversations
-kodelet project create webshop --runner RUNNER --cwd /srv/webshop --profile openai --runner-profile workspace
 kodelet project list
-kodelet project show webshop
 kodelet project update webshop --name shop --cwd /srv/shop
-kodelet project update shop --profile ""         # clear a default
-kodelet project delete shop                      # deletes its data and panels, keeps its conversations
+kodelet project delete shop                              # keeps its conversations
 
 kodelet run --project webshop "fix the basket total"
 kodelet chat --project webshop
 ```
 
-Name a project by its name, ID, or ID prefix. With `--project`, settings you leave out come from the project, then from the server; `--runner`, `--cwd`, `--profile`, and `--runner-profile` override it. The project's folder replaces your current directory, unless the project has no default runner. Its folder and runner profile belong to its runner, so choosing another runner does not use them. `--project` applies only to new conversations and cannot be combined with `--resume` or `--follow`.
+`--runner`, `--cwd`, `--profile`, and `--runner-profile` override the project's defaults. `--project` applies only to new conversations, so it cannot be combined with `--resume` or `--follow`.
 
-The Web UI sidebar lists projects first, then other chats by runner and folder. Use the **+** beside **Projects** or a folder's menu to create one, a project's menu to start a chat, change its defaults, or delete it, and a chat's menu to move it to another project. The new chat dialog can also choose a project.
-
-Forks and subagents join the project of the conversation they came from, and moving a conversation moves its subagents' conversations too. Otherwise a conversation joins a project only when you ask. Deleting a project never deletes conversations, and waits until none of them is running. All signed-in users share projects, as they do conversations.
+In the Web UI, use the **+** beside **Projects** to create one, a project's menu to manage it, and a chat's menu to move the chat into it. All signed-in users share projects.
 
 #### Project data
 
-A project can keep shared data, such as tasks or decisions, that every agent and user in it sees. Ask for it in a chat that belongs to the project: "keep a task list for this project", or "record why we chose this library". Later chats find it by themselves, including chats in other folders and on other runners, because the server stores it rather than the workspace.
+Agents in a project can keep shared data, such as tasks or decisions, that later chats find by themselves. Just ask: "keep a task list for this project".
 
-Data is kept as JSON items in named collections. The agent that creates a collection also describes what its items mean, which is how other agents know how to use it. When two of them change the same item, the second is told and must take the first change into account; nothing is overwritten silently.
-
-To see or fix the data in the Web UI, choose **Project data** in the project's menu. **Undo** reverses one request as a whole, however many items it changed, and leaves alone anything that changed since. Open an item to restore one earlier value. Earlier values are kept for 30 days, up to 50 for each item. A deleted collection can be brought back for 30 days. Deleting the project deletes its data and panels for good.
-
-Agents use the tools `project_data_describe`, `project_data_get`, `project_data_apply` and `project_data_delete`, which only conversations in a project have. A collection holds up to 1,000 items of 64 KiB each, and a project 20 collections and 10 MiB. Every agent in a project can read and change all of its data, so treat a project as one shared space.
+Choose **Project data** in the project's menu to see the data, undo a change, or restore an earlier value, for up to 30 days. Deleting the project deletes its data and panels for good.
 
 #### Panels
 
-A panel is a web page saved to a project, such as a board, a chart or a timeline, that shows and changes the project's data. Ask for one in a project's chat: "make a board of our tasks", and later "add due dates". The agent writes the page, tries it in the runner's Chrome, looks at a screenshot, and publishes it. You can also choose **Add panel from file** in the project's menu.
+A panel is a web page that shows and changes the project's data, such as a board, a chart or a timeline. Ask for one in a chat ("make a board of our tasks"), or choose **Add panel from file** in the project's menu. With a [runner browser](#runner-browser), agents also try a panel before they publish it.
 
-Panels appear as icons beside every chat in the project, below the terminal, changes and browser, and work while the runner is offline. Each also has a page of its own, at `/projects/ID/panels/NAME`, to open in another tab or share with someone who can sign in. Add `?item=ID` to point at one item. What you change in a panel is seen at once by agents, other panels and other users, and the other way round.
+Panels appear as icons beside every chat in the project, and each can open on a page of its own. A panel's settings rename, reorder or delete it, or bring back an earlier version.
 
-The controls above a panel are Kodelet's, and the panel cannot change them. **Panel settings** renames, reorders and deletes a panel, and restores an earlier version: the newest 20 of each panel are kept, within 100 MiB for a project. An open panel offers to reload when there is a new version. After a panel deletes something, **Undo** stays for ten seconds, and later you can undo it in **Project data**.
-
-An agent wrote the page and may have read hostile text, so it runs in a sandbox. It cannot reach your sign-in, chats, files or other projects, and it has no ordinary access to websites. If a panel needs a site, for example to load a chart library, Kodelet names it and asks you first, and an agent cannot answer for you. **Allow a site only if you would let it see the project's data.** Later versions of the panel can use it too, until you stop allowing it in the panel's settings. Kodelet also asks before a panel opens a link, deletes more than ten items in ten seconds, or changes more than 120 in a minute.
-
-The sandbox is strong protection for your account, but not a guarantee for the project's data. In Chrome and Safari a hostile panel could still send that data out through WebRTC, which browsers do not let a page turn off. Do not keep passwords or other secrets as project data.
-
-Agents use the tools `panel_get`, `panel_check` and `panel_apply`. Subagents have only the data tools. `panel_check` needs a [runner browser](#runner-browser); without one it checks only the file, and the agent cannot see the result. A page can be 10 MiB, or 2 MiB compressed, and a project can have 20 panels.
+Panels run in a sandbox, without access to your account, chats or files. If one needs a website, for example to load a chart library, Kodelet asks you first: allow a site only if you would let it see the project's data. The sandbox cannot guarantee that a hostile panel never sends project data out, so do not keep passwords or other secrets there.
 
 ### Database Management
 
