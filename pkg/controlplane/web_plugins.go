@@ -5,6 +5,7 @@ import (
 	"mime"
 	"net/http"
 	"os"
+	"strings"
 
 	"github.com/gorilla/mux"
 	"github.com/jingkaihe/kodelet/pkg/webplugins"
@@ -31,6 +32,17 @@ func (s *Server) setupWebPluginRoutes(api *mux.Router) {
 	api.HandleFunc("/admin/web-plugins/{name}/disable", s.requireRole(RoleAdmin, s.handleWebPluginChange)).Methods("POST")
 }
 
+func (s *Server) webPluginServicesAllowed() bool {
+	return os.Getenv("KODELET_ALLOW_WEB_PLUGIN_SERVICES") == "1" && s.config.resolvedWebAuthMode() != WebAuthModeNone
+}
+
+// RoleAdmin is already required. A browser session must not authorize a service install.
+func serviceInstallAuthorized(r *http.Request) bool {
+	authorization, ok := explicitAuthorizationHeader(r)
+	scheme, token, _ := strings.Cut(authorization, " ")
+	return ok && strings.EqualFold(scheme, "Bearer") && token != "" && len(r.Header.Values("Origin")) == 0
+}
+
 func (s *Server) listWebPlugins(admin bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Cache-Control", "private, no-cache, no-store")
@@ -43,9 +55,10 @@ func (s *Server) listWebPlugins(admin bool) http.HandlerFunc {
 			s.writeJSONResponse(w, map[string]any{"plugins": installed})
 			return
 		}
+		servicesAllowed := s.webPluginServicesAllowed()
 		active := []webPluginDescriptor{}
 		for _, p := range installed {
-			if p.Enabled && (p.Service == nil || s.webPluginServicesAllowed()) {
+			if p.Enabled && (p.Service == nil || servicesAllowed) {
 				active = append(active, webPluginDescriptor{
 					Name: p.Name, APIVersion: p.APIVersion, Digest: p.Digest, Service: p.Service != nil,
 				})
@@ -69,31 +82,45 @@ func (s *Server) handleWebPluginBundle(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(data)
 }
 
-func (s *Server) handleWebPluginChange(w http.ResponseWriter, r *http.Request) {
-	// Prevent cross-origin HTML forms from submitting administrative changes.
+// Require JSON even for disable, which has no payload, to exclude HTML forms.
+func (s *Server) requireWebPluginJSON(w http.ResponseWriter, r *http.Request) bool {
 	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || mediaType != "application/json" {
 		s.writeErrorResponse(w, http.StatusUnsupportedMediaType, "expected application/json", nil)
+		return false
+	}
+	return true
+}
+
+func (s *Server) readWebPluginJSON(w http.ResponseWriter, r *http.Request, dst any, limit int64, invalid, oversized string) bool {
+	body := http.MaxBytesReader(w, r.Body, limit)
+	err := json.UnmarshalRead(body, dst, json.RejectUnknownMembers(true))
+	if err == nil {
+		return true
+	}
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		s.writeErrorResponse(w, http.StatusRequestEntityTooLarge, oversized, nil)
+	} else {
+		s.writeErrorResponse(w, http.StatusBadRequest, invalid, nil)
+	}
+	return false
+}
+
+func (s *Server) handleWebPluginChange(w http.ResponseWriter, r *http.Request) {
+	if !s.requireWebPluginJSON(w, r) {
 		return
 	}
 	var plugin webplugins.Installation
+	var err error
 	if name, disable := mux.Vars(r)["name"]; disable {
 		plugin, err = s.webPlugins.Disable(name)
 	} else {
 		var request webplugins.InstallRequest
-		body := http.MaxBytesReader(w, r.Body, maxWebPluginRequestBytes)
-		if err := json.UnmarshalRead(body, &request, json.RejectUnknownMembers(true)); err != nil {
-			var tooLarge *http.MaxBytesError
-			if errors.As(err, &tooLarge) {
-				s.writeErrorResponse(w, http.StatusRequestEntityTooLarge, "web plugin request exceeds 12 MiB", nil)
-			} else {
-				s.writeErrorResponse(w, http.StatusBadRequest, "invalid web plugin upload", nil)
-			}
+		if !s.readWebPluginJSON(w, r, &request, maxWebPluginRequestBytes, "invalid web plugin upload", "web plugin request exceeds 12 MiB") {
 			return
 		}
 		if request.Manifest.Service != nil {
-			// Even a trusted page in an administrator's browser must not be
-			// able to turn a cookie into permission to execute a server process.
 			if !s.webPluginServicesAllowed() {
 				s.writeErrorResponse(w, http.StatusForbidden, "plugin services require authenticated web access and KODELET_ALLOW_WEB_PLUGIN_SERVICES=1 on the daemon", nil)
 				return

@@ -16,6 +16,32 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func webPluginCLI(t *testing.T, server, token string, handle http.HandlerFunc) func(...string) (string, error) {
+	t.Helper()
+	transport := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = transport })
+	http.DefaultTransport = controlPlaneAuthRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+		assert.Equal(t, "example.test", r.URL.Host)
+		assert.Equal(t, "Bearer "+token, r.Header.Get("Authorization"))
+		if r.Body != nil {
+			defer r.Body.Close()
+			assert.Equal(t, "application/json", r.Header.Get("Content-Type"))
+		}
+		w := httptest.NewRecorder()
+		handle(w, r)
+		return w.Result(), nil
+	})
+	return func(args ...string) (string, error) {
+		cmd := newWebPluginCommand()
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetErr(io.Discard)
+		cmd.SetArgs(append(args, "--server", server, "--auth-token", token))
+		err := cmd.ExecuteContext(t.Context())
+		return out.String(), err
+	}
+}
+
 func TestWebPluginCommand(t *testing.T) {
 	command, _, err := rootCmd.Find([]string{"web-plugin", "install"})
 	require.NoError(t, err)
@@ -29,50 +55,29 @@ func TestWebPluginCommand(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "index.js"), []byte(source), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "ignored.txt"), []byte("not uploaded"), 0o600))
 
-	// Exercise the normal client, including base-path handling and auth, without
-	// making any network requests or relying on saved client configuration.
 	const api = "/base/api/admin/web-plugins"
 	digest := strings.Repeat("a", 64)
 	plugin := fmt.Sprintf(`{"name":"budget","apiVersion":1,"enabled":true,"digest":%q}`, digest)
 	var requests []string
-	transport := http.DefaultTransport
-	t.Cleanup(func() { http.DefaultTransport = transport })
-	http.DefaultTransport = controlPlaneAuthRoundTripFunc(func(r *http.Request) (*http.Response, error) {
-		assert.Equal(t, "example.test", r.URL.Host)
-		assert.Equal(t, "Bearer test-token", r.Header.Get("Authorization"))
+	run := webPluginCLI(t, "https://example.test/base", "test-token", func(w http.ResponseWriter, r *http.Request) {
 		key := r.Method + " " + r.URL.Path
 		requests = append(requests, key)
-		w := httptest.NewRecorder()
-		if r.Body != nil {
-			defer r.Body.Close()
-			assert.Equal(t, "application/json", r.Header.Get("Content-Type"))
-		}
 		switch key {
 		case "POST " + api:
 			data, err := io.ReadAll(r.Body)
 			require.NoError(t, err)
 			assert.JSONEq(t, fmt.Sprintf(`{"manifest":{"name":"budget","apiVersion":1},"trust":true,"bundle":%q}`,
 				base64.StdEncoding.EncodeToString([]byte(source))), string(data))
-			w.WriteString(plugin)
+			fmt.Fprint(w, plugin)
 		case "GET " + api:
 			fmt.Fprintf(w, `{"plugins":[%s,{"name":"other","apiVersion":1,"enabled":false,"digest":%q}]}`, plugin, digest)
 		case "POST " + api + "/budget/disable":
-			w.WriteString(strings.Replace(plugin, "true", "false", 1))
+			fmt.Fprint(w, strings.Replace(plugin, "true", "false", 1))
 		default:
 			w.WriteHeader(http.StatusForbidden)
-			w.WriteString(`{"error":"insufficient permissions"}`)
+			fmt.Fprint(w, `{"error":"insufficient permissions"}`)
 		}
-		return w.Result(), nil
 	})
-	run := func(args ...string) (string, error) {
-		cmd := newWebPluginCommand()
-		var out bytes.Buffer
-		cmd.SetOut(&out)
-		cmd.SetErr(io.Discard)
-		cmd.SetArgs(append(args, "--server", "https://example.test/base", "--auth-token", "test-token"))
-		err := cmd.ExecuteContext(t.Context())
-		return out.String(), err
-	}
 	for _, args := range [][]string{{"install", dir}, {"install", "--trust=false", dir}} {
 		_, err = run(args...)
 		require.ErrorContains(t, err, "--trust")
@@ -110,36 +115,21 @@ func TestWebPluginCommandService(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "index.js"), []byte("// UI"), 0o600))
 	const script = "// reviewed service £\r\n"
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "server.mjs"), []byte(script), 0o600))
-	transport := http.DefaultTransport
-	t.Cleanup(func() { http.DefaultTransport = transport })
 	var requests []string
-	http.DefaultTransport = controlPlaneAuthRoundTripFunc(func(r *http.Request) (*http.Response, error) {
-		assert.Equal(t, "Bearer admin-token", r.Header.Get("Authorization"))
+	run := webPluginCLI(t, "https://example.test", "admin-token", func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "/api/admin/web-plugins", r.URL.Path)
 		requests = append(requests, r.Method)
-		w := httptest.NewRecorder()
 		plugin := fmt.Sprintf(`{"name":"budget","apiVersion":1,"service":{"transport":"stdio","command":"private-command"},"enabled":true,"digest":%q}`, strings.Repeat("a", 64))
 		if r.Method == http.MethodPost {
-			defer r.Body.Close()
 			body, err := io.ReadAll(r.Body)
 			require.NoError(t, err)
 			assert.JSONEq(t, fmt.Sprintf(`{"manifest":%s,"trust":true,"trustService":true,"bundle":%q,"server":%q}`,
 				manifest, base64.StdEncoding.EncodeToString([]byte("// UI")), base64.StdEncoding.EncodeToString([]byte(script))), string(body))
-			w.WriteString(plugin)
+			fmt.Fprint(w, plugin)
 		} else {
 			fmt.Fprintf(w, `{"plugins":[%s]}`, plugin)
 		}
-		return w.Result(), nil
 	})
-	run := func(args ...string) (string, error) {
-		cmd := newWebPluginCommand()
-		var out bytes.Buffer
-		cmd.SetOut(&out)
-		cmd.SetErr(io.Discard)
-		cmd.SetArgs(append(args, "--server", "https://example.test", "--auth-token", "admin-token"))
-		err := cmd.ExecuteContext(t.Context())
-		return out.String(), err
-	}
 	help, err := run("install", "--help")
 	require.NoError(t, err)
 	for _, warning := range []string{"--trust-service", "KODELET_ALLOW_WEB_PLUGIN_SERVICES=1", "admin bearer token", "authenticated web mode"} {

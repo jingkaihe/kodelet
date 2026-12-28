@@ -3,10 +3,7 @@ package controlplane
 import (
 	"context"
 	"encoding/json"
-	jsonv2 "encoding/json/v2"
-	"mime"
 	"net/http"
-	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -15,19 +12,6 @@ import (
 	"github.com/jingkaihe/kodelet/pkg/webplugins"
 	"github.com/pkg/errors"
 )
-
-// Service code runs as the daemon user. Installing page code alone, or
-// accessing an unauthenticated development server, must not opt the host in.
-func (s *Server) webPluginServicesAllowed() bool {
-	return os.Getenv("KODELET_ALLOW_WEB_PLUGIN_SERVICES") == "1" && s.config.resolvedWebAuthMode() != WebAuthModeNone
-}
-
-// The middleware has already verified this credential and required RoleAdmin.
-func serviceInstallAuthorized(r *http.Request) bool {
-	authorization, ok := explicitAuthorizationHeader(r)
-	scheme, token, _ := strings.Cut(authorization, " ")
-	return ok && strings.EqualFold(scheme, "Bearer") && token != "" && len(r.Header.Values("Origin")) == 0
-}
 
 const maxWebPluginCallBytes = 1 << 20
 
@@ -39,9 +23,7 @@ type webPluginCall struct {
 	ProjectID string          `json:"projectId"`
 }
 
-// Only the method and its input cross from the browser. The daemon supplies
-// caller identity, checks project access just like GET /projects/{id}, and
-// selects a pinned service. No incoming HTTP headers or cookies are relayed.
+// Identity and project access come from the daemon, never the RPC payload.
 func (s *Server) handleWebPluginRPC(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -54,33 +36,21 @@ func (s *Server) handleWebPluginRPC(w http.ResponseWriter, r *http.Request) {
 		s.writeErrorResponse(w, http.StatusForbidden, "plugin calls require the same origin", nil)
 		return
 	}
-	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if err != nil || mediaType != "application/json" {
-		s.writeErrorResponse(w, http.StatusUnsupportedMediaType, "expected application/json", nil)
+	if !s.requireWebPluginJSON(w, r) {
 		return
 	}
 	var request webPluginCall
-	body := http.MaxBytesReader(w, r.Body, maxWebPluginCallBytes)
-	if err := jsonv2.UnmarshalRead(body, &request, jsonv2.RejectUnknownMembers(true)); err != nil {
-		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
-			s.writeErrorResponse(w, http.StatusRequestEntityTooLarge, "plugin call exceeds 1 MiB", nil)
-		} else {
-			s.writeErrorResponse(w, http.StatusBadRequest, "invalid plugin call", nil)
-		}
+	if !s.readWebPluginJSON(w, r, &request, maxWebPluginCallBytes, "invalid plugin call", "plugin call exceeds 1 MiB") {
 		return
 	}
 	if !pluginMethodName.MatchString(request.Method) || strings.HasPrefix(request.Method, "rpc.") {
 		s.writeErrorResponse(w, http.StatusBadRequest, "invalid plugin method", nil)
 		return
 	}
-	if request.Params == nil {
-		request.Params = json.RawMessage(`{}`)
-	}
 	vars := mux.Vars(r)
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
-	caller := webplugins.CallContext{UserID: principal.ID, Roles: principal.Roles, Plugin: vars["name"]}
+	caller := webplugins.CallContext{UserID: principal.ID, Roles: principal.Roles}
 	if request.ProjectID != "" {
 		project, err := s.projects.Get(ctx, request.ProjectID)
 		if err != nil {

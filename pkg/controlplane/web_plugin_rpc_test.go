@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gorilla/mux"
 	"github.com/jingkaihe/kodelet/pkg/projects"
 	"github.com/jingkaihe/kodelet/pkg/webplugins"
 	"github.com/stretchr/testify/assert"
@@ -18,10 +17,8 @@ import (
 )
 
 func TestWebPluginServiceAdmission(t *testing.T) {
-	t.Setenv("KODELET_BASE_PATH", t.TempDir())
 	t.Setenv("KODELET_ALLOW_WEB_PLUGIN_SERVICES", "")
-	server := &Server{router: mux.NewRouter(), config: &ServerConfig{AuthToken: "admin"}}
-	server.setupRoutes()
+	server := newWebPluginTestServer(t, &ServerConfig{AuthToken: "admin"})
 	install := func(check func(*http.Request), status int) {
 		t.Helper()
 		body := `{"trust":true,"trustService":true,"manifest":{"name":"worker","apiVersion":1,"service":{"transport":"stdio","command":"example-program","args":["private-argument"]}},"bundle":"Ly8="}`
@@ -31,9 +28,7 @@ func TestWebPluginServiceAdmission(t *testing.T) {
 		if check != nil {
 			check(r)
 		}
-		w := httptest.NewRecorder()
-		server.ServeHTTP(w, r)
-		require.Equal(t, status, w.Code, w.Body.String())
+		servePluginRequest(t, server, r, status)
 	}
 	install(nil, http.StatusForbidden)
 	t.Setenv("KODELET_ALLOW_WEB_PLUGIN_SERVICES", "1")
@@ -42,6 +37,7 @@ func TestWebPluginServiceAdmission(t *testing.T) {
 		r.AddCookie(&http.Cookie{Name: webUIAuthCookieName, Value: "admin"})
 	}, http.StatusForbidden)
 	install(func(r *http.Request) { r.Header.Set("Origin", "http://example.com") }, http.StatusForbidden)
+	install(func(r *http.Request) { r.Header.Set("Authorization", "Token admin") }, http.StatusForbidden)
 	server.config.WebAuthMode = WebAuthModeNone
 	install(nil, http.StatusForbidden)
 	server.config.WebAuthMode = WebAuthModeToken
@@ -49,10 +45,7 @@ func TestWebPluginServiceAdmission(t *testing.T) {
 	list := func() string {
 		r := httptest.NewRequest("GET", pluginAPI, nil)
 		r.Header.Set("Authorization", "Bearer admin")
-		w := httptest.NewRecorder()
-		server.ServeHTTP(w, r)
-		require.Equal(t, http.StatusOK, w.Code)
-		return w.Body.String()
+		return servePluginRequest(t, server, r, http.StatusOK).Body.String()
 	}
 	public := list()
 	assert.Contains(t, public, `"service":true`)
@@ -63,15 +56,8 @@ func TestWebPluginServiceAdmission(t *testing.T) {
 }
 
 func TestWebPluginServiceCalls(t *testing.T) {
-	t.Setenv("KODELET_BASE_PATH", t.TempDir())
 	t.Setenv("KODELET_ALLOW_WEB_PLUGIN_SERVICES", "1")
-	store, _ := newAuthStoreTest(t)
-	s := &Server{
-		router: mux.NewRouter(), projects: projects.NewStore(store.db), authStore: store,
-		config: &ServerConfig{WebAuthMode: WebAuthModeOIDC},
-	}
-	s.setupRoutes()
-	t.Cleanup(s.webPluginServices.Close)
+	s := newWebPluginTestServer(t, &ServerConfig{WebAuthMode: WebAuthModeOIDC})
 	project, err := s.projects.Create(t.Context(), projects.CreateRequest{Settings: projects.Settings{Name: "Sky"}})
 	require.NoError(t, err)
 	var calls atomic.Int32
@@ -114,21 +100,18 @@ func TestWebPluginServiceCalls(t *testing.T) {
 		r.Header.Set("Content-Type", "application/json")
 		r.Header.Set("Origin", "http://example.com")
 		if subject != "" {
-			token, csrf, err := store.CreateWebSession(t.Context(), "issuer", subject, "User", "", []string{string(RoleUser)}, time.Hour)
+			token, csrf, err := s.authStore.CreateWebSession(t.Context(), "issuer", subject, "User", "", []string{string(RoleUser)}, time.Hour)
 			require.NoError(t, err)
-			r.AddCookie(&http.Cookie{Name: webSessionCookieName, Value: token})
-			if subject != "missing-csrf" {
-				r.Header.Set(webCSRFHeaderName, csrf)
-				r.AddCookie(&http.Cookie{Name: webCSRFCookieName, Value: csrf})
+			if subject == "missing-csrf" {
+				r.AddCookie(&http.Cookie{Name: webSessionCookieName, Value: token})
+			} else {
+				addUserAuthSessionCookies(r, token, csrf)
 			}
 			if subject == "cross-origin" {
 				r.Header.Set("Origin", "http://example.com:1234")
 			}
 		}
-		w := httptest.NewRecorder()
-		s.ServeHTTP(w, r)
-		require.Equal(t, status, w.Code, w.Body.String())
-		return w.Body.String()
+		return servePluginRequest(t, s, r, status).Body.String()
 	}
 	const body = `{"method":"whoami"}`
 	call("", body, http.StatusUnauthorized)

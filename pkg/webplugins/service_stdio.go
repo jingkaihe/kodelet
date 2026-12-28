@@ -72,11 +72,8 @@ func (p *serviceProcess) readReplies(stdout *os.File) {
 	lines := bufio.NewScanner(stdout)
 	lines.Buffer(nil, maxServiceMessage+1)
 	lines.Split(func(data []byte, _ bool) (int, []byte, error) {
-		// Unlike ScanLines, never accept an unterminated response at EOF.
-		if i := bytes.IndexByte(data, '\n'); i >= 0 {
-			return i + 1, data[:i], nil
-		}
-		return 0, nil, nil
+		// EOF must not complete an unterminated response.
+		return bufio.ScanLines(data, false)
 	})
 	for lines.Scan() {
 		select {

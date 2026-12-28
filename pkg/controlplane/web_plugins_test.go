@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/gorilla/mux"
+	"github.com/jingkaihe/kodelet/pkg/projects"
 	"github.com/jingkaihe/kodelet/pkg/webplugins"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -26,19 +27,33 @@ func pluginUpload(name, bundle string) string {
 		name, base64.StdEncoding.EncodeToString([]byte(bundle)))
 }
 
-func TestWebPluginRoutes(t *testing.T) {
+func newWebPluginTestServer(t *testing.T, config *ServerConfig) *Server {
+	t.Helper()
 	t.Setenv("KODELET_BASE_PATH", t.TempDir())
-	store, _ := newAuthStoreTest(t)
-	server := &Server{
-		router:    mux.NewRouter(),
-		authStore: store,
-		config:    &ServerConfig{WebAuthMode: WebAuthModeOIDC, AuthToken: "test-admin"},
+	server := &Server{router: mux.NewRouter(), config: config}
+	if config.WebAuthMode == WebAuthModeOIDC {
+		server.authStore, _ = newAuthStoreTest(t)
+		server.projects = projects.NewStore(server.authStore.db)
 	}
 	server.setupRoutes()
-	token, csrf, err := store.CreateWebSession(t.Context(), "issuer", "subject", "User", "",
+	t.Cleanup(server.webPluginServices.Close)
+	return server
+}
+
+func servePluginRequest(t *testing.T, server *Server, r *http.Request, status int) *httptest.ResponseRecorder {
+	t.Helper()
+	w := httptest.NewRecorder()
+	server.ServeHTTP(w, r)
+	require.Equal(t, status, w.Code, "%s %s: %s", r.Method, r.URL.Path, w.Body)
+	return w
+}
+
+func TestWebPluginRoutes(t *testing.T) {
+	server := newWebPluginTestServer(t, &ServerConfig{WebAuthMode: WebAuthModeOIDC, AuthToken: "test-admin"})
+	token, csrf, err := server.authStore.CreateWebSession(t.Context(), "issuer", "subject", "User", "",
 		[]string{string(RoleUser), string(RoleRunnerAdmin)}, time.Hour)
 	require.NoError(t, err)
-	runnerOnly, _, err := store.CreateWebSession(t.Context(), "issuer", "runner-only", "Runner admin", "",
+	runnerOnly, _, err := server.authStore.CreateWebSession(t.Context(), "issuer", "runner-only", "Runner admin", "",
 		[]string{string(RoleRunnerAdmin)}, time.Hour)
 	require.NoError(t, err)
 	request := func(role, method, path, body string, status int) *httptest.ResponseRecorder {
@@ -51,14 +66,9 @@ func TestWebPluginRoutes(t *testing.T) {
 		case "runner-only":
 			r.AddCookie(&http.Cookie{Name: webSessionCookieName, Value: runnerOnly})
 		case "user":
-			r.AddCookie(&http.Cookie{Name: webSessionCookieName, Value: token})
-			r.AddCookie(&http.Cookie{Name: webCSRFCookieName, Value: csrf})
-			r.Header.Set(webCSRFHeaderName, csrf)
+			addUserAuthSessionCookies(r, token, csrf)
 		}
-		w := httptest.NewRecorder()
-		server.ServeHTTP(w, r)
-		require.Equal(t, status, w.Code, "%s %s %s: %s", role, method, path, w.Body)
-		return w
+		return servePluginRequest(t, server, r, status)
 	}
 	const source = "export const label = '£';\r\n// exact bytes\n"
 	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(source)))
@@ -121,17 +131,13 @@ func TestWebPluginRoutes(t *testing.T) {
 }
 
 func TestWebPluginUploadValidation(t *testing.T) {
-	t.Setenv("KODELET_BASE_PATH", t.TempDir())
-	server := &Server{router: mux.NewRouter(), config: &ServerConfig{AuthToken: "test-admin"}}
-	server.setupRoutes()
+	server := newWebPluginTestServer(t, &ServerConfig{AuthToken: "test-admin"})
 	post := func(body, contentType string, status int) {
 		t.Helper()
 		r := httptest.NewRequest("POST", adminPluginAPI, strings.NewReader(body))
 		r.Header.Set("Authorization", "Bearer test-admin")
 		r.Header.Set("Content-Type", contentType)
-		w := httptest.NewRecorder()
-		server.ServeHTTP(w, r)
-		assert.Equal(t, status, w.Code, w.Body.String())
+		servePluginRequest(t, server, r, status)
 	}
 	valid := pluginUpload("budget", "// OK")
 	for _, bad := range []string{

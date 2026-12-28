@@ -32,11 +32,7 @@ type Store struct {
 // Only the registry grants access to a bundle. Never discover plugins by
 // scanning directories, including after an interrupted install.
 type registry struct {
-	dir *os.File
-	registryData
-}
-
-type registryData struct {
+	dir     *os.File
 	Plugins []Installation `json:"plugins"`
 }
 
@@ -80,7 +76,7 @@ func (r *registry) load() error {
 	if err != nil {
 		return err
 	}
-	if err := json.Unmarshal(data, &r.registryData, json.RejectUnknownMembers(true), rejectNull); err != nil {
+	if err := json.Unmarshal(data, r, strictPluginJSON); err != nil {
 		return err
 	}
 	if r.Plugins == nil {
@@ -96,7 +92,7 @@ func (r *registry) load() error {
 }
 
 func (r *registry) save() error {
-	data, err := json.Marshal(r.registryData)
+	data, err := json.Marshal(r)
 	if err != nil {
 		return err
 	}

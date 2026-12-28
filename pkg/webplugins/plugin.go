@@ -28,13 +28,16 @@ var (
 	ErrBundleTooLarge = errors.New("index.js exceeds 4 MiB")
 	ErrServerTooLarge = errors.New("server.mjs exceeds 4 MiB")
 
-	// JSON null must not silently become a missing service or an empty argv entry.
-	rejectNull = json.WithUnmarshalers(json.UnmarshalFromFunc(func(d *jsontext.Decoder, _ any) error {
-		if d.PeekKind() == 'n' {
-			return errors.New("web plugin fields must not be null")
-		}
-		return stderrors.ErrUnsupported
-	}))
+	// Null must not become a missing service or an empty argv entry.
+	strictPluginJSON = json.JoinOptions(
+		json.RejectUnknownMembers(true),
+		json.WithUnmarshalers(json.UnmarshalFromFunc(func(d *jsontext.Decoder, _ any) error {
+			if d.PeekKind() == 'n' {
+				return errors.New("web plugin fields must not be null")
+			}
+			return stderrors.ErrUnsupported
+		})),
+	)
 )
 
 // InvalidError describes bad input without including any uploaded code.
@@ -61,7 +64,7 @@ func (s *ServiceConfig) UnmarshalJSON(data []byte) error {
 		Command   *string  `json:"command"`
 		Args      []string `json:"args"`
 	}
-	if err := json.Unmarshal(data, &wire, json.RejectUnknownMembers(true), rejectNull); err != nil {
+	if err := json.Unmarshal(data, &wire, strictPluginJSON); err != nil {
 		return err
 	}
 	if wire.Transport == "http" && wire.Command != nil {
@@ -91,7 +94,7 @@ type InstallRequest struct {
 
 func (r *InstallRequest) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 	type wire InstallRequest
-	return json.UnmarshalDecode(d, (*wire)(r), json.RejectUnknownMembers(true), rejectNull)
+	return json.UnmarshalDecode(d, (*wire)(r), strictPluginJSON)
 }
 
 // Plugin describes a version of a plugin. Service configuration is admin-only.
@@ -227,7 +230,7 @@ func ReadDirectoryWithService(path string, trust, trustService bool) (InstallReq
 		return InstallRequest{}, errors.Wrap(err, "cannot read plugin.json")
 	}
 	request := InstallRequest{Trust: trust, TrustService: trustService}
-	if err := json.Unmarshal(data, &request.Manifest, json.RejectUnknownMembers(true), rejectNull); err != nil {
+	if err := json.Unmarshal(data, &request.Manifest, strictPluginJSON); err != nil {
 		return InstallRequest{}, errors.Wrap(err, "invalid plugin.json")
 	}
 	if err := request.Manifest.validate(); err != nil {

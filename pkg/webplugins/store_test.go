@@ -22,11 +22,15 @@ func testUpload(name, source string) InstallRequest {
 	}
 }
 
-func TestWebPluginStoreFiles(t *testing.T) {
+func newTestStore(t *testing.T) (*Store, string) {
+	t.Helper()
 	base := t.TempDir()
 	t.Setenv("KODELET_BASE_PATH", base)
-	dir := filepath.Join(base, "web-plugins")
-	var store Store
+	return &Store{}, filepath.Join(base, "web-plugins")
+}
+
+func TestWebPluginStoreFiles(t *testing.T) {
+	store, dir := newTestStore(t)
 	request := testUpload("budget", "// original")
 	installed, err := store.Install(request)
 	require.NoError(t, err)
@@ -66,12 +70,9 @@ func TestWebPluginStoreFiles(t *testing.T) {
 }
 
 func TestWebPluginStoreRejectsSymlinksAndModifiedBytes(t *testing.T) {
-	base := t.TempDir()
-	t.Setenv("KODELET_BASE_PATH", base)
-	dir := filepath.Join(base, "web-plugins")
+	store, dir := newTestStore(t)
 	outside := t.TempDir()
 	require.NoError(t, os.Symlink(outside, dir))
-	var store Store
 	request := testUpload("budget", "// plugin")
 	_, err := store.Install(request)
 	require.Error(t, err)
@@ -113,8 +114,7 @@ func TestWebPluginStoreRejectsSymlinksAndModifiedBytes(t *testing.T) {
 }
 
 func TestWebPluginConcurrentInstalls(t *testing.T) {
-	t.Setenv("KODELET_BASE_PATH", t.TempDir())
-	var store Store
+	store, _ := newTestStore(t)
 	var wg sync.WaitGroup
 	const count = 12
 	for i := range count {
@@ -150,9 +150,7 @@ func registryServiceUpload() InstallRequest {
 }
 
 func TestWebPluginServiceInstallValidation(t *testing.T) {
-	base := t.TempDir()
-	t.Setenv("KODELET_BASE_PATH", base)
-	var store Store
+	store, dir := newTestStore(t)
 	for name, change := range map[string]func(*InstallRequest){
 		"no UI trust":       func(r *InstallRequest) { r.Trust = false },
 		"no service trust":  func(r *InstallRequest) { r.TrustService = false },
@@ -178,7 +176,7 @@ func TestWebPluginServiceInstallValidation(t *testing.T) {
 	r.Server = bytes.Repeat([]byte{'x'}, MaxServerBytes+1)
 	_, err := store.Install(r)
 	require.ErrorIs(t, err, ErrServerTooLarge)
-	assert.NoDirExists(t, filepath.Join(base, "web-plugins"))
+	assert.NoDirExists(t, dir)
 	r.Server = r.Server[:MaxServerBytes]
 	_, err = store.Install(r)
 	require.NoError(t, err)
@@ -266,10 +264,7 @@ func TestWebPluginServiceLifecycle(t *testing.T) {
 }
 
 func TestWebPluginServiceIntegrity(t *testing.T) {
-	base := t.TempDir()
-	t.Setenv("KODELET_BASE_PATH", base)
-	root := filepath.Join(base, "web-plugins")
-	var store Store
+	store, root := newTestStore(t)
 	p, err := store.Install(registryServiceUpload())
 	require.NoError(t, err)
 	reject := func() {
@@ -321,10 +316,7 @@ func TestWebPluginServiceIntegrity(t *testing.T) {
 }
 
 func TestWebPluginServiceRollback(t *testing.T) {
-	base := t.TempDir()
-	t.Setenv("KODELET_BASE_PATH", base)
-	root := filepath.Join(base, "web-plugins")
-	var store Store
+	store, root := newTestStore(t)
 	r := registryServiceUpload()
 	old, err := store.Install(r)
 	require.NoError(t, err)

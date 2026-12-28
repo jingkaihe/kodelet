@@ -76,6 +76,9 @@ func TestServiceHelper(t *testing.T) {
 			reply["error"] = RPCError{Code: -32009, Message: "changed"}
 		case "wrongID":
 			reply["id"] = "other"
+		case "unterminated":
+			fmt.Fprintf(os.Stdout, `{"jsonrpc":"2.0","id":%q,"result":null}`, req.ID)
+			os.Exit(0)
 		case "crash":
 			f, err := os.OpenFile(filepath.Join(dir, "attempts"), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
 			require.NoError(t, err)
@@ -115,6 +118,16 @@ func helperUpload(t *testing.T, name string) InstallRequest {
 	return request
 }
 
+func installTestService(t *testing.T, upload InstallRequest) (*Services, *Store, Installation) {
+	t.Helper()
+	store, _ := newTestStore(t)
+	services := &Services{}
+	t.Cleanup(services.Close)
+	p, err := store.Install(upload)
+	require.NoError(t, err)
+	return services, store, p
+}
+
 func callHelper(t *testing.T, services *Services, store *Store, p Installation, call Call) helperReply {
 	t.Helper()
 	result, err := services.Call(t.Context(), store, p.Name, p.Digest, call)
@@ -125,18 +138,13 @@ func callHelper(t *testing.T, services *Services, store *Store, p Installation, 
 }
 
 func TestServicesStdio(t *testing.T) {
-	t.Setenv("KODELET_BASE_PATH", t.TempDir())
-	var store Store
-	var services Services
-	t.Cleanup(services.Close)
 	upload := helperUpload(t, "my-bots")
 	upload.Server = []byte("// reviewed script")
 	upload.Manifest.Service.Args = append(upload.Manifest.Service.Args, "server.mjs")
-	p, err := store.Install(upload)
-	require.NoError(t, err)
+	services, store, p := installTestService(t, upload)
 	_, script, dir, err := store.ResolveService(p.Name, p.Digest)
 	require.NoError(t, err)
-	first := callHelper(t, &services, &store, p, Call{
+	first := callHelper(t, services, store, p, Call{
 		Method: "bots.list", Input: json.RawMessage(`[null,"🚀",9007199254740993]`),
 		Context: CallContext{UserID: "user", Roles: []string{"admin"}, ProjectID: "project", Plugin: "spoofed"},
 	})
@@ -149,12 +157,12 @@ func TestServicesStdio(t *testing.T) {
 	assert.JSONEq(t, `{"input":[null,"🚀",9007199254740993],"context":{"userId":"user","roles":["admin"],"projectId":"project","plugin":"my-bots"}}`, string(first.Request.Params))
 	assert.Contains(t, string(first.Request.Params), "9007199254740993")
 
-	_, err = services.Call(t.Context(), &store, p.Name, p.Digest, Call{Method: "conflict"})
+	_, err = services.Call(t.Context(), store, p.Name, p.Digest, Call{Method: "conflict"})
 	var rpc *RPCError
 	require.ErrorAs(t, err, &rpc)
 	assert.Equal(t, -32009, rpc.Code)
 	assert.EqualError(t, err, "changed")
-	next := callHelper(t, &services, &store, p, Call{Method: "bots.list"})
+	next := callHelper(t, services, store, p, Call{Method: "bots.list"})
 	assert.Equal(t, first.PID, next.PID)
 	assert.Equal(t, 3, next.Count)
 	assert.NotEqual(t, first.Request.ID, next.Request.ID)
@@ -163,72 +171,62 @@ func TestServicesStdio(t *testing.T) {
 	// Exercise the interval between registry publication and the caller's Stop.
 	replacement, err := store.Install(helperUpload(t, p.Name))
 	require.NoError(t, err)
-	_, err = services.Call(t.Context(), &store, p.Name, p.Digest, Call{Method: "bots.list"})
+	_, err = services.Call(t.Context(), store, p.Name, p.Digest, Call{Method: "bots.list"})
 	require.ErrorIs(t, err, ErrNotFound)
-	changed := callHelper(t, &services, &store, replacement, Call{Method: "bots.list"})
+	changed := callHelper(t, services, store, replacement, Call{Method: "bots.list"})
 	assert.Equal(t, 1, changed.Count)
 	assert.Equal(t, dir, changed.Dir)
 	assert.Equal(t, []string{"$HOME ; *", "arg=server.mjs"}, changed.Args)
 	assert.ErrorIs(t, unix.Kill(first.PID, 0), unix.ESRCH)
 	services.Stop(p.Name)
 	assert.ErrorIs(t, unix.Kill(changed.PID, 0), unix.ESRCH)
-	restarted := callHelper(t, &services, &store, replacement, Call{Method: "bots.list"})
+	restarted := callHelper(t, services, store, replacement, Call{Method: "bots.list"})
 	_, err = store.Disable(p.Name)
 	require.NoError(t, err)
-	_, err = services.Call(t.Context(), &store, p.Name, replacement.Digest, Call{Method: "bots.list"})
+	_, err = services.Call(t.Context(), store, p.Name, replacement.Digest, Call{Method: "bots.list"})
 	require.ErrorIs(t, err, ErrNotFound)
 	services.Close()
 	assert.ErrorIs(t, unix.Kill(restarted.PID, 0), unix.ESRCH)
 }
 
 func TestServicesFailuresAndRestart(t *testing.T) {
-	t.Setenv("KODELET_BASE_PATH", t.TempDir())
-	var store Store
-	var services Services
-	t.Cleanup(services.Close)
-	p, err := store.Install(helperUpload(t, "worker"))
-	require.NoError(t, err)
-	for _, method := range []string{"wrongID", "oversize", "crash"} {
-		before := callHelper(t, &services, &store, p, Call{Method: "ready"})
+	services, store, p := installTestService(t, helperUpload(t, "worker"))
+	for _, method := range []string{"wrongID", "unterminated", "oversize", "crash"} {
+		before := callHelper(t, services, store, p, Call{Method: "ready"})
 		assert.Equal(t, 1, before.Count)
 		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
-		_, err := services.Call(ctx, &store, p.Name, p.Digest, Call{Method: method})
+		_, err := services.Call(ctx, store, p.Name, p.Digest, Call{Method: method})
 		cancel()
 		require.Error(t, err, method)
 		assert.NotErrorIs(t, err, context.DeadlineExceeded, method)
 		assert.ErrorIs(t, unix.Kill(before.PID, 0), unix.ESRCH)
 	}
-	idle := callHelper(t, &services, &store, p, Call{Method: "exit"})
+	idle := callHelper(t, services, store, p, Call{Method: "exit"})
 	attempts, err := os.ReadFile(filepath.Join(idle.Dir, "attempts"))
 	require.NoError(t, err)
 	assert.Equal(t, "x", string(attempts))
 	require.Eventually(t, func() bool { return unix.Kill(idle.PID, 0) == unix.ESRCH }, 5*time.Second, 10*time.Millisecond)
 
-	stalled := callHelper(t, &services, &store, p, Call{Method: "stall"})
+	stalled := callHelper(t, services, store, p, Call{Method: "stall"})
 	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
 	defer cancel()
-	_, err = services.Call(ctx, &store, p.Name, p.Digest, Call{
+	_, err = services.Call(ctx, store, p.Name, p.Digest, Call{
 		Method: "write", Input: json.RawMessage(`"` + strings.Repeat("x", maxServiceMessage-512) + `"`),
 	})
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	assert.ErrorIs(t, unix.Kill(stalled.PID, 0), unix.ESRCH)
-	again := callHelper(t, &services, &store, p, Call{Method: "ready"})
+	again := callHelper(t, services, store, p, Call{Method: "ready"})
 	assert.Equal(t, 1, again.Count)
 }
 
 func TestServicesConcurrentCalls(t *testing.T) {
-	t.Setenv("KODELET_BASE_PATH", t.TempDir())
-	var store Store
-	var services Services
-	t.Cleanup(services.Close)
-	p, err := store.Install(helperUpload(t, "worker"))
-	require.NoError(t, err)
+	services, store, p := installTestService(t, helperUpload(t, "worker"))
 	const count = 12
 	var wg sync.WaitGroup
 	for i := range count {
 		wg.Go(func() {
 			method := fmt.Sprintf("call%d", i)
-			result, err := services.Call(t.Context(), &store, p.Name, p.Digest, Call{Method: method})
+			result, err := services.Call(t.Context(), store, p.Name, p.Digest, Call{Method: method})
 			if !assert.NoError(t, err) {
 				return
 			}
@@ -239,21 +237,16 @@ func TestServicesConcurrentCalls(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	last := callHelper(t, &services, &store, p, Call{Method: "last"})
+	last := callHelper(t, services, store, p, Call{Method: "last"})
 	assert.Equal(t, count+1, last.Count)
 }
 
 func TestServicesConcurrentShutdown(t *testing.T) {
-	t.Setenv("KODELET_BASE_PATH", t.TempDir())
-	var store Store
-	var services Services
-	t.Cleanup(services.Close)
-	p, err := store.Install(helperUpload(t, "worker"))
-	require.NoError(t, err)
-	first := callHelper(t, &services, &store, p, Call{Method: "ready"})
+	services, store, p := installTestService(t, helperUpload(t, "worker"))
+	first := callHelper(t, services, store, p, Call{Method: "ready"})
 	blocked := make(chan error, 1)
 	go func() {
-		_, err := services.Call(t.Context(), &store, p.Name, p.Digest, Call{Method: "block"})
+		_, err := services.Call(t.Context(), store, p.Name, p.Digest, Call{Method: "block"})
 		blocked <- err
 	}()
 	require.Eventually(t, func() bool {
@@ -265,13 +258,13 @@ func TestServicesConcurrentShutdown(t *testing.T) {
 	defer lock.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer cancel()
-	_, err = services.Call(ctx, &store, p.Name, p.Digest, Call{Method: "queued"})
+	_, err = services.Call(ctx, store, p.Name, p.Digest, Call{Method: "queued"})
 	assert.ErrorIs(t, err, context.DeadlineExceeded)
 	assert.ErrorIs(t, unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB), unix.EWOULDBLOCK)
 
 	other, err := store.Install(helperUpload(t, "other"))
 	require.NoError(t, err)
-	live := callHelper(t, &services, &store, other, Call{Method: "ready"})
+	live := callHelper(t, services, store, other, Call{Method: "ready"})
 	var wg sync.WaitGroup
 	for range 4 {
 		wg.Go(func() { services.Stop(p.Name) })
@@ -284,20 +277,15 @@ func TestServicesConcurrentShutdown(t *testing.T) {
 	require.Eventually(t, func() bool {
 		return unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB) == nil
 	}, 3*time.Second, 10*time.Millisecond)
-	_, err = services.Call(t.Context(), &store, other.Name, other.Digest, Call{Method: "ready"})
+	_, err = services.Call(t.Context(), store, other.Name, other.Digest, Call{Method: "ready"})
 	require.Error(t, err)
 }
 
 func TestServicesHTTP(t *testing.T) {
-	t.Setenv("KODELET_BASE_PATH", t.TempDir())
-	var store Store
-	var services Services
-	t.Cleanup(services.Close)
 	upload := testUpload("my-bots", "// browser")
 	upload.TrustService = true
 	upload.Manifest.Service = &ServiceConfig{Transport: "http"}
-	p, err := store.Install(upload)
-	require.NoError(t, err)
+	services, store, p := installTestService(t, upload)
 	var calls atomic.Int32
 	started := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -329,7 +317,7 @@ func TestServicesHTTP(t *testing.T) {
 	t.Cleanup(server.Close)
 	const prefix = "KODELET_WEB_SERVICE_MY_BOTS_"
 	call := func(method string) (json.RawMessage, error) {
-		return services.Call(t.Context(), &store, p.Name, p.Digest, Call{Method: method, Input: json.RawMessage("null")})
+		return services.Call(t.Context(), store, p.Name, p.Digest, Call{Method: method, Input: json.RawMessage("null")})
 	}
 	t.Setenv(prefix+"TOKEN", "private-token")
 	for _, endpoint := range []string{"", "http://localhost", "http://127.0.0.1.example.org", "http://192.0.2.1", "http://user@127.0.0.1", "file:///secret"} {
@@ -345,7 +333,7 @@ func TestServicesHTTP(t *testing.T) {
 	}
 	t.Setenv(prefix+"URL", server.URL+"/rpc")
 	t.Setenv(prefix+"TOKEN", " ")
-	_, err = call("bots.list")
+	_, err := call("bots.list")
 	require.ErrorContains(t, err, prefix+"TOKEN")
 	assert.Zero(t, calls.Load())
 
