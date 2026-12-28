@@ -113,6 +113,11 @@ func newExtension(client querier, recall recaller) *extension.Extension {
 //	        model: gpt-6-luna
 //	        reasoning_effort: low
 func (m *memory) configure(ext *extension.Extension, config map[string]any) error {
+	host, err := configuredHost(config)
+	if err != nil {
+		return err
+	}
+	ext.SetMetadata(extension.Metadata{Name: "memory", Version: version, Host: host})
 	recall := false
 	if raw, ok := config["recall"]; ok && raw != nil {
 		enabled, ok := raw.(bool)
@@ -125,6 +130,9 @@ func (m *memory) configure(ext *extension.Extension, config map[string]any) erro
 	hasProfile = hasProfile && raw != nil
 	if hasProfile && !recall {
 		return errors.New("memory config.profile configures memory_recall; set memory config.recall to true to enable it")
+	}
+	if hasProfile && host == extension.HostDaemon {
+		return errors.New("memory config.profile needs memory config.host: runner, because daemon extensions cannot register profiles")
 	}
 	if !recall {
 		return nil
@@ -170,6 +178,31 @@ func (m *memory) configure(ext *extension.Extension, config map[string]any) erro
 	return nil
 }
 
+// configuredHost runs memory in the daemon, beside the event log, unless
+// config.host says otherwise or a recall profile needs a runner.
+func configuredHost(config map[string]any) (extension.Host, error) {
+	raw, ok := config["host"]
+	if !ok || raw == nil {
+		if config["profile"] != nil {
+			return extension.HostRunner, nil
+		}
+		return extension.HostDaemon, nil
+	}
+	switch host, _ := raw.(string); extension.Host(host) {
+	case extension.HostDaemon, extension.HostRunner:
+		return extension.Host(host), nil
+	}
+	return "", errors.New("memory config.host must be daemon or runner")
+}
+
+// source answers queries in the daemon directly, and elsewhere through kodelet acp.
+func (m *memory) source(tc *extension.ToolContext) querier {
+	if tc.CanQueryConversations() {
+		return tc
+	}
+	return m.querier
+}
+
 func (m *memory) query(ctx context.Context, in queryInput, tc *extension.ToolContext) (extension.ToolResult, error) {
 	sql := strings.TrimSpace(in.SQL)
 	if sql == "" {
@@ -187,7 +220,7 @@ func (m *memory) query(ctx context.Context, in queryInput, tc *extension.ToolCon
 	if err != nil {
 		return failed(failure(err.Error()))
 	}
-	result, err := m.querier.QueryConversations(ctx, sql, agent.QueryConversationsOptions{MaxRows: maxRows, MaxCellChars: maxCellChars})
+	result, err := m.source(tc).QueryConversations(ctx, sql, agent.QueryConversationsOptions{MaxRows: maxRows, MaxCellChars: maxCellChars})
 	if err != nil {
 		return failed(queryFailure(err))
 	}
@@ -210,13 +243,14 @@ func (m *memory) search(ctx context.Context, in searchInput, tc *extension.ToolC
 	if err != nil {
 		return failure(err.Error()), nil
 	}
-	hits, err := m.runSearch(ctx, request, false)
+	source := m.source(tc)
+	hits, err := runSearch(ctx, source, request, false)
 	if err != nil {
 		return queryFailure(err), nil
 	}
 	anyTerm := false
 	if len(hits.Conversations) == 0 && len(request.Terms) > 1 {
-		if hits, err = m.runSearch(ctx, request, true); err != nil {
+		if hits, err = runSearch(ctx, source, request, true); err != nil {
 			return queryFailure(err), nil
 		}
 		anyTerm = true
@@ -227,8 +261,8 @@ func (m *memory) search(ctx context.Context, in searchInput, tc *extension.ToolC
 	}, nil
 }
 
-func (m *memory) runSearch(ctx context.Context, request searchRequest, anyTerm bool) (searchHits, error) {
-	result, err := m.querier.QueryConversations(ctx, request.SQL(anyTerm), agent.QueryConversationsOptions{
+func runSearch(ctx context.Context, source querier, request searchRequest, anyTerm bool) (searchHits, error) {
+	result, err := source.QueryConversations(ctx, request.SQL(anyTerm), agent.QueryConversationsOptions{
 		MaxRows:      request.Limit*maxHitsPerConversation + 1,
 		MaxCellChars: 600,
 	})
