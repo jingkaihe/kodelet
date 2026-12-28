@@ -7,7 +7,6 @@ import { SIDEBAR_CONVERSATION_LIMIT, useConversationList } from './useConversati
 import { useConversationSearch } from './useConversationSearch';
 import { useConversationTabs } from './useConversationTabs';
 
-/** What finished in a conversation while its tab was in the background. */
 type TabActivity = 'unread' | 'error';
 
 const withoutKey = <T>(record: Record<string, T>, key: string): Record<string, T> => {
@@ -17,7 +16,6 @@ const withoutKey = <T>(record: Record<string, T>, key: string): Record<string, T
   return next;
 };
 
-/** The shared conversation index, open tabs and sidebar survive individual chat switches. */
 export function useChatConversations(conversationId: string | null) {
   const navigate = useNavigate();
   const [providerSettingsOpen, setProviderSettingsOpen] = useState(false);
@@ -41,7 +39,6 @@ export function useChatConversations(conversationId: string | null) {
     setRunning,
   } = useConversationList({ isSending, optimisticRemoteConversationRef });
   const conversationPathOverrideRef = useRef<string | null>(null);
-  const routerConversationIdRef = useRef<string | null>(conversationId);
   const conversationTabs = useConversationTabs(conversationId);
   const tabKey = conversationTabs.activeId;
   const openTabIdsRef = useRef(new Set<string>());
@@ -54,9 +51,6 @@ export function useChatConversations(conversationId: string | null) {
     limit: SIDEBAR_CONVERSATION_LIMIT,
     setCWDOptions: setConversationCWDOptions,
   });
-  const { isOpen: sidebarSearchOpen, close: handleCloseConversationSearch } = conversationSearch;
-
-  // Flags a run that finished while its tab was open but not shown.
   const noteBackgroundRunFinished = useCallback((id: string, activity: TabActivity) => {
     if (viewedConversationIdRef.current === id || !openTabIdsRef.current.has(id)) return;
     setTabActivity((current) =>
@@ -65,12 +59,8 @@ export function useChatConversations(conversationId: string | null) {
   }, []);
 
   useEffect(() => {
-    if (conversationId) setTabActivity((current) => withoutKey(current, conversationId));
-  }, [conversationId]);
-
-  useEffect(() => {
     viewedConversationIdRef.current = conversationId;
-    routerConversationIdRef.current = conversationId;
+    if (conversationId) setTabActivity((current) => withoutKey(current, conversationId));
   }, [conversationId]);
 
   const clearTabActivity = (id: string) => setTabActivity((current) => withoutKey(current, id));
@@ -90,7 +80,6 @@ export function useChatConversations(conversationId: string | null) {
     viewedConversationIdRef,
     optimisticRemoteConversationRef,
     conversationPathOverrideRef,
-    routerConversationIdRef,
     conversationTabs,
     tabKey,
     openTabIdsRef,
@@ -98,8 +87,6 @@ export function useChatConversations(conversationId: string | null) {
     noteBackgroundRunFinished,
     clearTabActivity,
     conversationSearch,
-    sidebarSearchOpen,
-    handleCloseConversationSearch,
     providerSettingsOpen,
     setProviderSettingsOpen,
     projectDialog,

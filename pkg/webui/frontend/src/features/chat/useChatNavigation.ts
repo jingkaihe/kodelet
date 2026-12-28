@@ -12,7 +12,6 @@ import { NEW_CHAT_TAB_ID } from './useConversationTabs';
 import type { CurrentChat } from './useCurrentChat';
 import type { WorkspaceSession } from './useWorkspaceSession';
 
-/** All entry points (sidebar, tabs, keyboard and search) use the same navigation rules. */
 export function useChatNavigation({
   index,
   current,
@@ -40,7 +39,6 @@ export function useChatNavigation({
     tabActivity,
     clearTabActivity,
     conversationSearch,
-    handleCloseConversationSearch,
   } = index;
   const {
     conversation,
@@ -72,37 +70,29 @@ export function useChatNavigation({
   };
 
   const startNewChat = (seed?: ChatContextSeed) => {
+    closeMobileSidebar();
+    setStreamError(null);
     if (conversationId && conversationTabs.tabs.some((tab) => tab.id === NEW_CHAT_TAB_ID)) {
-      // One new chat at a time: return to it with its unsent text, and its
-      // settings unless a conversation seeds new ones.
-      closeMobileSidebar();
-      setStreamError(null);
+      // Reuse the single draft tab without clearing its text or attachments.
       navigateToTab(NEW_CHAT_TAB_ID);
       if (seed) contextSettings.resetForNewChat(seed);
       return;
     }
-    discardDraftWorkspace();
-    closeMobileSidebar();
+    abandonNewChat();
     setConversation(null);
     optimisticRemoteConversationRef.current = null;
     setActiveConversationId(null);
-    setDraftConversationId(generateConversationId());
     setMessages([]);
     resetExtensionWidgets();
     setConversationError(null);
-    setStreamError(null);
     contextSettings.resetForNewChat(seed);
-    startTransition(() => {
-      navigate('/');
-    });
+    navigateToTab(NEW_CHAT_TAB_ID);
   };
 
   // Click handlers pass their event, so never forward arguments as a seed.
   const handleNewChat = () => startNewChat();
 
-  // Starts an empty chat on a saved conversation's runner, directory and model
-  // settings. The seed is applied by an effect so a fetched conversation
-  // starts from the current page state.
+  // Apply the fetched seed to the latest page state, not the initiating render.
   const [newChatSeed, setNewChatSeed] = useState<ChatContextSeed | null>(null);
   const startFreshChatRequestRef = useRef(0);
   const handleStartFreshChat = async (sourceConversationId: string) => {
@@ -139,19 +129,13 @@ export function useChatNavigation({
     startSeededNewChat(newChatSeed);
   }, [newChatSeed]);
 
-  const handleSelectConversation = (nextConversationId: string) => {
+  const handleSelectTab = (id: string) => {
     closeMobileSidebar();
-    if (nextConversationId === conversationId) {
-      return;
-    }
-
+    if (id === conversationTabs.activeId) return;
     setStreamError(null);
-    startTransition(() => {
-      navigate(`/c/${nextConversationId}`);
-    });
+    navigateToTab(id);
   };
 
-  /** Releases the new chat's terminal and browser sessions and gives the next one a fresh identity. */
   const abandonNewChat = () => {
     discardDraftWorkspace();
     setDraftConversationId(generateConversationId());
@@ -173,25 +157,15 @@ export function useChatNavigation({
         replaceConversationTab(NEW_CHAT_TAB_ID, nextConversationId);
       }
     }
-    handleSelectConversation(nextConversationId);
-  };
-
-  const handleSelectTab = (id: string) => {
-    if (id !== NEW_CHAT_TAB_ID) {
-      handleSelectConversation(id);
-    } else if (conversationId) {
-      closeMobileSidebar();
-      setStreamError(null);
-      navigateToTab(NEW_CHAT_TAB_ID);
-    }
+    handleSelectTab(nextConversationId);
   };
 
   // Closing a tab only hides the conversation; a running agent keeps running.
   const handleCloseTab = (id: string) => {
     const nextTabId = conversationTabs.close(id);
-    forgetDraft(id);
-    clearTabActivity(id);
     if (id === NEW_CHAT_TAB_ID) abandonNewChat();
+    else forgetDraft(id);
+    clearTabActivity(id);
     if (nextTabId === undefined) return;
     if (nextTabId === NEW_CHAT_TAB_ID && !conversationId) {
       // The only tab was the new chat: start it over.
@@ -199,12 +173,7 @@ export function useChatNavigation({
       setAttachments([]);
       return;
     }
-    if (nextTabId === NEW_CHAT_TAB_ID) {
-      setStreamError(null);
-      navigateToTab(NEW_CHAT_TAB_ID);
-      return;
-    }
-    handleSelectConversation(nextTabId);
+    handleSelectTab(nextTabId);
   };
 
   const [tabConfigRequested, setTabConfigRequested] = useState(false);
@@ -230,7 +199,7 @@ export function useChatNavigation({
         return upsertConversationSummary(currentConversations, nextConversation);
       });
     }
-    handleCloseConversationSearch();
+    conversationSearch.close();
     handleOpenConversation(nextConversationId);
   };
 
@@ -240,9 +209,7 @@ export function useChatNavigation({
       await refreshConversations();
       showToast('Conversation copied', 'success');
       closeMobileSidebar();
-      startTransition(() => {
-        navigate(`/c/${response.conversation_id}`);
-      });
+      navigateToTab(response.conversation_id);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Failed to copy conversation';
       showToast(message, 'error');
@@ -263,8 +230,7 @@ export function useChatNavigation({
 
       if (
         targetConversationId === conversationId ||
-        targetConversationId === activeConversationId ||
-        runningConversationIds.includes(targetConversationId)
+        targetConversationId === activeConversationId
       ) {
         if (optimisticRemoteConversationRef.current?.conversationId === targetConversationId) {
           optimisticRemoteConversationRef.current = null;

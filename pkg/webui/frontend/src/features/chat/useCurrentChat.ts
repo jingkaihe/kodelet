@@ -29,7 +29,6 @@ import { useUIRequestDialog } from './useUIRequestDialog';
 import { useViewedConversationStream } from './useViewedConversationStream';
 import type { WorkspaceSession } from './useWorkspaceSession';
 
-/** Own the loaded conversation, its live projection, and the runs observed in this window. */
 export function useCurrentChat(
   index: ChatConversations,
   session: WorkspaceSession,
@@ -44,14 +43,12 @@ export function useCurrentChat(
     refreshConversations,
     runStreams,
     viewedConversationIdRef,
-    routerConversationIdRef,
     conversationPathOverrideRef,
     optimisticRemoteConversationRef,
     noteBackgroundRunFinished,
-    handleCloseConversationSearch,
     navigate,
   } = index;
-  const { sessionConversationId, draftWorkspaceRef, draftConversationId } = session;
+  const { sessionConversationId, draftWorkspaceRef } = session;
   const { replaceConversationTab, setAttachments } = composer;
   const [conversation, setConversation] = useState<Conversation | null>(null);
   const [messages, setMessages] = useState(() => conversationToChatMessages(null));
@@ -66,10 +63,7 @@ export function useCurrentChat(
   const realtimeCaptionSeq = useRef(0);
   const conversationRunVersion = useRef(0);
   const realtimeTurn = useRef<{ conversationId: string; turnId?: string } | null>(null);
-  // The server saves each caption before streaming it, so a GET requested after
-  // a caption arrived has that text or newer. Reapply only this target's captions
-  // received after the request (captionSeq), which may have raced it; the saved
-  // history replaces the rest, and persistence and ordering stay server-owned.
+  // Captions are saved before streaming. Replay only those that raced the GET.
   const projectConversation = useCallback((saved: Conversation, captionSeq: number) => {
     let projected = conversationToChatMessages(saved);
     for (const { event, seq } of realtimeCaptions.current.values()) {
@@ -102,7 +96,7 @@ export function useCurrentChat(
     fallbackConversationId: activeConversationId || conversationId,
     onBlockingRequest: () => {
       contextSettings.interruptDialog();
-      handleCloseConversationSearch();
+      index.conversationSearch.close();
     },
   });
   const uiRequestDialog = uiRequest.dialog;
@@ -164,39 +158,6 @@ export function useCurrentChat(
       }
     },
     [markConversationRunning, projectConversation, refreshConversations, setConversationRunning]
-  );
-
-  const replaceRunningConversation = useCallback(
-    (previousId: string | null | undefined, nextId: string | null | undefined) => {
-      clearRunningConversation(previousId);
-      markConversationRunning(nextId);
-    },
-    [clearRunningConversation, markConversationRunning]
-  );
-
-  const registerSendController = useCallback(
-    (id: string | null | undefined, controller: AbortController) => {
-      if (!id) {
-        return;
-      }
-
-      runStreams.sends[id] = controller;
-    },
-    [runStreams]
-  );
-
-  const clearRunningConversationForController = useCallback(
-    (id: string | null | undefined, controller: AbortController) => {
-      if (!id) {
-        return;
-      }
-
-      if (runStreams.sends[id] === controller) {
-        delete runStreams.sends[id];
-        clearRunningConversation(id);
-      }
-    },
-    [clearRunningConversation, runStreams]
   );
 
   const replaceQueuedCommands = useCallback((id: string, commands: QueuedCommand[]) => {
@@ -334,16 +295,14 @@ export function useCurrentChat(
     const nextPath = `/c/${streamedId}`;
 
     // The new chat tab becomes the started conversation in place.
-    replaceConversationTab(routeTabKey(routerConversationIdRef.current), streamedId);
+    replaceConversationTab(routeTabKey(viewedConversationIdRef.current), streamedId);
 
     conversationPathOverrideRef.current = nextPath;
     viewedConversationIdRef.current = streamedId;
-    routerConversationIdRef.current = streamedId;
     startTransition(() => {
       navigate(nextPath, { replace: true });
     });
   };
-  const handleUIInputRequest = uiRequest.handleEvent;
 
   const realtimeHandlers: Pick<Parameters<typeof useRealtime>[0], 'onStarted' | 'onEvent'> = {
     onStarted: async (id, signal) => {
@@ -455,62 +414,28 @@ export function useCurrentChat(
     conversation,
     reasoningEffortChoices
   );
-  const { draftTarget, currentCWDLabel, currentRunner, isRemoteConversation } = workspace;
-  const {
-    loaded: chatSettingsLoaded,
-    selected: {
-      runnerId: selectedRunnerID,
-      environmentProfile: selectedEnvironmentProfile,
-      profile: selectedProfile,
-      model: selectedModel,
-      reasoningEffort: selectedReasoningEffort,
-    },
-  } = contextSettings;
   const { sendMessage, runNextQueuedCommand } = createMessageSender({
-    conversationId,
-    draftConversationId,
-    draftTarget,
-    selectedRunnerID,
-    selectedEnvironmentProfile,
-    selectedProfile,
-    selectedModel,
-    selectedReasoningEffort,
-    chatSettingsLoaded,
-    reasoningEffortChoices,
-    currentCWDLabel,
-    currentRunner,
-    isRemoteConversation,
-    runStreams,
+    index,
+    session,
+    workspace,
     queuedCommandsRef,
-    viewedConversationIdRef,
-    routerConversationIdRef,
-    conversationPathOverrideRef,
-    optimisticRemoteConversationRef,
-    draftWorkspaceRef,
     conversationRunVersion,
     realtimeCaptionSeq,
     markConversationRunning,
-    replaceRunningConversation,
-    registerSendController,
-    clearRunningConversationForController,
-    noteBackgroundRunFinished,
+    clearRunningConversation,
     replaceQueuedCommands,
     discardQueuedCommands,
     handleResourcesReloaded,
-    handleUIInputRequest,
+    handleUIInputRequest: uiRequest.handleEvent,
     handleExtensionWidgetEvent,
     projectConversation,
     setActiveConversationId,
     setConversation,
-    setConversations,
     setMessages,
     setStreamError,
     setAttachments,
     setConversationStreamVersion,
-    refreshConversations,
     updatePathForStartedConversation,
-    replaceConversationTab,
-    navigate,
   });
 
   // Ends a run this page saw start, then runs or discards its queued commands.
@@ -579,7 +504,6 @@ export function useCurrentChat(
     uiRequestDialog,
     steering,
     setSteering,
-    reasoningEffortChoices,
     setReasoningEffortChoices,
     resourceVersions,
     queuedCommandsRef,

@@ -3,11 +3,9 @@ import apiService from '../../services/api';
 import type { Conversation } from '../../types';
 import { showToast } from '../../utils';
 import { newChatTarget } from './conversationModel';
-
 import { buildUserContent } from './useChatAttachments';
 import type { ChatConversations } from './useChatConversations';
 import type { useChatSettings } from './useChatSettings';
-
 import { type ComposerDraft, useComposerDictation } from './useComposerDraft';
 import type { CurrentChat } from './useCurrentChat';
 import { isVoiceCommand } from './useDictation';
@@ -47,7 +45,6 @@ export function useChatComposer({
   const {
     conversation,
     conversationLoading,
-    reasoningEffortChoices,
     setReasoningEffortChoices,
     steering,
     setSteering,
@@ -79,14 +76,6 @@ export function useChatComposer({
     discoveryProfile,
     optimisticConversationContextEditable,
   } = workspace;
-  const {
-    loaded: chatSettingsLoaded,
-    selected: {
-      profile: selectedProfile,
-      model: selectedModel,
-      reasoningEffort: selectedReasoningEffort,
-    },
-  } = contextSettings;
   const { dictation, restoreDictationFocus } = useComposerDictation(
     composer,
     dictationTargetKey,
@@ -95,31 +84,16 @@ export function useChatComposer({
   const realtime = useRealtime({
     targetKey: `${dictationTargetKey}:profile:${currentProfileLabel}:model:${currentModelLabel}:effort:${currentReasoningEffortLabel}`,
     isDraft: !conversationId,
-    // Saved affinity supplies the coding profile/model independently of the
-    // server's realtime profile, just like a normal turn in this conversation.
     chat: {
       message: '',
-      conversationId: sessionConversationId,
-      // Voice turns honour a saved conversation's unsent effort pick, like typed turns.
-      reasoningEffort: conversationId ? reasoningEffortChoices[conversationId] : undefined,
-      ...(!conversationId && {
-        ...draftTarget,
-        profile: selectedProfile,
-        options: selectedModel ? { model: selectedModel } : undefined,
-        reasoningEffort: chatSettingsLoaded ? selectedReasoningEffort : undefined,
-      }),
-      clientCapabilities: {
-        interactiveUI: true,
-        persistentWidgets: true,
-        persistentSurfaces: false,
-      },
+      ...workspace.turnOptions(sessionConversationId, conversationId ? undefined : draftTarget),
     },
     blockedReason:
       conversationId && (conversationLoading || !conversation || hasOptimisticRemoteConversation)
         ? 'Wait for the conversation to load.'
         : !isRemoteConversation || (!conversationId && !runnerWorkspaceAvailable)
           ? 'Select an available workspace runner to start a call.'
-          : !conversationId && !chatSettingsLoaded
+          : !conversationId && !contextSettings.loaded
             ? 'Wait for the chat settings to load.'
             : undefined,
     isCaptureBusy: dictation.isBusy,
@@ -151,25 +125,19 @@ export function useChatComposer({
     if (dictation.handleCommand(prompt) || dictation.isBusy()) return;
     // A runner button sends only its slash command, never the user's draft.
     const attachmentsForSend = command ? [] : attachments;
-    const clearSentDraft = () => {
-      if (command) return;
-      setDraft('');
-      setAttachments([]);
-    };
-    if (!prompt && attachments.length === 0) {
-      return;
-    }
+    if (!prompt && !attachmentsForSend.length) return;
     if (currentConversationIsStreaming && !prompt) {
       showToast('Steering requires a text message', 'error');
       return;
     }
 
-    if (currentConversationIsStreaming) {
+    const clearSentDraft = () => {
+      if (command) return;
+      setDraft('');
+      setAttachments([]);
+    };
+    if (activeRunningConversationId) {
       const targetConversationId = activeRunningConversationId;
-      if (!targetConversationId) {
-        return;
-      }
-
       if (isQueueableCommand(prompt)) {
         if (
           !runStreams.sends[targetConversationId] &&
@@ -279,14 +247,7 @@ export function useChatComposer({
   const contextIsStatic = Boolean(conversationId) && !optimisticConversationContextEditable;
   const openChatContext = () => contextSettings.openDialog(currentProfileLabel);
   const patchOptimisticConversationContext = (update: Partial<Conversation>) => {
-    const optimisticConversation = optimisticRemoteConversationRef.current;
-    if (
-      !conversationId ||
-      optimisticConversation?.conversationId !== conversationId ||
-      optimisticConversation.confirmed
-    ) {
-      return;
-    }
+    if (!conversationId || !optimisticConversationContextEditable) return;
     setConversation((currentConversation) =>
       currentConversation?.id === conversationId
         ? { ...currentConversation, ...update }
@@ -333,9 +294,7 @@ export function useChatComposer({
 
   const canSubmit =
     isRemoteConversation &&
-    (currentConversationIsStreaming
-      ? draft.trim().length > 0
-      : draft.trim().length > 0 || attachments.length > 0);
+    (draft.trim().length > 0 || (!currentConversationIsStreaming && attachments.length > 0));
   const idlePlaceholder =
     workspace.currentSession?.metadata?.['composer.placeholder'] || 'Ask kodelet...';
   const composerPlaceholder = !isRemoteConversation

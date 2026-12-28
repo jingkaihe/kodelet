@@ -57,7 +57,6 @@ const ChatPage: React.FC = () => {
     conversationTabs,
     tabKey,
     conversationSearch,
-    sidebarSearchOpen,
     providerSettingsOpen,
     setProviderSettingsOpen,
     projectDialog,
@@ -65,6 +64,7 @@ const ChatPage: React.FC = () => {
     infoDialog,
     setInfoDialog,
   } = index;
+  const sidebarSearchOpen = conversationSearch.isOpen;
   const session = useWorkspaceSession(index);
   const { runners, authPrincipal } = session;
   const composer = useComposerDraft(index);

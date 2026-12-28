@@ -3,11 +3,10 @@ import apiService from '../../services/api';
 import type { BrowserTarget, Conversation, GitDiffResponse, WorkspaceTarget } from '../../types';
 import { isRunnerAvailable } from '../../utils';
 import { useProjectPanels } from '../panels/useProjectPanels';
-import { newChatTarget } from './conversationModel';
+import { type ChatTarget, newChatTarget } from './conversationModel';
 import type { ChatConversations } from './useChatConversations';
 import { useChatLayout, type WorkspacePanelView } from './useChatLayout';
 import type { useChatSettings } from './useChatSettings';
-
 import { useWorkspaceResize } from './useWorkspaceResize';
 import type { WorkspaceSession } from './useWorkspaceSession';
 
@@ -70,9 +69,27 @@ export function useChatWorkspace(
     ...newChatTarget(contextSettings.selected, currentRunner),
     session: session.draftSession,
   };
+  // Both typed and voice turns inherit saved settings. Only a draft (or a retry
+  // before the server confirms it) sends the selected workspace and model.
+  const turnOptions = (id: string, target?: ChatTarget) => ({
+    conversationId: id,
+    clientCapabilities: { interactiveUI: true, persistentWidgets: true, persistentSurfaces: false },
+    projectId: target?.projectId,
+    session: target?.session,
+    runnerId: target?.runnerId,
+    environmentProfile: target?.runnerId ? target.environmentProfile : undefined,
+    cwd: target?.cwd,
+    profile: target ? selectedProfile : undefined,
+    options: target && selectedModel ? { model: selectedModel } : undefined,
+    reasoningEffort: target
+      ? contextSettings.loaded
+        ? selectedReasoningEffort
+        : undefined
+      : reasoningEffortChoices[id],
+  });
   const currentSession = conversationId
-    ? conversation?.id === conversationId
-      ? conversation.session
+    ? conversationMatchesRoute
+      ? conversation?.session
       : undefined
     : session.draftSession;
   // The list is newer than an open conversation, whose project may have changed since.
@@ -95,50 +112,22 @@ export function useChatWorkspace(
     ? conversation?.environmentProfile || ''
     : selectedEnvironmentProfile;
 
-  const currentCWDLabel = useMemo(() => {
-    if (currentRunnerID) {
-      if (conversationId) {
-        return workspaceConversation?.cwd || currentRunner?.workspace.path || 'Remote runner';
-      }
-      return selectedCWD || currentRunner?.workspace.path || 'Remote runner';
-    }
-    if (isStartedConversationAwaitingLoad) {
-      return selectedCWD || chatSettings.defaultCWD || '';
-    }
-
-    if (conversationId) {
-      return workspaceConversation?.cwd || chatSettings.defaultCWD || '';
-    }
-    return selectedCWD || chatSettings.defaultCWD || '';
-  }, [
-    chatSettings.defaultCWD,
-    conversationId,
-    currentRunner?.workspace.path,
-    currentRunnerID,
-    isStartedConversationAwaitingLoad,
-    selectedCWD,
-    workspaceConversation?.cwd,
-  ]);
+  const useDraftCWD = !conversationId || (!currentRunnerID && isStartedConversationAwaitingLoad);
+  const currentCWDLabel =
+    (useDraftCWD ? selectedCWD : workspaceConversation?.cwd) ||
+    (currentRunnerID
+      ? currentRunner?.workspace.path || 'Remote runner'
+      : chatSettings.defaultCWD || '');
   const runnerDirectoryAvailable =
     currentCWDLabel === currentRunner?.workspace.path || Boolean(currentRunner?.workspaceCwd);
-  const workspaceTerminalAvailable = Boolean(
-    isRemoteConversation &&
-      terminalAuthorized &&
-      runnerWorkspaceAvailable &&
-      runnerDirectoryAvailable &&
-      currentRunner?.workspaceTerminal
-  );
-  const workspaceGitDiffAvailable = Boolean(
-    isRemoteConversation &&
-      runnerWorkspaceAvailable &&
-      runnerDirectoryAvailable &&
-      currentRunner?.workspaceGitDiff
-  );
+  const canUseWorkspace =
+    isRemoteConversation && runnerWorkspaceAvailable && runnerDirectoryAvailable;
+  const workspaceTerminalAvailable =
+    canUseWorkspace && terminalAuthorized && !!currentRunner?.workspaceTerminal;
+  const workspaceGitDiffAvailable = canUseWorkspace && !!currentRunner?.workspaceGitDiff;
   const workspaceBrowserAvailable = Boolean(
-    isRemoteConversation &&
+    canUseWorkspace &&
       terminalAuthorized &&
-      runnerWorkspaceAvailable &&
-      runnerDirectoryAvailable &&
       // Only the live runner listing carries the server's effective browser permission.
       runners.some((runner) => runner.id === currentRunnerID && runner.workspaceBrowser)
   );
@@ -204,6 +193,7 @@ export function useChatWorkspace(
     currentRunnerID,
     currentRunner,
     draftTarget,
+    turnOptions,
     currentProject,
     panels,
     isRemoteConversation,
@@ -302,34 +292,21 @@ export function useWorkspacePanels(
 
   const fetchGitDiff = async () => {
     const requestID = ++gitDiffRequestRef.current;
-    const requestTargetKey = workspaceTargetKey;
+    const isCurrent = () =>
+      requestID === gitDiffRequestRef.current &&
+      workspaceTargetKey === workspaceTargetKeyRef.current;
     setGitDiffLoading(true);
     setGitDiffError(null);
 
     try {
       const response = await apiService.getGitDiff(workspaceTarget);
-      if (
-        requestID === gitDiffRequestRef.current &&
-        requestTargetKey === workspaceTargetKeyRef.current
-      ) {
-        setGitDiff(response);
-      }
+      if (isCurrent()) setGitDiff(response);
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Failed to load git diff';
-      if (
-        requestID === gitDiffRequestRef.current &&
-        requestTargetKey === workspaceTargetKeyRef.current
-      ) {
-        setGitDiffError(message);
-        setGitDiff(null);
-      }
+      if (!isCurrent()) return;
+      setGitDiffError(error instanceof Error ? error.message : 'Failed to load git diff');
+      setGitDiff(null);
     } finally {
-      if (
-        requestID === gitDiffRequestRef.current &&
-        requestTargetKey === workspaceTargetKeyRef.current
-      ) {
-        setGitDiffLoading(false);
-      }
+      if (isCurrent()) setGitDiffLoading(false);
     }
   };
 

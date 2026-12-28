@@ -1,132 +1,66 @@
-import { type Dispatch, type RefObject, type SetStateAction, startTransition } from 'react';
-import type { NavigateFunction } from 'react-router';
+import type { Dispatch, RefObject, SetStateAction } from 'react';
 import apiService from '../../services/api';
 import type {
   ChatRenderMessage,
   ChatStreamEvent,
   Conversation,
   PendingImageAttachment,
-  Runner,
 } from '../../types';
 import { showToast } from '../../utils';
 import {
   buildConversationPreview,
-  type DraftWorkspace,
   mergeConversationUsage,
-  type newChatTarget,
   normalizeConversation,
-  type OptimisticRemoteConversation,
   reconcileStreamCWDForDisplay,
 } from './conversationModel';
 import {
   isBlockingUIRequestEvent,
   type QueuedCommand,
-  type RunStreams,
   type StreamError,
   streamErrorFromEvent,
 } from './runStreams';
 import { applyChatStreamEvent } from './state';
 import { buildUserContent } from './useChatAttachments';
+import type { ChatConversations } from './useChatConversations';
+import type { ChatWorkspace } from './useChatWorkspace';
 import { upsertConversationSummary } from './useConversationList';
-import { routeTabKey } from './useConversationTabs';
+import type { WorkspaceSession } from './useWorkspaceSession';
 
-export interface MessageSenderOptions {
-  /** The conversation shown, or null for a new chat. */
-  conversationId: string | null;
-  /** The ID that a new chat's first turn creates. */
-  draftConversationId: string;
-
-  // Settings a new conversation starts with.
-  draftTarget: ReturnType<typeof newChatTarget> & Pick<Conversation, 'session'>;
-  selectedRunnerID: string;
-  selectedEnvironmentProfile: string;
-  selectedProfile: string;
-  selectedModel: string;
-  selectedReasoningEffort: string;
-  chatSettingsLoaded: boolean;
-  /** Reasoning efforts chosen for saved conversations' next turns, by ID. */
-  reasoningEffortChoices: Record<string, string>;
-  currentCWDLabel: string;
-  currentRunner?: Runner;
-  isRemoteConversation: boolean;
-
-  // Page state shared with the page's other streams and handlers.
-  runStreams: RunStreams;
+interface MessageSenderOptions {
+  index: ChatConversations;
+  session: WorkspaceSession;
+  workspace: ChatWorkspace;
   queuedCommandsRef: RefObject<Record<string, QueuedCommand[]>>;
-  viewedConversationIdRef: RefObject<string | null>;
-  routerConversationIdRef: RefObject<string | null>;
-  conversationPathOverrideRef: RefObject<string | null>;
-  optimisticRemoteConversationRef: RefObject<OptimisticRemoteConversation | null>;
-  draftWorkspaceRef: RefObject<DraftWorkspace | null>;
   conversationRunVersion: RefObject<number>;
   realtimeCaptionSeq: RefObject<number>;
 
-  // Run lifecycle.
-  markConversationRunning: (id: string | null | undefined) => void;
-  replaceRunningConversation: (
-    previousId: string | null | undefined,
-    nextId: string | null | undefined
-  ) => void;
-  registerSendController: (id: string | null | undefined, controller: AbortController) => void;
-  clearRunningConversationForController: (
-    id: string | null | undefined,
-    controller: AbortController
-  ) => void;
-  noteBackgroundRunFinished: (id: string, activity: 'unread' | 'error') => void;
+  markConversationRunning: (id: string) => void;
+  clearRunningConversation: (id: string) => void;
   replaceQueuedCommands: (id: string, commands: QueuedCommand[]) => void;
   discardQueuedCommands: (id: string, reason: string) => void;
   handleResourcesReloaded: (event: ChatStreamEvent, id: string) => void;
 
-  // The conversation shown, its transcript and the page around it.
   handleUIInputRequest: (event: ChatStreamEvent) => boolean;
   handleExtensionWidgetEvent: (event: ChatStreamEvent) => boolean;
   projectConversation: (saved: Conversation, captionSeq: number) => ChatRenderMessage[];
   setActiveConversationId: Dispatch<SetStateAction<string | null>>;
   setConversation: Dispatch<SetStateAction<Conversation | null>>;
-  setConversations: Dispatch<SetStateAction<Conversation[]>>;
   setMessages: Dispatch<SetStateAction<ChatRenderMessage[]>>;
   setStreamError: Dispatch<SetStateAction<StreamError | null>>;
   setAttachments: Dispatch<SetStateAction<PendingImageAttachment[]>>;
   setConversationStreamVersion: Dispatch<SetStateAction<number>>;
-  refreshConversations: () => Promise<unknown>;
   updatePathForStartedConversation: (id: string) => void;
-  replaceConversationTab: (from: string, to: string) => void;
-  navigate: NavigateFunction;
 }
 
-/**
- * Submits the chat page's turns and runs its queued commands. Create it during
- * render: like handlers defined in the page, the returned functions use that
- * render's state.
- */
 export const createMessageSender = ({
-  conversationId,
-  draftConversationId,
-  draftTarget,
-  selectedRunnerID,
-  selectedEnvironmentProfile,
-  selectedProfile,
-  selectedModel,
-  selectedReasoningEffort,
-  chatSettingsLoaded,
-  reasoningEffortChoices,
-  currentCWDLabel,
-  currentRunner,
-  isRemoteConversation,
-  runStreams,
+  index,
+  session,
+  workspace,
   queuedCommandsRef,
-  viewedConversationIdRef,
-  routerConversationIdRef,
-  conversationPathOverrideRef,
-  optimisticRemoteConversationRef,
-  draftWorkspaceRef,
   conversationRunVersion,
   realtimeCaptionSeq,
   markConversationRunning,
-  replaceRunningConversation,
-  registerSendController,
-  clearRunningConversationForController,
-  noteBackgroundRunFinished,
+  clearRunningConversation,
   replaceQueuedCommands,
   discardQueuedCommands,
   handleResourcesReloaded,
@@ -135,16 +69,32 @@ export const createMessageSender = ({
   projectConversation,
   setActiveConversationId,
   setConversation,
-  setConversations,
   setMessages,
   setStreamError,
   setAttachments,
   setConversationStreamVersion,
-  refreshConversations,
   updatePathForStartedConversation,
-  replaceConversationTab,
-  navigate,
 }: MessageSenderOptions) => {
+  const {
+    conversationId,
+    runStreams,
+    setConversations,
+    refreshConversations,
+    noteBackgroundRunFinished,
+    viewedConversationIdRef,
+    conversationPathOverrideRef,
+    optimisticRemoteConversationRef,
+  } = index;
+  const { draftConversationId, draftWorkspaceRef } = session;
+  const {
+    draftTarget,
+    currentCWDLabel,
+    currentRunner,
+    currentEnvironmentProfile,
+    isRemoteConversation,
+    turnOptions,
+  } = workspace;
+
   const sendMessage = async (
     prompt: string,
     attachmentsForSend: PendingImageAttachment[],
@@ -165,15 +115,13 @@ export const createMessageSender = ({
         { role: 'user', content: initialUserContent },
       ]);
     }
-    const existingOptimisticRemoteConversation =
-      !queuedConversationId &&
-      conversationId &&
-      optimisticRemoteConversationRef.current?.conversationId === conversationId
-        ? optimisticRemoteConversationRef.current
-        : null;
-    // A saved conversation keeps its own project and workspace, so its turns name neither.
-    const target =
-      existingOptimisticRemoteConversation ?? (isNewConversation ? draftTarget : undefined);
+    const optimistic = optimisticRemoteConversationRef.current;
+    const target = isNewConversation
+      ? draftTarget
+      : !queuedConversationId && optimistic?.conversationId === conversationId
+        ? optimistic
+        : undefined;
+    const request = turnOptions(targetConversationId, target);
     if (isNewConversation) {
       if (draftWorkspaceRef.current?.conversationId === targetConversationId) {
         draftWorkspaceRef.current.submitted = true;
@@ -192,7 +140,7 @@ export const createMessageSender = ({
 
     const controller = new AbortController();
     if (isTargetViewed()) runStreams.viewedSend = controller;
-    registerSendController(targetConversationId, controller);
+    runStreams.sends[targetConversationId] = controller;
     runStreams.commandObservers[targetConversationId]?.abort();
     delete runStreams.commandObservers[targetConversationId];
     delete runStreams.observers[targetConversationId];
@@ -202,26 +150,31 @@ export const createMessageSender = ({
     delete runStreams.monitors[targetConversationId];
     if (isTargetViewed()) runStreams.viewed?.abort();
     markConversationRunning(targetConversationId);
-    const userPreview = buildConversationPreview(prompt, attachmentsForSend);
-    if (isNewConversation) {
+    const draftSummary = (id: string, cwd: string): Conversation => {
       const now = new Date().toISOString();
-      const newConversation = {
-        id: targetConversationId,
+      const preview = buildConversationPreview(prompt, attachmentsForSend);
+      return {
+        id,
+        cwd,
         createdAt: now,
         updatedAt: now,
         messageCount: 1,
-        summary: userPreview,
-        preview: userPreview,
-        cwd: currentCWDLabel,
-        projectId: draftTarget.projectId,
-        session: draftTarget.session,
-        runnerId: selectedRunnerID || undefined,
-        environmentProfile: selectedRunnerID ? selectedEnvironmentProfile || undefined : undefined,
-        runner: selectedRunnerID ? currentRunner : undefined,
-        profile: selectedProfile,
-        model: selectedModel || undefined,
-        reasoningEffort: chatSettingsLoaded ? selectedReasoningEffort : undefined,
+        summary: preview,
+        preview,
+        projectId: request.projectId,
+        session: request.session,
+        runnerId: request.runnerId,
+        environmentProfile: request.runnerId ? currentEnvironmentProfile || undefined : undefined,
+        runner: request.runnerId ? currentRunner : undefined,
+        profile: request.profile,
         isRunning: true,
+      };
+    };
+    if (isNewConversation) {
+      const newConversation = {
+        ...draftSummary(targetConversationId, currentCWDLabel),
+        model: request.options?.model,
+        reasoningEffort: request.reasoningEffort,
         messages: [{ role: 'user' as const, content: initialUserContent }],
         pendingSteer: [],
         toolResults: {},
@@ -233,6 +186,9 @@ export const createMessageSender = ({
     }
 
     let streamedConversationId = targetConversationId;
+    const isShowingTurn = () =>
+      viewedConversationIdRef.current === viewConversationIdAtStart ||
+      (isNewConversation && viewedConversationIdRef.current === streamedConversationId);
     let streamedError: string | null = null;
     let successful = false;
     let cancelled = false;
@@ -250,31 +206,7 @@ export const createMessageSender = ({
         {
           message: prompt,
           content: initialUserContent,
-          conversationId: targetConversationId,
-          projectId: target?.projectId,
-          session: target?.session,
-          runnerId: target?.runnerId,
-          environmentProfile: target?.runnerId ? target.environmentProfile : undefined,
-          profile:
-            !isNewConversation && !existingOptimisticRemoteConversation
-              ? undefined
-              : selectedProfile,
-          options:
-            (!isNewConversation && !existingOptimisticRemoteConversation) || !selectedModel
-              ? undefined
-              : { model: selectedModel },
-          reasoningEffort:
-            !isNewConversation && !existingOptimisticRemoteConversation
-              ? reasoningEffortChoices[targetConversationId]
-              : chatSettingsLoaded
-                ? selectedReasoningEffort
-                : undefined,
-          clientCapabilities: {
-            interactiveUI: true,
-            persistentWidgets: true,
-            persistentSurfaces: false,
-          },
-          cwd: target?.cwd,
+          ...request,
         },
         {
           signal: controller.signal,
@@ -331,38 +263,22 @@ export const createMessageSender = ({
                   replaceQueuedCommands(streamedId, pending);
                 }
               }
-              registerSendController(streamedId, controller);
-              replaceRunningConversation(previousStreamedId, streamedId);
+              runStreams.sends[streamedId] = controller;
+              if (previousStreamedId !== streamedId) {
+                clearRunningConversation(previousStreamedId);
+                markConversationRunning(streamedId);
+              }
               if (shouldUpdatePath) {
                 updatePathForStartedConversation(streamedId);
               }
-              if (!viewConversationIdAtStart) {
-                const now = new Date().toISOString();
-                setConversations((currentConversations) =>
+              if (isNewConversation) {
+                const summary = draftSummary(streamedId, effectiveCWD);
+                setConversations((current) =>
                   upsertConversationSummary(
-                    previousStreamedId && previousStreamedId !== streamedId
-                      ? currentConversations.filter(
-                          (currentConversation) => currentConversation.id !== previousStreamedId
-                        )
-                      : currentConversations,
-                    {
-                      id: streamedId,
-                      createdAt: now,
-                      updatedAt: now,
-                      messageCount: 1,
-                      summary: userPreview,
-                      preview: userPreview,
-                      cwd: effectiveCWD,
-                      projectId: draftTarget.projectId,
-                      session: draftTarget.session,
-                      runnerId: selectedRunnerID || undefined,
-                      environmentProfile: selectedRunnerID
-                        ? selectedEnvironmentProfile || undefined
-                        : undefined,
-                      runner: selectedRunnerID ? currentRunner : undefined,
-                      profile: selectedProfile,
-                      isRunning: true,
-                    }
+                    previousStreamedId === streamedId
+                      ? current
+                      : current.filter((item) => item.id !== previousStreamedId),
+                    summary
                   )
                 );
               }
@@ -431,18 +347,9 @@ export const createMessageSender = ({
         }
       );
 
-      const finishedOnStartedConversation = Boolean(
-        !viewConversationIdAtStart &&
-          streamedConversationId &&
-          viewedConversationIdRef.current === streamedConversationId
-      );
-
       if (streamedError) {
         clearConfirmedOptimisticConversation();
-        if (
-          viewedConversationIdRef.current === viewConversationIdAtStart ||
-          finishedOnStartedConversation
-        ) {
+        if (isShowingTurn()) {
           conversationPathOverrideRef.current = null;
           showToast(streamedError, 'error');
         }
@@ -454,11 +361,7 @@ export const createMessageSender = ({
         optimisticRemoteConversationRef.current = null;
       }
 
-      if (
-        streamedConversationId &&
-        (viewedConversationIdRef.current === streamedConversationId ||
-          finishedOnStartedConversation)
-      ) {
+      if (viewedConversationIdRef.current === streamedConversationId) {
         conversationPathOverrideRef.current = null;
         try {
           const captionSeq = realtimeCaptionSeq.current;
@@ -473,19 +376,6 @@ export const createMessageSender = ({
           // The streamed conversation is already authoritative enough to continue. A later
           // conversation load will reconcile the persisted snapshot.
         }
-        if (
-          !queuedConversationId &&
-          viewedConversationIdRef.current === streamedConversationId &&
-          streamedConversationId !== routerConversationIdRef.current
-        ) {
-          replaceConversationTab(
-            routeTabKey(routerConversationIdRef.current),
-            streamedConversationId
-          );
-          startTransition(() => {
-            navigate(`/c/${streamedConversationId}`, { replace: true });
-          });
-        }
       }
 
       await refreshConversations();
@@ -497,17 +387,8 @@ export const createMessageSender = ({
 
       clearConfirmedOptimisticConversation();
 
-      const failedOnStartedConversation = Boolean(
-        !viewConversationIdAtStart &&
-          streamedConversationId &&
-          viewedConversationIdRef.current === streamedConversationId
-      );
-
       const message = error instanceof Error ? error.message : 'Failed to send message';
-      if (
-        viewedConversationIdRef.current === viewConversationIdAtStart ||
-        failedOnStartedConversation
-      ) {
+      if (isShowingTurn()) {
         conversationPathOverrideRef.current = null;
         if (!queuedConversationId && attachmentsForSend.length) setAttachments(attachmentsForSend);
         setStreamError({ message });
@@ -518,12 +399,13 @@ export const createMessageSender = ({
       if (runStreams.viewedSend === controller) {
         runStreams.viewedSend = null;
       }
-      clearRunningConversationForController(streamedConversationId, controller);
       setConversationStreamVersion((currentVersion) => currentVersion + 1);
-      if (ownsRun && !controller.signal.aborted && !cancelled) {
-        noteBackgroundRunFinished(streamedConversationId, successful ? 'unread' : 'error');
-      }
       if (ownsRun) {
+        delete runStreams.sends[streamedConversationId];
+        clearRunningConversation(streamedConversationId);
+        if (!controller.signal.aborted && !cancelled) {
+          noteBackgroundRunFinished(streamedConversationId, successful ? 'unread' : 'error');
+        }
         if (successful && !controller.signal.aborted) runNextQueuedCommand(streamedConversationId);
         else discardQueuedCommands(streamedConversationId, 'the run did not complete successfully');
       }

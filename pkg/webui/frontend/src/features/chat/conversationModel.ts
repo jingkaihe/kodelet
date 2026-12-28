@@ -1,16 +1,17 @@
-import type { Conversation, PendingImageAttachment, Runner } from '../../types';
+import type { ChatRequest, Conversation, PendingImageAttachment, Runner } from '../../types';
 import type { ChatContextSettings } from './useChatSettings';
 
 export { generateConversationId } from 'kodelet/web';
 
+export type ChatTarget = Pick<
+  ChatRequest,
+  'session' | 'projectId' | 'runnerId' | 'environmentProfile' | 'cwd'
+>;
+
 /** A new conversation on a remote runner, shown before the server confirms its directory. */
-export interface OptimisticRemoteConversation {
+export interface OptimisticRemoteConversation extends ChatTarget {
   conversationId: string;
-  session?: Conversation['session'];
-  projectId?: string;
   runnerId: string;
-  environmentProfile?: string;
-  cwd?: string;
   confirmed: boolean;
 }
 
