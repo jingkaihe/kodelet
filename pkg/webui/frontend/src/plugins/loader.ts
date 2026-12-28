@@ -1,0 +1,57 @@
+import React from 'react';
+import type { SlotName, SlotProps, WebPlugin } from './api';
+
+export interface WebPluginManifest {
+  name: string;
+  apiVersion: number;
+  digest: string;
+}
+
+export type Replacements = {
+  [K in SlotName]?: { plugin: string; component: React.ComponentType<SlotProps<K>> };
+};
+
+const supported: Record<SlotName, true> = { 'composer.footer': true };
+
+export const pluginRevision = (plugins: WebPluginManifest[]) =>
+  JSON.stringify(plugins.map(({ name, apiVersion, digest }) => [name, apiVersion, digest]));
+
+const importBundle = (url: string): Promise<{ default: WebPlugin }> =>
+  import(/* @vite-ignore */ url);
+
+// Only the daemon's authenticated, content-addressed endpoint supplies modules.
+// The manifest is sorted by the daemon. First successful registration wins.
+export async function loadPlugins(plugins: WebPluginManifest[], load = importBundle) {
+  const slots: Replacements = {};
+  const failed: string[] = [];
+  for (const { name, apiVersion, digest } of plugins) {
+    try {
+      if (
+        apiVersion !== 1 ||
+        !/^[a-z][a-z0-9-]{0,63}$/.test(name) ||
+        !/^[a-f0-9]{64}$/.test(digest)
+      ) {
+        throw new Error('Invalid web plugin manifest or unsupported API version');
+      }
+      const { default: activate } = await load(`/api/web-plugins/${name}/${digest}.js`);
+      const pending: Replacements = {};
+      await activate({
+        apiVersion,
+        React,
+        replace(key, component) {
+          if (supported[key] !== true || typeof component !== 'function') {
+            throw new Error(`Invalid replacement for ${key}`);
+          }
+          if (slots[key] || pending[key]) throw new Error(`Slot already replaced: ${key}`);
+          pending[key] = { plugin: name, component };
+        },
+      });
+      // A failed activation must not leave a half-installed plugin behind.
+      Object.assign(slots, pending);
+    } catch (error) {
+      console.error(`Could not load web plugin ${name}`, error);
+      failed.push(name);
+    }
+  }
+  return { revision: pluginRevision(plugins), slots, failed };
+}

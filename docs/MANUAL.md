@@ -305,6 +305,22 @@ Use a built-in `base`: `kodelet` (Gruvbox light), `gruvbox-dark` or `kodelet-cla
 
 All overrides are optional. Colors use quoted `#rrggbb` values: `background`, `surface`, `foreground`, `accent`, `onAccent`, `muted`, `link`, `success`, `warning`, `error`, `elevated`, `border` and `selection`. A custom accent also sets links unless you specify `link` separately. Fonts take one family name each: `body` for prose, `heading` for controls and headings, and `mono` for code and the terminal.
 
+#### Trusted web plugins
+
+Web plugins are **administrator-installed JavaScript running inside every user's signed-in chat page**. They can read conversations, change the page and make requests as that user. Review the actual bundle, including its dependencies, before trusting it. Use [runner extensions](#extensions) instead for sandboxed cards, command buttons and project lists. Installing an extension, opening a repository or connecting a runner never installs a web plugin.
+
+From a checkout, try the [token budget example](web-plugins/token-budget/index.js) on a test daemon:
+
+```bash
+kodelet web-plugin install --trust ./docs/web-plugins/token-budget
+kodelet web-plugin list
+kodelet web-plugin disable token-budget
+```
+
+All three commands require a daemon administrator. Target a remote daemon with `--server` and the usual sign-in or `--auth-token`. Installation copies the reviewed files to the daemon's `web-plugins` directory under `KODELET_BASE_PATH` (default `~/.kodelet`); it does not compile or run them there. Install the same name again to update or re-enable it. Open pages offer **Reload** when the active bundles change; disabling a plugin does **not** revoke code already running in a browser. If a component throws while rendering, Kodelet restores the native control. Open `/?safe-mode=1` or add `?safe-mode=1` to a conversation URL to bypass plugin loading entirely. Safe mode lasts for this page, not other users or tabs.
+
+The trust check guards against accidents, not an agent with shell access as the daemon's OS user. Such an agent can access local administrator credentials or modify files. Keep untrusted runners separate from the daemon. See the [web plugin author guide](web-plugins/README.md) for the bundle format and API.
+
 #### Web UI authentication
 
 By default, `kodelet serve` uses token authentication and generates separate browser/API and runner tokens when they are not supplied. A generated browser token is not printed for loopback servers; run `kodelet server url [--open]` to get the `?token=...` address, which stores the token in an HTTP-only cookie. Non-loopback servers still print it at startup. To use a stable browser/API token:

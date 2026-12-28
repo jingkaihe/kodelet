@@ -2,6 +2,8 @@
 
 Kodelet is an agentic coding CLI: Go backend in `cmd/kodelet/` and `pkg/`, React/TypeScript UI in `pkg/webui/frontend/`.
 
+Keep the Web UI trust boundaries separate: daemon themes are declarative, runner extensions supply sandboxed result cards and host-drawn controls, and only explicitly installed daemon web plugins run in the signed-in page. See [the web plugin guide](docs/web-plugins/README.md), `pkg/webplugins/` for storage and `pkg/webui/frontend/src/plugins/api.ts` for the versioned contract. Do not import runner-supplied scripts into the page.
+
 SDKs live in `sdk/typescript/` and `sdk/go/`. Keep their wire types aligned with `pkg/extensions` and `pkg/acp`.
 
 `sdk/go/`, `extensions/mcp/`, `extensions/schedule/`, and `extensions/memory/` are separate Go modules, excluded from root `./...` checks. Keep MCP dependencies out of the core and SDKs; see the [MCP guide](skills/kodelet/references/mcp.md). The [schedule extension](extensions/schedule/README.md) and [memory extension](extensions/memory/README.md) ship with releases like the MCP extension.

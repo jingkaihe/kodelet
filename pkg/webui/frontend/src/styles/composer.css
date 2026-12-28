@@ -170,6 +170,21 @@
   align-items: center;
 }
 
+/* Extra elements beside the built-in footer each get a full row. */
+.composer-control-grid
+> :where(
+  :not(
+      .composer-editor,
+      .composer-leading-actions,
+      .composer-footer-divider,
+      .composer-context-cluster,
+      .composer-status-actions
+    )
+) {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
 .composer-footer-divider {
   display: none;
   grid-column: 1 / -1;

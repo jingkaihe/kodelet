@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useRef } from 'react';
-import { Route, BrowserRouter as Router, Routes } from 'react-router';
+import { Outlet, Route, BrowserRouter as Router, Routes } from 'react-router';
+import { WebPlugins } from './plugins/WebPlugins';
 
 const ChatPage = lazy(() => import('./pages/ChatPage'));
 const ProjectPanelPage = lazy(() => import('./pages/ProjectPanelPage'));
@@ -55,8 +56,16 @@ function App() {
       <div className="app-viewport h-full min-h-0 overflow-hidden" ref={appRef}>
         <Suspense fallback={<output className="app-loading">Loading Kodelet…</output>}>
           <Routes>
-            <Route path="/" element={<ChatPage />} />
-            <Route path="/c/:id" element={<ChatPage />} />
+            <Route
+              element={
+                <WebPlugins>
+                  <Outlet />
+                </WebPlugins>
+              }
+            >
+              <Route path="/" element={<ChatPage />} />
+              <Route path="/c/:id" element={<ChatPage />} />
+            </Route>
             <Route path="/projects/:id/panels/:name" element={<ProjectPanelPage />} />
             <Route path="/terminal" element={<TerminalPage />} />
             <Route path="/auth/device" element={<UserLoginPage />} />

@@ -2147,6 +2147,8 @@ const ChatPage: React.FC = () => {
             contextDisabled={currentConversationIsStreaming || steering}
             contextIsStatic={contextIsStatic}
             contextText={composerContextText}
+            conversationId={conversationId}
+            usage={conversation?.usage}
             dictation={dictation}
             realtime={realtime}
             draft={draft}

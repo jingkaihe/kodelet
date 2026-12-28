@@ -18,6 +18,7 @@ const mockTerminalModal =
 vi.mock('./services/api', () => ({
   default: {
     getConversation: (...args: unknown[]) => mockGetConversation(...args),
+    getWebPlugins: async () => [],
   },
 }));
 

@@ -44,6 +44,7 @@ import (
 	conversationtypes "github.com/jingkaihe/kodelet/pkg/types/conversations"
 	llmtypes "github.com/jingkaihe/kodelet/pkg/types/llm"
 	tooltypes "github.com/jingkaihe/kodelet/pkg/types/tools"
+	"github.com/jingkaihe/kodelet/pkg/webplugins"
 	"github.com/pkg/errors"
 	"github.com/sashabaranov/go-openai"
 	"github.com/spf13/viper"
@@ -111,6 +112,7 @@ type Server struct {
 	extensionProfilesMu   sync.RWMutex
 	turns                 *turnStore
 	projects              *projects.Store
+	webPlugins            webplugins.Store
 	artifacts             *artifacts.Store
 	artifactSweepDone     chan struct{}
 	artifactUploads       artifactUploadManager
@@ -447,6 +449,7 @@ func (s *Server) setupRoutes() {
 	api := s.router.PathPrefix("/api").Subrouter()
 	api.HandleFunc("/status", s.handleStatus).Methods("GET")
 	api.HandleFunc("/web-themes", s.requireRole(RoleUser, s.handleWebThemes)).Methods("GET")
+	s.setupWebPluginRoutes(api)
 	if s.config != nil && s.config.LocalShutdown != nil {
 		api.HandleFunc("/server/stop", s.requireRole(RoleAdmin, s.handleLocalServerStop)).Methods("POST")
 	}

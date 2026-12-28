@@ -20,7 +20,8 @@ import {
 import React from 'react';
 import type { useDictation } from '../../features/chat/useDictation';
 import type { useRealtime } from '../../features/chat/useRealtime';
-import type { PendingImageAttachment, SlashCommandOption } from '../../types';
+import { WebSlot } from '../../plugins/WebPlugins';
+import type { PendingImageAttachment, SlashCommandOption, Usage } from '../../types';
 import { cn } from '../../utils';
 import ListboxSelect, { type ListboxOption } from '../ListboxSelect';
 
@@ -71,6 +72,8 @@ interface ChatComposerProps {
   contextDisabled: boolean;
   contextIsStatic: boolean;
   contextText: string;
+  conversationId?: string | null;
+  usage?: Usage;
   dragActive: boolean;
   draft: string;
   editorRef?: React.RefObject<HTMLTextAreaElement | null>;
@@ -114,6 +117,8 @@ const ChatComposer: React.FC<ChatComposerProps> = ({
   contextDisabled,
   contextIsStatic,
   contextText,
+  conversationId,
+  usage,
   dragActive,
   draft,
   editorRef,
@@ -486,217 +491,243 @@ const ChatComposer: React.FC<ChatComposerProps> = ({
               value={draft}
             />
 
-            <div className="composer-leading-actions">
-              {dictation?.enabled ? (
-                <button
-                  aria-haspopup="dialog"
-                  aria-keyshortcuts="Alt+Shift+V"
-                  aria-label="Dictate text"
-                  className="composer-icon-button"
-                  disabled={textareaDisabled || dictation.busy || realtime?.busy}
-                  onClick={() => {
-                    if (!realtime?.isBusy()) dictation.start();
-                  }}
-                  onMouseDown={(event) => event.preventDefault()}
-                  title={
-                    realtime?.busy
-                      ? 'End the call before dictating.'
-                      : dictation.reason || 'Dictate text (Alt/⌥+Shift+V)'
-                  }
-                  type="button"
-                >
-                  <Mic aria-hidden="true" className="h-4 w-4" />
-                </button>
-              ) : null}
-              {realtime?.enabled ? (
-                <button
-                  aria-label="Talk"
-                  aria-keyshortcuts="Alt+Shift+R"
-                  className="composer-icon-button"
-                  disabled={realtime.busy || Boolean(realtime.blockedReason) || dictation?.busy}
-                  onClick={() => {
-                    void realtime.start();
-                  }}
-                  onMouseDown={(event) => event.preventDefault()}
-                  title={
-                    dictation?.busy
-                      ? 'Finish dictation before starting a call.'
-                      : realtime.reason || 'Chat to Kodelet (Alt/⌥+Shift+R or /talk)'
-                  }
-                  type="button"
-                >
-                  <AudioLines aria-hidden="true" className="h-4 w-4" />
-                </button>
-              ) : null}
-              <button
-                aria-label="Add image"
-                className="composer-icon-button"
-                disabled={addImageDisabled}
-                onClick={() => fileInputRef.current?.click()}
-                title="Add image"
-                type="button"
-              >
-                <Paperclip
-                  aria-hidden="true"
-                  className="composer-attachment-icon"
-                  strokeWidth={1.9}
-                />
-              </button>
-            </div>
-
-            <div className="composer-footer-divider" />
-
-            <div className="composer-context-cluster">
-              {contextIsStatic && savedReasoningEffort ? (
-                <div
-                  className="composer-quick-pick"
-                  data-testid="composer-saved-context"
-                  title={contextText}
-                >
-                  {savedReasoningEffort.modelLabel ? (
-                    <>
-                      <div
-                        className="composer-inline-context is-static"
-                        data-testid="composer-inline-context"
-                      >
-                        <span className="composer-inline-context-value">
-                          {savedReasoningEffort.modelLabel}
-                        </span>
-                      </div>
-                      <span aria-hidden="true" className="composer-quick-pick-separator">
-                        {' · '}
-                      </span>
-                    </>
-                  ) : null}
-                  {reasoningEffortSelect(
-                    savedReasoningEffort.value,
-                    savedReasoningEffort.options,
-                    savedReasoningEffort.onChange
-                  )}
-                </div>
-              ) : contextIsStatic ? (
-                <div
-                  className="composer-inline-context is-static"
-                  data-testid="composer-inline-context"
-                >
-                  <span className="composer-inline-context-value" title={contextText}>
-                    {contextText}
-                  </span>
-                </div>
-              ) : quickPick ? (
-                <div
-                  className="composer-quick-pick"
-                  data-testid="composer-quick-pick"
-                  title={contextText}
-                >
-                  <ListboxSelect
-                    busy={quickPick.modelOptionsLoading}
-                    classNames={composerSelectClassNames}
-                    disabled={contextDisabled}
-                    label="Model quick pick"
-                    onChange={quickPick.onModelChange}
-                    onOpen={quickPick.onModelMenuOpen}
-                    options={
-                      quickPick.modelOptions.length > 0
-                        ? quickPick.modelOptions
-                        : [
-                            {
-                              value: '',
-                              label: quickPick.modelOptionsLoading
-                                ? 'Loading models…'
-                                : 'No models available',
-                              disabled: true,
-                            },
-                          ]
-                    }
-                    renderValue={(selected) => (
-                      <span
-                        className="composer-inline-context-value"
-                        title={selected?.label ?? quickPick.modelValue}
-                      >
-                        {selected?.label ?? quickPick.modelValue}
-                      </span>
-                    )}
-                    testId="composer-model-select"
-                    value={quickPick.modelValue}
-                  />
-                  <span aria-hidden="true" className="composer-quick-pick-separator">
-                    {' · '}
-                  </span>
-                  {reasoningEffortSelect(
-                    quickPick.reasoningEffort,
-                    quickPick.reasoningEffortOptions,
-                    quickPick.onReasoningEffortChange
-                  )}
+            <WebSlot
+              name="composer.footer"
+              data={{
+                conversationId: conversationId ?? null,
+                draft,
+                attachments: attachments.length,
+                context: contextText,
+                contextTokens: usage?.currentContextWindow,
+                maxContextTokens: usage?.maxContextWindow,
+                streaming: showStop,
+                canStop: showStop && canStop,
+                canSubmit: !submitDisabled,
+                submitLabel: submitActionLabel,
+              }}
+              actions={{
+                setDraft: onDraftChange,
+                focus: () => textareaRef.current?.focus(),
+                submit: () => {
+                  if (!submitDisabled) void onSubmit();
+                },
+                stop: () => {
+                  if (showStop && canStop) onStop();
+                },
+              }}
+            >
+              <div className="composer-leading-actions">
+                {dictation?.enabled ? (
                   <button
                     aria-haspopup="dialog"
-                    aria-label="Model settings"
-                    className="composer-inline-context composer-quick-pick-settings"
+                    aria-keyshortcuts="Alt+Shift+V"
+                    aria-label="Dictate text"
+                    className="composer-icon-button"
+                    disabled={textareaDisabled || dictation.busy || realtime?.busy}
+                    onClick={() => {
+                      if (!realtime?.isBusy()) dictation.start();
+                    }}
+                    onMouseDown={(event) => event.preventDefault()}
+                    title={
+                      realtime?.busy
+                        ? 'End the call before dictating.'
+                        : dictation.reason || 'Dictate text (Alt/⌥+Shift+V)'
+                    }
+                    type="button"
+                  >
+                    <Mic aria-hidden="true" className="h-4 w-4" />
+                  </button>
+                ) : null}
+                {realtime?.enabled ? (
+                  <button
+                    aria-label="Talk"
+                    aria-keyshortcuts="Alt+Shift+R"
+                    className="composer-icon-button"
+                    disabled={realtime.busy || Boolean(realtime.blockedReason) || dictation?.busy}
+                    onClick={() => {
+                      void realtime.start();
+                    }}
+                    onMouseDown={(event) => event.preventDefault()}
+                    title={
+                      dictation?.busy
+                        ? 'Finish dictation before starting a call.'
+                        : realtime.reason || 'Chat to Kodelet (Alt/⌥+Shift+R or /talk)'
+                    }
+                    type="button"
+                  >
+                    <AudioLines aria-hidden="true" className="h-4 w-4" />
+                  </button>
+                ) : null}
+                <button
+                  aria-label="Add image"
+                  className="composer-icon-button"
+                  disabled={addImageDisabled}
+                  onClick={() => fileInputRef.current?.click()}
+                  title="Add image"
+                  type="button"
+                >
+                  <Paperclip
+                    aria-hidden="true"
+                    className="composer-attachment-icon"
+                    strokeWidth={1.9}
+                  />
+                </button>
+              </div>
+
+              <div className="composer-footer-divider" />
+
+              <div className="composer-context-cluster">
+                {contextIsStatic && savedReasoningEffort ? (
+                  <div
+                    className="composer-quick-pick"
+                    data-testid="composer-saved-context"
+                    title={contextText}
+                  >
+                    {savedReasoningEffort.modelLabel ? (
+                      <>
+                        <div
+                          className="composer-inline-context is-static"
+                          data-testid="composer-inline-context"
+                        >
+                          <span className="composer-inline-context-value">
+                            {savedReasoningEffort.modelLabel}
+                          </span>
+                        </div>
+                        <span aria-hidden="true" className="composer-quick-pick-separator">
+                          {' · '}
+                        </span>
+                      </>
+                    ) : null}
+                    {reasoningEffortSelect(
+                      savedReasoningEffort.value,
+                      savedReasoningEffort.options,
+                      savedReasoningEffort.onChange
+                    )}
+                  </div>
+                ) : contextIsStatic ? (
+                  <div
+                    className="composer-inline-context is-static"
+                    data-testid="composer-inline-context"
+                  >
+                    <span className="composer-inline-context-value" title={contextText}>
+                      {contextText}
+                    </span>
+                  </div>
+                ) : quickPick ? (
+                  <div
+                    className="composer-quick-pick"
+                    data-testid="composer-quick-pick"
+                    title={contextText}
+                  >
+                    <ListboxSelect
+                      busy={quickPick.modelOptionsLoading}
+                      classNames={composerSelectClassNames}
+                      disabled={contextDisabled}
+                      label="Model quick pick"
+                      onChange={quickPick.onModelChange}
+                      onOpen={quickPick.onModelMenuOpen}
+                      options={
+                        quickPick.modelOptions.length > 0
+                          ? quickPick.modelOptions
+                          : [
+                              {
+                                value: '',
+                                label: quickPick.modelOptionsLoading
+                                  ? 'Loading models…'
+                                  : 'No models available',
+                                disabled: true,
+                              },
+                            ]
+                      }
+                      renderValue={(selected) => (
+                        <span
+                          className="composer-inline-context-value"
+                          title={selected?.label ?? quickPick.modelValue}
+                        >
+                          {selected?.label ?? quickPick.modelValue}
+                        </span>
+                      )}
+                      testId="composer-model-select"
+                      value={quickPick.modelValue}
+                    />
+                    <span aria-hidden="true" className="composer-quick-pick-separator">
+                      {' · '}
+                    </span>
+                    {reasoningEffortSelect(
+                      quickPick.reasoningEffort,
+                      quickPick.reasoningEffortOptions,
+                      quickPick.onReasoningEffortChange
+                    )}
+                    <button
+                      aria-haspopup="dialog"
+                      aria-label="Model settings"
+                      className="composer-inline-context composer-quick-pick-settings"
+                      data-testid="composer-context-button"
+                      disabled={contextDisabled}
+                      onClick={onContextOpen}
+                      title="Model settings"
+                      type="button"
+                    >
+                      <Settings aria-hidden="true" className="h-3.5 w-3.5" strokeWidth={1.7} />
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    aria-haspopup="dialog"
+                    aria-label={`Model settings: ${contextText}`}
+                    className="composer-inline-context"
                     data-testid="composer-context-button"
                     disabled={contextDisabled}
                     onClick={onContextOpen}
-                    title="Model settings"
                     type="button"
                   >
-                    <Settings aria-hidden="true" className="h-3.5 w-3.5" strokeWidth={1.7} />
+                    <span className="composer-inline-context-value" title={contextText}>
+                      {contextText}
+                    </span>
+                    <ChevronDown
+                      aria-hidden="true"
+                      className="ml-1 h-3 w-3 shrink-0"
+                      strokeWidth={1.6}
+                    />
                   </button>
-                </div>
-              ) : (
+                )}
+              </div>
+
+              <div className="composer-status-actions">
+                {showStop ? (
+                  <button
+                    aria-label={stopActionLabel}
+                    className="composer-action-icon-button composer-action-icon-button-stop"
+                    disabled={!canStop}
+                    onClick={onStop}
+                    title={stopActionLabel}
+                    type="button"
+                  >
+                    <Square
+                      aria-hidden="true"
+                      className="composer-action-stop-icon"
+                      fill="currentColor"
+                      strokeWidth={0}
+                    />
+                  </button>
+                ) : null}
+
                 <button
-                  aria-haspopup="dialog"
-                  aria-label={`Model settings: ${contextText}`}
-                  className="composer-inline-context"
-                  data-testid="composer-context-button"
-                  disabled={contextDisabled}
-                  onClick={onContextOpen}
+                  className="composer-action-icon-button composer-action-icon-button-submit"
+                  aria-label={submitActionLabel}
+                  disabled={submitDisabled}
+                  onClick={() => void onSubmit()}
+                  title={`${submitActionLabel} (Shift+Enter)`}
                   type="button"
                 >
-                  <span className="composer-inline-context-value" title={contextText}>
-                    {contextText}
-                  </span>
-                  <ChevronDown
+                  <ArrowUp
                     aria-hidden="true"
-                    className="ml-1 h-3 w-3 shrink-0"
-                    strokeWidth={1.6}
+                    className="composer-action-submit-icon"
+                    strokeWidth={3}
                   />
                 </button>
-              )}
-            </div>
-
-            <div className="composer-status-actions">
-              {showStop ? (
-                <button
-                  aria-label={stopActionLabel}
-                  className="composer-action-icon-button composer-action-icon-button-stop"
-                  disabled={!canStop}
-                  onClick={onStop}
-                  title={stopActionLabel}
-                  type="button"
-                >
-                  <Square
-                    aria-hidden="true"
-                    className="composer-action-stop-icon"
-                    fill="currentColor"
-                    strokeWidth={0}
-                  />
-                </button>
-              ) : null}
-
-              <button
-                className="composer-action-icon-button composer-action-icon-button-submit"
-                aria-label={submitActionLabel}
-                disabled={submitDisabled}
-                onClick={() => void onSubmit()}
-                title={`${submitActionLabel} (Shift+Enter)`}
-                type="button"
-              >
-                <ArrowUp
-                  aria-hidden="true"
-                  className="composer-action-submit-icon"
-                  strokeWidth={3}
-                />
-              </button>
-            </div>
+              </div>
+            </WebSlot>
           </div>
         </div>
       </div>
