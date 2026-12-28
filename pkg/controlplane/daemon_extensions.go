@@ -16,7 +16,7 @@ func (s *Server) startDaemonExtensions() {
 		return
 	}
 	var err error
-	if s.daemonExtensions, err = extensions.NewDaemonRuntime(s.runCtx, *s.config.Extensions, s.queryConversationEvents); err != nil {
+	if s.daemonExtensions, err = extensions.NewDaemonExtensions(s.runCtx, s.queryConversationEvents, s.config.Extensions); err != nil {
 		logger.G(s.runCtx).WithError(err).Error("failed to find daemon extensions")
 	}
 }

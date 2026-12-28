@@ -86,7 +86,7 @@ type Server struct {
 	searchIndexDone       chan struct{}
 	eventDatabase         *db.DB // conversation event log; Close closes it after database users stop
 	eventIndexer          *eventlog.Indexer
-	daemonExtensions      *extensions.Runtime
+	daemonExtensions      *extensions.DaemonExtensions
 	eventIndexDone        chan struct{}
 	chatRunner            chat.ChatRunner
 	transcription         llmtypes.Transcriber
@@ -225,9 +225,9 @@ type ServerConfig struct {
 	OIDC            OIDCConfig
 	CORSOrigins     []string
 	EmbeddedRunner  *EmbeddedRunnerConfig
-	Extensions      *extensions.Config // Settings for the daemon's own extensions; nil runs none.
-	InstanceID      string             // Identity of this process for local discovery.
-	LocalShutdown   context.CancelFunc // Set only by managed server hosts, including wildcard listeners.
+	Extensions      func() (extensions.Config, error) // Current settings for the daemon's own extensions; nil runs none.
+	InstanceID      string                            // Identity of this process for local discovery.
+	LocalShutdown   context.CancelFunc                // Set only by managed server hosts, including wildcard listeners.
 }
 
 // Validate validates the server configuration

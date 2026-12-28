@@ -228,7 +228,7 @@ Use `/about` to show the TUI's version, build commit, and build date alongside t
 
 #### Reloading extensions
 
-Use `/reload` to reload runner-owned extensions and refresh their tools and commands without restarting Kodelet or starting a new conversation. It is supported in runner-backed CLI, TUI, Web UI, and ACP sessions. Agents can use the built-in `reload_resources` tool to refresh the current conversation's resources between tool batches and continue the same run; retained background workers and SDK-attached extensions prevent reload. Extensions restart with a fresh initialization handshake. If an extension fails to start, `/reload` reports the error, while `reload_resources` continues the run without that extension and reports the error to the agent.
+Use `/reload` to reload the runner's extensions and [the server's](#extensions-in-the-server), and refresh their tools and commands without restarting Kodelet or starting a new conversation. It is supported in runner-backed CLI, TUI, Web UI, and ACP sessions. Agents can use the built-in `reload_resources` tool to refresh the current conversation's resources between tool batches and continue the same run; retained background workers and SDK-attached extensions prevent reload. Extensions restart with a fresh initialization handshake. If an extension fails to start, `/reload` reports the error, while `reload_resources` continues the run without that extension and reports the error to the agent.
 
 Embedded and standalone runners reread top-level `extensions`, `skills`, and `context` from runner-machine global/explicit config whenever they resolve an environment, including opening or reloading one, preserving merge/isolated semantics. Workspace YAML is also reread. If the trusted file later becomes unreadable or invalid, new environments keep the last valid settings and the runner logs a warning, while reload refuses with the error before replacing old resources. Other trusted settings, including model `profiles`, `environment_profiles`, explicit `serve.runner_settings`, and model and server/auth settings, require restarting their owning `serve` or runner process. Reload affects only this execution and preserves pinned permission ceilings.
 
@@ -1573,10 +1573,11 @@ The standalone installer and Linux RPM and deb packages include three extensions
 
 An extension normally runs beside a workspace, on the runner. One that needs only Kodelet's own data can run in the server instead: once, for every conversation. [Memory](../extensions/memory/README.md#where-it-runs) and [schedules](../extensions/schedule/README.md#where-it-runs) do so by default.
 
-Install such an extension like any other. The server looks in `~/.kodelet/extensions`, installed plugins and `PATH`, but not in a repository. Restart it after installing or changing one; `/reload` affects only runners.
+Install such an extension like any other. The server looks in `~/.kodelet/extensions`, installed plugins and `PATH`, but not in a repository. It starts them when it starts. After installing, changing or removing one, run `/reload` in any conversation.
 
 - **About Kodelet → Tools** marks those that run there with `server`.
 - **The `extensions` settings** in the server's configuration apply to them too. For example, `deny` turns one off.
+- **`/reload` restarts all of them,** for every conversation. Calls in progress finish on the old copies. If one fails to start, `/reload` reports it and all the old copies stay.
 - **Install only what you trust.** These extensions run as the server's user, which can read its credentials and every conversation.
 - **With separate runners,** install these extensions where the server runs. A runner that sets `host: runner` for one keeps its own copy.
 

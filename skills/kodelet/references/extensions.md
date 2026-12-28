@@ -178,7 +178,7 @@ When writing a daemon extension:
 
 - **Calls come from many conversations at once.** Use the call context, not globals. It has the conversation, `runnerId` and `cwd`, a folder that may be on another machine.
 - **Query saved conversations** during a tool call with `ctx.queryConversations(sql)` (TypeScript) or `tc.QueryConversations(ctx, sql, opts)` (Go).
-- **Start background work only when `params.extension.host` is `daemon`** in the initialize hook. The server restarts an extension that exits.
+- **Start background work only when `params.extension.host` is `daemon`** in the initialize hook. The server restarts an extension that exits. Every reload starts a new copy before the old one stops, so take over shared work with a lock and keep nothing important only in memory.
 - **UI, conversation forks, the browser, commands, shortcuts, events, profiles and panel templates are unavailable.**
 - **To let users choose the host,** read a setting in the initialize hook and set the metadata there. In Go, `extension.ConfiguredHost` reads `config.host`.
 

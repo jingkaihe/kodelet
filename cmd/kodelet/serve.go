@@ -620,7 +620,10 @@ func buildControlPlaneServerConfig(config *ServeConfig) (*controlplane.ServerCon
 		}
 	}
 
-	extensionConfig := extensions.LoadConfigFromViper()
+	resources, err := newResourceSettings(rootCmd.PersistentFlags())
+	if err != nil {
+		return nil, err
+	}
 	serverConfig := &controlplane.ServerConfig{
 		Host:            config.Host,
 		Port:            config.Port,
@@ -634,7 +637,17 @@ func buildControlPlaneServerConfig(config *ServeConfig) (*controlplane.ServerCon
 		BrowserEnabled:  config.BrowserEnabled,
 		OIDC:            oidcConfig,
 		CORSOrigins:     config.CORSOrigins,
-		Extensions:      &extensionConfig,
+		Extensions: func() (extensions.Config, error) {
+			if err := resources.Refresh(); err != nil {
+				return extensions.Config{}, err
+			}
+			settings, err := resources.Load()
+			if err != nil {
+				return extensions.Config{}, err
+			}
+			section, _ := settings["extensions"].(map[string]any)
+			return extensions.LoadConfigFromSettings(section)
+		},
 	}
 	if webAuthMode == controlplane.WebAuthModeOIDC && localServerHost(config.Host) != "" {
 		// Same-host clients manage the daemon without an OIDC browser login.
@@ -652,10 +665,6 @@ func buildControlPlaneServerConfig(config *ServeConfig) (*controlplane.ServerCon
 			if err != nil {
 				return nil, errors.Wrap(err, "failed to determine the built-in runner's working directory")
 			}
-		}
-		resources, err := newResourceSettings(rootCmd.PersistentFlags())
-		if err != nil {
-			return nil, err
 		}
 		loader, err := runnerclient.NewEmbeddedConfigLoader(viper.AllSettings(), config.RunnerSettings, resources.Load)
 		if err != nil {

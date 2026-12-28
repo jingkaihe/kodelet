@@ -89,6 +89,10 @@ func (c *centralController) ExecuteTool(_ context.Context, params runnerpayload.
 	return runnerpayload.ToolExecuteResult{Result: runnerpayload.ToolResult{Structured: structured, DisplayOutput: "from the runner"}}, nil
 }
 
+func offer(tools ...tooltypes.Tool) func() []tooltypes.Tool {
+	return func() []tooltypes.Tool { return tools }
+}
+
 type centralFixture struct {
 	*ControlPlaneEnvironment
 	controller *centralController
@@ -114,7 +118,9 @@ func openCentral(t *testing.T, manifest runnerpayload.Manifest, config llmtypes.
 		tool:       newCentralTool("memory_lookup", events),
 		events:     events,
 	}
-	options.Extensions = append(options.Extensions, fixture.tool)
+	if options.Extensions == nil {
+		options.Extensions = offer(fixture.tool)
+	}
 	fixture.ControlPlaneEnvironment = NewControlPlaneEnvironment(NewRemoteEnvironment(fixture.controller, "runner"), options)
 	_, err := fixture.Open(t.Context(), RunSpec{ConversationID: "conversation", Config: config})
 	require.NoError(t, err)
@@ -156,7 +162,7 @@ func TestControlPlaneEnvironmentTakesOverTools(t *testing.T) {
 	builtin := newCentralTool("project_data_get", &[]string{})
 	manifest.Tools = append(manifest.Tools, runnerpayload.ToolDefinition{Name: "memory_lookup", ExtensionID: "memory"})
 	fixture := openCentral(t, manifest, llmtypes.Config{}, ControlPlaneOptions{
-		Extensions: []tooltypes.Tool{newCentralTool("bash", &[]string{}), newCentralTool("project_data_get", &[]string{})},
+		Extensions: offer(newCentralTool("bash", &[]string{}), newCentralTool("project_data_get", &[]string{}), newCentralTool("memory_lookup", &[]string{})),
 		Tools:      []tooltypes.Tool{builtin},
 	})
 	assert.Equal(t, ToolPlacementEnvironment, fixture.placement("memory_lookup"), "a runner may keep the extension to itself")
@@ -309,7 +315,7 @@ func TestControlPlaneEnvironmentReportsToolFailures(t *testing.T) {
 
 func TestControlPlaneEnvironmentCommandOpensCombinedTools(t *testing.T) {
 	controller := &fakeRemoteController{manifest: centralManifest()}
-	options := ControlPlaneOptions{Extensions: []tooltypes.Tool{newCentralTool("memory_lookup", &[]string{})}}
+	options := ControlPlaneOptions{Extensions: offer(newCentralTool("memory_lookup", &[]string{}))}
 	request := CommandRequest{Message: "/review", RunSpec: RunSpec{ConversationID: "conversation"}}
 	environment := NewControlPlaneEnvironment(NewRemoteEnvironment(controller, "runner"), options)
 	_, err := environment.ExecuteCommand(t.Context(), request)
@@ -337,8 +343,13 @@ func TestControlPlaneEnvironmentKeepsToolsAfterReload(t *testing.T) {
 		fresh.Tools = []runnerpayload.ToolDefinition{{Name: "new_tool"}}
 		return runnerpayload.RunReloadResult{Manifest: fresh}, nil
 	}
+	central, failure := "memory_lookup", errors.New("server extension broken: no such file")
 	environment := NewControlPlaneEnvironment(NewRemoteEnvironment(controller, "runner"), ControlPlaneOptions{
-		Extensions: []tooltypes.Tool{newCentralTool("memory_lookup", &[]string{})},
+		Extensions: func() []tooltypes.Tool { return []tooltypes.Tool{newCentralTool(central, &[]string{})} },
+		ReloadExtensions: func(context.Context) error {
+			central = "added_later"
+			return failure
+		},
 	})
 	_, err := environment.Open(t.Context(), RunSpec{ConversationID: "conversation"})
 	require.NoError(t, err)
@@ -347,5 +358,23 @@ func TestControlPlaneEnvironmentKeepsToolsAfterReload(t *testing.T) {
 	outcome, err := environment.ReloadPendingResources(t.Context())
 	require.NoError(t, err)
 	require.True(t, outcome.Reloaded)
-	assert.Equal(t, []string{"memory_lookup", "new_tool", ReloadResourcesToolName}, environment.Manifest().ToolNames())
+	assert.Equal(t, []string{"added_later", "new_tool", ReloadResourcesToolName}, environment.Manifest().ToolNames())
+	assert.Contains(t, outcome.Message, "keep running as before:\nserver extension broken: no such file")
+	require.NoError(t, environment.Close(t.Context()))
+
+	// /reload opens a run only to reload, and reports a failure as the runner does.
+	_, err = environment.Open(t.Context(), RunSpec{ConversationID: "conversation", Reload: true})
+	require.ErrorIs(t, err, failure)
+	require.NoError(t, environment.Close(t.Context()))
+	controller.openErr = errors.New("broken extension on the runner")
+	_, err = environment.Open(t.Context(), RunSpec{ConversationID: "conversation", Reload: true})
+	require.ErrorIs(t, err, controller.openErr)
+	require.ErrorIs(t, err, failure, "one side's failure does not hide the other's")
+	failure, central = nil, "memory_lookup"
+	_, err = environment.Open(t.Context(), RunSpec{ConversationID: "conversation", Reload: true})
+	require.ErrorIs(t, err, controller.openErr)
+	assert.Equal(t, "added_later", central, "the server's extensions reload regardless")
+	controller.openErr = nil
+	_, err = environment.Open(t.Context(), RunSpec{ConversationID: "conversation", Reload: true})
+	require.NoError(t, err)
 }

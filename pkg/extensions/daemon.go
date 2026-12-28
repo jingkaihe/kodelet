@@ -3,12 +3,15 @@ package extensions
 import (
 	"context"
 	"encoding/json"
+	stderrors "errors"
 	"maps"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/jingkaihe/kodelet/pkg/logger"
 	convtypes "github.com/jingkaihe/kodelet/pkg/types/conversations"
+	tooltypes "github.com/jingkaihe/kodelet/pkg/types/tools"
 	"github.com/pkg/errors"
 )
 
@@ -41,11 +44,167 @@ func (r *Runtime) checkHost(result *InitializeResult) error {
 	return nil
 }
 
-// NewDaemonRuntime runs installed extensions that belong to the daemon. Unlike a
-// runner's, they serve every conversation and are kept running. Only starting an
+// DaemonExtensions runs installed extensions that belong to the daemon. Unlike a
+// runner's, they serve every conversation and are kept running.
+type DaemonExtensions struct {
+	ctx       context.Context
+	cancel    context.CancelFunc
+	load      func() (Config, error)
+	query     ConversationQuerier
+	reloading sync.Mutex
+	retiring  sync.WaitGroup // Replaced runtimes whose calls have not finished.
+
+	mu      sync.RWMutex
+	current *Runtime
+}
+
+// NewDaemonExtensions starts the installed extensions without waiting for them.
+// load returns the current settings.
+func NewDaemonExtensions(ctx context.Context, query ConversationQuerier, load func() (Config, error)) (*DaemonExtensions, error) {
+	d := &DaemonExtensions{query: query, load: load}
+	d.ctx, d.cancel = context.WithCancel(ctx)
+	var err error
+	if d.current, err = d.start(); err != nil {
+		d.cancel()
+		return nil, err
+	}
+	return d, nil
+}
+
+func (d *DaemonExtensions) start() (*Runtime, error) {
+	config, err := d.load()
+	if err != nil {
+		return nil, err
+	}
+	return newDaemonRuntime(d.ctx, config, d.query)
+}
+
+// Reload replaces every extension with a fresh copy, or none if one of them
+// fails. Calls in progress finish on the old copies.
+func (d *DaemonExtensions) Reload(ctx context.Context) error {
+	if d == nil {
+		return nil
+	}
+	d.reloading.Lock()
+	defer d.reloading.Unlock()
+	next, err := d.start()
+	if err != nil {
+		return err
+	}
+	stop := context.AfterFunc(ctx, next.cancelStarting)
+	next.starting.Wait()
+	stop()
+	previous := d.runtime()
+	if err := stderrors.Join(ctx.Err(), d.ctx.Err(), reloadFailures(previous, next)); err != nil {
+		_ = next.Close()
+		return err
+	}
+	d.mu.Lock()
+	d.current = next
+	d.mu.Unlock()
+	d.retiring.Go(func() {
+		finished := make(chan struct{})
+		go func() {
+			previous.calls.Wait()
+			close(finished)
+		}()
+		select {
+		case <-finished:
+		case <-d.ctx.Done():
+		}
+		_ = previous.Close()
+	})
+	return nil
+}
+
+// reloadFailures ignores extensions that never said they belong to the daemon.
+// The runner reports those.
+func reloadFailures(previous, next *Runtime) error {
+	served := map[string]bool{}
+	for _, status := range previous.ExtensionStatuses() {
+		served[status.Extension.ID] = status.Host == HostDaemon
+	}
+	var failures []error
+	for _, status := range next.ExtensionStatuses() {
+		if status.Err != nil && (status.Host == HostDaemon || served[status.Extension.ID]) {
+			failures = append(failures, errors.Wrapf(status.Err, "server extension %s", status.Extension.ID))
+		}
+	}
+	return stderrors.Join(failures...)
+}
+
+func (d *DaemonExtensions) runtime() *Runtime {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return d.current
+}
+
+// Tools returns the daemon extensions' tools.
+func (d *DaemonExtensions) Tools() []tooltypes.Tool {
+	if d == nil {
+		return nil
+	}
+	tools := d.runtime().Tools()
+	for i, tool := range tools {
+		tools[i] = &daemonTool{Tool: tool.(*Tool), extensions: d}
+	}
+	return tools
+}
+
+// ExtensionStatuses returns what is known about each installed extension.
+func (d *DaemonExtensions) ExtensionStatuses() []ExtensionStatus {
+	if d == nil {
+		return nil
+	}
+	return d.runtime().ExtensionStatuses()
+}
+
+// Close stops every extension without waiting for calls.
+func (d *DaemonExtensions) Close() error {
+	if d == nil {
+		return nil
+	}
+	d.cancel()
+	d.reloading.Lock() // A reload in progress stops early.
+	defer d.reloading.Unlock()
+	d.retiring.Wait()
+	return d.runtime().Close()
+}
+
+// daemonTool calls the current copy of its extension, so a conversation in the
+// middle of a run keeps working when another one reloads.
+type daemonTool struct {
+	*Tool
+	extensions *DaemonExtensions
+}
+
+func (t *daemonTool) Execute(ctx context.Context, state tooltypes.State, parameters string) tooltypes.ToolResult {
+	return t.ExecuteStreaming(ctx, state, parameters, nil)
+}
+
+func (t *daemonTool) ExecuteStreaming(ctx context.Context, state tooltypes.State, parameters string, onUpdate tooltypes.ToolUpdateCallback) tooltypes.ToolResult {
+	t.extensions.mu.RLock()
+	runtime := t.extensions.current
+	runtime.calls.Add(1) // Under the lock, so a reload counts it before it waits.
+	t.extensions.mu.RUnlock()
+	defer runtime.calls.Done()
+	runtime.mu.RLock()
+	tool := runtime.tools[t.name]
+	runtime.mu.RUnlock()
+	if tool == nil {
+		return tooltypes.BaseToolResult{
+			Error:          t.name + " is no longer available, because its extension was changed or removed on the server",
+			FailureKind:    "tool_error",
+			FailureOutcome: "not_started",
+		}
+	}
+	return tool.ExecuteStreaming(ctx, state, parameters, onUpdate)
+}
+
+// newDaemonRuntime starts one copy of each installed extension. Only starting an
 // extension tells where it belongs, so each becomes available as soon as it
 // answers and a slow one delays no other.
-func NewDaemonRuntime(ctx context.Context, config Config, query ConversationQuerier) (*Runtime, error) {
+func newDaemonRuntime(ctx context.Context, config Config, query ConversationQuerier) (*Runtime, error) {
 	discovery, err := NewDiscovery(WithConfig(config), installedOnly)
 	if err != nil {
 		return nil, err

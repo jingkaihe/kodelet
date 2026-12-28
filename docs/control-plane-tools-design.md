@@ -55,6 +55,7 @@ A daemon extension is an ordinary extension executable, with the same SDK and pr
 - **`host` is `runner` or `daemon`,** and `runner` if left out. The other side stops the extension and says nothing. Something needed on both sides ships as two extensions.
 - **The daemon finds installed extensions as a runner does,** in the user's extension and plugin folders and on `PATH`, and `extensions.allow` and `deny` apply. It skips a repository's own, because cloning one must not add an extension to every conversation.
 - **The request says `host: daemon` too.** Each side must start an extension to read its answer. So extensions begin lasting work, such as a scheduler, only when they see it, and the MCP extension then starts no servers. Each daemon extension becomes available as soon as it answers, so a slow one delays no other.
+- **A reload replaces them all at once,** once every new copy has answered, and changes nothing if one fails, because every conversation shares them. A tool finds the current copy when it is called, so a conversation in the middle of a run moves to it. The old copies stop when their calls finish.
 - **Users can choose the host** if the extension reads a setting and answers accordingly, as memory and schedules do. Both prefer the daemon, and fall back to the runner when their settings need it. A lock on the schedule database lets only one scheduler run, so moving it never runs a schedule twice.
 
 | | Runner extension | Daemon extension |

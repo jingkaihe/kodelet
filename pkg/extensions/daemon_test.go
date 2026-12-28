@@ -7,11 +7,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/jingkaihe/kodelet/pkg/tools"
 	convtypes "github.com/jingkaihe/kodelet/pkg/types/conversations"
+	tooltypes "github.com/jingkaihe/kodelet/pkg/types/tools"
 	"github.com/pkg/errors"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -100,24 +103,45 @@ func echoQuery(_ context.Context, request convtypes.EventQueryRequest) (convtype
 	return convtypes.EventQueryResponse{Columns: []string{"sql"}, Rows: [][]any{{request.SQL}}}, nil
 }
 
-// startDaemonRuntime installs extensions and waits until each has answered.
-func startDaemonRuntime(t *testing.T, settings map[string]map[string]any, names ...string) *Runtime {
+// daemonFixture runs daemon extensions from a folder and settings that a test can change.
+type daemonFixture struct {
+	*DaemonExtensions
+	config Config
+}
+
+func newDaemonFixture(t *testing.T, settings map[string]map[string]any, names ...string) *daemonFixture {
 	t.Helper()
 	t.Setenv("KODELET_BASE_PATH", t.TempDir())
 	t.Setenv("HOME", t.TempDir())
-	config := DefaultConfig()
-	config.DiscoverPath, config.GlobalDir, config.Config = false, t.TempDir(), settings
+	f := &daemonFixture{config: DefaultConfig()}
+	f.config.DiscoverPath, f.config.GlobalDir, f.config.Config = false, t.TempDir(), settings
 	for _, name := range names {
-		installDaemonExtension(t, config.GlobalDir, name)
+		installDaemonExtension(t, f.config.GlobalDir, name)
 	}
-	runtime, err := NewDaemonRuntime(t.Context(), config, echoQuery)
+	var err error
+	f.DaemonExtensions, err = NewDaemonExtensions(t.Context(), echoQuery, func() (Config, error) { return f.config, nil })
 	require.NoError(t, err)
-	t.Cleanup(func() { assert.NoError(t, runtime.Close()) })
-	require.Eventually(t, func() bool { return len(runtime.ExtensionStatuses()) == len(names) }, 10*time.Second, 5*time.Millisecond)
-	return runtime
+	t.Cleanup(func() { assert.NoError(t, f.Close()) })
+	require.Eventually(t, func() bool { return len(f.ExtensionStatuses()) == len(names) }, 10*time.Second, 5*time.Millisecond)
+	return f
 }
 
-func callDaemonTool(t *testing.T, runtime *Runtime, name, input string) string {
+func (f *daemonFixture) toolNames() []string {
+	names := []string{}
+	for _, tool := range f.Tools() {
+		names = append(names, tool.Name())
+	}
+	return names
+}
+
+func (f *daemonFixture) process(id string) *Process {
+	runtime := f.runtime()
+	runtime.mu.RLock()
+	defer runtime.mu.RUnlock()
+	return runtime.processes[slices.IndexFunc(runtime.processes, func(p *Process) bool { return p.Extension.ID == id })]
+}
+
+func callDaemonTool(t *testing.T, runtime *daemonFixture, name, input string) string {
 	t.Helper()
 	ctx := ContextWithRunnerID(t.Context(), "runner-1")
 	ctx = tools.ContextWithToolContext(ctx, tools.ToolContext{ConversationID: "conversation-1", WorkingDir: "/on/the/runner"})
@@ -131,7 +155,7 @@ func callDaemonTool(t *testing.T, runtime *Runtime, name, input string) string {
 }
 
 func TestDaemonRuntimeHostsDaemonExtensions(t *testing.T) {
-	runtime := startDaemonRuntime(t, map[string]map[string]any{"central": {"host": "daemon"}}, "central")
+	runtime := newDaemonFixture(t, map[string]map[string]any{"central": {"host": "daemon"}}, "central")
 	statuses := runtime.ExtensionStatuses()
 	require.Len(t, statuses, 1)
 	require.NoError(t, statuses[0].Err)
@@ -149,12 +173,12 @@ func TestDaemonRuntimeHostsDaemonExtensions(t *testing.T) {
 	assert.Equal(t, HostDaemon, params.Extension.Host)
 	assert.Equal(t, map[string]any{"query": true}, params.Capabilities["conversations"])
 	assert.NotContains(t, params.Capabilities, "ui")
-	_, rpcErr := runtime.processes[0].HandleRPCRequest(t.Context(), ConversationQueryMethod, json.RawMessage(`{"sql":"SELECT 1"}`))
+	_, rpcErr := runtime.process("central").HandleRPCRequest(t.Context(), ConversationQueryMethod, json.RawMessage(`{"sql":"SELECT 1"}`))
 	require.NotNil(t, rpcErr, "authority ends with the tool call")
 }
 
 func TestDaemonRuntimeRefusesWhatItCannotHost(t *testing.T) {
-	runtime := startDaemonRuntime(t, map[string]map[string]any{
+	runtime := newDaemonFixture(t, map[string]map[string]any{
 		"hooks":    {"host": "daemon", "hook": true, "prefix": "h_"},
 		"first":    {"host": "daemon"},
 		"second":   {"host": "daemon"},
@@ -175,7 +199,6 @@ func TestDaemonRuntimeRefusesWhatItCannotHost(t *testing.T) {
 	assert.Equal(t, "runner", found["unstated"])
 	assert.Equal(t, "runner", found["stated"])
 	assert.Len(t, runtime.Tools(), 4, "one bad extension does not stop the others")
-	assert.Equal(t, 1, runtime.ExtensionCount())
 }
 
 func TestRunnerLeavesDaemonExtensionsAlone(t *testing.T) {
@@ -201,13 +224,13 @@ func TestRunnerLeavesDaemonExtensionsAlone(t *testing.T) {
 }
 
 func TestDaemonRuntimeRestartsAnExtensionThatExits(t *testing.T) {
-	runtime := startDaemonRuntime(t, map[string]map[string]any{"central": {"host": "daemon"}}, "central")
-	process := runtime.processes[0]
+	runtime := newDaemonFixture(t, map[string]map[string]any{"central": {"host": "daemon"}}, "central")
+	process := runtime.process("central")
 	first, _ := process.rpcSession()
 	process.mu.Lock()
 	process.failures = maxProcessFailures - 1 // One more disables a runner's extension for good.
 	process.mu.Unlock()
-	go runtime.keepRunning(10 * time.Millisecond)
+	go runtime.runtime().keepRunning(10 * time.Millisecond)
 	callDaemonTool(t, runtime, "exit", `{}`)
 	require.Eventually(t, func() bool {
 		client, _ := process.rpcSession()
@@ -236,7 +259,7 @@ func TestDaemonRuntimeFindsInstalledExtensions(t *testing.T) {
 	install(filepath.Join(workspace, ".kodelet", "plugins", "org@local", "extensions"), "local", "org@local/local")
 	config := DefaultConfig()
 	config.Config, config.Deny = settings, []string{denied}
-	runtime, err := NewDaemonRuntime(t.Context(), config, nil)
+	runtime, err := NewDaemonExtensions(t.Context(), nil, func() (Config, error) { return config, nil })
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, runtime.Close()) })
 	require.Eventually(t, func() bool { return len(runtime.ExtensionStatuses()) >= 3 }, 10*time.Second, 5*time.Millisecond)
@@ -248,7 +271,7 @@ func TestDaemonRuntimeFindsInstalledExtensions(t *testing.T) {
 	assert.ElementsMatch(t, []string{"global", "org@repo/plugin", "path"}, found, "a workspace cannot add an extension to every conversation")
 
 	config.Enabled = false
-	disabled, err := NewDaemonRuntime(t.Context(), config, nil)
+	disabled, err := NewDaemonExtensions(t.Context(), nil, func() (Config, error) { return config, nil })
 	require.NoError(t, err)
 	assert.Empty(t, disabled.ExtensionStatuses())
 	require.NoError(t, disabled.Close())
@@ -264,10 +287,107 @@ func TestDaemonRuntimeDoesNotWaitForSlowExtensions(t *testing.T) {
 	for i := range maxConcurrentExtensionInitializations {
 		writeExecutable(t, filepath.Join(config.GlobalDir, fmt.Sprintf("kodelet-extension-a-slow-%d", i)), "#!/bin/sh\nexec sleep 60\n")
 	}
-	runtime, err := NewDaemonRuntime(t.Context(), config, nil)
+	runtime, err := NewDaemonExtensions(t.Context(), nil, func() (Config, error) { return config, nil })
 	require.NoError(t, err)
 	require.Eventually(t, func() bool { return len(runtime.Tools()) == 4 }, 10*time.Second, 5*time.Millisecond)
 	stopping := time.Now()
 	require.NoError(t, runtime.Close())
 	assert.Less(t, time.Since(stopping), 10*time.Second, "closing does not wait for them either")
+}
+
+func TestDaemonReloadFollowsChanges(t *testing.T) {
+	settings := func(prefix string) map[string]any { return map[string]any{"host": "daemon", "prefix": prefix} }
+	f := newDaemonFixture(t, map[string]map[string]any{"same": settings("same_"), "gone": settings("gone_"), "changed": settings("old_")}, "same", "gone", "changed", "local")
+	same := f.process("same")
+
+	installDaemonExtension(t, f.config.GlobalDir, "added")
+	writeExecutable(t, filepath.Join(f.config.GlobalDir, "kodelet-extension-crashes"), "#!/bin/sh\nexit 1\n")
+	require.NoError(t, os.Remove(filepath.Join(f.config.GlobalDir, "kodelet-extension-gone")))
+	f.config.Config = map[string]map[string]any{"same": settings("same_"), "changed": settings("new_"), "added": settings("added_")}
+	require.NoError(t, f.Reload(t.Context()), "a runner reports what never said where it belongs")
+	names := strings.Join(f.toolNames(), " ")
+	for _, prefix := range []string{"same_", "new_", "added_"} {
+		assert.Contains(t, names, prefix+"query")
+	}
+	assert.NotContains(t, names, "old_")
+	assert.NotContains(t, names, "gone_")
+	assert.NotSame(t, same, f.process("same"), "it may have changed in ways the server cannot see")
+	require.Eventually(t, func() bool { return isShutDown(same) }, 5*time.Second, 5*time.Millisecond)
+
+	f.config.Config = map[string]map[string]any{"same": {"host": "runner"}}
+	require.NoError(t, f.Reload(t.Context()))
+	assert.Empty(t, f.Tools())
+}
+
+func TestDaemonReloadChangesNothingIfOneFails(t *testing.T) {
+	settings := func(prefix string) map[string]any { return map[string]any{"host": "daemon", "prefix": prefix} }
+	f := newDaemonFixture(t, map[string]map[string]any{"central": settings(""), "other": settings("old_")}, "central", "other")
+	before, tools := f.process("central"), f.toolNames()
+	unchanged := func(err error, message string) {
+		t.Helper()
+		require.ErrorContains(t, err, message)
+		assert.Same(t, before, f.process("central"))
+		assert.Equal(t, tools, f.toolNames())
+		assert.Contains(t, callDaemonTool(t, f, "query", `{"sql":"SELECT 1"}`), "SELECT 1")
+	}
+	good := f.config.Config
+	f.config.Config = map[string]map[string]any{"central": {"host": "daemon", "hook": true}, "other": settings("new_")}
+	unchanged(f.Reload(t.Context()), "server extension central: daemon extensions can register only tools")
+	f.config.Config = good
+
+	program := filepath.Join(f.config.GlobalDir, "kodelet-extension-central")
+	writeExecutable(t, program, "#!/bin/sh\nexit 1\n") // It worked before, so this is not left to the runner.
+	unchanged(f.Reload(t.Context()), "server extension central: ")
+
+	writeExecutable(t, program, "#!/bin/sh\nexec sleep 60\n")
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	unchanged(f.Reload(ctx), context.DeadlineExceeded.Error())
+	installDaemonExtension(t, f.config.GlobalDir, "central")
+
+	load := f.load
+	f.load = func() (Config, error) { return Config{}, errors.New("invalid settings") }
+	unchanged(f.Reload(t.Context()), "invalid settings")
+	f.load = load
+	require.NoError(t, f.Reload(t.Context()))
+}
+
+func TestDaemonReloadLetsCallsFinish(t *testing.T) {
+	f := newDaemonFixture(t, map[string]map[string]any{"central": {"host": "daemon"}}, "central")
+	started, finish := make(chan struct{}), make(chan struct{})
+	f.query = nil // Only new copies read it.
+	old := f.process("central")
+	old.queryConversations = func(ctx context.Context, request convtypes.EventQueryRequest) (convtypes.EventQueryResponse, error) {
+		if request.SQL == "slow" {
+			close(started)
+			<-finish
+		}
+		return echoQuery(ctx, request)
+	}
+	pinned := f.Tools() // As a conversation in the middle of a run has them.
+	answer := make(chan string, 1)
+	go func() { answer <- callDaemonTool(t, f, "query", `{"sql":"slow"}`) }()
+	<-started
+	f.config.Config = map[string]map[string]any{"central": {"host": "daemon"}}
+	f.query = func(context.Context, convtypes.EventQueryRequest) (convtypes.EventQueryResponse, error) {
+		return convtypes.EventQueryResponse{Columns: []string{"new"}}, nil
+	}
+	require.NoError(t, f.Reload(t.Context()))
+	index := slices.IndexFunc(pinned, func(tool tooltypes.Tool) bool { return tool.Name() == "query" })
+	assert.Contains(t, pinned[index].Execute(t.Context(), nil, `{"sql":"x"}`).GetResult(), "new", "a later call uses the new copy")
+	assert.False(t, isShutDown(old), "the old copy waits for its call")
+	close(finish)
+	assert.Contains(t, <-answer, "slow")
+	require.Eventually(t, func() bool { return isShutDown(old) }, 5*time.Second, 5*time.Millisecond)
+
+	f.config.Enabled = false
+	require.NoError(t, f.Reload(t.Context()))
+	removed := pinned[index].Execute(t.Context(), nil, "{}")
+	assert.Contains(t, removed.GetError(), "no longer available")
+}
+
+func isShutDown(process *Process) bool {
+	process.mu.Lock()
+	defer process.mu.Unlock()
+	return process.shutdown
 }
