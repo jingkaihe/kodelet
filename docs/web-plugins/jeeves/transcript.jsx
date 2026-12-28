@@ -1,32 +1,12 @@
 import { lexer } from 'marked';
-import {
-  agentOf,
-  decode,
-  formatDetail,
-  linkTarget,
-  outcomeOf,
-  segments,
-  stepOf,
-  summarize,
-} from './core.js';
+import { agentsIn, decode, formatDetail, linkTarget, segments, summarize } from './core.js';
 import portrait from './jeeves.webp';
-
-/** Holds back an unfinished line that is only a marker, which would briefly restyle the text. */
-function settle(text) {
-  const start = text.lastIndexOf('\n') + 1;
-  const tail = text.slice(start);
-  return tail.trim() && /^\s*(?:>\s*)*(?:[-+*=_]+|\d+[.)]|#{1,6})?\s*$/.test(tail)
-    ? text.slice(0, start)
-    : text;
-}
 
 /**
  * Draws messages with the main transcript's own classes, so that type, code, tables and tool
  * rows follow each theme. Those classes are outside the v1 plugin contract.
  */
-export function createTranscript(React, { openChat, statusOf }) {
-  const { useState } = React;
-
+export function createTranscript(React, openChat) {
   const icons = {
     back: 'M19 12H5m6-6-6 6 6 6',
     check: 'M5 12.5 10 17 19 7.5',
@@ -38,31 +18,35 @@ export function createTranscript(React, { openChat, statusOf }) {
     send: 'M12 19V5m-6 6 6-6 6 6',
     stop: 'M7 7h10v10H7Z',
   };
-  function Icon({ name, size = 17 }) {
-    return (
-      <svg
-        width={size}
-        height={size}
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.9"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        aria-hidden="true"
-      >
-        <path d={icons[name]} />
-      </svg>
+  const Icon = ({ name, size = 17 }) => (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d={icons[name]} />
+    </svg>
+  );
+  const Mark = ({ running, failed }) =>
+    running ? (
+      <span className="jeeves-spinner" />
+    ) : (
+      <Icon name={failed ? 'close' : 'check'} size={14} />
     );
-  }
 
   // Decorative: the name or a label is always beside it.
-  function Portrait() {
-    return <img className="jeeves-portrait" src={portrait} alt="" draggable={false} />;
-  }
+  const Portrait = () => (
+    <img className="jeeves-portrait" src={portrait} alt="" draggable={false} />
+  );
 
-  function CopyButton({ text, label, className }) {
-    const [copied, setCopied] = useState(false);
+  function CopyButton({ text, label }) {
+    const [copied, setCopied] = React.useState(false);
     // Browsers only offer the clipboard to secure pages.
     if (!navigator.clipboard) return null;
     async function copy() {
@@ -73,27 +57,34 @@ export function createTranscript(React, { openChat, statusOf }) {
     return (
       <button
         type="button"
-        className={className}
+        className="copy-button jeeves-copy"
         aria-label={copied ? 'Copied' : label}
         title={label}
-        onClick={() => void copy().catch(() => {})}
+        onClick={copy}
       >
         <Icon name={copied ? 'check' : 'copy'} size={14} />
       </button>
     );
   }
 
-  function ChatLink({ id, children, ...props }) {
+  const ChatLink = ({ id, ...props }) => (
+    <a
+      href={'/c/' + id}
+      onClick={(event) => {
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.button) return;
+        event.preventDefault();
+        openChat(id);
+      }}
+      {...props}
+    />
+  );
+
+  function Link({ href, children }) {
+    const target = linkTarget(href, window.location.origin);
+    if (target.chat) return <ChatLink id={target.chat}>{children}</ChatLink>;
+    if (!target.href) return children;
     return (
-      <a
-        href={'/c/' + id}
-        onClick={(event) => {
-          if (event.metaKey || event.ctrlKey || event.shiftKey || event.button) return;
-          event.preventDefault();
-          openChat(id);
-        }}
-        {...props}
-      >
+      <a href={target.href} target="_blank" rel="noreferrer noopener">
         {children}
       </a>
     );
@@ -101,291 +92,158 @@ export function createTranscript(React, { openChat, statusOf }) {
 
   /** Colors code with the page's own highlighter, when it has loaded one for the language. */
   function highlight(text, language) {
-    const prism = globalThis.Prism;
-    const grammar = Object.hasOwn(prism?.languages ?? {}, language) && prism.languages[language];
-    if (!grammar || typeof grammar !== 'object') return text;
+    const grammar = globalThis.Prism?.languages[language];
+    if (typeof grammar !== 'object') return text;
     const paint = (token, index) =>
       typeof token === 'string' ? (
         token
       ) : (
-        <span key={index} className={['token', token.type].concat(token.alias ?? []).join(' ')}>
-          {[].concat(token.content).map(paint)}
+        <span key={index} className={['token', token.type, token.alias].flat().join(' ')}>
+          {[token.content].flat().map(paint)}
         </span>
       );
-    return prism.tokenize(text, grammar).map(paint);
+    return globalThis.Prism.tokenize(text, grammar).map(paint);
   }
 
-  const Code = React.memo(({ text, language = '' }) => (
+  const Code = React.memo(({ text, language }) => (
     <div className="chat-code-block">
       <pre>
         <code>{highlight(text, language)}</code>
       </pre>
-      <CopyButton className="jeeves-copy" label="Copy code" text={text} />
+      <CopyButton label="Copy code" text={text} />
     </div>
   ));
 
-  function inline(tokens = []) {
-    return tokens.map((token, index) => {
-      const children = token.tokens ? inline(token.tokens) : decode(token.text ?? '');
-      switch (token.type) {
-        case 'strong':
-          return <strong key={index}>{children}</strong>;
-        case 'em':
-          return <em key={index}>{children}</em>;
-        case 'del':
-          return <del key={index}>{children}</del>;
-        case 'codespan':
-          return <code key={index}>{decode(token.text)}</code>;
-        case 'br':
-          return <br key={index} />;
-        case 'link': {
-          const target = linkTarget(token.href, window.location.origin);
-          if (!target) return <React.Fragment key={index}>{children}</React.Fragment>;
-          if (target.chat)
-            return (
-              <ChatLink key={index} id={target.chat}>
-                {children}
-              </ChatLink>
-            );
-          return (
-            <a key={index} href={target.href} target="_blank" rel="noreferrer noopener">
-              {children}
-            </a>
-          );
-        }
-        // Never fetch a remote image that a model chose.
-        case 'image':
-          return <React.Fragment key={index}>{token.text || 'Image'}</React.Fragment>;
-        case 'html':
-          return <React.Fragment key={index}>{token.raw}</React.Fragment>;
-        default:
-          return <React.Fragment key={index}>{children}</React.Fragment>;
-      }
-    });
-  }
+  const tags = { paragraph: 'p', blockquote: 'blockquote', strong: 'strong', em: 'em', del: 'del' };
 
-  function blocks(tokens) {
-    return tokens.map((token, index) => {
+  // Build elements, never HTML, because models and agents write this text. Raw HTML shows as
+  // text, and an image as its description, so that a reply cannot make the page fetch one.
+  const render = (tokens) =>
+    tokens.map((token, key) => {
+      const children = token.tokens ? render(token.tokens) : decode(token.text ?? '');
       switch (token.type) {
-        case 'space':
-        case 'def':
-          return null;
-        case 'heading': {
-          const Heading = 'h' + Math.min(token.depth, 4);
-          return <Heading key={index}>{inline(token.tokens)}</Heading>;
-        }
-        case 'paragraph':
-          return <p key={index}>{inline(token.tokens)}</p>;
+        case 'hr':
+        case 'br':
+          return React.createElement(token.type, { key });
         case 'code':
           return (
-            <Code
-              key={index}
-              text={token.text}
-              language={token.lang?.match(/^[\w-]+/)?.[0].toLowerCase()}
-            />
+            <Code key={key} text={token.text} language={token.lang?.toLowerCase().split(/\W/)[0]} />
           );
-        case 'blockquote':
-          return <blockquote key={index}>{blocks(token.tokens)}</blockquote>;
-        case 'hr':
-          return <hr key={index} />;
-        case 'list': {
-          const List = token.ordered ? 'ol' : 'ul';
+        case 'codespan':
+          return <code key={key}>{children}</code>;
+        case 'image':
+          return decode(token.text) || 'Image';
+        case 'link':
           return (
-            <List key={index} start={token.ordered ? token.start : undefined}>
-              {token.items.map((item, at) => (
-                <li key={at}>
-                  {item.task && (item.checked ? '☑ ' : '☐ ')}
-                  {blocks(item.tokens)}
-                </li>
-              ))}
-            </List>
+            <Link key={key} href={token.href}>
+              {children}
+            </Link>
           );
-        }
-        case 'table':
+        case 'heading':
+          return React.createElement('h' + Math.min(token.depth, 4), { key }, children);
+        case 'list':
+          return React.createElement(
+            token.ordered ? 'ol' : 'ul',
+            { key, start: token.ordered ? token.start : undefined },
+            token.items.map((item, index) => (
+              <li key={index}>
+                {item.task && (item.checked ? '☑ ' : '☐ ')}
+                {render(item.tokens)}
+              </li>
+            ))
+          );
+        case 'table': {
+          const cells = (row, Cell) =>
+            row.map((cell, index) => (
+              <Cell key={index} align={token.align[index]}>
+                {render(cell.tokens)}
+              </Cell>
+            ));
           return (
-            <div className="chat-markdown-table-shell" key={index}>
+            <div className="chat-markdown-table-shell" key={key}>
               <table className="chat-markdown-table">
                 <thead>
-                  <tr>
-                    {token.header.map((cell, at) => (
-                      <th key={at} align={token.align[at]}>
-                        {inline(cell.tokens)}
-                      </th>
-                    ))}
-                  </tr>
+                  <tr>{cells(token.header, 'th')}</tr>
                 </thead>
                 <tbody>
-                  {token.rows.map((row, at) => (
-                    <tr key={at}>
-                      {row.map((cell, column) => (
-                        <td key={column} align={token.align[column]}>
-                          {inline(cell.tokens)}
-                        </td>
-                      ))}
-                    </tr>
+                  {token.rows.map((row, index) => (
+                    <tr key={index}>{cells(row, 'td')}</tr>
                   ))}
                 </tbody>
               </table>
             </div>
           );
-        case 'text':
-          return (
-            <React.Fragment key={index}>
-              {token.tokens ? inline(token.tokens) : decode(token.text)}
-            </React.Fragment>
-          );
+        }
         default:
-          return <p key={index}>{token.raw}</p>;
+          // Only HTML tokens have a block property.
+          return React.createElement(
+            token.block ? 'p' : (tags[token.type] ?? React.Fragment),
+            { key },
+            children
+          );
       }
     });
-  }
 
-  const Markdown = React.memo(({ text, breaks, streaming }) => (
-    <div className="chat-prose">
-      {blocks(lexer(streaming ? settle(text) : text, { gfm: true, breaks: Boolean(breaks) }))}
-    </div>
+  const Markdown = React.memo(({ text, breaks = false }) => (
+    <div className="chat-prose">{render(lexer(text, { gfm: true, breaks }))}</div>
   ));
 
-  function Bubble({ text, own, streaming }) {
-    return (
-      <div className={'jeeves-bubble ' + (own ? 'is-own' : 'is-his')}>
-        <Markdown text={text} breaks={own} streaming={streaming} />
-        {!streaming && <CopyButton className="jeeves-copy" label="Copy message" text={text} />}
-      </div>
-    );
-  }
+  const Bubble = ({ text, own }) => (
+    <div className={'jeeves-bubble ' + (own ? 'is-own' : 'is-his')}>
+      <Markdown text={text} breaks={own} />
+      <CopyButton label="Copy message" text={text} />
+    </div>
+  );
 
-  /** A tool row like the main transcript's: a summary that opens to show the details. */
-  function Row({ label, thoughts, status, children }) {
-    const failed = status === 'failed';
+  /** Thoughts and tool calls, in a row like the main transcript's that opens to show them. */
+  function Work({ items }) {
+    const failed = items.every(({ result }) => result?.success === false);
     return (
       <details className={'activity-card' + (failed ? ' activity-card-error' : '')}>
-        <summary className="tool-summary activity-summary">
-          <span className="activity-marker" aria-hidden="true">
-            {status === 'running' ? (
-              <span className="jeeves-spinner" />
-            ) : (
-              <Icon name={failed ? 'close' : 'check'} size={14} />
-            )}
+        <summary className="tool-summary">
+          <span className="activity-marker">
+            <Mark running={items.some(({ running }) => running)} failed={failed} />
           </span>
-          <span className="jeeves-row-label tool-summary-text">
-            {label}
-            {thoughts && <span className="activity-run-thoughts">{thoughts}</span>}
-          </span>
-          <span className="tool-summary-chevron" aria-hidden="true">
+          <span className="tool-summary-text">{summarize(items)}</span>
+          <span className="tool-summary-chevron">
             <Icon name="chevron" size={12} />
           </span>
         </summary>
-        <div className="activity-detail-content">{children}</div>
+        <div className="activity-detail-content">
+          {items.map(({ id, name, text, input, result }, index) =>
+            name ? (
+              <div className="chat-prose" key={id}>
+                <code>{name.toLowerCase()}</code>
+                {[input, result?.metadata?.output || result?.error]
+                  .map(formatDetail)
+                  .filter((detail) => detail && detail !== '{}')
+                  .map((detail, at) => (
+                    <Code key={at} text={detail} language="json" />
+                  ))}
+              </div>
+            ) : (
+              <Markdown key={index} text={text} />
+            )
+          )}
+        </div>
       </details>
     );
   }
 
-  function Item({ item }) {
-    if (item.type === 'thought') return <Markdown text={item.text} />;
-    const input = formatDetail(item.input);
-    const output = formatDetail(item.result?.metadata?.output || item.result?.error);
-    return (
-      <div className="chat-prose">
-        <code>{item.name.toLowerCase()}</code>
-        {input && <Code text={input} language="json" />}
-        {output ? <Code text={output} language="json" /> : <p>No result yet.</p>}
-      </div>
-    );
-  }
+  const AgentCard = ({ id, title, status }) => (
+    <ChatLink id={id} className={'jeeves-agent is-' + (status ?? 'working')}>
+      <span className="jeeves-agent-mark">
+        <Mark running={!status} failed={status !== 'finished'} />
+      </span>
+      <span>
+        <strong>{title}</strong>
+        <small>{status ?? 'working…'}</small>
+      </span>
+      <Icon name="chevron" size={15} />
+    </ChatLink>
+  );
 
-  function Work({ items }) {
-    if (items.length === 1) {
-      const [item] = items;
-      return (
-        <Row {...stepOf(item)}>
-          <Item item={item} />
-        </Row>
-      );
-    }
-    return (
-      <Row {...summarize(items)}>
-        {items.map((item, index) => (
-          <Row key={item.id ?? index} {...stepOf(item)}>
-            <Item item={item} />
-          </Row>
-        ))}
-      </Row>
-    );
-  }
-
-  const outcomes = {
-    running: 'Working…',
-    finished: 'Finished',
-    failed: 'Failed',
-    stopped: 'Stopped',
-    deleted: 'Deleted',
-    lost: 'Lost contact',
-  };
-
-  function AgentCard({ id, title, status }) {
-    return (
-      <ChatLink id={id} className={'jeeves-agent is-' + status}>
-        <span className="jeeves-agent-mark" aria-hidden="true">
-          {status === 'running' ? (
-            <span className="jeeves-spinner" />
-          ) : (
-            <Icon
-              name={status === 'failed' || status === 'stopped' ? 'close' : 'check'}
-              size={15}
-            />
-          )}
-        </span>
-        <span>
-          <strong>{title}</strong>
-          <small>{outcomes[status] ?? 'Agent'}</small>
-        </span>
-        <Icon name="chevron" size={15} />
-      </ChatLink>
-    );
-  }
-
-  function Typing() {
-    return (
-      <output className="jeeves-bubble is-his jeeves-typing" aria-label="Jeeves is working">
-        <span />
-        <span />
-        <span />
-      </output>
-    );
-  }
-
-  function Reply({ entry, live, rest }) {
-    const agents = new Map();
-    for (const part of entry.parts) {
-      const agent = part.type === 'tool' && agentOf(part);
-      if (agent) agents.set(agent.id, agent);
-    }
-    return (
-      <div className="jeeves-turn is-his">
-        <Portrait />
-        <div className="jeeves-messages">
-          {segments(entry.parts).map((segment, index) =>
-            segment.type === 'text' ? (
-              <Bubble key={index} text={segment.text} streaming={live && segment.open} />
-            ) : (
-              <Work key={index} items={segment.items} />
-            )
-          )}
-          {[...agents.values()].map((agent) => (
-            <AgentCard
-              key={agent.id}
-              {...agent}
-              status={outcomeOf(agent.id, rest) ?? statusOf(agent.id)}
-            />
-          ))}
-          {live && !entry.parts.at(-1)?.open && <Typing />}
-        </div>
-      </div>
-    );
-  }
-
-  function Entry({ entry, live, rest }) {
+  function Entry({ entry, agents }) {
     if (entry.role === 'user')
       return (
         <div className={'jeeves-turn is-own' + (entry.pending ? ' is-pending' : '')}>
@@ -394,40 +252,38 @@ export function createTranscript(React, { openChat, statusOf }) {
       );
     if (entry.role === 'update')
       return entry.updates.map(({ id, title, status }) => (
-        <p key={id} className={'jeeves-event is-' + status}>
-          <ChatLink id={id}>{title}</ChatLink> {(outcomes[status] ?? status).toLowerCase()}
+        <p key={id} className="jeeves-note">
+          <ChatLink id={id}>{title}</ChatLink> {status}
         </p>
       ));
-    return <Reply entry={entry} live={live} rest={rest} />;
+    const last = entry.parts.at(-1);
+    return (
+      <div className="jeeves-turn">
+        <Portrait />
+        <div className="jeeves-messages">
+          {segments(entry.parts).map(({ work, text }, index) =>
+            work ? <Work key={index} items={work} /> : <Bubble key={index} text={text} />
+          )}
+          {agents.map((agent) => (
+            <AgentCard key={agent.id} {...agent} />
+          ))}
+          {entry.live && !(last?.open && last.type === 'text') && (
+            <output className="jeeves-bubble is-his jeeves-typing" aria-label="Jeeves is working">
+              <span />
+              <span />
+              <span />
+            </output>
+          )}
+        </div>
+      </div>
+    );
   }
 
-  function Transcript({ entries, running, startedAt }) {
-    const last = entries.length - 1;
-    return (
-      <>
-        {startedAt && entries.length > 0 && (
-          <p className="jeeves-event">
-            <time dateTime={startedAt}>
-              {new Date(startedAt).toLocaleString(undefined, {
-                weekday: 'short',
-                day: 'numeric',
-                month: 'short',
-                hour: '2-digit',
-                minute: '2-digit',
-              })}
-            </time>
-          </p>
-        )}
-        {entries.map((entry, index) => (
-          <Entry
-            key={index}
-            entry={entry}
-            live={running && index === last}
-            rest={entries.slice(index + 1)}
-          />
-        ))}
-      </>
-    );
+  function Transcript({ entries }) {
+    const agents = agentsIn(entries);
+    return entries.map((entry, index) => (
+      <Entry key={index} entry={entry} agents={agents[index]} />
+    ));
   }
 
   return { Icon, Portrait, Transcript };

@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/gorilla/mux"
-	"github.com/jingkaihe/kodelet/pkg/logger"
 	"github.com/jingkaihe/kodelet/pkg/webplugins"
 	"github.com/pkg/errors"
 )
@@ -156,47 +155,29 @@ func (s *Server) handleWebPluginUninstall(w http.ResponseWriter, r *http.Request
 	if !s.requireWebPluginJSON(w, r) {
 		return
 	}
-	var request webplugins.UninstallRequest
-	if !s.readWebPluginJSON(w, r, &request, 1<<10, "invalid web plugin uninstall request", "web plugin uninstall request is too large") {
+	var request struct {
+		Purge bool `json:"purge"`
+	}
+	const invalid = "invalid web plugin uninstall request"
+	if !s.readWebPluginJSON(w, r, &request, 1<<10, invalid, invalid) {
 		return
 	}
 	name := mux.Vars(r)["name"]
 	err := s.webPlugins.Uninstall(name)
-	// A purge can also delete data that an earlier uninstall kept.
-	missing := errors.Is(err, webplugins.ErrNotFound) || errors.Is(err, os.ErrNotExist)
-	if err != nil && (!missing || !request.Purge) {
+	// Once unregistered, the service cannot restart. Reap it before deleting its data.
+	s.webPluginServices.Stop(name)
+	if request.Purge && (err == nil || errors.Is(err, webplugins.ErrNotFound)) {
+		// An earlier uninstall may have kept data. Having none is only an error
+		// if there was no plugin either.
+		if purgeErr := s.webPlugins.DeleteData(name); err != nil || !errors.Is(purgeErr, webplugins.ErrNotFound) {
+			err = purgeErr
+		}
+	}
+	if err != nil {
 		s.writeWebPluginError(w, err)
 		return
 	}
-	// Reap the service after the registry change commits, so that no call can
-	// restart it, and before deleting the data that it has open.
-	s.webPluginServices.Stop(name)
-	result := webplugins.Removal{Name: name, Uninstalled: !missing}
-	if !request.Purge {
-		kept, err := s.webPlugins.HasData(name)
-		if err != nil {
-			logger.G(r.Context()).WithError(err).WithField("plugin", name).Warn("failed to check for an uninstalled web plugin's data")
-		}
-		if kept {
-			result.Data = "kept"
-		}
-		s.writeJSONResponse(w, result)
-		return
-	}
-	deleted, err := s.webPlugins.DeleteData(name)
-	switch {
-	case errors.Is(err, webplugins.ErrInstalled):
-		s.writeErrorResponse(w, http.StatusConflict, "the plugin was installed again, so its data was kept", nil)
-	case err != nil:
-		s.writeErrorResponse(w, http.StatusInternalServerError, "the plugin is uninstalled, but its data could not be deleted; purge it again to retry", err)
-	case missing && !deleted:
-		s.writeWebPluginError(w, webplugins.ErrNotFound)
-	default:
-		if deleted {
-			result.Data = "deleted"
-		}
-		s.writeJSONResponse(w, result)
-	}
+	s.writeJSONResponse(w, map[string]string{"name": name})
 }
 
 func (s *Server) writeWebPluginError(w http.ResponseWriter, err error) {

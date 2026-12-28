@@ -2,12 +2,16 @@ main:has(> .jeeves-launcher) {
   --jeeves-width: clamp(25rem, 32vw, 30rem);
   --jeeves-line: color-mix(in srgb, var(--kodelet-dark) 13%, transparent);
   --jeeves-tint: color-mix(in srgb, var(--kodelet-dark) 6%, transparent);
-  /* Themes keep this pair readable. The accent alone is too light behind body text. */
-  --jeeves-own: var(--kodelet-link);
-  --jeeves-on-own: var(--kodelet-on-accent);
 }
 
-/* The launcher, and the panel around the conversation. */
+.jeeves-portrait {
+  width: 1.75rem;
+  height: 1.75rem;
+  flex: none;
+  border-radius: 50%;
+}
+
+/* The launcher sits in the tab strip, which makes room for it. */
 .jeeves-launcher {
   position: absolute;
   z-index: 16;
@@ -20,23 +24,10 @@ main:has(> .jeeves-launcher) {
   border-radius: 0.25rem;
   cursor: pointer;
 }
-/* Make room for the launcher in the tab strip before it. */
 :has(+ button.jeeves-launcher) {
   padding-right: calc(env(safe-area-inset-right) + 6.5rem);
 }
-@media (min-width: 1024px) {
-  .jeeves-launcher {
-    top: 0.25rem;
-    right: 0.5rem;
-    width: 2rem;
-    height: 2rem;
-  }
-  :has(+ button.jeeves-launcher) {
-    padding-right: 3rem;
-  }
-}
-.jeeves-launcher:hover,
-.jeeves-launcher[aria-expanded="true"] {
+.jeeves-launcher:hover {
   background: var(--jeeves-tint);
 }
 .jeeves-launcher > span {
@@ -52,18 +43,6 @@ main:has(> .jeeves-launcher) {
 .jeeves-launcher > .is-busy {
   animation: jeeves-pulse 1.6s ease-in-out infinite;
 }
-@keyframes jeeves-pulse {
-  50% {
-    opacity: 0.25;
-  }
-}
-
-.jeeves-portrait {
-  width: 1.75rem;
-  height: 1.75rem;
-  flex: none;
-  border-radius: 50%;
-}
 
 .jeeves-panel {
   position: absolute;
@@ -71,32 +50,13 @@ main:has(> .jeeves-launcher) {
   z-index: 40;
   display: flex;
   flex-direction: column;
-  width: min(100%, var(--jeeves-width));
+  width: var(--jeeves-width);
   border-left: 1px solid var(--jeeves-line);
   background: var(--kodelet-elevated);
   box-shadow: -8px 0 28px rgb(0 0 0 / 0.1);
   color: var(--kodelet-dark);
   font: 0.9rem / 1.5 var(--font-heading);
 }
-/* Sit beside the chat when there is room. Otherwise cover part of it. */
-@media (min-width: 1280px) {
-  main:has(> .jeeves-panel) {
-    padding-right: var(--jeeves-width);
-  }
-  main:has(> .jeeves-panel) > .jeeves-launcher {
-    display: none;
-  }
-  .jeeves-panel {
-    box-shadow: none;
-  }
-}
-@media (max-width: 767px) {
-  .jeeves-panel {
-    width: 100%;
-    border: 0;
-  }
-}
-
 .jeeves-panel button {
   font: inherit;
   cursor: pointer;
@@ -105,9 +65,6 @@ main:has(> .jeeves-launcher) {
 .jeeves-launcher:focus-visible {
   outline: 2px solid var(--kodelet-link);
   outline-offset: 2px;
-}
-.jeeves-panel output {
-  display: block;
 }
 .jeeves-panel > header {
   display: flex;
@@ -118,23 +75,20 @@ main:has(> .jeeves-launcher) {
   border-bottom: 1px solid var(--jeeves-line);
 }
 .jeeves-panel > header h2 {
-  display: flex;
   flex: 1;
-  align-items: baseline;
-  gap: 0.6rem;
-  min-width: 0;
   margin: 0 0 0 0.45rem;
   font: 600 1rem var(--font-heading);
 }
-.jeeves-panel > header small {
+.jeeves-panel small {
   color: var(--kodelet-muted);
   font-size: 0.78rem;
   font-weight: 400;
-  white-space: nowrap;
+}
+.jeeves-panel > header small {
+  margin-left: 0.6rem;
 }
 .jeeves-icon {
   display: grid;
-  flex: none;
   place-items: center;
   width: 2.25rem;
   height: 2.25rem;
@@ -144,24 +98,13 @@ main:has(> .jeeves-launcher) {
 .jeeves-icon.is-unread {
   color: var(--kodelet-orange);
 }
-.jeeves-icon:hover:not(:disabled) {
+.jeeves-icon:hover {
   background: var(--jeeves-tint);
   color: var(--kodelet-dark);
 }
-@media (min-width: 1024px) {
-  /* Line up with the tab strip. */
-  .jeeves-panel > header {
-    height: 2.5rem;
-    padding-block: 0;
-  }
-  .jeeves-panel > header .jeeves-icon {
-    width: 2rem;
-    height: 2rem;
-  }
-}
 
-/* Conversation: his bubbles on the left beside his portrait, yours on the right. */
-.jeeves-panel .jeeves-scroll {
+/* His bubbles are on the left beside his portrait, the user's on the right. */
+.jeeves-scroll {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
@@ -176,9 +119,6 @@ main:has(> .jeeves-launcher) {
 }
 .jeeves-turn.is-own {
   justify-content: flex-end;
-}
-.jeeves-turn.is-own + .jeeves-turn.is-own {
-  margin-top: -0.7rem;
 }
 .jeeves-turn.is-pending {
   opacity: 0.55;
@@ -196,7 +136,6 @@ main:has(> .jeeves-launcher) {
   gap: 0.35rem;
   min-width: 0;
 }
-
 .jeeves-bubble {
   position: relative;
   min-width: 0;
@@ -210,91 +149,18 @@ main:has(> .jeeves-launcher) {
 .jeeves-bubble.is-his:last-child {
   border-bottom-left-radius: 0.3rem;
 }
+/* Themes keep this pair readable. The accent alone is too light behind body text. */
 .jeeves-bubble.is-own {
   max-width: 84%;
   border-bottom-right-radius: 0.3rem;
-  background: var(--jeeves-own);
-  color: var(--jeeves-on-own);
+  background: var(--kodelet-link);
 }
 .jeeves-bubble.is-own :is(.chat-prose, .chat-prose *) {
-  color: inherit;
+  color: var(--kodelet-on-accent);
 }
-.jeeves-bubble.is-own :is(code, pre) {
-  border-color: transparent;
+.jeeves-bubble.is-own code {
+  border: 0;
   background: color-mix(in srgb, currentColor 16%, transparent);
-}
-.jeeves-bubble.is-own pre code {
-  background: none;
-}
-
-/* Chat type with the spacing drawn in for a narrow column. */
-.jeeves-panel .chat-prose {
-  line-height: 1.6;
-}
-.jeeves-panel .chat-prose :is(p, li) {
-  margin-bottom: 0.5rem;
-}
-.jeeves-panel .chat-prose :is(ul, ol) {
-  margin: 0.4rem 0 0.6rem;
-  padding-left: 1.3rem;
-}
-.jeeves-panel .chat-prose li {
-  margin-bottom: 0.2rem;
-}
-.jeeves-panel .chat-prose :is(h1, h2, h3, h4) {
-  margin: 0.9rem 0 0.35rem;
-  font-size: 1.05em;
-  font-weight: 600;
-  line-height: 1.4;
-}
-.jeeves-panel .chat-prose > :first-child {
-  margin-top: 0;
-}
-.jeeves-panel .chat-prose > :last-child {
-  margin-bottom: 0;
-}
-.jeeves-panel :is(.chat-code-block, .chat-markdown-table-shell) {
-  margin: 0.6rem 0;
-}
-.jeeves-panel .chat-code-block > pre {
-  padding: 0.6rem 0.7rem;
-}
-.jeeves-panel .chat-markdown-table {
-  font-size: 0.93em;
-}
-.jeeves-panel .chat-markdown-table :is(th, td) {
-  padding: 0.35rem 0.55rem;
-}
-
-.jeeves-copy {
-  position: absolute;
-  top: 0.3rem;
-  right: 0.3rem;
-  display: grid;
-  place-items: center;
-  width: 1.6rem;
-  height: 1.6rem;
-  border: 1px solid var(--jeeves-line);
-  border-radius: 0.25rem;
-  background: var(--kodelet-elevated);
-  color: var(--kodelet-muted);
-  opacity: 0;
-  transition: opacity 0.15s;
-}
-.jeeves-bubble > .jeeves-copy {
-  top: -0.6rem;
-  right: -0.3rem;
-}
-.jeeves-bubble.is-own > .jeeves-copy {
-  right: auto;
-  left: -0.6rem;
-}
-:is(.jeeves-bubble, .chat-code-block):hover > .jeeves-copy,
-.jeeves-copy:focus-visible {
-  opacity: 1;
-}
-.jeeves-copy:hover {
-  color: var(--kodelet-dark);
 }
 
 .jeeves-panel .jeeves-typing {
@@ -307,73 +173,104 @@ main:has(> .jeeves-launcher) {
   height: 0.42rem;
   border-radius: 50%;
   background: var(--kodelet-muted);
-  animation: jeeves-type 1.2s ease-in-out infinite;
+  animation: jeeves-pulse 1.2s ease-in-out infinite;
 }
 .jeeves-typing span:nth-child(2) {
-  animation-delay: 0.16s;
+  animation-delay: 0.2s;
 }
 .jeeves-typing span:nth-child(3) {
-  animation-delay: 0.32s;
+  animation-delay: 0.4s;
 }
-@keyframes jeeves-type {
-  0%,
-  60%,
-  100% {
-    opacity: 0.35;
-    transform: none;
-  }
-  30% {
-    opacity: 1;
-    transform: translateY(-0.2rem);
-  }
-}
-.jeeves-turn:last-child {
-  animation: jeeves-rise 0.18s ease-out;
-}
-@keyframes jeeves-rise {
-  from {
-    opacity: 0;
-    transform: translateY(0.4rem);
+@keyframes jeeves-pulse {
+  50% {
+    opacity: 0.25;
   }
 }
 
-/* Thoughts and tools use the main transcript's rows, a little smaller. */
-.jeeves-messages .activity-card {
+/* The main transcript's text and tool rows, drawn in for a narrow column. */
+.jeeves-panel .chat-prose {
+  line-height: 1.6;
+}
+.jeeves-panel
+  .chat-prose
+  :is(p, ul, ol, .chat-code-block, .chat-markdown-table-shell):not(:first-child) {
+  margin-top: 0.5rem;
+}
+.jeeves-panel .chat-prose :is(p, ul, ol, .chat-code-block, .chat-markdown-table-shell) {
+  margin-bottom: 0;
+}
+.jeeves-panel .chat-prose li {
+  margin-bottom: 0.2rem;
+}
+.jeeves-panel .chat-prose :is(h1, h2, h3, h4) {
+  margin-block: 0.9rem 0.35rem;
+  font-size: 1.05em;
+}
+.jeeves-panel .chat-prose > :first-child {
+  margin-top: 0;
+}
+.jeeves-panel .chat-prose pre {
+  padding: 0.6rem 0.7rem;
+}
+.jeeves-panel .chat-markdown-table {
+  font-size: 0.93em;
+}
+.jeeves-panel .activity-card {
   --activity-color: var(--kodelet-muted);
   max-width: 100%;
   padding-left: 0.35rem;
 }
-.jeeves-messages .activity-card-error {
+.jeeves-panel .activity-card-error {
   --activity-color: var(--kodelet-error);
 }
-.jeeves-messages .activity-card[open] {
+.jeeves-panel .activity-card[open] {
   width: 100%;
 }
-.jeeves-messages .tool-summary {
+.jeeves-panel .tool-summary {
   min-height: 1.75rem;
   padding: 0.1rem 0;
   font-size: 0.76rem;
 }
-.jeeves-messages .jeeves-row-label {
+.jeeves-panel .tool-summary-text {
   display: block;
   white-space: normal;
 }
-.jeeves-messages .activity-detail-content {
-  margin: 0.2rem 0 0.5rem 1.5rem;
-}
-.jeeves-messages .activity-detail-content .chat-prose {
+.jeeves-panel .activity-detail-content .chat-prose {
   color: var(--kodelet-muted);
   font-size: 0.78rem;
 }
-.jeeves-messages .activity-detail-content pre {
+.jeeves-panel .activity-detail-content > * + * {
+  margin-top: 0.8rem;
+}
+.jeeves-panel .activity-detail-content pre {
   max-height: 14rem;
   overflow: auto;
 }
+
+.jeeves-panel .jeeves-copy {
+  position: absolute;
+  top: 0.3rem;
+  right: 0.3rem;
+  width: 1.6rem;
+  height: 1.6rem;
+  border-color: var(--jeeves-line);
+  background: var(--kodelet-elevated);
+  opacity: 0;
+}
+.jeeves-panel .jeeves-bubble > .jeeves-copy {
+  top: -0.6rem;
+  right: -0.3rem;
+}
+.jeeves-panel :is(.jeeves-bubble, .chat-code-block):hover > .jeeves-copy,
+.jeeves-panel .jeeves-copy:focus-visible {
+  opacity: 1;
+}
+
 .jeeves-spinner {
   width: 0.8rem;
   height: 0.8rem;
-  border: 2px solid color-mix(in srgb, currentColor 25%, transparent);
-  border-top-color: currentColor;
+  border: 2px solid;
+  border-top-color: transparent;
   border-radius: 50%;
   animation: jeeves-spin 0.8s linear infinite;
 }
@@ -384,39 +281,27 @@ main:has(> .jeeves-launcher) {
 }
 
 .jeeves-agent {
-  --status: var(--kodelet-success);
-  display: grid;
-  grid-template-columns: auto 1fr auto;
+  --status: var(--kodelet-error);
+  display: flex;
   align-items: center;
   gap: 0.7rem;
   width: min(100%, 21rem);
   padding: 0.6rem 0.75rem;
   border: 1px solid var(--jeeves-line);
   border-radius: 1.15rem;
-  color: inherit;
-  text-decoration: none;
-  transition: background 0.15s;
 }
-.jeeves-agent.is-running {
+.jeeves-agent.is-working {
   --status: var(--kodelet-orange);
 }
-.jeeves-agent:is(.is-failed, .is-stopped, .is-deleted, .is-lost) {
-  --status: var(--kodelet-error);
-}
-.jeeves-agent.is-undefined {
-  --status: var(--kodelet-muted);
+.jeeves-agent.is-finished {
+  --status: var(--kodelet-success);
 }
 .jeeves-agent:hover {
   background: var(--jeeves-tint);
 }
-.jeeves-agent > svg {
-  color: var(--kodelet-muted);
-}
-.jeeves-agent > span {
-  min-width: 0;
-}
 .jeeves-agent-mark {
   display: grid;
+  flex: none;
   place-items: center;
   width: 2rem;
   height: 2rem;
@@ -424,89 +309,62 @@ main:has(> .jeeves-launcher) {
   background: color-mix(in srgb, var(--status) 16%, transparent);
   color: var(--status);
 }
+.jeeves-agent > :nth-child(2) {
+  flex: 1;
+  min-width: 0;
+}
 .jeeves-agent :is(strong, small) {
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.jeeves-agent strong {
-  font-weight: 600;
-}
-.jeeves-agent small {
-  color: var(--kodelet-muted);
-  font-size: 0.78rem;
+.jeeves-agent small::first-letter {
+  text-transform: capitalize;
 }
 
-.jeeves-event {
+.jeeves-note {
   margin: 0.25rem 0 1rem;
   color: var(--kodelet-muted);
-  font-size: 0.78rem;
-  text-align: center;
-}
-.jeeves-event a {
-  color: inherit;
-  font-weight: 600;
-}
-.jeeves-event a:hover {
-  text-decoration: underline;
-}
-.jeeves-event.is-failed {
-  color: var(--kodelet-error);
-}
-.jeeves-note {
-  margin: 0.5rem 0;
-  color: var(--kodelet-muted);
-  font-size: 0.85rem;
+  font-size: 0.82rem;
   text-align: center;
 }
 .jeeves-note.is-error {
   color: var(--kodelet-error);
 }
+.jeeves-note a {
+  font-weight: 600;
+}
 
 .jeeves-welcome {
-  display: grid;
+  display: flex;
   min-height: 100%;
+  flex-wrap: wrap;
   align-content: center;
-  justify-items: center;
-  gap: 0.35rem;
-  text-align: center;
+  justify-content: center;
+  gap: 0.45rem;
 }
 .jeeves-welcome .jeeves-portrait {
   width: 5.5rem;
   height: 5.5rem;
-  margin-bottom: 0.6rem;
-  box-shadow:
-    0 0 0 4px var(--kodelet-elevated),
-    0 0 0 5px var(--jeeves-line);
 }
 .jeeves-welcome p {
-  max-width: 19rem;
-  margin: 0 0 1rem;
+  flex: 1 0 100%;
+  margin: 0.4rem 15% 0.8rem;
   color: var(--kodelet-muted);
+  text-align: center;
 }
-.jeeves-welcome ul {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 0.45rem;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.jeeves-welcome button {
-  padding: 0.4rem 0.85rem;
+:is(.jeeves-welcome, .jeeves-confirm) button {
+  padding: 0.35rem 0.85rem;
   border: 1px solid var(--jeeves-line);
   border-radius: 0.25rem;
 }
-.jeeves-welcome button:hover,
-.jeeves-history button:hover {
+:is(.jeeves-welcome, .jeeves-confirm, .jeeves-history) button:hover {
   background: var(--jeeves-tint);
 }
 
 .jeeves-confirm {
   display: flex;
-  flex: none;
   flex-wrap: wrap;
   gap: 0.5rem;
   margin: 0 0.9rem;
@@ -514,13 +372,12 @@ main:has(> .jeeves-launcher) {
   border: 1px solid var(--jeeves-line);
   border-radius: 0.25rem;
 }
-.jeeves-confirm :is(p, ul) {
+.jeeves-confirm :is(strong, ul, p) {
   flex: 1 0 100%;
   margin: 0;
-  text-align: left;
 }
-.jeeves-confirm p:first-child {
-  font-weight: 600;
+.jeeves-confirm :is(ul, p):empty {
+  display: none;
 }
 .jeeves-confirm ul {
   max-height: 10rem;
@@ -529,27 +386,18 @@ main:has(> .jeeves-launcher) {
   list-style: disc;
   overflow-wrap: anywhere;
 }
-.jeeves-confirm button {
-  margin-top: 0.2rem;
-  padding: 0.35rem 1rem;
-  border: 1px solid var(--jeeves-line);
-  border-radius: 0.25rem;
+.jeeves-confirm p {
+  color: var(--kodelet-muted);
 }
-.jeeves-confirm button:hover {
-  background: var(--jeeves-tint);
-}
-.jeeves-confirm .is-danger {
+.jeeves-confirm .is-danger,
+.jeeves-confirm .is-danger:hover {
   border-color: transparent;
   background: var(--kodelet-error);
   color: var(--kodelet-elevated);
 }
-.jeeves-confirm .is-danger:hover {
-  background: color-mix(in srgb, var(--kodelet-error) 86%, var(--kodelet-dark));
-}
 
 .jeeves-composer {
   display: flex;
-  flex: none;
   align-items: flex-end;
   gap: 0.5rem;
   margin: 0.6rem 0.9rem calc(env(safe-area-inset-bottom) + 0.55rem);
@@ -563,17 +411,11 @@ main:has(> .jeeves-launcher) {
 .jeeves-composer button {
   flex: none;
 }
-.jeeves-composer .composer-action-icon-button-submit svg {
+.jeeves-composer button[type="submit"] svg {
   stroke-width: 3;
 }
-.jeeves-composer .composer-action-icon-button-stop path {
+.jeeves-composer button[type="button"] path {
   fill: currentColor;
-}
-@media (min-width: 1024px) {
-  /* Line up with the main composer. */
-  .jeeves-composer {
-    margin-bottom: 1.25rem;
-  }
 }
 
 .jeeves-history button {
@@ -583,9 +425,8 @@ main:has(> .jeeves-launcher) {
   gap: 0.75rem;
   padding: 0.6rem 0.7rem;
   border-radius: 0.25rem;
-  text-align: left;
 }
-.jeeves-history button span {
+.jeeves-history span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -603,10 +444,50 @@ main:has(> .jeeves-launcher) {
   color: var(--kodelet-link);
 }
 
+@media (max-width: 767px) {
+  .jeeves-panel {
+    width: 100%;
+    border: 0;
+  }
+}
+@media (min-width: 1024px) {
+  /* Line up with the main tab strip and composer. */
+  .jeeves-launcher {
+    top: 0.25rem;
+    right: 0.5rem;
+    width: 2rem;
+    height: 2rem;
+  }
+  :has(+ button.jeeves-launcher) {
+    padding-right: 3rem;
+  }
+  .jeeves-panel > header {
+    height: 2.5rem;
+    padding-block: 0;
+  }
+  .jeeves-icon {
+    width: 2rem;
+    height: 2rem;
+  }
+  .jeeves-composer {
+    margin-bottom: 1.25rem;
+  }
+}
+@media (min-width: 1280px) {
+  /* Sit beside the chat when there is room, instead of covering part of it. */
+  main:has(> .jeeves-panel) {
+    padding-right: var(--jeeves-width);
+  }
+  main:has(> .jeeves-panel) > .jeeves-launcher {
+    display: none;
+  }
+  .jeeves-panel {
+    box-shadow: none;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   .jeeves-launcher > .is-busy,
-  .jeeves-typing span,
-  .jeeves-turn {
+  .jeeves-typing span {
     animation: none;
   }
   .jeeves-spinner {

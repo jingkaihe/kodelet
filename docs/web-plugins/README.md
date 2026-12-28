@@ -121,7 +121,7 @@ kodelet web-plugin install --trust ./docs/web-plugins/jeeves/dist
 
 Reload and press `Cmd+J` (`Ctrl+J` elsewhere). The runner must allow extensions.
 
-Jeeves asks before deleting anything or stopping a chat it didn't start. Agents keep running if you close the browser; it reports back when you return in the same one. Continue its chats in the panel, since they [need its live tools](#use-the-browser-sdk-in-a-plugin). It wraps `conversation.tabs` and uses some host methods and CSS classes outside the v1 contract.
+Jeeves asks before deleting anything or stopping a chat it didn't start. Agents keep running if you close the browser; it reports back when you reopen the chat that started them. Continue its chats in the panel, since they [need its live tools](#use-the-browser-sdk-in-a-plugin). It wraps `conversation.tabs` and uses some host methods and CSS classes outside the v1 contract.
 
 ## Theme options
 

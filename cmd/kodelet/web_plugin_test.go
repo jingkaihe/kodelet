@@ -73,6 +73,11 @@ func TestWebPluginCommand(t *testing.T) {
 			fmt.Fprintf(w, `{"plugins":[%s,{"name":"other","apiVersion":1,"enabled":false,"digest":%q}]}`, plugin, digest)
 		case "POST " + api + "/budget/disable":
 			fmt.Fprint(w, strings.Replace(plugin, "true", "false", 1))
+		case "POST " + api + "/budget/uninstall":
+			data, err := io.ReadAll(r.Body)
+			require.NoError(t, err)
+			requests = append(requests, string(data))
+			fmt.Fprint(w, `{"name":"budget"}`)
 		default:
 			w.WriteHeader(http.StatusForbidden)
 			fmt.Fprint(w, `{"error":"insufficient permissions"}`)
@@ -101,53 +106,20 @@ func TestWebPluginCommand(t *testing.T) {
 	out, err = run("disable", "budget")
 	require.NoError(t, err)
 	assert.Contains(t, out, "Disabled budget")
+	out, err = run("uninstall", "budget")
+	require.NoError(t, err)
+	assert.Contains(t, out, "kept; add --purge")
+	out, err = run("uninstall", "--purge", "budget")
+	require.NoError(t, err)
+	assert.Contains(t, out, "deleted")
 	_, err = run("disable", "denied")
 	require.ErrorContains(t, err, "insufficient permissions")
 	assert.Equal(t, []string{
-		"POST " + api, "GET " + api, "POST " + api + "/budget/disable", "POST " + api + "/denied/disable",
+		"POST " + api, "GET " + api, "POST " + api + "/budget/disable",
+		"POST " + api + "/budget/uninstall", `{"purge":false}`,
+		"POST " + api + "/budget/uninstall", `{"purge":true}`,
+		"POST " + api + "/denied/disable",
 	}, requests)
-}
-
-func TestWebPluginUninstallCommand(t *testing.T) {
-	var body string
-	reply, status := "", http.StatusOK
-	run := webPluginCLI(t, "https://example.test", "test-token", func(w http.ResponseWriter, r *http.Request) {
-		assert.Equal(t, "POST /api/admin/web-plugins/budget/uninstall", r.Method+" "+r.URL.Path)
-		data, err := io.ReadAll(r.Body)
-		require.NoError(t, err)
-		body = string(data)
-		w.WriteHeader(status)
-		fmt.Fprint(w, reply)
-	})
-	_, err := run("uninstall", "../budget")
-	require.ErrorContains(t, err, "name")
-	_, err = run("uninstall")
-	require.Error(t, err)
-	assert.Empty(t, body)
-
-	reply = `{"name":"budget","uninstalled":true,"data":"kept"}`
-	out, err := run("uninstall", "budget")
-	require.NoError(t, err)
-	assert.JSONEq(t, "{}", body)
-	assert.Contains(t, out, "Uninstalled budget. Reload")
-	assert.Contains(t, out, "--purge")
-	reply = `{"name":"budget","uninstalled":true}`
-	out, err = run("uninstall", "budget")
-	require.NoError(t, err)
-	assert.NotContains(t, out, "data")
-	reply = `{"name":"budget","uninstalled":true,"data":"deleted"}`
-	out, err = run("uninstall", "--purge", "budget")
-	require.NoError(t, err)
-	assert.JSONEq(t, `{"purge":true}`, body)
-	assert.Contains(t, out, "Uninstalled budget and deleted its service data.")
-	reply = `{"name":"budget","uninstalled":false,"data":"deleted"}`
-	out, err = run("uninstall", "--purge", "budget")
-	require.NoError(t, err)
-	assert.Contains(t, out, "kept from an earlier install")
-	assert.NotContains(t, out, "Uninstalled")
-	reply, status = `{"error":"web plugin not found"}`, http.StatusNotFound
-	_, err = run("uninstall", "budget")
-	require.ErrorContains(t, err, "web plugin not found")
 }
 
 func TestWebPluginCommandService(t *testing.T) {

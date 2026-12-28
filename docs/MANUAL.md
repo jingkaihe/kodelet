@@ -314,7 +314,7 @@ serve:
     enabled: true
 ```
 
-Install each reviewed service with `--trust --trust-service` and an administrator bearer credential. Safe mode doesn't stop services; disabling or uninstalling the plugin blocks calls but keeps its data for the next install. To delete a local service's data for good, for every user, run `kodelet web-plugin uninstall --purge <name>`. This also works after an ordinary uninstall. External services manage their own data.
+Install each reviewed service with `--trust --trust-service` and an administrator bearer credential. Safe mode doesn't stop services; disabling or uninstalling the plugin blocks calls but keeps its data. Use `uninstall --purge` to also delete what a local service saved, permanently and for every user.
 
 #### Web UI authentication
 

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 
 	"github.com/jingkaihe/kodelet/pkg/webplugins"
@@ -32,18 +33,13 @@ func (r *Client) InstallWebPlugin(ctx context.Context, request webplugins.Instal
 }
 
 // UninstallWebPlugin removes a plugin, and with purge also its service's data.
-func (r *Client) UninstallWebPlugin(ctx context.Context, name string, purge bool) (webplugins.Removal, error) {
-	var result webplugins.Removal
+func (r *Client) UninstallWebPlugin(ctx context.Context, name string, purge bool) error {
 	if err := webplugins.ValidateName(name); err != nil {
-		return result, err
-	}
-	body, err := json.Marshal(webplugins.UninstallRequest{Purge: purge})
-	if err != nil {
-		return result, errors.Wrap(err, "failed to encode web plugin uninstall")
+		return err
 	}
 	path := []string{"api", "admin", "web-plugins", name, "uninstall"}
-	err = r.conversationAPIBodyRequest(ctx, http.MethodPost, path, nil, bytes.NewReader(body), &result)
-	return result, err
+	body := bytes.NewBufferString(fmt.Sprintf(`{"purge":%t}`, purge))
+	return r.conversationAPIBodyRequest(ctx, http.MethodPost, path, nil, body, nil)
 }
 
 func (r *Client) DisableWebPlugin(ctx context.Context, name string) error {

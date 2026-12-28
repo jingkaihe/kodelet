@@ -1,9 +1,9 @@
 import {
   clip,
   cutShort,
-  isJeeves,
   lastReply,
   metadataOf,
+  openAgents,
   readOnlyTools,
   readUpdates,
   receive,
@@ -19,37 +19,45 @@ import { createTranscript } from './transcript.jsx';
 const maxAgents = 8;
 const isMac = /Mac|iPhone|iPad/.test(navigator.userAgent);
 const shortcut = isMac ? '⌘J' : 'Ctrl+J';
-const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-// Remembers which chat to reopen and which agents to report on, even after the browser
-// restarts. Everything else is read back from the daemon.
-function stored(key, value) {
-  try {
-    if (value === undefined) return JSON.parse(localStorage.getItem(key));
-    if (value === null) localStorage.removeItem(key);
-    else localStorage.setItem(key, JSON.stringify(value));
-  } catch {
-    // Private windows can refuse storage. Jeeves then starts with a new chat.
-  }
-  return null;
-}
+/** A chat with Jeeves. Its id is null until the first message is sent. */
+const newChat = (id = null) => ({
+  id,
+  entries: [], // saved on the daemon
+  live: [], // the turn in progress
+  steered: [], // messages waiting for that turn to read them
+  updates: new Map(), // how agents ended, until Jeeves has heard
+  watched: new Set(), // IDs of running agents
+  telling: Promise.resolve(),
+  session: null, // resolves to the turn's session, when this tab runs it
+  draft: '',
+  error: '',
+  loading: null, // resolves when the saved chat has been read
+  running: false,
+  unread: false,
+});
+const newReply = () => ({ role: 'jeeves', parts: [], live: true });
 
 export default function activate({ React, replace, client, defineExtension, z }) {
-  const { useEffect, useLayoutEffect, useRef, useSyncExternalStore } = React;
+  const { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } = React;
   const { api } = client;
 
   // The panel can unmount while Jeeves works, so its state lives outside React.
+  let page = null; // the tab strip's latest data and actions
+  let current = newChat();
+  const chats = new Map();
+  const ui = { open: false, view: 'chat', confirm: null };
+
   let version = 0;
   let frame = 0;
   const listeners = new Set();
-  const subscribe = (notify) => {
-    listeners.add(notify);
-    return () => listeners.delete(notify);
-  };
-  const useStore = () => useSyncExternalStore(subscribe, () => version);
+  function subscribe(listener) {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  }
   function changed() {
     version += 1;
-    for (const notify of listeners) notify();
+    for (const listener of listeners) listener();
   }
   function changedSoon() {
     if (frame) return;
@@ -59,401 +67,299 @@ export default function activate({ React, replace, client, defineExtension, z })
     });
   }
 
-  let page = null; // The tab strip's latest data and actions.
-  const ui = { open: false, view: 'chat', confirm: null };
-  const history = { chats: [], offset: 0, more: false, loading: false, error: '' };
-  const chats = new Map();
-  const agents = new Map();
-  const blank = () => ({
-    id: null,
-    title: 'New chat',
-    entries: [],
-    live: null,
-    queue: [],
-    steered: [],
-    updates: [],
-    draft: '',
-    error: '',
-    session: null,
-    saved: false,
-    loading: false,
-    syncing: false,
-    running: false,
-    elsewhere: false,
-    unread: false,
-  });
-  let current = blank();
+  // Reopens the last chat after a reload. Private windows can refuse storage.
+  const storageKey = 'jeeves.chat';
+  function remember() {
+    try {
+      if (current.id) localStorage.setItem(storageKey, JSON.stringify(current.id));
+      else localStorage.removeItem(storageKey);
+    } catch {}
+  }
+  function remembered() {
+    try {
+      return JSON.parse(localStorage.getItem(storageKey));
+    } catch {
+      return null;
+    }
+  }
 
   // --- Conversations with Jeeves ---
 
-  async function refresh(chat) {
-    const saved = await api.getConversation(chat.id);
-    chat.entries = transcript(saved);
-    chat.title = titleOf(saved);
-    chat.startedAt = saved.createdAt;
-    chat.saved = true;
-    chat.live = null;
-    return saved;
+  /** Reads a chat back from the daemon. A deleted one becomes a new chat. */
+  function load(chat) {
+    chat.loading = read(chat).then(() => {
+      chat.loading = null;
+      remember();
+      changed();
+    });
+    changed();
+    return chat.loading;
   }
 
-  async function send(chat, message) {
-    chat.running = true;
-    chat.error = '';
+  async function read(chat) {
+    try {
+      const saved = await api.getConversation(chat.id);
+      // One that came too late for its turn waits on the daemon for the next.
+      const steered = (saved.pendingSteer ?? []).map(({ content }) => textOf(content));
+      Object.assign(chat, { entries: transcript(saved), live: [], steered });
+      if (saved.isRunning) {
+        // Another tab owns this turn, or a reload interrupted it.
+        chat.running = true;
+        chat.live = [newReply()];
+        chat.turn = follow(chat.id).then(
+          () => {
+            chat.running = false;
+            return load(chat);
+          },
+          (error) => {
+            chat.running = false;
+            chat.error = error.message;
+          }
+        );
+      }
+    } catch (error) {
+      if (error.status === 404) {
+        chats.delete(chat.id);
+        Object.assign(chat, { id: null, entries: [] });
+      } else chat.error ||= error.message;
+    }
+  }
+
+  function send(chat, message) {
+    chat.turn = takeTurn(chat, message);
+    return chat.turn;
+  }
+
+  async function takeTurn(chat, message) {
     const updates = readUpdates(message);
-    const parts = [];
-    chat.live = [
-      updates.length ? { role: 'update', updates } : { role: 'user', text: message },
-      { role: 'jeeves', parts },
-    ];
-    chat.abort = new AbortController();
+    const first = updates.length ? { role: 'update', updates } : { role: 'user', text: message };
+    const abort = new AbortController();
+    const { signal } = abort;
+    Object.assign(chat, { running: true, error: '', abort, live: [first, newReply()] });
     changed();
+    let session;
     try {
       // Tools attach for one turn at a time, so another tab can continue the chat.
       const extensions = [butler(chat)];
-      const { signal } = chat.abort;
-      chat.session = await client.createSession(
-        chat.saved
+      const metadata = {
+        'jeeves.role': 'butler',
+        'composer.placeholder': 'Press ' + shortcut + ' to continue this chat with Jeeves',
+      };
+      chat.session = client.createSession(
+        chat.id
           ? { resume: chat.id, extensions, signal }
-          : {
-              // The daemon fixes this list for the life of the chat.
-              allowedTools,
-              metadata: {
-                'jeeves.role': 'butler',
-                'composer.placeholder': 'Press ' + shortcut + ' to continue this chat with Jeeves',
-              },
-              extensions,
-              signal,
-            }
+          : { allowedTools, metadata, extensions, signal }
       );
-      chat.id = chat.session.id;
+      session = await chat.session;
+      chat.id = session.id;
       chats.set(chat.id, chat);
-      if (chat === current) stored('jeeves.chat', chat.id);
-      await chat.session.send(message, {
+      remember();
+      await session.send(message, {
         signal,
         onEvent(event) {
-          if (event.kind === 'user-message' && chat.steered.length) {
-            const text = textOf(event.content).trim();
-            if (chat.steered[0] === text) {
-              chat.steered.shift();
-              const next = [];
-              chat.live.push({ role: 'user', text }, { role: 'jeeves', parts: next });
-              changed();
-              return;
-            }
-          }
-          if (receive(chat.live.at(-1).parts, event)) changedSoon();
+          const reply = chat.live.at(-1);
+          if (event.kind === 'user-message' && textOf(event.content) === chat.steered[0]) {
+            reply.live = false;
+            chat.live.push({ role: 'user', text: chat.steered.shift() }, newReply());
+          } else if (!receive(reply.parts, event)) return;
+          changedSoon();
         },
       });
     } catch (error) {
       if (error.name !== 'AbortError') chat.error = error.message;
     }
-    if (ui.confirm?.chat === chat) answer(false);
-    await chat.session?.close().catch(() => {});
-    chat.session = null;
-    chat.steered = [];
-    try {
-      if (chat.id) await refresh(chat);
-    } catch {
-      if (!chat.saved) {
-        // Nothing was saved, so let the user try the same message again.
-        chat.id = null;
-        chat.live = null;
-        chat.draft ||= updates.length ? '' : message;
-        if (chat === current) stored('jeeves.chat', null);
-      }
-    }
-    const sent = !chat.error;
-    chat.running = false;
-    chat.unread = !ui.open || chat !== current;
+    await session?.close().catch(() => {});
+    const unread = !ui.open || chat !== current;
+    Object.assign(chat, { running: false, abort: null, session: null, unread });
+    if (chat.id) await load(chat);
+    if (!chat.id) chat.live = [];
+    // Return a message that was never saved, so that the user can try again.
+    const saved = chat.entries.some(({ text }) => text === message);
+    if (chat.error && !saved && !updates.length) putBack(chat, message);
     changed();
-    next(chat);
-    return sent;
   }
 
-  function next(chat) {
-    if (chat.running || chat.elsewhere || chat.syncing) return;
-    if (chat.queue.length) void send(chat, chat.queue.shift());
-    else if (chat.updates.length) {
-      const updates = chat.updates.splice(0);
-      void send(chat, writeUpdates(updates)).then((sent) => {
-        for (const { resolve } of updates) resolve(sent);
-      });
-    }
+  /** Returns an unsent message to the box, above anything typed since. */
+  function putBack(chat, text) {
+    chat.draft = [text, chat.draft].filter(Boolean).join('\n\n');
   }
 
-  function submit(chat, message) {
-    const text = message.trim();
-    if (!text) return;
-    if (chat.running && chat.session) {
-      chat.steered = [...chat.steered, text];
+  /** Another tab's turn cannot take a message: it might end first, and lose it. */
+  const canSend = (chat) => !chat.running || chat.session;
+
+  function submit(chat) {
+    const text = chat.draft.trim();
+    if (!text || !canSend(chat)) return;
+    if (chat.loading) return void chat.loading.then(() => submit(chat));
+    chat.draft = '';
+    if (!chat.running) return void send(chat, text);
+    chat.steered.push(text);
+    changed();
+    const steered = chat.session.then((session) => session.steer(text));
+    steered.catch(async () => {
+      // The turn ended first, so send this as the next one unless the user adds to it.
+      chat.steered = chat.steered.filter((item) => item !== text);
+      putBack(chat, text);
       changed();
-      chat.session.steer(text).catch(() => {
-        // The turn ended first. Send it as the next message instead.
-        chat.steered = chat.steered.filter((item) => item !== text);
-        chat.queue.push(text);
-        next(chat);
-      });
-      return;
-    }
-    chat.queue.push(text);
-    next(chat);
+      await chat.turn;
+      if (chat.draft === text) submit(chat);
+    });
+  }
+
+  function show(chat) {
+    current = chat;
+    ui.view = 'chat';
+    if (ui.open) chat.unread = false;
+    remember();
+    changed();
   }
 
   async function openChat(id) {
-    ui.view = 'chat';
-    let chat = chats.get(id);
-    if (!chat) {
-      chat = { ...blank(), id, saved: true, loading: true };
-      chats.set(id, chat);
-    }
-    current = chat;
-    if (ui.open) chat.unread = false;
-    stored('jeeves.chat', id);
-    changed();
-    if (chat.running || chat.elsewhere || chat.syncing) return;
-    // Hold new turns until the saved messages have loaded.
-    chat.syncing = true;
-    try {
-      const saved = await refresh(chat);
-      chat.error = '';
-      if (saved.isRunning && !chat.running) {
-        // Another tab owns this turn, or a reload interrupted it.
-        chat.elsewhere = true;
-        void follow(id).then(async () => {
-          chat.elsewhere = false;
-          await refresh(chat).catch(() => {});
-          changed();
-          next(chat);
-        });
-      }
-    } catch (error) {
-      if (error.status === 404) {
-        chats.delete(id);
-        if (current === chat) startChat();
-      } else chat.error = error.message;
-    }
-    chat.loading = false;
-    chat.syncing = false;
-    changed();
-    next(chat);
-  }
-
-  function startChat() {
-    current = blank();
-    ui.view = 'chat';
-    stored('jeeves.chat', null);
-    changed();
-  }
-
-  async function loadHistory(offset) {
-    history.loading = true;
-    history.error = '';
-    changed();
-    try {
-      const list = await api.getConversations({
-        sortBy: 'updated',
-        sortOrder: 'desc',
-        limit: 100,
-        offset,
-      });
-      const found = list.conversations.filter(isJeeves);
-      const known = offset ? history.chats : [];
-      const fresh = found.filter(({ id }) => !known.some((chat) => chat.id === id));
-      history.chats = [...known, ...fresh];
-      history.offset = offset + list.conversations.length;
-      history.more = list.hasMore;
-    } catch (error) {
-      history.error = error.message;
-    }
-    history.loading = false;
-    changed();
+    const chat = chats.get(id) ?? newChat(id);
+    chats.set(id, chat);
+    show(chat);
+    if (chat.running || chat.loading) return;
+    chat.error = '';
+    await load(chat);
+    // The saved chat shows which agents ended while nobody was watching.
+    for (const agent of openAgents(chat.entries)) void watch(chat, agent);
   }
 
   // --- Agents ---
 
-  /** Resolves when a chat's current run ends, including one that ended just now. */
+  /** Resolves when a chat's current run ends, including one that just has. */
   async function follow(id) {
-    for (let failures = 0; failures < 20; ) {
-      const controller = new AbortController();
-      let error = '';
-      const ended = new Promise((resolve) => {
-        api
-          .streamConversation(id, {
-            level: 'lifecycle',
-            signal: controller.signal,
-            onEvent(event) {
-              if (event.kind === 'error') error = event.error || 'The run failed.';
-              if (event.kind === 'done')
-                resolve(event.cancelled ? 'stopped' : error ? 'failed' : 'finished');
-            },
-          })
-          .then(
-            () => resolve(''),
-            () => resolve('')
-          );
-      });
-      try {
-        const chat = await api.getConversation(id);
-        const status = chat.isRunning ? await ended : 'finished';
-        if (status) return { status, result: error || lastReply(await api.getConversation(id)) };
-      } catch (cause) {
-        if (cause.status === 404) return { status: 'deleted', result: 'This chat was deleted.' };
-      } finally {
-        controller.abort();
-      }
-      failures += 1;
-      await pause(3000);
-    }
-    return { status: 'lost', result: 'The page lost contact with this chat.' };
-  }
-
-  const watchPrefix = 'jeeves.agent.';
-  const watchKey = ({ id, owner }) => watchPrefix + owner + '.' + id;
-  const watching = (id, owner) => agents.get(watchKey({ id, owner }))?.status === 'running';
-
-  /** Lets one tab report on an agent. If that tab closes, one that is waiting takes over. */
-  const exclusively = (key, act) =>
-    navigator.locks ? navigator.locks.request(key, act) : Promise.resolve().then(act);
-
-  /** Gives Jeeves an update as soon as his chat is free. Resolves to whether he got it. */
-  async function tell(owner, update) {
-    let chat = chats.get(owner);
-    if (!chat) {
-      chat = { ...blank(), id: owner, saved: true };
-      chats.set(owner, chat);
-    }
-    try {
-      // Another tab may be using the chat.
-      if (!chat.running && (await api.getConversation(owner)).isRunning) await follow(owner);
-    } catch (error) {
-      if (error.status === 404) return true; // The user deleted it, so nobody is waiting.
-    }
-    return new Promise((resolve) => {
-      chat.updates.push({ ...update, resolve });
-      next(chat);
-    });
-  }
-
-  async function report(key, agent, outcome) {
-    const { status, result } = await outcome;
-    if (agents.get(key) !== agent) return;
-    agent.status = status;
-    changed();
-    const { id, title, owner } = agent;
-    // The user already knows about an agent they had Jeeves stop. Keep the record of an
-    // update that did not arrive, so that the next page load tries again.
-    if (agent.quiet || (await tell(owner, { id, title, status, result }))) stored(key, null);
-  }
-
-  function watch(details, outcome = follow(details.id)) {
-    const key = watchKey(details);
-    const agent = { ...details, status: 'running' };
-    agents.set(key, agent);
-    stored(key, details);
-    changed();
-    void exclusively(key, () => {
-      stored(key, details); // An earlier report may have cleared it while this one waited.
-      return report(key, agent, outcome);
-    });
-  }
-
-  /** Picks up an agent that an earlier page, or another tab, was following. */
-  function resume(key) {
-    const details = stored(key);
-    if (!details) return;
-    const agent = { ...details, status: 'running' };
-    agents.set(key, agent);
-    changed();
-    void exclusively(key, () => {
-      if (stored(key)) return report(key, agent, follow(agent.id));
-      agents.delete(key); // The other tab has reported it.
-      changed();
-    });
-  }
-
-  /** Starts a turn without waiting for its reply. The object stops await from unwrapping it. */
-  async function dispatch(session, message) {
-    let accept;
-    const accepted = new Promise((resolve) => {
-      accept = resolve;
-    });
-    const outcome = session
-      .send(message, { onEvent: () => accept(null) })
-      .then(
-        ({ content }) => ({ status: 'finished', result: content }),
-        (error) => ({
-          status: error.name === 'AbortError' ? 'stopped' : 'failed',
-          result: error.message,
-          error,
+    const abort = new AbortController();
+    const ended = new Promise((resolve, reject) => {
+      api
+        .streamConversation(id, {
+          level: 'lifecycle',
+          signal: abort.signal,
+          onEvent({ kind, error, cancelled }) {
+            // A failed run sends an error instead of done.
+            if (kind === 'error') resolve({ status: 'failed', result: error });
+            if (kind === 'done') resolve(cancelled ? { status: 'stopped' } : {});
+          },
         })
-      )
-      .finally(() => session.close().catch(() => {}));
-    const early = await Promise.race([accepted, outcome]);
-    if (early?.error) throw early.error;
-    return { outcome };
+        .then(() => resolve({}), reject);
+    });
+    ended.catch(() => {}); // It also rejects when nobody waits for it.
+    try {
+      const { isRunning } = await api.getConversation(id);
+      const outcome = isRunning ? await ended : {};
+      const saved = await api.getConversation(id);
+      const status = cutShort(transcript(saved)) ? 'stopped' : 'finished';
+      return { status, result: lastReply(saved), ...outcome };
+    } finally {
+      abort.abort();
+    }
   }
+
+  /** Tells Jeeves how an agent's current run ends. */
+  async function watch(chat, { id, title }) {
+    chat.updates.delete(id); // A new run replaces an earlier outcome.
+    if (chat.watched.has(id)) return;
+    chat.watched.add(id);
+    changed();
+    const outcome = await follow(id).catch(({ status }) => status === 404 && { status: 'deleted' });
+    chat.watched.delete(id);
+    // Without an outcome, the agent stays open in the saved chat for the next time it loads.
+    if (!outcome) return changed();
+    chat.updates.set(id, { id, title, ...outcome });
+    const deliver = () => tell(chat);
+    // A second tab waits its turn, then finds that Jeeves already knows. Only secure pages
+    // have locks, but reports from this tab must still take turns.
+    chat.telling =
+      navigator.locks?.request('jeeves.' + chat.id, deliver) ?? chat.telling.then(deliver);
+  }
+
+  /** Passes on what Jeeves has not heard, once the chat is free. */
+  async function tell(chat) {
+    if (!chat.updates.size) return;
+    do {
+      while (chat.running) await chat.turn;
+      await load(chat);
+    } while (chat.running);
+    const open = new Set(openAgents(chat.entries).map(({ id }) => id));
+    const updates = [...chat.updates.values()].filter(({ id }) => open.has(id));
+    chat.updates.clear();
+    if (updates.length) await send(chat, writeUpdates(updates));
+  }
+
+  /** Sends a message and resolves once the daemon accepts it, without waiting for the reply. */
+  const begin = (session, message) =>
+    new Promise((resolve, reject) => {
+      session
+        .send(message, { onEvent: resolve })
+        .then(resolve, reject)
+        .finally(() => session.close());
+    });
 
   // --- What Jeeves can do on this page ---
 
-  // One question at a time: the model can call several tools at once.
-  let asking = Promise.resolve();
-  function confirm(chat, request, signal) {
-    const answered = asking.then(() => {
-      if (signal.aborted) return false;
-      ui.open = true;
-      ui.view = 'chat';
-      chat.unread = false;
-      current = chat;
-      return new Promise((resolve) => {
-        const pending = { ...request, chat, resolve };
-        ui.confirm = pending;
-        signal.addEventListener('abort', () => ui.confirm === pending && answer(false), {
-          once: true,
-        });
-        changed();
-      });
-    });
-    asking = answered;
-    return answered;
-  }
   function answer(yes) {
-    const { confirm: pending } = ui;
+    const { confirm } = ui;
     ui.confirm = null;
-    pending?.resolve(yes);
+    confirm?.resolve(yes);
     changed();
   }
 
-  async function projectNames() {
-    return new Map((await api.getProjects()).map(({ id, name }) => [id, name]));
+  // One question at a time: the model can call several tools at once.
+  let asking = Promise.resolve();
+  function confirm(chat, signal, question) {
+    asking = asking.then(
+      () =>
+        new Promise((resolve) => {
+          if (signal.aborted) return resolve(false);
+          const mine = { ...question, chat, resolve };
+          signal.addEventListener('abort', () => ui.confirm === mine && answer(false));
+          Object.assign(ui, { open: true, confirm: mine });
+          show(chat);
+        })
+    );
+    return asking;
   }
-  const describe = (chat, projects) => ({
-    id: chat.id,
-    title: titleOf(chat),
-    status: chat.isRunning ? 'running' : 'idle',
-    project: projects.get(chat.projectId),
-    folder: chat.cwd,
-    updated: chat.updatedAt,
-  });
-  const reply = (value) => ({ content: JSON.stringify(value, null, 1), structuredContent: value });
+
+  /** Works through chats in order, so one failure does not hide what happened to the rest. */
+  async function each(list, act) {
+    const results = [];
+    for (const chat of list) {
+      const { id } = chat;
+      const title = titleOf(chat);
+      try {
+        results.push({ id, title, ...(await act(chat)) });
+      } catch (error) {
+        results.push({ id, title, error: error.message });
+      }
+    }
+    return { results };
+  }
+
+  async function describe(list) {
+    const names = new Map((await api.getProjects()).map(({ id, name }) => [id, name]));
+    return list.map((chat) => ({
+      id: chat.id,
+      title: titleOf(chat),
+      status: chat.isRunning ? 'running' : 'idle',
+      project: names.get(chat.projectId),
+      folder: chat.cwd,
+      updated: chat.updatedAt,
+    }));
+  }
+
+  const optional = z.string().optional();
   const chatId = z
     .string()
     .regex(/^[\w-]+$/)
     .describe('The exact chat ID');
-
-  const chatIds = z
-    .array(chatId)
-    .min(1)
-    .max(25)
-    .transform((ids) => [...new Set(ids)]);
+  const chatIds = z.array(chatId).min(1).max(25);
   const projectId = z.string().min(1).describe('The exact project ID');
+  const projectName = z.string().min(1).max(80);
   const projectSettings = {
-    folder: z.string().optional().describe('An existing absolute path on the runner'),
-    runner_id: z.string().optional(),
-    profile: z.string().optional().describe('The model profile for new chats'),
+    folder: optional.describe('An existing absolute path on the runner'),
+    runner_id: optional,
+    profile: optional.describe('The model profile for new chats'),
   };
-  // Changing or stopping things waits for the user's answer.
-  const patient = { timeoutInSec: 300 };
-  const declined = 'The user declined, so nothing was deleted.';
 
   const butler = (chat) =>
     defineExtension((ext) => {
@@ -462,37 +368,40 @@ export default function activate({ React, replace, client, defineExtension, z })
     });
 
   function addTools(ext, chat) {
-    const tool = (name, description, inputSchema, execute, options) =>
+    const tool = (name, description, inputSchema, execute) =>
       ext.registerTool({
         name: 'jeeves_' + name,
         description,
         inputSchema: z.object(inputSchema),
-        ...options,
-        execute,
+        timeoutInSec: 300, // Some wait for the user's answer.
+        async execute(input, { signal }) {
+          const value = await execute(input, signal);
+          return { content: JSON.stringify(value, null, 1), structuredContent: value };
+        },
       });
+    const getOther = (id) => {
+      if (id === chat.id) throw new Error('That is this chat.');
+      return api.getConversation(id);
+    };
+    const declined = { status: 'The user declined, so nothing changed.' };
 
     tool(
       'page',
       "See the user's page: the chat they are viewing, its project and folder, their open tabs and their local time.",
       {},
       async () => {
-        const { activeId, tabs } = page.data;
-        const active = tabs.find(({ id }) => id === activeId);
+        const tabs = page.data.tabs.filter(({ draft }) => !draft);
         let viewing = 'A new chat with no messages yet';
-        if (active && !active.draft) {
-          const [saved, projects] = await Promise.all([
-            api.getConversation(activeId),
-            projectNames(),
-          ]);
-          viewing = { ...describe(saved, projects), projectId: saved.projectId };
+        if (tabs.some(({ id }) => id === page.data.activeId)) {
+          const saved = await api.getConversation(page.data.activeId);
+          const [about] = await describe([saved]);
+          viewing = { ...about, projectId: saved.projectId };
         }
-        return reply({
+        return {
           viewing,
-          tabs: tabs
-            .filter(({ draft }) => !draft)
-            .map(({ id, title, status }) => ({ id, title, status })),
+          tabs: tabs.map(({ id, title, status }) => ({ id, title, status })),
           localTime: new Date().toString(),
-        });
+        };
       }
     );
 
@@ -500,30 +409,27 @@ export default function activate({ React, replace, client, defineExtension, z })
       'chats',
       "List or search the user's chats and agents, newest first.",
       {
-        search: z.string().optional().describe('Words to find in chats'),
-        project_id: z.string().optional(),
+        search: optional.describe('Words to find in chats'),
+        project_id: optional,
         running_only: z.boolean().optional(),
         limit: z.number().int().min(1).max(50).default(20),
       },
       async ({ search, project_id: projectId, running_only: runningOnly, limit }) => {
-        const [list, projects] = await Promise.all([
-          api.getConversations({
-            searchTerm: search,
-            projectId,
-            sortBy: 'updated',
-            sortOrder: 'desc',
-            limit: 100,
-          }),
-          projectNames(),
-        ]);
-        const found = list.conversations.filter(
-          (item) => item.id !== chat.id && (!runningOnly || item.isRunning)
-        );
-        return reply({
-          chats: found.slice(0, limit).map((item) => describe(item, projects)),
-          more: list.hasMore || found.length > limit,
-          stillIndexing: Boolean(list.searchPending),
+        const { conversations, hasMore, searchPending } = await api.getConversations({
+          searchTerm: search,
+          projectId,
+          sortBy: 'updated',
+          sortOrder: 'desc',
+          limit: 100,
         });
+        const found = conversations.filter(
+          ({ id, isRunning }) => id !== chat.id && (!runningOnly || isRunning)
+        );
+        return {
+          chats: await describe(found.slice(0, limit)),
+          more: hasMore || found.length > limit,
+          stillIndexing: searchPending,
+        };
       }
     );
 
@@ -532,13 +438,13 @@ export default function activate({ React, replace, client, defineExtension, z })
       "Read a chat's status and its latest messages.",
       { id: chatId, last: z.number().int().min(1).max(30).default(6) },
       async ({ id, last }) => {
-        const [saved, projects] = await Promise.all([api.getConversation(id), projectNames()]);
+        const saved = await api.getConversation(id);
+        const [about] = await describe([saved]);
         const messages = (saved.messages ?? [])
-          .map(({ role, content }) => ({ role, text: textOf(content).trim() }))
+          .map(({ role, content }) => ({ role, text: clip(textOf(content), 4000) }))
           .filter(({ text }) => text)
-          .slice(-last)
-          .map(({ role, text }) => ({ role, text: clip(text, 4000) }));
-        return reply({ ...describe(saved, projects), messages });
+          .slice(-last);
+        return { ...about, messages };
       }
     );
 
@@ -552,7 +458,7 @@ export default function activate({ React, replace, client, defineExtension, z })
           api.getRunners(),
           api.getChatSettings(),
         ]);
-        return reply({
+        return {
           projects: projects.map(({ id, name, cwd, runnerId, profile, conversationCount }) => ({
             id,
             name,
@@ -568,56 +474,45 @@ export default function activate({ React, replace, client, defineExtension, z })
             folder: workspace?.path,
             connected,
           })),
-        });
+        };
       }
     );
 
     tool(
       'start_agent',
-      'Start an agent in its own chat and return its ID straight away. Its result arrives later as an [Agent update]. Choose a project, or a folder, or neither for the default workspace.',
+      'Start an agent in its own chat. Its result arrives later as an [Agent update]. Choose a project, or a folder, or neither for the default workspace.',
       {
         title: z.string().min(1).max(80).describe('A short name for the work'),
         task: z.string().min(1).describe('Complete instructions; the agent sees nothing else'),
-        project_id: z.string().optional(),
-        folder: z.string().optional().describe('An absolute path on the runner'),
-        runner_id: z.string().optional().describe('Only without a project'),
+        project_id: optional,
+        folder: optional.describe('An absolute path on the runner'),
+        runner_id: optional.describe('Only without a project'),
       },
-      async ({ title, task, project_id: projectId, folder: cwd, runner_id: runner }) => {
-        const running = [...agents.values()].filter(({ status }) => status === 'running');
+      async ({ title, task, project_id: projectId, folder: cwd, runner_id: runnerId }) => {
+        const running = [...chats.values()].flatMap(({ watched }) => [...watched]);
         if (running.length >= maxAgents)
-          throw new Error(
-            'Already following ' + maxAgents + ' running agents. Wait for one to finish.'
-          );
-        const session = await client.createSession({
-          projectId,
-          cwd,
-          runner: projectId ? undefined : runner,
-          metadata: { 'jeeves.title': title.replace(/\s+/g, ' ').trim(), 'jeeves.chat': chat.id },
-        });
-        const { outcome } = await dispatch(session, task);
-        watch({ id: session.id, title, owner: chat.id }, outcome);
-        return reply({ id: session.id, title, status: 'running', link: '/c/' + session.id });
+          throw new Error(maxAgents + ' agents are already running. Wait for one to finish.');
+        const metadata = { 'jeeves.title': title.replace(/\s+/g, ' '), 'jeeves.chat': chat.id };
+        const runner = projectId ? undefined : runnerId; // The project has its own.
+        const session = await client.createSession({ projectId, cwd, runner, metadata });
+        await begin(session, task);
+        void watch(chat, { id: session.id, title });
+        return { id: session.id, title, status: 'running' };
       }
     );
 
     tool(
       'message_agent',
-      'Send a message to another chat. It steers a chat that is working and starts a new turn in one that is idle. The outcome arrives later as an [Agent update].',
+      'Send a message to another chat, whether it is working or idle. The outcome arrives later as an [Agent update].',
       { id: chatId, message: z.string().min(1) },
       async ({ id, message }) => {
-        if (id === chat.id) throw new Error('That is this chat.');
-        const saved = await api.getConversation(id);
-        if (isJeeves(saved)) throw new Error('That is another chat with you, not an agent.');
+        const saved = await getOther(id);
+        if (metadataOf(saved)['jeeves.role']) throw new Error('That is with you, not an agent.');
+        if (saved.isRunning) await api.steerConversation(id, message);
+        else await begin(await client.createSession({ resume: id }), message);
         const title = titleOf(saved);
-        if (saved.isRunning) {
-          await api.steerConversation(id, message);
-          if (!watching(id, chat.id)) watch({ id, title, owner: chat.id });
-          return reply({ id, title, sent: 'It will read this while it works.' });
-        }
-        const session = await client.createSession({ resume: id });
-        const { outcome } = await dispatch(session, message);
-        watch({ id, title, owner: chat.id }, outcome);
-        return reply({ id, title, sent: 'It has started working on this.' });
+        void watch(chat, { id, title });
+        return { id, title, status: 'running' };
       }
     );
 
@@ -626,13 +521,12 @@ export default function activate({ React, replace, client, defineExtension, z })
       'Follow a running chat and receive an [Agent update] when it finishes.',
       { id: chatId },
       async ({ id }) => {
-        const saved = await api.getConversation(id);
-        const title = titleOf(saved);
+        const saved = await getOther(id);
         if (!saved.isRunning)
-          return reply({ id, status: 'idle', lastReply: clip(lastReply(saved), 4000) });
-        if (id === chat.id) throw new Error('That is this chat.');
-        if (!watching(id, chat.id)) watch({ id, title, owner: chat.id });
-        return reply({ id, title, status: 'watching' });
+          return { id, status: 'idle', lastReply: clip(lastReply(saved), 4000) };
+        const title = titleOf(saved);
+        void watch(chat, { id, title });
+        return { id, title, status: 'running' };
       }
     );
 
@@ -640,26 +534,15 @@ export default function activate({ React, replace, client, defineExtension, z })
       'stop_agent',
       'Stop a running chat. The user confirms unless Jeeves started it. The chat and its history remain.',
       { id: chatId },
-      async ({ id }, { signal }) => {
-        const saved = await api.getConversation(id);
-        if (id === chat.id) throw new Error('That is this chat.');
-        if (!saved.isRunning) return reply({ id, status: 'not running' });
-        if (
-          !metadataOf(saved)['jeeves.chat'] &&
-          !(await confirm(
-            chat,
-            { question: 'Stop “' + titleOf(saved) + '”?', action: 'Stop it' },
-            signal
-          ))
-        )
-          return reply({ id, status: 'The user declined, so it is still running.' });
-        const followed = [...agents.values()].filter((agent) => agent.id === id);
-        for (const agent of followed) agent.quiet = true;
+      async ({ id }, signal) => {
+        const saved = await getOther(id);
+        if (!saved.isRunning) return { id, status: 'idle' };
+        const question = { question: 'Stop “' + titleOf(saved) + '”?', action: 'Stop it' };
+        if (!metadataOf(saved)['jeeves.chat'] && !(await confirm(chat, signal, question)))
+          return declined;
         const { stopped } = await api.stopConversation(id);
-        if (!stopped) for (const agent of followed) agent.quiet = false;
-        return reply({ id, stopped });
-      },
-      patient
+        return { id, stopped };
+      }
     );
 
     tool(
@@ -669,37 +552,32 @@ export default function activate({ React, replace, client, defineExtension, z })
       async ({ id }) => {
         await api.getConversation(id);
         page.actions.select(id);
-        return reply({ opened: id });
+        return { opened: id };
       }
     );
 
     tool(
       'delete_chats',
-      'Delete chats for good, after the panel shows the user their titles and they confirm. Running chats must be stopped first.',
+      'Delete chats for good, after the panel shows the user their titles and they confirm. Stop running chats first.',
       { ids: chatIds },
-      async ({ ids }, { signal }) => {
-        if (ids.includes(chat.id)) throw new Error('One of those is this chat.');
-        const saved = await Promise.all(ids.map((id) => api.getConversation(id)));
-        const running = saved.filter(({ isRunning }) => isRunning);
-        if (running.length)
-          throw new Error(
-            'Still running: ' + running.map(titleOf).join(', ') + '. Stop them first.'
-          );
-        const question =
-          saved.length === 1 ? 'Delete this chat?' : 'Delete these ' + saved.length + ' chats?';
-        const items = saved.map(titleOf);
-        const note = 'This cannot be undone.';
-        if (!(await confirm(chat, { question, items, note, action: 'Delete' }, signal)))
-          return reply({ status: declined });
-        const results = await each(saved, async ({ id }) => {
+      async ({ ids }, signal) => {
+        const saved = await Promise.all([...new Set(ids)].map(getOther));
+        if (saved.some(({ isRunning }) => isRunning))
+          throw new Error('Stop the running ones first.');
+        const question = {
+          question: saved.length === 1 ? 'Delete this chat?' : 'Delete these chats?',
+          items: saved.map(titleOf),
+          note: 'This cannot be undone.',
+          action: 'Delete',
+        };
+        if (!(await confirm(chat, signal, question))) return declined;
+        return each(saved, async ({ id }) => {
           await api.deleteConversation(id);
           chats.delete(id);
           if (page.data.tabs.some((tab) => tab.id === id)) page.actions.close(id);
-          return 'deleted';
+          return { deleted: true };
         });
-        return reply({ results });
-      },
-      patient
+      }
     );
 
     // The host's client can do these, but the v1 plugin contract doesn't promise them.
@@ -709,149 +587,118 @@ export default function activate({ React, replace, client, defineExtension, z })
     tool(
       'create_project',
       'Create a project for related chats. Agents started in it work in its folder.',
-      { name: z.string().min(1).max(80), ...projectSettings },
-      async ({ name, folder: cwd, runner_id: runnerId, profile }) => {
-        const { id } = await api.createProject({ name, cwd, runnerId, profile });
-        return reply({ id, name });
-      }
+      { name: projectName, ...projectSettings },
+      ({ name, folder: cwd, runner_id: runnerId, profile }) =>
+        api.createProject({ name, cwd, runnerId, profile })
     );
 
     tool(
       'update_project',
       'Rename a project or change its settings. Omitted settings stay the same, and existing chats keep their own.',
-      { id: projectId, name: z.string().min(1).max(80).optional(), ...projectSettings },
-      async ({ id, name, folder: cwd, runner_id: runnerId, profile }) => {
-        const before = await api.getProject(id);
-        const after = await api.updateProject(id, { name, cwd, runnerId, profile });
-        return reply({ before, after });
-      }
+      { id: projectId, name: projectName.optional(), ...projectSettings },
+      async ({ id, name, folder: cwd, runner_id: runnerId, profile }) => ({
+        before: await api.getProject(id),
+        after: await api.updateProject(id, { name, cwd, runnerId, profile }),
+      })
     );
 
+    const kept = 'Its chats are kept. Its settings, data and panels are deleted for good.';
     tool(
       'delete_project',
-      'Delete a project, after the user confirms in the panel. Its chats are kept, outside any project. Its settings, data and panels are deleted for good.',
+      'Delete a project, after the user confirms in the panel. ' + kept,
       { id: projectId },
-      async ({ id }, { signal }) => {
+      async ({ id }, signal) => {
         const { name } = await api.getProject(id);
         const question = 'Delete the project “' + name + '”?';
-        const note =
-          'Its chats are kept, outside any project. Its settings, data and panels are deleted for good.';
-        if (!(await confirm(chat, { question, note, action: 'Delete' }, signal)))
-          return reply({ status: declined });
+        if (!(await confirm(chat, signal, { question, note: kept, action: 'Delete' })))
+          return declined;
         await api.deleteProject(id);
-        return reply({ id, status: 'deleted' });
-      },
-      patient
+        return { id, deleted: true };
+      }
     );
 
     tool(
       'move_chats',
       'Move chats into a project, or out of any project. Returns where each one was, so that you can move it back.',
       { ids: chatIds, project_id: projectId.nullable().describe('null for no project') },
-      async ({ ids, project_id: to }) => {
-        if (to) await api.getProject(to);
-        const saved = await Promise.all(ids.map((id) => api.getConversation(id)));
-        const results = await each(saved, async ({ id, projectId: from = null }) => {
-          await api.setConversationProject(id, to);
-          return { from, to };
-        });
-        return reply({ results });
-      }
+      async ({ ids, project_id: to }) =>
+        each(
+          await Promise.all(ids.map((id) => api.getConversation(id))),
+          async ({ id, projectId: from = null }) => {
+            await api.setConversationProject(id, to);
+            return { from, to };
+          }
+        )
     );
   }
 
-  /** Works through chats in order, so one failure does not hide what happened to the rest. */
-  async function each(list, act) {
-    const results = [];
-    for (const item of list) {
-      const { id } = item;
-      try {
-        results.push({ id, title: titleOf(item), result: await act(item) });
-      } catch (error) {
-        results.push({ id, title: titleOf(item), error: error.message });
-      }
-    }
-    return results;
-  }
-
+  // The daemon fixes this list for the life of each chat.
   const allowedTools = [...readOnlyTools];
   addTools({ registerTool: ({ name }) => allowedTools.push(name) });
 
   // --- The panel ---
 
-  function open(show = !ui.open) {
-    ui.open = show;
+  function toggle(open = !ui.open) {
+    ui.open = open;
     // Another tab may have continued this chat since it was last shown.
-    if (show && current.id) void openChat(current.id);
+    if (open && current.id) void openChat(current.id);
     else changed();
   }
 
-  const { Icon, Portrait, Transcript } = createTranscript(React, {
-    openChat(id) {
-      page.actions.select(id);
-      // The panel covers the chat on a small screen.
-      if (window.matchMedia('(max-width: 767px)').matches) open(false);
-    },
-    statusOf: (id) => agents.get(watchKey({ id, owner: current.id }))?.status,
+  const { Icon, Portrait, Transcript } = createTranscript(React, (id) => {
+    page.actions.select(id);
+    // The panel covers the chat on a small screen.
+    if (window.matchMedia('(max-width: 767px)').matches) toggle(false);
   });
 
-  function IconButton({ label, icon, className = '', ...props }) {
-    return (
-      <button
-        type="button"
-        aria-label={label}
-        title={label}
-        className={'jeeves-icon ' + className}
-        {...props}
-      >
-        <Icon name={icon} />
-      </button>
-    );
-  }
+  const IconButton = ({ label, icon, className = '', ...props }) => (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      className={'jeeves-icon ' + className}
+      {...props}
+    >
+      <Icon name={icon} />
+    </button>
+  );
 
+  // One that ends with a space needs the user to finish it.
   const suggestions = [
-    ['What’s running right now?', true],
-    ['Catch me up on today’s chats', true],
-    ['Find the chat where ', false],
-    ['Start an agent to ', false],
+    'What’s running right now?',
+    'Catch me up on today’s chats',
+    'Find the chat where ',
+    'Start an agent to ',
   ];
 
-  function Welcome({ fill }) {
-    return (
-      <div className="jeeves-welcome">
-        <Portrait />
-        <p>I can set agents to work, keep your projects in order and recall past chats.</p>
-        <ul>
-          {suggestions.map(([text, ready]) => (
-            <li key={text}>
-              <button type="button" onClick={() => (ready ? submit(current, text) : fill(text))}>
-                {ready ? text : text.trim() + '…'}
-              </button>
-            </li>
-          ))}
-        </ul>
-      </div>
-    );
-  }
+  const Welcome = ({ suggest }) => (
+    <div className="jeeves-welcome">
+      <Portrait />
+      <p>I can set agents to work, keep your projects in order and recall past chats.</p>
+      {suggestions.map((text) => (
+        <button type="button" key={text} onClick={() => suggest(text)}>
+          {text.replace(/ $/, '…')}
+        </button>
+      ))}
+    </div>
+  );
 
-  function Confirm({ question, items, note, action }) {
-    const button = useRef(null);
-    useEffect(() => button.current?.focus(), []);
+  function Confirm({ question, items = [], note, action }) {
+    const cancel = useRef(null);
+    useEffect(() => cancel.current.focus(), []);
     return (
       <div className="jeeves-confirm" role="alertdialog" aria-label={question}>
-        <p>{question}</p>
-        {items && (
-          <ul>
-            {items.map((item, index) => (
-              <li key={index}>{item}</li>
-            ))}
-          </ul>
-        )}
-        {note && <p className="jeeves-note">{note}</p>}
+        <strong>{question}</strong>
+        <ul>
+          {items.map((item, index) => (
+            <li key={index}>{item}</li>
+          ))}
+        </ul>
+        <p>{note}</p>
         <button type="button" className="is-danger" onClick={() => answer(true)}>
           {action}
         </button>
-        <button type="button" ref={button} onClick={() => answer(false)}>
+        <button type="button" ref={cancel} onClick={() => answer(false)}>
           Cancel
         </button>
       </div>
@@ -862,17 +709,19 @@ export default function activate({ React, replace, client, defineExtension, z })
     const input = useRef(null);
     const scroller = useRef(null);
     const pinned = useRef(true);
-    const waiting = [...chat.steered, ...chat.queue];
-    const entries = [...chat.entries, ...(chat.live ?? [])];
+    const { draft, error, loading, running } = chat;
+    const waiting = chat.steered.map((text) => ({ role: 'user', text, pending: true }));
+    const entries = [...chat.entries, ...chat.live, ...waiting];
+    const idle = !running && !loading && !error;
     useEffect(() => {
       pinned.current = true;
-      input.current?.focus();
+      input.current.focus();
     }, [chat]);
     useLayoutEffect(() => {
       const box = input.current;
       box.style.height = 'auto';
       box.style.height = Math.min(box.scrollHeight, 180) + 'px';
-    }, [chat.draft]);
+    }, [draft]);
     // Follow new text unless the user has scrolled up to read.
     useLayoutEffect(() => {
       if (pinned.current) scroller.current.scrollTop = scroller.current.scrollHeight;
@@ -882,13 +731,9 @@ export default function activate({ React, replace, client, defineExtension, z })
       changed();
     }
     function post(event) {
-      event?.preventDefault();
-      if (chat.elsewhere || chat.loading || !chat.draft.trim()) return;
+      event.preventDefault();
       pinned.current = true;
-      const text = chat.draft;
-      chat.draft = '';
-      submit(chat, text);
-      changed();
+      submit(chat);
     }
     return (
       <>
@@ -899,35 +744,23 @@ export default function activate({ React, replace, client, defineExtension, z })
             pinned.current = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
           }}
         >
-          <Transcript entries={entries} running={chat.running} startedAt={chat.startedAt} />
-          {waiting.length > 0 && (
-            <Transcript entries={waiting.map((text) => ({ role: 'user', text, pending: true }))} />
-          )}
-          {!entries.length && !chat.loading && !chat.error && (
+          <Transcript entries={entries} />
+          {idle && !entries.length && (
             <Welcome
-              fill={(text) => {
+              suggest={(text) => {
                 edit(text);
-                input.current.focus();
+                if (text.endsWith(' ')) input.current.focus();
+                else submit(chat);
               }}
             />
           )}
-          {chat.loading && <p className="jeeves-note">Loading…</p>}
-          {chat.elsewhere && (
-            <output className="jeeves-note">
-              This chat is still working from another tab or before a reload. Its reply will appear
-              here.
-            </output>
+          {loading && !entries.length && <p className="jeeves-note">Loading…</p>}
+          {idle && cutShort(entries) && (
+            <p className="jeeves-note">This reply was cut short. Ask again to continue.</p>
           )}
-          {!chat.running &&
-            !chat.elsewhere &&
-            !chat.loading &&
-            !chat.error &&
-            cutShort(entries) && (
-              <p className="jeeves-note">This reply was cut short. Ask again to continue.</p>
-            )}
-          {chat.error && (
+          {error && (
             <p className="jeeves-note is-error" role="alert">
-              {chat.error}
+              {error}
             </p>
           )}
         </div>
@@ -938,22 +771,22 @@ export default function activate({ React, replace, client, defineExtension, z })
             ref={input}
             className="composer-editor"
             rows={1}
-            value={chat.draft}
+            value={draft}
             aria-label="Message Jeeves"
-            placeholder={chat.running ? 'Add something...' : 'Ask Jeeves...'}
+            placeholder={running ? 'Add something...' : 'Ask Jeeves...'}
             onChange={(event) => edit(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === 'Enter' && event.shiftKey && !event.nativeEvent.isComposing)
                 post(event);
             }}
           />
-          {chat.running && (
+          {running && (
             <button
               type="button"
               className="composer-action-icon-button composer-action-icon-button-stop"
               aria-label="Stop Jeeves"
               title="Stop Jeeves"
-              onClick={() => chat.abort.abort()}
+              onClick={() => (chat.abort ? chat.abort.abort() : api.stopConversation(chat.id))}
             >
               <Icon name="stop" />
             </button>
@@ -963,7 +796,7 @@ export default function activate({ React, replace, client, defineExtension, z })
             className="composer-action-icon-button composer-action-icon-button-submit"
             aria-label="Send to Jeeves"
             title="Send to Jeeves (Shift+Enter)"
-            disabled={!chat.draft.trim() || chat.elsewhere || chat.loading}
+            disabled={!draft.trim() || !canSend(chat)}
           >
             <Icon name="send" />
           </button>
@@ -973,10 +806,21 @@ export default function activate({ React, replace, client, defineExtension, z })
   }
 
   function History() {
-    useEffect(() => void loadHistory(0), []);
+    const [limit, setLimit] = useState(100);
+    const [{ found, more, note }, setList] = useState({ found: [], note: 'Loading…' });
+    useEffect(() => {
+      api.getConversations({ sortBy: 'updated', sortOrder: 'desc', limit }).then(
+        ({ conversations, hasMore }) =>
+          setList({
+            found: conversations.filter((chat) => metadataOf(chat)['jeeves.role']),
+            more: hasMore,
+          }),
+        (error) => setList({ found: [], note: error.message })
+      );
+    }, [limit]);
     return (
       <div className="jeeves-scroll jeeves-history">
-        {history.chats.map((chat) => (
+        {found.map((chat) => (
           <button
             type="button"
             key={chat.id}
@@ -995,23 +839,11 @@ export default function activate({ React, replace, client, defineExtension, z })
             </time>
           </button>
         ))}
-        {!history.loading && !history.chats.length && !history.error && (
-          <p className="jeeves-note">
-            {history.more ? 'Nothing recent.' : 'No chats with Jeeves yet.'}
-          </p>
-        )}
-        {history.error && (
-          <p className="jeeves-note is-error" role="alert">
-            {history.error}
-          </p>
-        )}
-        {history.loading && <p className="jeeves-note">Loading…</p>}
-        {history.more && !history.loading && (
-          <button
-            type="button"
-            className="is-more"
-            onClick={() => void loadHistory(history.offset)}
-          >
+        <p className="jeeves-note">
+          {note ?? (found.length ? '' : 'No recent chats with Jeeves.')}
+        </p>
+        {more && (
+          <button type="button" className="is-more" onClick={() => setLimit(limit + 200)}>
             Look further back
           </button>
         )}
@@ -1021,12 +853,10 @@ export default function activate({ React, replace, client, defineExtension, z })
 
   function Panel() {
     const listing = ui.view === 'history';
-    const waiting = [...chats.values()].some((chat) => chat.unread && chat !== current);
-    const helpers = [...agents.values()].filter(
-      ({ owner, status }) => owner === current.id && status === 'running'
-    ).length;
-    function show(view) {
-      ui.view = view;
+    const working = current.watched.size;
+    const unread = [...chats.values()].some((chat) => chat.unread && chat !== current);
+    function view(name) {
+      ui.view = name;
       changed();
     }
     return (
@@ -1037,83 +867,66 @@ export default function activate({ React, replace, client, defineExtension, z })
           if (event.key !== 'Escape' || event.nativeEvent.isComposing) return;
           event.stopPropagation();
           if (ui.confirm) answer(false);
-          else if (listing) show('chat');
-          else open(false);
+          else if (listing) view('chat');
+          else toggle(false);
         }}
       >
         <header>
           {listing ? (
-            <IconButton label="Back to chat" icon="back" onClick={() => show('chat')} />
+            <IconButton label="Back to chat" icon="back" onClick={() => view('chat')} />
           ) : (
             <Portrait />
           )}
           <h2>
             {listing ? 'Earlier chats' : 'Jeeves'}
-            {!listing && helpers > 0 && (
-              <small>{helpers === 1 ? '1 agent working' : helpers + ' agents working'}</small>
+            {!listing && working > 0 && (
+              <small>{working === 1 ? '1 agent working' : working + ' agents working'}</small>
             )}
           </h2>
           {!listing && (
             <IconButton
-              label={
-                waiting
-                  ? 'Earlier chats with Jeeves, one has a new reply'
-                  : 'Earlier chats with Jeeves'
-              }
+              label={'Earlier chats with Jeeves' + (unread ? ', with a new reply' : '')}
               icon="clock"
-              className={waiting ? 'is-unread' : ''}
-              onClick={() => show('history')}
+              className={unread ? 'is-unread' : ''}
+              onClick={() => view('history')}
             />
           )}
-          <IconButton label="New chat with Jeeves" icon="plus" onClick={startChat} />
-          <IconButton label="Close Jeeves" icon="close" onClick={() => open(false)} />
+          <IconButton label="New chat with Jeeves" icon="plus" onClick={() => show(newChat())} />
+          <IconButton label="Close Jeeves" icon="close" onClick={() => toggle(false)} />
         </header>
         {listing ? <History /> : <Conversation chat={current} />}
       </section>
     );
   }
 
-  let restored = false;
-  function restore() {
-    if (restored) return;
-    restored = true;
-    const id = stored('jeeves.chat');
-    if (typeof id === 'string') void openChat(id);
-    try {
-      for (const key of Object.keys(localStorage)) if (key.startsWith(watchPrefix)) resume(key);
-    } catch {
-      // Storage is unavailable, so there is nothing to pick up.
-    }
+  function onKeyDown(event) {
+    const wanted = isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+    if (!wanted || event.shiftKey || event.altKey || event.key.toLowerCase() !== 'j') return;
+    // Ctrl+J is a newline in a shell.
+    if (!isMac && event.target.closest?.('.workspace-terminal-host')) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (!event.repeat) toggle();
   }
 
   replace('conversation.tabs', function Jeeves({ BuiltIn, data, actions }) {
-    useStore();
+    useSyncExternalStore(subscribe, () => version);
     page = { data, actions };
     const launcher = useRef(null);
     const wasOpen = useRef(false);
     useEffect(() => {
-      restore();
-      function onKeyDown(event) {
-        const wanted = isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
-        if (!wanted || event.shiftKey || event.altKey || event.key.toLowerCase() !== 'j') return;
-        // Ctrl+J is a newline in a shell.
-        if (!isMac && event.target.closest?.('.workspace-terminal-host')) return;
-        event.preventDefault();
-        event.stopPropagation();
-        if (!event.repeat) open();
-      }
+      const id = remembered();
+      if (id && !chats.size) void openChat(id);
       window.addEventListener('keydown', onKeyDown, true);
       return () => window.removeEventListener('keydown', onKeyDown, true);
     }, []);
     useEffect(() => {
-      if (wasOpen.current && !ui.open) launcher.current?.focus();
+      if (wasOpen.current && !ui.open) launcher.current.focus();
       wasOpen.current = ui.open;
     }, [ui.open]);
     const known = [current, ...chats.values()];
     const unread = known.some((chat) => chat.unread);
-    const busy =
-      known.some((chat) => chat.running) ||
-      [...agents.values()].some(({ status }) => status === 'running');
+    const busy = known.some((chat) => chat.running || chat.watched.size);
     return (
       <>
         <style>{css}</style>
@@ -1125,10 +938,10 @@ export default function activate({ React, replace, client, defineExtension, z })
           aria-expanded={ui.open}
           aria-label={unread ? 'Jeeves has replied' : 'Jeeves'}
           title={'Jeeves (' + shortcut + ')'}
-          onClick={() => open()}
+          onClick={() => toggle()}
         >
           <Portrait />
-          {(unread || busy) && <span className={unread ? 'is-unread' : 'is-busy'} />}
+          {(unread || busy) && <span className={unread ? '' : 'is-busy'} />}
         </button>
         {ui.open && <Panel />}
       </>
