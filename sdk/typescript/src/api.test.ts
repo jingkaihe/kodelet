@@ -1349,7 +1349,7 @@ test("background task leases use persistent host RPC and retry failed release", 
 
   assert.deepEqual(await harness.executeTool({ name: "background", input: {} }), { content: "lease-1" });
   assert.ok(lease);
-  await assert.rejects(() => lease.close(), /temporary release failure/);
+  await assert.rejects(lease.close(), /temporary release failure/);
   await lease.close();
   await lease.close();
   assert.deepEqual(requests, [
@@ -1462,7 +1462,7 @@ test("native UI capability refresh updates only its client and closes only the m
   const open = clients[0].requests.at(-1)?.params as { frame: { sequence: number } };
   clients[0].notify("extension.ui.surface.closed", { scopeId: "another", id: "canvas", openSequence: open.frame.sequence });
   await assert.rejects(contexts[0].ui.openSurface({ id: "canvas" }), /already open/);
-  assert.deepEqual(closed, []);
+  assert.equal(closed.length, 0);
   clients[0].notify("extension.ui.surface.closed", { scopeId: "conversation", id: "canvas", openSequence: open.frame.sequence });
   clients[0].notify("extension.ui.surface.closed", { scopeId: "conversation", id: "canvas", openSequence: open.frame.sequence });
   assert.deepEqual(closed, ["original", "second subscriber"]);

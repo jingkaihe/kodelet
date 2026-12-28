@@ -45,7 +45,7 @@
     "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc -p tsconfig.json",
     "example:inline": "tsx examples/inline-extension-session.ts",
     "test": "tsx --test src/*.test.ts src/web/*.test.ts",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "typecheck": "tsc -p tsconfig.test.json --noEmit"
   },
   "dependencies": {
     "mustache": "^4.2.0",

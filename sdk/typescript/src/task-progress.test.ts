@@ -2,20 +2,13 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import test from "node:test";
 
-import type { Session } from "./agent.js";
-import { formatTaskToolActivity, TaskProgress } from "./task-progress.js";
-import type { TaskProgressContext } from "./task-progress.js";
+import { formatTaskToolActivity, TaskProgress, type TaskProgressContext, type TaskProgressSession } from "./task-progress.js";
 
 function testContext(): TaskProgressContext & { updates: Array<{ content: string; data?: Record<string, unknown> }> } {
   const updates: Array<{ content: string; data?: Record<string, unknown> }> = [];
   return {
     updates,
-    log: {
-      debug() {},
-      info() {},
-      warn() {},
-      error() {},
-    },
+    log: { warn() {} },
     async update(content, data) {
       updates.push({ content, data });
     },
@@ -24,7 +17,7 @@ function testContext(): TaskProgressContext & { updates: Array<{ content: string
 
 test("TaskProgress tracks bounded child-session activity", async () => {
   const context = testContext();
-  const session = new EventEmitter();
+  const session = new EventEmitter() as EventEmitter & TaskProgressSession;
   const progress = new TaskProgress(context, {
     kind: "code_search",
     task: "Find the update path",
@@ -34,7 +27,7 @@ test("TaskProgress tracks bounded child-session activity", async () => {
     failedTitle: "Code search failed",
     respondingDetail: "writing summary",
   });
-  progress.attach(session as Pick<Session, "on" | "off">);
+  progress.attach(session);
   await progress.start();
 
   for (let index = 0; index < 5; index += 1) {

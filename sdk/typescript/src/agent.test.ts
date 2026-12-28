@@ -1047,7 +1047,7 @@ test("Inline callbacks ACK before dispatch, preserve nested RPC parent IDs, upda
       toolContext = ctx;
       assert.ok(relay.process.responses.some(response => response.id === "server-2" && !response.error), "tool frame must already be ACKed");
       if ((input as { fail?: boolean }).fail) throw new Error("callback boom");
-      assert.equal(await ctx.ui.confirm({ message: "Confirm?" }), true);
+      assert.equal(await ctx.ui.confirm({ title: "Confirm?" }), true);
       await ctx.ui.notify("hello");
       const [, fork] = await Promise.all([ctx.update("progress"), ctx.forkConversation({ name: "branch" })]);
       return `${ctx.conversationId}:${fork}:${calls}`;
@@ -1232,7 +1232,7 @@ test("Inline local UI cancellation settles pending calls even when a handler ign
   t.after(() => client.close());
   const session = await client.createSession({ extensions: [api => {
     api.registerTool({ name: "confirm", description: "Confirm", inputSchema: {}, async execute(_input, ctx) {
-      try { await ctx.ui.confirm({ message: "Wait" }); }
+      try { await ctx.ui.confirm({ title: "Wait" }); }
       finally { stopped(); }
       return "late UI result";
     } });
@@ -1255,9 +1255,9 @@ test("Inline UI overrides preserve runner capability gates and return dismissal/
   t.after(() => client.close());
   await client.createSession({ extensions: [api => {
     api.registerTool({ name: "ui", description: "UI", inputSchema: {}, async execute(_input, ctx) {
-      assert.equal(await ctx.ui.input({ message: "Dismiss" }), undefined);
-      assert.equal(await ctx.ui.select({ message: "Select", options: ["one"] }), "one");
-      assert.equal(await ctx.ui.confirm({ message: "Unavailable" }), false);
+      assert.equal(await ctx.ui.input({ title: "Dismiss" }), undefined);
+      assert.equal(await ctx.ui.select({ title: "Select", options: ["one"] }), "one");
+      assert.equal(await ctx.ui.confirm({ title: "Unavailable" }), false);
       await ctx.ui.notify("Unavailable");
       await ctx.ui.setWidget("not-enabled", ["hidden"]);
       await ctx.update("not-enabled");
