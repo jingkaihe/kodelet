@@ -251,6 +251,8 @@ type ToolRequest struct {
 	// CallableTools is host-owned code-mode authorization. Nil means missing;
 	// an explicit empty slice means no child tool may be called.
 	CallableTools *[]string
+	// Strict blocks the call when a tool.call hook fails.
+	Strict bool
 }
 
 // ToolUpdate is one transient post-policy tool result snapshot.
@@ -275,6 +277,8 @@ type ToolOutputRequest struct {
 	Input            string
 	ToolCallID       string
 	StructuredResult tooltypes.StructuredToolResult
+	// Strict withholds the output when a tool.result hook fails.
+	Strict bool
 }
 
 // ToolOutputDecision is the effective post-policy tool output.

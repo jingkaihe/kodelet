@@ -93,6 +93,7 @@ type RemoteEnvironment struct {
 	sessionExtensions  *protocol.SessionExtensions
 	project            *protocol.ProjectGrant
 	reservedToolNames  []string // Names the control plane keeps for its own tools.
+	scriptToolCalls    bool     // The control plane can run scripts itself.
 	newRunID           func() (string, error)
 	runID              string
 	manifest           Manifest
@@ -151,14 +152,16 @@ func (e *RemoteEnvironment) Open(ctx context.Context, spec RunSpec) (Manifest, e
 	// Keep model identity separate from the embedded runner's configuration
 	// lookup, which can select shared settings for extension or removed profiles.
 	params := protocol.RunOpenParams{
-		Reload:         spec.Reload,
-		CodeExecution:  true,
-		RunID:          runID,
-		ConversationID: spec.ConversationID,
-		CWD:            strings.TrimSpace(spec.Config.WorkingDirectory),
-		ExpectedCWD:    strings.TrimSpace(spec.ExpectedWorkingDirectory),
-		ConfigProfile:  e.modelProfile,
-		ToolMode:       spec.Config.ExtensionToolMode,
+		Reload:        spec.Reload,
+		CodeExecution: true,
+		// Bare runner environments have nowhere to run a script in the daemon.
+		ScriptToolCalls: e.scriptToolCalls,
+		RunID:           runID,
+		ConversationID:  spec.ConversationID,
+		CWD:             strings.TrimSpace(spec.Config.WorkingDirectory),
+		ExpectedCWD:     strings.TrimSpace(spec.ExpectedWorkingDirectory),
+		ConfigProfile:   e.modelProfile,
+		ToolMode:        spec.Config.ExtensionToolMode,
 		Agent: protocol.AgentDescriptor{
 			Provider:           spec.Config.Provider,
 			Model:              spec.Config.Model,
@@ -381,6 +384,7 @@ func (e *RemoteEnvironment) DispatchToolCall(ctx context.Context, request ToolRe
 		ToolName:   request.Name,
 		ToolInput:  input,
 		ToolCallID: request.ToolCallID,
+		Strict:     request.Strict,
 	})
 	if err != nil {
 		return ToolCallDecision{}, err
@@ -414,6 +418,7 @@ func (e *RemoteEnvironment) dispatchToolOutput(ctx context.Context, event runner
 		ToolInput:        input,
 		ToolCallID:       request.ToolCallID,
 		StructuredResult: &structured,
+		Strict:           request.Strict,
 	})
 	if err != nil {
 		return ToolOutputDecision{}, err
@@ -577,6 +582,30 @@ func (e *RemoteEnvironment) activeRunSnapshot() (string, int64, error) {
 		return "", 0, errors.New("remote environment is reloading or reload failed")
 	}
 	return e.runID, e.wireManifest.EnvironmentRevision, nil
+}
+
+// toolHooks reports whether tool hooks need a request to the runner, and
+// whether partial output may be shown. Unknown means hooks but no partial output.
+func (e *RemoteEnvironment) toolHooks() runnerpayload.ToolHooks {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	if e.wireManifest.ToolHooks == nil {
+		return runnerpayload.ToolHooks{Subscribed: true}
+	}
+	return *e.wireManifest.ToolHooks
+}
+
+func (e *RemoteEnvironment) modelName() string {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.hostConfig.Model
+}
+
+// answersScripts reports whether this run's runner can serve scripts in the daemon.
+func (e *RemoteEnvironment) answersScripts() bool {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.wireManifest.Capabilities.ScriptToolCalls
 }
 
 // offersTool applies the request's and the runner's tool policy to a

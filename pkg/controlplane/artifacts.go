@@ -132,11 +132,16 @@ func (c artifactController) ExecuteTool(
 	updates func(runnerpayload.ToolUpdateParams),
 ) (runnerpayload.ToolExecuteResult, error) {
 	result, err := c.RemoteController.ExecuteTool(ctx, params, updates)
-	if err != nil {
+	if err != nil || params.Script {
+		// A script keeps references. Only what it selects is finished, with its own result.
 		return result, err
 	}
+	return c.finishResult(ctx, result), nil
+}
+
+func (c artifactController) finishResult(ctx context.Context, result runnerpayload.ToolExecuteResult) runnerpayload.ToolExecuteResult {
 	if len(result.Result.Structured.Attachments) == 0 && !hasArtifactContent(result.Result.ContentParts) {
-		return result, nil
+		return result
 	}
 	// Preserve extension mutations as authoritative text, just as the base tool
 	// executor does, before adding host-owned descriptors. Mutations must not
@@ -166,7 +171,7 @@ func (c artifactController) ExecuteTool(
 		result.Result.ContentParts = nil
 	}
 	result.Result.Structured = c.server.decorateImageAttachments(result.Result.Structured)
-	return result, nil
+	return result
 }
 
 func hasArtifactContent(parts []tooltypes.ToolResultContentPart) bool {

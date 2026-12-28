@@ -318,6 +318,9 @@ func RunToolImplementationWithUpdates(
 	} else {
 		result = tool.Execute(ctx, state, parameters)
 	}
+	if result == nil {
+		result = tooltypes.BaseToolResult{Error: tool.Name() + " returned no result"}
+	}
 
 	if result.IsError() {
 		telemetry.RecordSpanError(span, errors.New(result.GetError()))

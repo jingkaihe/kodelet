@@ -1582,13 +1582,13 @@ func (r *Registry) ExecuteTool(ctx context.Context, params runnerpayload.ToolExe
 			// Execution failures can still carry a runner-measured completion.
 			data, marshalErr := json.Marshal(rpcErr.Data)
 			if marshalErr == nil && json.Unmarshal(data, &result) == nil {
-				recordToolMetrics(ctx, params.Name, false, result.Metrics)
+				recordToolMetrics(ctx, params.Name, params.Script, result.Metrics)
 			}
 			return runnerpayload.ToolExecuteResult{}, err
 		}
 		return runnerpayload.ToolExecuteResult{}, errors.Wrap(err, "runner tool response was not received; execution may have started and side effects are uncertain")
 	}
-	recordToolMetrics(ctx, params.Name, false, result.Metrics)
+	recordToolMetrics(ctx, params.Name, params.Script, result.Metrics)
 	return result, nil
 }
 

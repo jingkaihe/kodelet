@@ -89,7 +89,7 @@ func openCentralEnvironment(t *testing.T, config llmtypes.Config, options *llmty
 		Tools:        []runnerpayload.ToolDefinition{{Name: "bash"}, {Name: "view_image"}},
 	}}}
 	tool := newCentralTool(events)
-	environment := NewControlPlaneEnvironment(NewRemoteEnvironment(controller, "runner"), tool)
+	environment := NewControlPlaneEnvironment(NewRemoteEnvironment(controller, "runner"), WithControlPlaneTools(tool))
 	_, err := environment.Open(t.Context(), RunSpec{ConversationID: "conversation", Config: config})
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, environment.Close(context.Background())) })
@@ -304,7 +304,7 @@ func TestControlPlaneEnvironmentReportsToolFailures(t *testing.T) {
 
 func TestControlPlaneEnvironmentCommandOpensCombinedTools(t *testing.T) {
 	controller := &fakeRemoteController{manifest: runnerpayload.Manifest{RunID: "run", Tools: []runnerpayload.ToolDefinition{{Name: "bash"}}}}
-	environment := NewControlPlaneEnvironment(NewRemoteEnvironment(controller, "runner"), newCentralTool(&[]string{}))
+	environment := NewControlPlaneEnvironment(NewRemoteEnvironment(controller, "runner"), WithControlPlaneTools(newCentralTool(&[]string{})))
 	_, err := environment.ExecuteCommand(t.Context(), CommandRequest{Message: "/review", RunSpec: RunSpec{ConversationID: "conversation"}})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"bash", "memory_lookup"}, environment.Manifest().ToolNames())
@@ -331,7 +331,7 @@ func TestControlPlaneEnvironmentKeepsToolsAfterReload(t *testing.T) {
 		fresh.Tools = []runnerpayload.ToolDefinition{{Name: "new_tool"}}
 		return runnerpayload.RunReloadResult{Manifest: fresh}, nil
 	}
-	environment := NewControlPlaneEnvironment(NewRemoteEnvironment(controller, "runner"), newCentralTool(&[]string{}))
+	environment := NewControlPlaneEnvironment(NewRemoteEnvironment(controller, "runner"), WithControlPlaneTools(newCentralTool(&[]string{})))
 	_, err := environment.Open(t.Context(), RunSpec{ConversationID: "conversation"})
 	require.NoError(t, err)
 	_, err = environment.ExecuteTool(t.Context(), ToolRequest{Name: ReloadResourcesToolName, Input: "{}"}, nil)

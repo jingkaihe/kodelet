@@ -177,12 +177,13 @@ func (r *serverChatRunner) ResolveEnvironment(ctx context.Context, req chat.Chat
 		server:           r.server,
 		profile:          config.Profile,
 	}
-	controller = artifactController{
+	artifacts := artifactController{
 		RemoteController: controller,
 		server:           r.server,
 		conversationID:   conversationID,
 		config:           config,
 	}
+	controller = artifacts
 	project, err := r.server.projectGrant(ctx, req, conversationID, runner)
 	if err != nil {
 		return nil, err
@@ -206,7 +207,7 @@ func (r *serverChatRunner) ResolveEnvironment(ctx context.Context, req chat.Chat
 			}
 			return convtypes.GenerateID(), nil
 		}),
-	)), nil
+	), agentenv.WithToolResultFinisher(artifacts.finishResult)), nil
 }
 
 // Browser policy is resolved by the server, not by the runner's advertised
