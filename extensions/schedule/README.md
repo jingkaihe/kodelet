@@ -7,6 +7,25 @@ One executable has two modes that share a SQLite store:
 - With no arguments, Kodelet starts it as an extension that gives the agent tools to manage the schedules of the current workspace.
 - `kodelet-extension-schedule daemon` runs and manages the schedule daemon, which starts due runs through `kodelet acp`. `daemon install` runs it as a launchd agent on macOS or a systemd user service on Linux. The tools call it the task scheduler.
 
+## Where it runs
+
+By default the extension runs on runners, and a separate [service](#run-the-daemon) starts due runs. Kodelet's server can do both instead, with nothing else to install:
+
+```yaml
+# ~/.kodelet/config.yaml
+extensions:
+  config:
+    schedule:
+      host: daemon   # Default: runner
+```
+
+Restart the server afterwards. Then remove the service with `kodelet-extension-schedule daemon uninstall`. Until you do, the service keeps starting runs and the server waits to take over, so no schedule runs twice.
+
+- **Your schedules are kept.** Both use the same database, if the server and the service share a `KODELET_BASE_PATH`.
+- **Settings stay in the schedule config file,** including `poll_interval` and `env`.
+- **`auto_approve: false` needs `host: runner`,** because the server's extensions cannot ask you anything. So do profiles that the `profiles` setting defines; profiles Kodelet already has work in both.
+- **Set it for every runner.** Runners on other machines read their own configuration.
+
 ## Install
 
 The standalone installer (`install.sh --binary`) and Kodelet's Linux RPM and deb packages install `kodelet-extension-schedule` alongside `kodelet`. For other installation methods, download `kodelet-extension-schedule-<os>-<arch>` from the matching [Kodelet release](https://github.com/jingkaihe/kodelet/releases) (`linux` or `darwin`; `amd64` or `arm64`), verify its SHA-256 against the release's `checksums.txt`, and install it as `kodelet-extension-schedule` on your `PATH`. The same executable serves as the extension and the `kodelet-extension-schedule daemon` command.

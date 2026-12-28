@@ -1569,6 +1569,21 @@ Extensions communicate with Kodelet over stdio JSON-RPC using `Content-Length` f
 
 The standalone installer and Linux RPM and deb packages include extensions that runners discover on `PATH`: `kodelet-extension-mcp` for [MCP servers](../skills/kodelet/references/mcp.md); `kodelet-extension-schedule`, which runs agent instructions on recurring cron schedules through a daemon that `kodelet-extension-schedule daemon install` runs as a launchd agent or systemd user service (see the [schedule extension guide](../extensions/schedule/README.md)); and `kodelet-extension-memory`, which lets agents search past conversations (see the [memory extension guide](../extensions/memory/README.md)).
 
+### Extensions in the server
+
+An extension normally runs beside a workspace, on the runner. One that needs only Kodelet's own data can run in the server instead: once, for every conversation. The memory extension does so by default, and the schedule extension [can](../extensions/schedule/README.md#where-it-runs).
+
+```yaml
+serve:
+  extensions: [memory, schedule]   # The default; [] runs none.
+```
+
+- **List** a name, or the absolute path of a `kodelet-extension-*` executable. Names are looked up beside `kodelet`, then on the server's `PATH`. Restart the server after a change; `/reload` affects only runners.
+- **The extension must support it.** Others are refused, with the reason in the server log. About Kodelet → Tools marks those that run with `server`.
+- **`extensions.config`, `extensions.tools` and `extensions.deny`** in the server's configuration apply to them too.
+- **List only what you trust.** These extensions run as the server's user, which can read its credentials and every conversation. A repository cannot add to this list.
+- **With separate runners,** install memory where the server runs. Runners from this version on leave it to the server.
+
 ### TypeScript Agent SDK
 
 The `kodelet` TypeScript package lets Node.js applications create, resume, and stream agent sessions using your configured Kodelet daemon and runner.

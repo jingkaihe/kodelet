@@ -577,6 +577,10 @@ TypeScript `ext.registerPanelTemplate(...)` and Go `ext.RegisterPanelTemplate(..
 
 They are listed as `<extension-id>/<name>`. A user adds one in the Web UI, or an agent does when asked. The project keeps its own copy, so changing or removing the extension does not affect it. Panels are not trusted more because they come from an extension: they run in the same sandbox, and a user approves their sites.
 
+### Extensions in the daemon
+
+`InitializeResult.host` is `runner` (the default) or `daemon`. A runtime stops an extension that declares the other side. Daemon runtimes ([daemon.go](../pkg/extensions/daemon.go)) start only the operator's `serve.extensions`, accept only tools, and send `extension.host: "daemon"` with reduced capabilities. Their tool calls add `context.runnerId`, and may request `kodelet.conversations.query` with `{ sql, maxRows?, maxCellChars? }` under the call's `parentId`. See [control-plane tools](control-plane-tools-design.md#daemon-extensions).
+
 ### Live conversation forks
 
 When initialization advertises `capabilities.conversations.fork: true`, an active tool handler may request `kodelet.conversation.fork` with optional params `{ "name": "Delegated task", "asChild": true }`. The request requires the originating `parentId` and returns `{ "conversationId": "..." }`. `asChild` defaults to false and requires `capabilities.conversations.hierarchy: true`.

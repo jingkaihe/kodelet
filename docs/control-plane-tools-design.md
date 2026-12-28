@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed, December 28, 2026. The [tool boundary](#1-tool-boundary), [code mode in the daemon](#2-code-mode-in-the-daemon) and [project data tools](#3-project-data-tools) are implemented. Daemon extensions, schedules and conversations without a runner are not.
+Proposed, December 28, 2026. The [tool boundary](#1-tool-boundary), [code mode in the daemon](#2-code-mode-in-the-daemon), [project data tools](#3-project-data-tools), [daemon extensions](#4-daemon-extensions-with-memory) and [schedules](#5-schedules) are implemented. Conversations without a runner are not.
 
 This builds on the [daemon-first](daemon-first-design.md), [runner](runner-design.md) and [code mode](codemode-design.md) designs. It replaces two earlier decisions: that scripts run on the runner ([code mode, section 4](codemode-design.md#4-execution-ownership)), and that project data tools run on the runner so that scripts can call them ([projects, "Where they run"](projects-and-panels-design.md#where-they-run)).
 
@@ -190,15 +190,40 @@ The daemon runs `code_execute` and the project data tools itself when the runner
 
 ## Daemon extensions
 
-Without these, every server-side tool would have to be built into Kodelet. A daemon extension is an ordinary extension executable with the same SDK and protocol, started by the daemon instead of a runner. The operator chooses where it runs.
+Without these, every server-side tool would have to be built into Kodelet. A daemon extension is an ordinary extension executable with the same SDK and protocol, started by the daemon instead of a runner.
+
+### Choosing where an extension runs
+
+**An extension runs in one place.** Its reply to `extension.initialize` says which:
+
+```json
+{ "name": "memory", "host": "daemon", "tools": [] }
+```
+
+`host` is `runner` or `daemon`, and leaving it out means `runner`, so existing extensions are unchanged. Something needed on both sides ships as two extensions, which can share code. That avoids one package with two lifetimes, two sets of permissions and partial failures.
+
+**Saying `daemon` does not grant access.** The daemon starts only the extensions its operator lists:
 
 ```yaml
-# The daemon's own config. Proposed; names may change.
-control_plane:
-  extensions:
-    - path: /usr/bin/kodelet-extension-memory
-    - path: /usr/bin/kodelet-extension-schedule
+serve:
+  extensions: [memory, schedule]   # The default. Names, or absolute paths.
 ```
+
+A name is looked up beside the `kodelet` executable, then on the daemon's own `PATH`. An embedded runner is still a runner: the role decides, not the process.
+
+| Declares | Started by a runner | Started by the daemon |
+| --- | --- | --- |
+| `runner`, or nothing | Runs | Stopped |
+| `daemon` | Stopped, without a warning | Runs, if it registers only tools |
+
+A runner has to start an extension to read its answer, so it runs a daemon extension for a moment. The daemon therefore also says `host: daemon` in its request, and extensions start lasting work, such as a scheduler, only when they see it.
+
+**An extension can let its user choose,** by reading a setting and answering accordingly. The protocol does not change. Memory and schedules do this with `extensions.config.<name>.host`:
+
+- **Memory** defaults to `daemon`. A recall profile makes it default to `runner`, because daemon extensions cannot register profiles.
+- **Schedules** default to `runner`, so an installed schedule service keeps working. Changing it moves no data, because both copies use the same database. A lock on that database lets only one scheduler run, so a schedule never runs twice.
+
+**If both sides offer the same tool,** for example with an older runner that ignores `host`, the daemon's is used. The runner's is kept when scripts still run on that runner, because they can reach no other. A daemon extension never replaces a built-in tool.
 
 ### Differences from runner extensions
 
@@ -206,31 +231,27 @@ control_plane:
 | --- | --- | --- |
 | Found in | Repository, user and plugin folders, and `PATH` | Only the daemon's configured list |
 | Lifetime | Tied to a workspace and its runs | One process, shared by all conversations |
-| Working directory | The workspace | Its own data folder |
+| Call context | The workspace's folder | The conversation, its runner, and its folder there, which may be on another machine |
 | Can provide | Tools, hooks, commands, UI, panel templates | Tools only, at first |
 | Background work | Through leases | Allowed |
 
-One process serves many conversations, so every call carries its own context, and extensions must not keep per-conversation state in globals. A crashed process restarts with a delay between attempts. If it cannot start, its tools are missing and the daemon reports why, but conversations still work.
+One process serves many conversations, so every call carries its own context, and extensions must not keep per-conversation state in globals. A crashed process restarts within seconds, even if no tool is called, because it may have background work. If it cannot start, its tools are missing and the daemon reports why, but conversations still work.
 
 Hooks are left out at first because they would have to be ordered against the runner's own.
 
 ### Daemon API
 
-Extensions need a supported way to use the daemon, or memory would still start `kodelet acp` inside it. The first version covers what memory and schedules need:
+Extensions need a supported way to use the daemon, or memory would still start `kodelet acp` inside it. The first version has one request, `kodelet.conversations.query`, which runs a read-only query on the conversation event log. It works only during a tool call and loses that authority when the call ends.
 
-- Run a read-only query on the conversation event log.
-- Start a conversation with a runner, folder, profile and prompt.
-- Read a conversation's status and final message, and stop it.
-- Find its own data folder.
-
-During a tool call, a request acts for that call's conversation and user, and loses that authority when the call ends. Background work, such as a due schedule, has no active call. It acts as the extension itself, with permissions listed in the operator's configuration.
+**Schedules still start each run through `kodelet acp`,** as their service does. That is one process per run rather than per query, and it keeps the run environment that schedules already support. Requests to start, follow and stop conversations would replace it, but they need a way to authorize work that no user is asking for at that moment. A runner-less assistant needs the same, so they are designed together.
 
 ### Trust
 
 **A daemon extension is as trusted as the daemon.** It runs as the same operating system user, so it could read the conversation database and credentials directly. The API makes correct extensions simple; it does not contain hostile ones. Therefore:
 
-- The daemon never loads extensions from a repository, a plugin folder or `PATH`.
-- Agents and projects cannot add them. Only the operator's configuration can.
+- The daemon never searches a repository or a plugin folder, and starts only what `serve.extensions` lists.
+- Agents and projects cannot add to that list. Only the operator's configuration can.
+- With an embedded runner, repository extensions already run as the same user as the daemon. The list decides what gets the daemon's API and lifetime. It is not a sandbox.
 - Results are treated as untrusted data, like any tool output.
 
 ### Why not reuse session extensions?
@@ -269,7 +290,7 @@ Old and new versions will be mixed, because runners are upgraded separately.
 - **Choose the VM's location per script.** The model or router would have to predict which tools a script uses, and mixed scripts would still need both paths.
 - **Build memory and schedules into the daemon.** Reasonable for memory, a thin layer over data the daemon owns. It does not help schedules' own state or anyone else's tools.
 - **Leave extensions on the runner and only give them a daemon API.** This would remove the `kodelet acp` processes, but the tools would still need a runner.
-- **Extensions that span both sides.** One package would have two lifetimes, two sets of permissions and partial failures. Shipping two extensions is clearer.
+- **Extensions that declare several hosts.** Kodelet would need a rule for which copy wins, and every author would have to test both. One host per extension needs neither.
 
 ## Workstreams
 
@@ -295,15 +316,15 @@ The order matters: moving a tool before scripts can reach it would hide it from 
 
 ### 4. Daemon extensions, with memory
 
-Configuration, process hosting, call context and the event log query. Memory is first because it is read-only.
+**Implemented** in [daemon.go](../pkg/extensions/daemon.go) and [daemon_extensions.go](../pkg/controlplane/daemon_extensions.go). The `host` declaration, `serve.extensions`, process hosting, call context and the event log query.
 
-**Done when** memory works with no memory extension on the runner, starts no `kodelet acp` process for a query, and an extension listed only in a repository is never started by the daemon.
+**Done when** memory works with no memory extension on the runner, starts no `kodelet acp` process for a query, and an extension that only a repository has is never started by the daemon.
 
 ### 5. Schedules
 
-Conversation methods and background permissions, plus migration of existing schedules, which are tied to the runner that created them.
+**Implemented** in [host.go](../extensions/schedule/host.go), as a choice. The scheduler can run inside the daemon's copy of the extension instead of a separate service.
 
-**Done when** existing schedules survive the move, none runs twice, and the separate schedule service can be uninstalled.
+**Done when** existing schedules survive the change, none runs twice, and the separate schedule service can be uninstalled.
 
 ### 6. Conversations without a runner
 
@@ -325,4 +346,4 @@ Workstreams 1 to 3 are useful on their own. Stop there if daemon extensions are 
 
 1. **Should runner hooks see daemon tool calls?** Recommendation: yes, as described, so that moving a tool never weakens a policy. The cost is extra round trips for runners with tool hooks.
 2. **Should agent tools move too?** Recommendation: yes, but review the subagent extension first. It keeps its state on the runner, and its source was not read for this design.
-3. **Should the daemon-hosted memory extension be on by default?** It is available by default today wherever it is installed. Recommendation: yes for the copy Kodelet ships, with a setting to turn it off. This would be the one exception to the configured list.
+3. **Should schedules run in the daemon by default?** Recommendation: later, once daemon hosting has been used for a while. Until then the setting is there for those who want it.

@@ -773,8 +773,11 @@ func renderInventoryRow(row inventoryRow, query string, width int, selected bool
 }
 
 func inventoryScopeLabel(scope string) string {
-	if scope == protocol.InventoryScopePath {
+	switch scope {
+	case protocol.InventoryScopePath:
 		return "PATH"
+	case protocol.InventoryScopeDaemon:
+		return "server"
 	}
 	return scope
 }

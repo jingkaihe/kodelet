@@ -58,9 +58,24 @@ extensions:
 
 Disable any tool with `extensions.tools`, for example `memory_query: {enabled: false}`.
 
+### Where it runs
+
+Memory runs in the Kodelet server, beside the event log it reads, so it works in every conversation and needs installing only there. The server starts it unless you remove `memory` from [`serve.extensions`](../../docs/MANUAL.md#extensions-in-the-server).
+
+To run it on a runner instead, for example with a server you do not manage, set this in the runner's configuration:
+
+```yaml
+extensions:
+  config:
+    memory:
+      host: runner   # Default: daemon, or runner when profile is set.
+```
+
+With a built-in runner, the server and runner read the same file, so this one setting moves it.
+
 ## Requirements
 
-The extension starts a short-lived `kodelet acp` for each query, so `kodelet` must be on the runner's `PATH`, configured for the daemon, and recent enough to advertise conversation queries (`_meta.conversations.query`). `memory_recall` also needs the extension installed on the runner where the conversation runs, because the recall agent uses its tools.
+On a runner, the extension starts a short-lived `kodelet acp` for each query, so `kodelet` must be on the runner's `PATH`, configured for the daemon, and recent enough to advertise conversation queries (`_meta.conversations.query`). `memory_recall` also needs the extension installed on the runner where the conversation runs, because the recall agent uses its tools.
 
 ## Development
 
