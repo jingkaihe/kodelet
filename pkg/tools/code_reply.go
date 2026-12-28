@@ -108,3 +108,20 @@ func CodeToolFailure(name, callID, kind, outcome string, reply CodeToolReply) er
 		Result:  &reply,
 	}
 }
+
+// CodeDetailText returns the reply text that display details already carry, so
+// that a runner need not send it twice.
+func CodeDetailText(structured tooltypes.StructuredToolResult) (string, bool) {
+	var bash tooltypes.BashMetadata
+	var extension tooltypes.ExtensionToolMetadata
+	var web tooltypes.WebFetchMetadata
+	switch {
+	case tooltypes.ExtractMetadata(structured.Metadata, &bash):
+		return bash.Output, true
+	case tooltypes.ExtractMetadata(structured.Metadata, &extension):
+		return extension.Output, true
+	case tooltypes.ExtractMetadata(structured.Metadata, &web):
+		return web.Content, true
+	}
+	return "", false
+}

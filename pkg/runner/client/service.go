@@ -1841,7 +1841,14 @@ func toolUpdateSink(ctx context.Context, peer Peer, run *activeRun, params runne
 		if peer == nil || update.Result == nil {
 			return
 		}
-		wire := serializeToolResult(update.Result, update.StructuredResult, update.Modified)
+		var wire runnerpayload.ToolResult
+		if params.Script {
+			// The daemon shows a script's calls from the structured result alone.
+			wire.Structured = update.StructuredResult
+			wire.Structured.Data = nil
+		} else {
+			wire = serializeToolResult(update.Result, update.StructuredResult, update.Modified)
+		}
 		// Inline attachments are final-result ingress only. Updates have no
 		// upload lifecycle and must not carry image bytes over the RPC link.
 		wire.Structured.Attachments = slices.DeleteFunc(slices.Clone(wire.Structured.Attachments), func(attachment tooltypes.ToolAttachment) bool {

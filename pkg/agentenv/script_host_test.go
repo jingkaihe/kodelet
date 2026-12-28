@@ -149,6 +149,17 @@ func TestScriptKeepsRunnerNumbersExact(t *testing.T) {
 	assert.JSONEq(t, `"number"`, string(metadata.Items[0].Value))
 }
 
+func TestScriptReadsTextFromDetails(t *testing.T) {
+	result := runnerpayload.ToolExecuteResult{Script: &runnerpayload.ScriptReply{TextInDetails: true}}
+	result.Result.Structured = tooltypes.StructuredToolResult{ToolName: "bash", Success: true, Metadata: tooltypes.BashMetadata{Output: "listing"}}
+	reply, err := runnerScriptReply(ToolRequest{Name: "bash"}, result)
+	require.NoError(t, err)
+	assert.Equal(t, "listing", reply.Text)
+	result.Result.Structured.Metadata = nil
+	_, err = runnerScriptReply(ToolRequest{Name: "bash"}, result)
+	require.ErrorContains(t, err, "no text")
+}
+
 func TestScriptOnlyCallsAuthorizedTools(t *testing.T) {
 	code := `
 const blocked = [];

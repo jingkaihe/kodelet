@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/jingkaihe/kodelet/pkg/agentenv"
 	"github.com/jingkaihe/kodelet/pkg/codemode"
@@ -40,7 +42,8 @@ func TestScriptToolRepliesWithEffectiveData(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, result.Script)
 	assert.JSONEq(t, `{"id":9007199254740993}`, string(result.Script.Data))
-	assert.Equal(t, "text", result.Script.Text)
+	assert.True(t, result.Script.TextInDetails, "the text is sent once")
+	assert.Empty(t, result.Script.Text)
 	assert.Empty(t, result.Script.FailureKind)
 	assert.Nil(t, result.Result.Structured.Data, "machine data travels once, in the script reply")
 	assert.Equal(t, "success", result.Metrics.Outcome)
@@ -64,7 +67,7 @@ func TestScriptToolWithholdsWhatHooksChanged(t *testing.T) {
 	})
 	result, err := service.executeTool(t.Context(), params)
 	require.NoError(t, err)
-	assert.Equal(t, "redacted", result.Script.Text)
+	assert.Equal(t, "redacted", scriptText(result))
 	assert.Equal(t, "transport", result.Script.FailureKind, "a hook cannot turn a failure into a success")
 	assert.Equal(t, "unknown", result.Script.FailureOutcome)
 	wire, err := json.Marshal(result)
@@ -124,7 +127,7 @@ func TestScriptToolRepliesFitOneMessage(t *testing.T) {
 				assert.Equal(t, "completed", result.Script.FailureOutcome, "the tool did run")
 				assert.Empty(t, result.Script.Text)
 			} else {
-				assert.Equal(t, len(test.text), len(result.Script.Text))
+				assert.Equal(t, len(test.text), len(scriptText(result)))
 			}
 			wire, err := json.Marshal(result)
 			require.NoError(t, err)
@@ -144,6 +147,35 @@ func TestScriptBashReportsExitCodesAndTimeoutsAsResults(t *testing.T) {
 	result, err := service.executeTool(t.Context(), params)
 	require.NoError(t, err)
 	assert.Empty(t, result.Script.FailureKind)
-	assert.Contains(t, result.Script.Text, "partial")
+	assert.Contains(t, scriptText(result), "partial")
 	assert.JSONEq(t, `{"exitCode":3,"timedOut":false}`, string(result.Script.Data))
+}
+
+func scriptText(result runnerpayload.ToolExecuteResult) string {
+	if result.Script.TextInDetails {
+		text, _ := tools.CodeDetailText(result.Result.Structured)
+		return text
+	}
+	return result.Script.Text
+}
+
+func TestScriptUpdatesAreMerged(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var sent []string
+		merged := &mergedUpdates{interval: scriptUpdateInterval, send: func(update agentenv.ToolUpdate) { sent = append(sent, update.Input) }}
+		merged.add(agentenv.ToolUpdate{Input: "a"})
+		merged.add(agentenv.ToolUpdate{Input: "b"})
+		time.Sleep(scriptUpdateInterval + time.Millisecond)
+		synctest.Wait()
+		assert.Equal(t, []string{"b"}, sent, "a silent command still shows what it runs")
+		time.Sleep(time.Second)
+		synctest.Wait()
+		assert.Len(t, sent, 1)
+		merged.add(agentenv.ToolUpdate{Input: "c"})
+		merged.stop()
+		merged.add(agentenv.ToolUpdate{Input: "d"})
+		time.Sleep(time.Second)
+		synctest.Wait()
+		assert.Len(t, sent, 1, "the final result replaces what was not sent yet")
+	})
 }

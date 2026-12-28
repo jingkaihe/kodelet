@@ -3,6 +3,8 @@ package client
 import (
 	"context"
 	"encoding/json"
+	"sync"
+	"time"
 
 	"github.com/jingkaihe/kodelet/pkg/agentenv"
 	"github.com/jingkaihe/kodelet/pkg/codemode"
@@ -27,6 +29,9 @@ func (s *Service) executeScriptTool(ctx context.Context, run *activeRun, params 
 		if updates, err = toolUpdateSink(ctx, s.currentPeer(), run, params); err != nil {
 			return runnerpayload.ToolExecuteResult{}, err
 		}
+		merged := &mergedUpdates{send: updates, interval: scriptUpdateInterval}
+		defer merged.stop()
+		updates = merged.add
 	}
 	execution, err := s.executeRunTool(tools.ContextWithScriptCall(ctx), run, params, true, updates)
 	if err != nil {
@@ -82,6 +87,8 @@ func scriptToolResult(params runnerpayload.ToolExecuteParams, execution runnerpa
 	if body, err := json.Marshal(display); err != nil || len(body)+len(reply.Input) > tools.MaxCodeDetailBytes {
 		display.Metadata, reply.Input = nil, nil
 		wire.DetailsOmitted = true
+	} else if text, ok := tools.CodeDetailText(display); ok && text != "" && text == wire.Text {
+		wire.Text, wire.TextInDetails = "", true
 	}
 	return runnerpayload.ToolExecuteResult{
 		Input:    reply.Input,
@@ -89,5 +96,57 @@ func scriptToolResult(params runnerpayload.ToolExecuteParams, execution runnerpa
 		Modified: execution.Modified,
 		Metrics:  execution.Metrics,
 		Script:   wire,
+	}
+}
+
+const scriptUpdateInterval = 100 * time.Millisecond
+
+// mergedUpdates sends the latest partial output at most once per interval, and
+// nothing for a call that ends sooner. Each update repeats the whole output, so
+// sending every one would cost far more than the result.
+type mergedUpdates struct {
+	send     agentenv.ToolUpdateSink
+	interval time.Duration
+
+	mu      sync.Mutex
+	latest  *agentenv.ToolUpdate
+	pending *time.Timer
+	stopped bool
+	sending sync.Mutex // Keeps updates in order while a slow link holds one up.
+}
+
+func (m *mergedUpdates) add(update agentenv.ToolUpdate) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.stopped {
+		return
+	}
+	m.latest = &update
+	if m.pending == nil {
+		m.pending = time.AfterFunc(m.interval, m.flush)
+	}
+}
+
+func (m *mergedUpdates) flush() {
+	m.sending.Lock()
+	defer m.sending.Unlock()
+	m.mu.Lock()
+	update := m.latest
+	m.latest, m.pending = nil, nil
+	if m.stopped {
+		update = nil
+	}
+	m.mu.Unlock()
+	if update != nil {
+		m.send(*update)
+	}
+}
+
+func (m *mergedUpdates) stop() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.stopped = true
+	if m.pending != nil {
+		m.pending.Stop()
 	}
 }

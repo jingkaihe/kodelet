@@ -170,6 +170,12 @@ func runnerScriptReply(request ToolRequest, result runnerpayload.ToolExecuteResu
 		Result:         &structured,
 		DetailsOmitted: result.Script.DetailsOmitted,
 	}
+	if result.Script.TextInDetails {
+		var found bool
+		if reply.Text, found = tools.CodeDetailText(structured); !found {
+			return scriptCallError(request.Name, request.ToolCallID, "invalid_output", "completed", "the runner's reply has no text")
+		}
+	}
 	// Keep the runner's bytes, because decoding would round large numbers.
 	if data := presentJSON(result.Script.Data); data != nil {
 		reply.Data = data

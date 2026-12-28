@@ -305,8 +305,10 @@ type ToolExecuteResult struct {
 // ScriptReply is what a script receives from a runner tool, after hooks. The
 // failure fields are the runner's own record and never come from a hook.
 type ScriptReply struct {
-	Data           json.RawMessage            `json:"data,omitempty"`
-	Text           string                     `json:"text,omitempty"`
+	Data json.RawMessage `json:"data,omitempty"`
+	Text string          `json:"text,omitempty"`
+	// TextInDetails means Text was left out because the display details have it.
+	TextInDetails  bool                       `json:"textInDetails,omitempty"`
 	Truncated      bool                       `json:"truncated,omitempty"`
 	Attachments    []tooltypes.ToolAttachment `json:"attachments,omitempty"`
 	FailureKind    string                     `json:"failureKind,omitempty"`
