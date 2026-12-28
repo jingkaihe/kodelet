@@ -310,7 +310,7 @@ body::before { display: none }
 .orbit-shelf .orbit-bot-form { padding: 3px; margin: -3px }
 .orbit-portrait-label { display: flex; align-items: center; justify-content: space-between; color: var(--ivory); margin-bottom: 12px }
 .orbit-portrait-label span { color: var(--brass); font: 16px var(--orbit-serif) }
-.orbit-portraits { display: grid; grid-template-columns: repeat(4,1fr); justify-items: center; gap: 7px; margin: 0 0 20px }
+.orbit-portraits { padding: 0; border: 0; min-width: 0; display: grid; grid-template-columns: repeat(4,1fr); justify-items: center; gap: 7px; margin: 0 0 20px }
 .orbit-portraits button { display: grid; width: 100%; max-width: clamp(50px,8dvh,78px); padding: 3px; border: 1px solid transparent; border-radius: 5px; position: relative }
 .orbit-portraits button[aria-pressed=true] { border-color: #edcb87; background: #46371e }
 .orbit-portraits button[aria-pressed=true]::after { content: ''; position: absolute; width: 10px; height: 10px; transform: rotate(45deg); bottom: -3px; right: -3px; border: 2px solid #2b2315; background: #ffe2a8 }

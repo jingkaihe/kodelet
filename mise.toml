@@ -264,7 +264,7 @@ orbit="$PWD/docs/web-plugins/orbit"
 cd sdk/typescript
 ./node_modules/.bin/tsc -p "$orbit/tsconfig.json"
 ./node_modules/.bin/esbuild "$orbit/server.ts" --bundle --platform=node --format=esm --target=node22 --outfile="$orbit/dist/server.mjs"
-./node_modules/.bin/esbuild "$orbit/index.js" --bundle --format=esm --loader:.webp=dataurl --loader:.css=text --outfile="$orbit/dist/index.js"
+./node_modules/.bin/esbuild "$orbit/index.jsx" --bundle --format=esm --loader:.webp=dataurl --loader:.css=text --outfile="$orbit/dist/index.js"
 cp "$orbit/plugin.json" "$orbit/dist/"
 '''
 

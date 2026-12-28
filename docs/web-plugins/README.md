@@ -80,7 +80,7 @@ Calls run serially per plugin: 30 seconds including queue time, 1 MiB per messag
 
 ## Try Orbit, a complete chat example
 
-Review the [UI](orbit/index.js) and [service](orbit/server.ts). Use Node.js 22.13+ and a test daemon with services enabled. Disable competing slot owners first.
+Review the [UI](orbit/index.jsx) and [service](orbit/server.ts). Use Node.js 22.13+ and a test daemon with services enabled. Disable competing slot owners first.
 
 ```bash
 (cd sdk/typescript && npm ci)
