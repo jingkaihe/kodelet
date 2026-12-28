@@ -18,7 +18,7 @@ const (
 )
 
 var (
-	pluginName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,63}$`)
+	pluginName        = regexp.MustCompile(`^[a-z][a-z0-9-]{0,63}$`)
 	ErrBundleTooLarge = errors.New("index.js exceeds 4 MiB")
 )
 
@@ -92,6 +92,9 @@ func digest(bundle []byte) string {
 func ReadDirectory(path string, trust bool) (InstallRequest, error) {
 	if !trust {
 		return InstallRequest{}, errors.New("review the plugin and pass --trust: it runs with every signed-in user's privileges")
+	}
+	if path == "" {
+		return InstallRequest{}, errors.New("web plugin directory is required")
 	}
 	dir, err := openDirectory(path)
 	if err != nil {

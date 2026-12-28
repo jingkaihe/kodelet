@@ -31,7 +31,11 @@ type Store struct {
 // Only the registry grants access to a bundle. Never discover plugins by
 // scanning directories, including after an interrupted install.
 type registry struct {
-	dir     *os.File
+	dir *os.File
+	registryData
+}
+
+type registryData struct {
 	Plugins []Installation `json:"plugins"`
 }
 
@@ -54,7 +58,7 @@ func openRegistry(create bool) (*registry, error) {
 	if err != nil {
 		return nil, err
 	}
-	r := &registry{dir: dir, Plugins: []Installation{}}
+	r := &registry{dir: dir}
 	if err := r.load(); err != nil {
 		dir.Close()
 		return nil, err
@@ -65,14 +69,19 @@ func openRegistry(create bool) (*registry, error) {
 func (r *registry) load() error {
 	data, err := readFile(r.dir, registryFile, maxRegistryBytes)
 	if errors.Is(err, os.ErrNotExist) {
+		r.Plugins = []Installation{}
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	if err := json.Unmarshal(data, r, json.RejectUnknownMembers(true)); err != nil {
+	if err := json.Unmarshal(data, &r.registryData, json.RejectUnknownMembers(true)); err != nil {
 		return err
 	}
+	if r.Plugins == nil {
+		return errors.New("expected an array of web plugins")
+	}
+	// Check filename components and the strictly sorted, unique keys used by lookup.
 	for i, p := range r.Plugins {
 		if p.Manifest.validate() != nil || !validDigest.MatchString(p.Digest) || (i > 0 && r.Plugins[i-1].Name >= p.Name) {
 			return errors.New("invalid web plugin registry")
@@ -82,7 +91,7 @@ func (r *registry) load() error {
 }
 
 func (r *registry) save() error {
-	data, err := json.Marshal(r)
+	data, err := json.Marshal(r.registryData)
 	if err != nil {
 		return err
 	}

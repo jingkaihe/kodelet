@@ -1,0 +1,104 @@
+package main
+
+import (
+	"bytes"
+	"encoding/base64"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestWebPluginCommand(t *testing.T) {
+	command, _, err := rootCmd.Find([]string{"web-plugin", "install"})
+	require.NoError(t, err)
+	require.Equal(t, "install", command.Name())
+	assert.Contains(t, command.Long, "unsandboxed")
+	assert.Contains(t, command.Long, "signed-in privileges")
+	assert.Nil(t, command.Flag("runner"))
+	dir := t.TempDir()
+	const source = "// prebuilt\r\nexport default '£';\n"
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "plugin.json"), []byte(`{"name":"budget","apiVersion":1}`), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "index.js"), []byte(source), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "ignored.txt"), []byte("not uploaded"), 0o600))
+
+	// Exercise the normal client, including base-path handling and auth, without
+	// making any network requests or relying on saved client configuration.
+	const api = "/base/api/admin/web-plugins"
+	digest := strings.Repeat("a", 64)
+	plugin := fmt.Sprintf(`{"name":"budget","apiVersion":1,"enabled":true,"digest":%q}`, digest)
+	var requests []string
+	transport := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = transport })
+	http.DefaultTransport = controlPlaneAuthRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+		assert.Equal(t, "example.test", r.URL.Host)
+		assert.Equal(t, "Bearer test-token", r.Header.Get("Authorization"))
+		key := r.Method + " " + r.URL.Path
+		requests = append(requests, key)
+		w := httptest.NewRecorder()
+		if r.Body != nil {
+			defer r.Body.Close()
+			assert.Equal(t, "application/json", r.Header.Get("Content-Type"))
+		}
+		switch key {
+		case "POST " + api:
+			data, err := io.ReadAll(r.Body)
+			require.NoError(t, err)
+			assert.JSONEq(t, fmt.Sprintf(`{"manifest":{"name":"budget","apiVersion":1},"trust":true,"bundle":%q}`,
+				base64.StdEncoding.EncodeToString([]byte(source))), string(data))
+			w.WriteString(plugin)
+		case "GET " + api:
+			fmt.Fprintf(w, `{"plugins":[%s,{"name":"other","apiVersion":1,"enabled":false,"digest":%q}]}`, plugin, digest)
+		case "POST " + api + "/budget/disable":
+			w.WriteString(strings.Replace(plugin, "true", "false", 1))
+		default:
+			w.WriteHeader(http.StatusForbidden)
+			w.WriteString(`{"error":"insufficient permissions"}`)
+		}
+		return w.Result(), nil
+	})
+	run := func(args ...string) (string, error) {
+		cmd := newWebPluginCommand()
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetErr(io.Discard)
+		cmd.SetArgs(append(args, "--server", "https://example.test/base", "--auth-token", "test-token"))
+		err := cmd.ExecuteContext(t.Context())
+		return out.String(), err
+	}
+	for _, args := range [][]string{{"install", dir}, {"install", "--trust=false", dir}} {
+		_, err = run(args...)
+		require.ErrorContains(t, err, "--trust")
+	}
+	_, err = run("disable", "../budget")
+	require.ErrorContains(t, err, "name")
+	_, err = run("install", "--trust", t.TempDir())
+	require.ErrorContains(t, err, "plugin.json")
+	assert.Empty(t, requests)
+
+	out, err := run("install", "--trust", dir)
+	require.NoError(t, err)
+	assert.Contains(t, out, "enabled budget")
+	assert.Contains(t, out, digest)
+	out, err = run("list")
+	require.NoError(t, err)
+	assert.Contains(t, out, "budget")
+	assert.Contains(t, out, "enabled")
+	assert.Contains(t, out, "other")
+	assert.Contains(t, out, "disabled")
+	out, err = run("disable", "budget")
+	require.NoError(t, err)
+	assert.Contains(t, out, "Disabled budget")
+	_, err = run("disable", "denied")
+	require.ErrorContains(t, err, "insufficient permissions")
+	assert.Equal(t, []string{
+		"POST " + api, "GET " + api, "POST " + api + "/budget/disable", "POST " + api + "/denied/disable",
+	}, requests)
+}

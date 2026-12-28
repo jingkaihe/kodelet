@@ -27,7 +27,7 @@ func newWebPluginCommand() *cobra.Command {
 	install := &cobra.Command{
 		Use:   "install --trust <dir>",
 		Short: "Install, update or re-enable a trusted Web UI plugin for all users",
-		Long: `Upload plugin.json (for example, {"name":"budget","apiVersion":1}) and a prebuilt index.js (up to 4 MiB) from a local directory. The server never builds or runs this code.
+		Long: `Upload plugin.json (for example, {"name":"budget","apiVersion":1}) and a prebuilt index.js (up to 4 MiB) from a local directory. Requires admin access. The server never builds or runs this code.
 
 Review the bundle before passing --trust. It runs unsandboxed on every user's page and can read data and act with that user's signed-in privileges, including an admin's. Installing the same name replaces and enables it.`,
 		Args: cobra.ExactArgs(1),

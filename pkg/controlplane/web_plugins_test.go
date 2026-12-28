@@ -38,6 +38,9 @@ func TestWebPluginRoutes(t *testing.T) {
 	token, csrf, err := store.CreateWebSession(t.Context(), "issuer", "subject", "User", "",
 		[]string{string(RoleUser), string(RoleRunnerAdmin)}, time.Hour)
 	require.NoError(t, err)
+	runnerOnly, _, err := store.CreateWebSession(t.Context(), "issuer", "runner-only", "Runner admin", "",
+		[]string{string(RoleRunnerAdmin)}, time.Hour)
+	require.NoError(t, err)
 	request := func(role, method, path, body string, status int) *httptest.ResponseRecorder {
 		t.Helper()
 		r := httptest.NewRequest(method, path, strings.NewReader(body))
@@ -45,6 +48,8 @@ func TestWebPluginRoutes(t *testing.T) {
 		switch role {
 		case "admin":
 			r.Header.Set("Authorization", "Bearer test-admin")
+		case "runner-only":
+			r.AddCookie(&http.Cookie{Name: webSessionCookieName, Value: runnerOnly})
 		case "user":
 			r.AddCookie(&http.Cookie{Name: webSessionCookieName, Value: token})
 			r.AddCookie(&http.Cookie{Name: webCSRFCookieName, Value: csrf})
@@ -71,6 +76,8 @@ func TestWebPluginRoutes(t *testing.T) {
 	}
 	request("", "GET", pluginAPI, "", http.StatusUnauthorized)
 	request("", "GET", url, "", http.StatusUnauthorized)
+	request("runner-only", "GET", pluginAPI, "", http.StatusForbidden)
+	request("runner-only", "GET", url, "", http.StatusForbidden)
 	request("admin", "POST", disable, "{}", http.StatusNotFound)
 	list := request("user", "GET", pluginAPI, "", http.StatusOK)
 	assert.JSONEq(t, `{"plugins":[]}`, list.Body.String())
