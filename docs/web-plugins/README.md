@@ -7,14 +7,14 @@ A plugin runs as **each signed-in user** on the daemon's chat page. Read [instal
 | File | Contract |
 | --- | --- |
 | `plugin.json` | Up to 16 KiB. Example: `{"name":"token-budget","apiVersion":1}`. Names match `[a-z][a-z0-9-]{0,63}`. |
-| `index.js` | One self-contained UTF-8 ES module up to 4 MiB. Default export: `function activate({ React, replace, client, defineExtension, z, service })`. |
+| `index.js` | One self-contained UTF-8 ES module up to 4 MiB. Default export: `function activate({ React, replace, theme, client, defineExtension, z, service })`. |
 | `server.mjs` | Optional, for a [local process](#local-process) only. Never served to the browser. |
 
 Bundle dependencies and assets yourself. Use the supplied React, including for classic JSX. Don't import another runtime, fetch executable code or rely on sibling files. The [v1 types and optional `definePlugin` helper](../../pkg/webui/frontend/src/plugins/api.ts) describe the full API.
 
 ## Lifecycle and slots
 
-Call `replace(slot, Component)` during activation. Plugins activate in name order. An unknown slot, duplicate claim or activation error discards that plugin's registrations. The first successful claim wins. Reload to pick up changes.
+Call `replace(slot, Component)` or [`theme(options)`](#theme-options) during activation. Plugins activate in name order. The first successful claim wins. An invalid registration, duplicate slot or theme name, or activation error discards that plugin's registrations. Reload to pick up changes.
 
 Components receive `{ data, actions, BuiltIn }`. Treat data as read-only. Include `<BuiltIn />` to wrap the native UI; omit it to replace it. Rendering errors restore the native control, not side effects or failed event handlers.
 
@@ -98,6 +98,18 @@ Bot templates and saved replies live per identity across projects in `web-plugin
 
 ## Theme options
 
-[Themes](../MANUAL.md#custom-web-ui-themes) require no plugin. Use `.yaml` or `.yml` up to 16 KiB. IDs are filename stems matching `[a-z0-9][a-z0-9-]{0,62}`, excluding reserved names. Choose `kodelet`, `gruvbox-dark` or `kodelet-classic` as `base`. Set an optional `label` and one local font family per `body`, `heading` or `mono` key under `fonts`.
+Register one or more themes without replacing any slots. Installing the plugin adds choices to the sidebar; each browser remembers its own selection.
 
-Under `colors` use quoted `#rrggbb` values for `background`, `surface`, `foreground`, `accent`, `onAccent`, `muted`, `link`, `success`, `warning`, `error`, `elevated`, `border` or `selection`. Links follow the accent unless overridden.
+```js
+export default function activate({ theme }) {
+  theme({
+    name: 'forest', label: 'Forest', base: 'gruvbox-dark',
+    colors: { background: '#1b2420', accent: '#7fb069' },
+    fonts: { body: 'Inter', mono: 'Menlo' },
+  });
+}
+```
+
+Use the plugin naming rules for `name`. The three bases (`kodelet`, `gruvbox-dark`, `kodelet-classic`) and `system` are reserved. Supply a single-line `label` of up to 60 characters. See [`PluginTheme`](../../pkg/webui/frontend/src/plugins/api.ts) for optional `#rrggbb` colors and local font families. Links follow the accent unless overridden.
+
+Pass optional `css` as a string. Chat mounts it only while selected, so don't add style tags yourself. The browser caches the palette for first paint, terminals and panels, not the stylesheet. Switching themes doesn't unload plugin JavaScript; use `/?safe-mode=1` to skip it.
