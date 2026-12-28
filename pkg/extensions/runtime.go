@@ -53,6 +53,7 @@ type Runtime struct {
 	queryConversations  ConversationQuerier
 	starting            sync.WaitGroup // Daemon extensions that have not answered.
 	cancelStarting      context.CancelFunc
+	calls               sync.WaitGroup // Calls to daemon extensions in progress.
 }
 
 // ExtensionTool is a tool an extension registered. Enabled is false when

@@ -2,6 +2,7 @@ package agentenv
 
 import (
 	"context"
+	stderrors "errors"
 	"slices"
 	"strings"
 	"sync"
@@ -32,9 +33,12 @@ type ControlPlaneEnvironment struct {
 type ControlPlaneOptions struct {
 	// Tools are built-in tools for this conversation, such as its project's data.
 	Tools []tooltypes.Tool
-	// Extensions are the tools of the daemon's own extensions. They only add
-	// tools, so a runner whose extension stays there keeps its own.
-	Extensions []tooltypes.Tool
+	// Extensions returns the current tools of the daemon's own extensions. They
+	// only add tools, so a runner whose extension stays there keeps its own.
+	Extensions func() []tooltypes.Tool
+	// ReloadExtensions restarts the daemon's own extensions, or changes nothing if
+	// it returns an error.
+	ReloadExtensions func(context.Context) error
 	// Services adds the central services that one control-plane call may use.
 	Services func(ctx context.Context, toolName string) context.Context
 	// FinishResult completes a script's result, such as by loading the images
@@ -49,9 +53,17 @@ func NewControlPlaneEnvironment(runner *RemoteEnvironment, options ControlPlaneO
 
 // Open opens the runner's environment and pins the combined manifest.
 func (e *ControlPlaneEnvironment) Open(ctx context.Context, spec RunSpec) (Manifest, error) {
+	var reloadErr error
+	if spec.Reload && e.options.ReloadExtensions != nil {
+		// Reload these first, so that a broken extension on the runner cannot stop it.
+		reloadErr = e.options.ReloadExtensions(ctx)
+	}
 	manifest, err := e.RemoteEnvironment.Open(ctx, spec)
+	if reloadErr != nil {
+		err = stderrors.Join(err, errors.Wrap(reloadErr, "the server's extensions were not reloaded and keep running as before"))
+	}
 	if err != nil {
-		return Manifest{}, err
+		return Manifest{}, err // The caller closes the runner's environment.
 	}
 	return e.pin(manifest), nil
 }
@@ -76,13 +88,23 @@ func (e *ControlPlaneEnvironment) ExecuteCommand(ctx context.Context, request Co
 	return e.RemoteEnvironment.ExecuteCommand(ctx, request)
 }
 
-// ReloadPendingResources reloads the runner and pins the combined manifest again.
+// ReloadPendingResources reloads both sides and pins the combined manifest again.
 func (e *ControlPlaneEnvironment) ReloadPendingResources(ctx context.Context) (ReloadOutcome, error) {
 	outcome, err := e.RemoteEnvironment.ReloadPendingResources(ctx)
-	if err == nil && outcome.Reloaded {
-		e.pin(e.RemoteEnvironment.Manifest())
+	if err != nil || !outcome.Reloaded {
+		return outcome, err
 	}
-	return outcome, err
+	if e.options.ReloadExtensions != nil {
+		if err := e.options.ReloadExtensions(ctx); err != nil {
+			if ctx.Err() != nil {
+				return ReloadOutcome{}, ctx.Err()
+			}
+			outcome.Message += "\nThe server's extensions were not reloaded and keep running as before:\n" + err.Error()
+			outcome.Display = "Resources reloaded; some extensions failed to start"
+		}
+	}
+	e.pin(e.RemoteEnvironment.Manifest())
+	return outcome, nil
 }
 
 // pin adds the control-plane tools this run permits to the runner's. It only
@@ -110,9 +132,11 @@ func (e *ControlPlaneEnvironment) pin(manifest Manifest) Manifest {
 			manifest.Tools = append(manifest.Tools, define(tool))
 		}
 	}
-	for _, tool := range e.options.Extensions {
-		if index(tool.Name()) < 0 {
-			put(tool)
+	if e.options.Extensions != nil {
+		for _, tool := range e.options.Extensions() {
+			if index(tool.Name()) < 0 {
+				put(tool)
+			}
 		}
 	}
 	for _, tool := range e.options.Tools {

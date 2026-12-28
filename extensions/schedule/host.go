@@ -9,7 +9,9 @@ import (
 	"github.com/pkg/errors"
 )
 
-const schedulerRetry = time.Minute
+// schedulerRetry is short, because a reload starts a new copy before the old
+// one lets go of the schedules.
+const schedulerRetry = 5 * time.Second
 
 // configureHost declares where the extension runs: in the Kodelet server, unless
 // the settings need what only a runner offers. It starts the scheduler once it
@@ -49,7 +51,7 @@ func hostScheduler(ctx context.Context, retry time.Duration, run func(context.Co
 		}
 		if err != nil && err.Error() != reported {
 			reported = err.Error()
-			slog.Warn("the scheduler is not running here; trying again every minute", "error", reported)
+			slog.Warn("the scheduler is not running here yet; trying again", "error", reported)
 		}
 		select {
 		case <-ctx.Done():

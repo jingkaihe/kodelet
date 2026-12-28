@@ -66,7 +66,9 @@ func TestDaemonExtensionServesScripts(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	path := filepath.Join(installed.GlobalDir, "kodelet-extension-helper")
 	require.NoError(t, os.WriteFile(path, fmt.Appendf(nil, "#!/bin/sh\nKODELET_TEST_DAEMON_HELPER=1 exec %q -test.run '^TestDaemonExtensionHelper$'\n", executable), 0o700))
-	f := newAgentFixture(t, map[string]any{"code_mode": "only"}, func(config *ServerConfig) { config.Extensions = &installed })
+	f := newAgentFixture(t, map[string]any{"code_mode": "only"}, func(config *ServerConfig) {
+		config.Extensions = func() (extensions.Config, error) { return installed, nil }
+	})
 	require.Eventually(t, func() bool { return len(f.server.daemonExtensions.Tools()) == 1 }, 5*time.Second, 10*time.Millisecond)
 	f.run(chat.ChatRequest{ConversationID: "earlier"})
 

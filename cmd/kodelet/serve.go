@@ -660,21 +660,34 @@ func buildControlPlaneServerConfig(config *ServeConfig) (*controlplane.ServerCon
 	if err != nil {
 		return nil, err
 	}
-	extensionConfig := extensions.LoadConfigFromViper()
+	resources, err := newResourceSettings(rootCmd.PersistentFlags())
+	if err != nil {
+		return nil, err
+	}
 	serverConfig := &controlplane.ServerConfig{
-		Host:                     config.Host,
-		Port:                     config.Port,
-		PublicBaseURL:            publicBaseURL,
-		CWD:                      config.CWD,
-		CompactRatio:             config.CompactRatio,
-		AuthToken:                authToken,
-		RunnerAuthToken:          runnerAuthToken,
-		WebAuthMode:              webAuthMode,
-		RunnerAuthMode:           runnerAuthMode,
-		BrowserEnabled:           config.BrowserEnabled,
-		OIDC:                     oidcConfig,
-		CORSOrigins:              config.CORSOrigins,
-		Extensions:               &extensionConfig,
+		Host:            config.Host,
+		Port:            config.Port,
+		PublicBaseURL:   publicBaseURL,
+		CWD:             config.CWD,
+		CompactRatio:    config.CompactRatio,
+		AuthToken:       authToken,
+		RunnerAuthToken: runnerAuthToken,
+		WebAuthMode:     webAuthMode,
+		RunnerAuthMode:  runnerAuthMode,
+		BrowserEnabled:  config.BrowserEnabled,
+		OIDC:            oidcConfig,
+		CORSOrigins:     config.CORSOrigins,
+		Extensions: func() (extensions.Config, error) {
+			if err := resources.Refresh(); err != nil {
+				return extensions.Config{}, err
+			}
+			settings, err := resources.Load()
+			if err != nil {
+				return extensions.Config{}, err
+			}
+			section, _ := settings["extensions"].(map[string]any)
+			return extensions.LoadConfigFromSettings(section)
+		},
 		WebPluginServicesEnabled: config.WebPluginServices.Enabled,
 		WebPluginHTTP:            httpServices,
 	}
@@ -694,10 +707,6 @@ func buildControlPlaneServerConfig(config *ServeConfig) (*controlplane.ServerCon
 			if err != nil {
 				return nil, errors.Wrap(err, "failed to determine the built-in runner's working directory")
 			}
-		}
-		resources, err := newResourceSettings(rootCmd.PersistentFlags())
-		if err != nil {
-			return nil, err
 		}
 		loader, err := runnerclient.NewEmbeddedConfigLoader(viper.AllSettings(), config.RunnerSettings, resources.Load)
 		if err != nil {
