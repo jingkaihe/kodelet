@@ -134,7 +134,7 @@ export default function activate({ React, replace }) {
   let shelf = {
     page: null,
     clips: [],
-    personal: readBots(),
+    bots: readBots(),
     pending: null,
     selected: null,
   };
@@ -168,17 +168,17 @@ export default function activate({ React, replace }) {
         ),
         { className: 'orbit-row', 'aria-pressed': active, title: bot.instructions }
       ),
-      !bot.starters &&
-        button(`Edit ${bot.name}`, () => edit(bot), icon('pen', 15), {
-          className: 'orbit-icon',
-        })
+      button(`Edit ${bot.name}`, () => edit(bot), icon('pen', 15), {
+        className: 'orbit-icon',
+        'aria-haspopup': 'dialog',
+      })
     );
   }
 
   function Sidebar({ data, actions, BuiltIn }) {
     const [native, setNative] = useState(false);
     const [filter, setFilter] = useState(null);
-    const { clips, personal, selected } = useShelf();
+    const { clips, bots, selected } = useShelf();
     const closeOnMobile = () => {
       // Close the native sidebar's focus trap before presenting a dialog.
       if (window.matchMedia('(max-width: 1023px)').matches) actions.hide();
@@ -276,7 +276,7 @@ export default function activate({ React, replace }) {
           'Bots',
           button('Create a bot', () => editBot(), icon('plus', 16), { className: 'orbit-icon' })
         ),
-        [...personal, ...presets].map((bot) => botRow(bot, selected === bot.name, start, editBot)),
+        bots.map((bot) => botRow(bot, selected === bot.name, start, editBot)),
         h(
           'h2',
           null,
@@ -562,7 +562,7 @@ export default function activate({ React, replace }) {
     );
   }
 
-  function BotPicker({ selected, personal }) {
+  function BotPicker({ selected, bots }) {
     const editBot = (edit) => open({ edit });
     return h(
       Drawer,
@@ -574,14 +574,12 @@ export default function activate({ React, replace }) {
         h(
           'p',
           null,
-          'Choose a bot, then click its portrait to tailor this chat. Instructions stay out of the message.'
+          'Use the pencil to edit a bot for future chats. Click its large portrait to tailor just this chat.'
         ),
         h(
           'div',
           { className: 'orbit-shelf-scroll' },
-          [...personal, ...presets].map((bot) =>
-            botRow(bot, selected?.name === bot.name, choose, editBot)
-          ),
+          bots.map((bot) => botRow(bot, selected?.name === bot.name, choose, editBot)),
           button('Create a bot', () => open({}), h(Fragment, null, icon('plus'), 'Create a bot'), {
             className: 'orbit-create',
           }),
@@ -595,7 +593,7 @@ export default function activate({ React, replace }) {
     );
   }
 
-  function Profile({ bot, instructions }) {
+  function Profile({ bot, instructions, template }) {
     return h(
       Drawer,
       { title: 'Conversation instructions' },
@@ -613,7 +611,14 @@ export default function activate({ React, replace }) {
           'div',
           { className: 'orbit-shelf-scroll' },
           h('article', null, instructions),
-          h('p', null, 'Saved with this conversation. Changes to the bot apply only to new chats.')
+          h('p', null, 'Saved with this conversation. Changes to the bot apply only to new chats.'),
+          template &&
+            button(
+              'Edit bot for new chats',
+              () => open({ edit: template }),
+              h(Fragment, null, icon('pen', 16), 'Edit bot for new chats'),
+              { className: 'orbit-create' }
+            )
         )
       )
     );
@@ -623,7 +628,8 @@ export default function activate({ React, replace }) {
     const [bot, setBot] = useState(edit || { name: '', role: '', instructions: '', face: 'sun' });
     const [error, setError] = useState('');
     const [confirming, confirm] = useState(false);
-    const title = current ? 'Edit for this chat' : edit ? 'Edit bot' : 'Create a bot';
+    const preset = !current && presets.find((item) => item.name === edit?.name);
+    const title = current ? 'Edit for this chat' : edit ? `Edit ${edit.name}` : 'Create a bot';
     function change(field, value) {
       setError('');
       confirm(false);
@@ -631,7 +637,7 @@ export default function activate({ React, replace }) {
     }
     function save(remove) {
       const next = {
-        ...bot,
+        face: bot.face,
         name: bot.name.trim(),
         role: bot.role.trim(),
         instructions: bot.instructions.trim(),
@@ -640,38 +646,27 @@ export default function activate({ React, replace }) {
       if (current) return choose(next);
       // Don't silently overwrite a bot edited or deleted in another tab.
       const latest = readBots();
-      if (
-        edit &&
-        !latest.some(
-          (item) =>
-            item.name === edit.name &&
-            item.role === edit.role &&
-            item.face === edit.face &&
-            item.instructions === edit.instructions
-        )
-      ) {
-        update({ personal: latest });
+      if (edit && !latest.some((item) => sameBot(item, edit))) {
+        update({ bots: latest });
         return setError('This bot changed in another tab. Close and reopen the editor.');
       }
       const remaining = latest.filter((item) => item.name !== edit?.name);
-      if (!remove) {
-        if (
-          [...presets, ...remaining].some(
-            (item) => item.name.toLowerCase() === next.name.toLowerCase()
-          )
-        ) {
-          return setError('Choose a different name. You already have a bot with that name.');
-        }
-        remaining.unshift(next);
+      if (
+        !remove &&
+        remaining.some((item) => item.name.toLowerCase() === next.name.toLowerCase())
+      ) {
+        return setError('Choose a different name. You already have a bot with that name.');
       }
+      if (!remove) remaining.unshift(next);
+      const saved = remaining.filter((item) => !presets.some((p) => sameBot(item, p)));
       try {
-        localStorage.setItem(botKey, JSON.stringify(remaining));
+        localStorage.setItem(botKey, JSON.stringify(saved));
       } catch {
         return setError('Could not save. Allow site storage for this browser and try again.');
       }
-      update({ personal: remaining, page: null });
+      update({ bots: botTemplates(saved), page: null });
       if (newChat && !remove) choose(next);
-      if (newChat && remove && shelf.selected === edit.name) choose(null);
+      if (newChat && remove && shelf.selected === edit.name) choose(preset || null);
     }
     function field(key, label, placeholder, maxLength) {
       return h(
@@ -713,20 +708,20 @@ export default function activate({ React, replace }) {
               })
             )
           ),
-          field('name', 'Name', 'e.g. Sunny', 24),
+          !preset && field('name', 'Name', 'e.g. Sunny', 24),
           field('role', 'Role', 'e.g. Writing coach', 36),
           field(
             'instructions',
-            'How should your bot respond?',
+            'Instructions',
             'Start with one thing I did well. Suggest a specific edit, then ask a question.',
-            480
+            maxInstructions
           ),
           h(
             'p',
             null,
             current
               ? 'This changes only the next chat, not your saved bot. Instructions are stored with the conversation when you send.'
-              : 'The template stays in this browser. Each new conversation stores its own copy of the instructions. Avoid secrets.'
+              : 'Saved in this browser and added to the system prompt for new chats. Existing chats won’t change. Avoid secrets.'
           ),
           error && h('p', { role: 'alert' }, error),
           h(
@@ -734,21 +729,26 @@ export default function activate({ React, replace }) {
             { type: 'submit', className: 'orbit-create orbit-save' },
             current ? 'Apply to chat' : newChat ? 'Save and use' : 'Save bot'
           ),
-          edit &&
-            !current &&
-            button(
-              confirming ? 'Confirm removal' : 'Remove bot',
-              () => (confirming ? save(true) : confirm(true)),
-              confirming ? 'Remove from this browser?' : 'Remove bot',
-              { className: 'orbit-create orbit-remove' }
-            )
+          preset
+            ? !sameBot(edit, preset) &&
+                button('Restore defaults', () => save(true), 'Restore defaults', {
+                  className: 'orbit-create',
+                })
+            : edit &&
+                !current &&
+                button(
+                  confirming ? 'Confirm removal' : 'Remove bot',
+                  () => (confirming ? save(true) : confirm(true)),
+                  confirming ? 'Remove from this browser?' : 'Remove bot',
+                  { className: 'orbit-create orbit-remove' }
+                )
         )
       )
     );
   }
 
   function Footer({ BuiltIn, data, actions }) {
-    const { page, clips, personal, pending } = useShelf();
+    const { page, clips, bots, pending } = useShelf();
     const { draft, conversationId, session } = data;
     const { setDraft, setSession, focus } = actions;
     const newChat = !conversationId;
@@ -820,7 +820,12 @@ export default function activate({ React, replace }) {
             { className: 'orbit-bot-toggle', 'aria-haspopup': 'dialog' }
           ),
         page === 'profile'
-          ? bot && h(Profile, { bot, instructions: session.instructions })
+          ? bot &&
+              h(Profile, {
+                bot,
+                instructions: session.instructions,
+                template: bots.find((item) => item.name === bot.name),
+              })
           : page === 'unsupported'
             ? h(
                 Drawer,
@@ -833,7 +838,7 @@ export default function activate({ React, replace }) {
                 )
               )
             : page === 'bots'
-              ? h(BotPicker, { selected: bot, personal })
+              ? h(BotPicker, { selected: bot, bots })
               : page && typeof page === 'object'
                 ? h(BotEditor, { edit: page.edit, current: page.current, newChat })
                 : page && h(Library, { page, clips, insert })
@@ -946,6 +951,20 @@ const personalStarters = [
 
 // Templates stay in this browser. The daemon saves a snapshot on the first turn.
 const botKey = 'orbit.personal-bots.v1';
+// Leave room for the name and role under the daemon's 8 KiB UTF-8 limit.
+const maxInstructions = 2048;
+function sameBot(a, b) {
+  return (
+    a.name === b.name && a.role === b.role && a.face === b.face && a.instructions === b.instructions
+  );
+}
+// Keep built-in names stable so overrides retain their starters and position.
+function botTemplates(saved) {
+  return [
+    ...saved.filter((bot) => !presets.some((p) => p.name === bot.name)),
+    ...presets.map((p) => saved.find((bot) => bot.name === p.name) || p),
+  ];
+}
 function validBot(bot) {
   return (
     bot &&
@@ -956,16 +975,17 @@ function validBot(bot) {
     /^[^\r\n]{1,36}$/.test(bot.role) &&
     typeof bot.instructions === 'string' &&
     bot.instructions.trim().length > 0 &&
-    bot.instructions.length <= 480
+    bot.instructions.length <= maxInstructions
   );
 }
 function readBots() {
   try {
-    return JSON.parse(localStorage.getItem(botKey) || '[]')
+    const saved = JSON.parse(localStorage.getItem(botKey) || '[]')
       .filter(validBot)
       .map(({ name, role, face, instructions }) => ({ name, role, face, instructions }));
+    return botTemplates(saved);
   } catch {
-    return [];
+    return presets;
   }
 }
 function introduction(bot) {

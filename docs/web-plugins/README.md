@@ -118,7 +118,9 @@ Try **Nova** (science tutor), **Pip** (coding partner) or **Miso** (travel guide
 
 Orbit uses `setSession` to keep instructions separate from your question. Click the large portrait to edit the bot for just this chat before sending. Switching bots or choosing **Chat without a bot** preserves your draft. Selecting a bot from a saved chat opens a new draft instead of changing the old conversation.
 
-Choose **Bots → Create a bot** to set a portrait, name, role and instructions. The pencil edits or removes a personal template, stored in this browser profile for this origin, not in the project. Each saved conversation retains its own copy even if you edit or delete the template. Click the bot's name or portrait in a saved chat to inspect that copy. Do not put secrets in it.
+Use the pencil beside **any** bot to update its role, portrait or instructions for new chats. In a saved conversation, click the bot's name or portrait to inspect its original instructions, then **Edit bot for new chats** to open the current template. Changes are stored in this browser profile for this origin, not in the project. They never rewrite existing conversations. Do not put secrets in instructions.
+
+Choose **Restore defaults** to undo changes to a built-in bot. Built-in names are fixed. Use **Bots → Create a bot** for a personal template you can also rename or remove.
 
 The daemon appends the instructions as user preferences in the system prompt, not as a chat message. Orbit reads the name, role and portrait from metadata rather than guessing from the user's text. Bots use the conversation's model, tools and project access. They are not separate accounts or permission boundaries.
 
