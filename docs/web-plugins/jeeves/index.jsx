@@ -1,7 +1,10 @@
+import { avatars } from './avatars.js';
 import {
+  cleanName,
   clip,
   cutShort,
   lastReply,
+  maxName,
   metadataOf,
   openAgents,
   readOnlyTools,
@@ -38,7 +41,7 @@ const newChat = (id = null) => ({
 });
 const newReply = () => ({ role: 'jeeves', parts: [], live: true });
 
-export default function activate({ React, replace, client, defineExtension, z }) {
+export default function activate({ React, replace, client, defineExtension, z, service }) {
   const { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } = React;
   const { api } = client;
 
@@ -67,20 +70,59 @@ export default function activate({ React, replace, client, defineExtension, z })
     });
   }
 
-  // Reopens the last chat after a reload. Private windows can refuse storage.
-  const storageKey = 'jeeves.chat';
-  function remember() {
+  // This browser reopens the last chat. Private windows can refuse storage.
+  function store(key, value) {
     try {
-      if (current.id) localStorage.setItem(storageKey, JSON.stringify(current.id));
-      else localStorage.removeItem(storageKey);
+      localStorage.setItem('jeeves.' + key, JSON.stringify(value));
     } catch {}
   }
-  function remembered() {
+  function stored(key) {
     try {
-      return JSON.parse(localStorage.getItem(storageKey));
+      return JSON.parse(localStorage.getItem('jeeves.' + key));
     } catch {
       return null;
     }
+  }
+  const remember = () => store('chat', current.id);
+
+  // The server has the name and avatar. The copy here shows them as soon as the page loads.
+  const look = {
+    chosen: stored('look'),
+    error: '',
+    get name() {
+      return cleanName(this.chosen?.name);
+    },
+    get avatar() {
+      return avatars.find(({ id }) => id === this.chosen?.avatar) ?? avatars[0];
+    },
+  };
+  function wear(chosen) {
+    look.chosen = chosen;
+    store('look', chosen);
+    changed();
+  }
+  // One call at a time, each with the latest choice, so that the last one wins.
+  let syncing = Promise.resolve();
+  function choose(change) {
+    wear({ ...look.chosen, ...change });
+    syncing = syncing
+      .then(() => service.call('look.set', look.chosen))
+      .then(
+        () => '',
+        (error) => 'Could not save this on the server: ' + error.message
+      )
+      .then((error) => {
+        look.error = error;
+        changed();
+      });
+  }
+  /** Picks up a choice made on another device or tab. */
+  function refresh() {
+    syncing = syncing.then(async () => {
+      const before = look.chosen;
+      const saved = await service.call('look.get').catch(() => before);
+      if (look.chosen === before) wear(saved);
+    });
   }
 
   // --- Conversations with Jeeves ---
@@ -143,7 +185,7 @@ export default function activate({ React, replace, client, defineExtension, z })
       const extensions = [butler(chat)];
       const metadata = {
         'jeeves.role': 'butler',
-        'composer.placeholder': 'Press ' + shortcut + ' to continue this chat with Jeeves',
+        'composer.placeholder': 'Press ' + shortcut + ' to continue this chat in its own panel',
       };
       chat.session = client.createSession(
         chat.id
@@ -363,7 +405,9 @@ export default function activate({ React, replace, client, defineExtension, z })
 
   const butler = (chat) =>
     defineExtension((ext) => {
-      ext.on('agent.init', () => ({ systemPrompt: { replace: writePrompt(new Date()) } }));
+      ext.on('agent.init', () => ({
+        systemPrompt: { replace: writePrompt(new Date(), look.name) },
+      }));
       addTools(ext, chat);
     });
 
@@ -532,7 +576,7 @@ export default function activate({ React, replace, client, defineExtension, z })
 
     tool(
       'stop_agent',
-      'Stop a running chat. The user confirms unless Jeeves started it. The chat and its history remain.',
+      'Stop a running chat. The user confirms unless you started it. The chat and its history remain.',
       { id: chatId },
       async ({ id }, signal) => {
         const saved = await getOther(id);
@@ -640,12 +684,13 @@ export default function activate({ React, replace, client, defineExtension, z })
 
   function toggle(open = !ui.open) {
     ui.open = open;
+    if (open) refresh();
     // Another tab may have continued this chat since it was last shown.
     if (open && current.id) void openChat(current.id);
     else changed();
   }
 
-  const { Icon, Portrait, Transcript } = createTranscript(React, (id) => {
+  const { Icon, Portrait, Transcript } = createTranscript(React, look, (id) => {
     page.actions.select(id);
     // The panel covers the chat on a small screen.
     if (window.matchMedia('(max-width: 767px)').matches) toggle(false);
@@ -772,8 +817,8 @@ export default function activate({ React, replace, client, defineExtension, z })
             className="composer-editor"
             rows={1}
             value={draft}
-            aria-label="Message Jeeves"
-            placeholder={running ? 'Add something...' : 'Ask Jeeves...'}
+            aria-label={'Message ' + look.name}
+            placeholder={running ? 'Add something...' : 'Ask ' + look.name + '...'}
             onChange={(event) => edit(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === 'Enter' && event.shiftKey && !event.nativeEvent.isComposing)
@@ -784,8 +829,8 @@ export default function activate({ React, replace, client, defineExtension, z })
             <button
               type="button"
               className="composer-action-icon-button composer-action-icon-button-stop"
-              aria-label="Stop Jeeves"
-              title="Stop Jeeves"
+              aria-label={'Stop ' + look.name}
+              title={'Stop ' + look.name}
               onClick={() => (chat.abort ? chat.abort.abort() : api.stopConversation(chat.id))}
             >
               <Icon name="stop" />
@@ -794,8 +839,8 @@ export default function activate({ React, replace, client, defineExtension, z })
           <button
             type="submit"
             className="composer-action-icon-button composer-action-icon-button-submit"
-            aria-label="Send to Jeeves"
-            title="Send to Jeeves (Shift+Enter)"
+            aria-label={'Send to ' + look.name}
+            title={'Send to ' + look.name + ' (Shift+Enter)'}
             disabled={!draft.trim() || !canSend(chat)}
           >
             <Icon name="send" />
@@ -840,7 +885,7 @@ export default function activate({ React, replace, client, defineExtension, z })
           </button>
         ))}
         <p className="jeeves-note">
-          {note ?? (found.length ? '' : 'No recent chats with Jeeves.')}
+          {note ?? (found.length ? '' : 'No recent chats with ' + look.name + '.')}
         </p>
         {more && (
           <button type="button" className="is-more" onClick={() => setLimit(limit + 200)}>
@@ -851,8 +896,50 @@ export default function activate({ React, replace, client, defineExtension, z })
     );
   }
 
+  function Look() {
+    const input = useRef(null);
+    useEffect(() => input.current.focus(), []);
+    return (
+      <div className="jeeves-scroll jeeves-look">
+        <label>
+          Name
+          <input
+            ref={input}
+            value={look.chosen?.name ?? ''}
+            placeholder="Jeeves"
+            maxLength={maxName}
+            autoComplete="off"
+            onChange={(event) => choose({ name: event.target.value })}
+          />
+        </label>
+        <fieldset>
+          <legend>Avatar</legend>
+          {avatars.map(({ id, label, src }) => (
+            <input
+              key={id}
+              type="radio"
+              name="jeeves-avatar"
+              aria-label={label}
+              title={label}
+              style={{ backgroundImage: 'url(' + src + ')' }}
+              checked={id === look.avatar.id}
+              onChange={() => choose({ avatar: id })}
+            />
+          ))}
+        </fieldset>
+        {look.error && (
+          <p className="jeeves-note is-error" role="alert">
+            {look.error}
+          </p>
+        )}
+      </div>
+    );
+  }
+
+  const titles = { history: 'Earlier chats', look: 'Name and avatar' };
+
   function Panel() {
-    const listing = ui.view === 'history';
+    const title = titles[ui.view];
     const working = current.watched.size;
     const unread = [...chats.values()].some((chat) => chat.unread && chat !== current);
     function view(name) {
@@ -862,39 +949,51 @@ export default function activate({ React, replace, client, defineExtension, z })
     return (
       <section
         className="jeeves-panel"
-        aria-label="Jeeves"
+        aria-label={look.name}
         onKeyDown={(event) => {
           if (event.key !== 'Escape' || event.nativeEvent.isComposing) return;
           event.stopPropagation();
           if (ui.confirm) answer(false);
-          else if (listing) view('chat');
+          else if (title) view('chat');
           else toggle(false);
         }}
       >
         <header>
-          {listing ? (
-            <IconButton label="Back to chat" icon="back" onClick={() => view('chat')} />
-          ) : (
-            <Portrait />
-          )}
+          {title && <IconButton label="Back to chat" icon="back" onClick={() => view('chat')} />}
           <h2>
-            {listing ? 'Earlier chats' : 'Jeeves'}
-            {!listing && working > 0 && (
+            {title ?? (
+              <button type="button" title="Change name and avatar" onClick={() => view('look')}>
+                <Portrait />
+                <span>{look.name}</span>
+                <Icon name="chevron" size={13} />
+              </button>
+            )}
+            {!title && working > 0 && (
               <small>{working === 1 ? '1 agent working' : working + ' agents working'}</small>
             )}
           </h2>
-          {!listing && (
+          {!title && (
             <IconButton
-              label={'Earlier chats with Jeeves' + (unread ? ', with a new reply' : '')}
+              label={'Earlier chats' + (unread ? ', with a new reply' : '')}
               icon="clock"
               className={unread ? 'is-unread' : ''}
               onClick={() => view('history')}
             />
           )}
-          <IconButton label="New chat with Jeeves" icon="plus" onClick={() => show(newChat())} />
-          <IconButton label="Close Jeeves" icon="close" onClick={() => toggle(false)} />
+          <IconButton
+            label={'New chat with ' + look.name}
+            icon="plus"
+            onClick={() => show(newChat())}
+          />
+          <IconButton label={'Close ' + look.name} icon="close" onClick={() => toggle(false)} />
         </header>
-        {listing ? <History /> : <Conversation chat={current} />}
+        {ui.view === 'history' ? (
+          <History />
+        ) : ui.view === 'look' ? (
+          <Look />
+        ) : (
+          <Conversation chat={current} />
+        )}
       </section>
     );
   }
@@ -915,7 +1014,8 @@ export default function activate({ React, replace, client, defineExtension, z })
     const launcher = useRef(null);
     const wasOpen = useRef(false);
     useEffect(() => {
-      const id = remembered();
+      refresh();
+      const id = stored('chat');
       if (id && !chats.size) void openChat(id);
       window.addEventListener('keydown', onKeyDown, true);
       return () => window.removeEventListener('keydown', onKeyDown, true);
@@ -936,8 +1036,8 @@ export default function activate({ React, replace, client, defineExtension, z })
           ref={launcher}
           className="jeeves-launcher"
           aria-expanded={ui.open}
-          aria-label={unread ? 'Jeeves has replied' : 'Jeeves'}
-          title={'Jeeves (' + shortcut + ')'}
+          aria-label={look.name + (unread ? ' has replied' : '')}
+          title={look.name + ' (' + shortcut + ')'}
           onClick={() => toggle()}
         >
           <Portrait />

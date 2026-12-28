@@ -1,1 +1,5 @@
-{ "name": "jeeves", "apiVersion": 1 }
+{
+  "name": "jeeves",
+  "apiVersion": 1,
+  "service": { "transport": "stdio", "command": "node", "args": ["server.mjs"] }
+}

@@ -1,12 +1,11 @@
 import { lexer } from 'marked';
 import { agentsIn, decode, formatDetail, linkTarget, segments, summarize } from './core.js';
-import portrait from './jeeves.webp';
 
 /**
  * Draws messages with the main transcript's own classes, so that type, code, tables and tool
  * rows follow each theme. Those classes are outside the v1 plugin contract.
  */
-export function createTranscript(React, openChat) {
+export function createTranscript(React, look, openChat) {
   const icons = {
     back: 'M19 12H5m6-6-6 6 6 6',
     check: 'M5 12.5 10 17 19 7.5',
@@ -42,7 +41,7 @@ export function createTranscript(React, openChat) {
 
   // Decorative: the name or a label is always beside it.
   const Portrait = () => (
-    <img className="jeeves-portrait" src={portrait} alt="" draggable={false} />
+    <img className="jeeves-portrait" src={look.avatar.src} alt="" draggable={false} />
   );
 
   function CopyButton({ text, label }) {
@@ -189,7 +188,7 @@ export function createTranscript(React, openChat) {
   ));
 
   const Bubble = ({ text, own }) => (
-    <div className={'jeeves-bubble ' + (own ? 'is-own' : 'is-his')}>
+    <div className={'jeeves-bubble ' + (own ? 'is-own' : 'is-reply')}>
       <Markdown text={text} breaks={own} />
       <CopyButton label="Copy message" text={text} />
     </div>
@@ -268,7 +267,10 @@ export function createTranscript(React, openChat) {
             <AgentCard key={agent.id} {...agent} />
           ))}
           {entry.live && !(last?.open && last.type === 'text') && (
-            <output className="jeeves-bubble is-his jeeves-typing" aria-label="Jeeves is working">
+            <output
+              className="jeeves-bubble is-reply jeeves-typing"
+              aria-label={look.name + ' is working'}
+            >
               <span />
               <span />
               <span />

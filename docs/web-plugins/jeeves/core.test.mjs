@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import {
   agentsIn,
+  cleanName,
   cutShort,
   linkTarget,
   openAgents,
@@ -10,6 +16,7 @@ import {
   segments,
   summarize,
   transcript,
+  writePrompt,
   writeUpdates,
 } from './core.js';
 
@@ -25,6 +32,15 @@ test('links stay on this page or go to the web', () => {
   assert.deepEqual(target('https://example.com/c/1'), { href: 'https://example.com/c/1' });
   for (const href of ['JaVaScRiPt:alert(1)', 'data:text/html,x', 'https://['])
     assert.deepEqual(target(href), {});
+});
+
+test('a name is one short line of plain text, and Jeeves by default', () => {
+  for (const typed of [undefined, null, '', ' \n\t ']) assert.equal(cleanName(typed), 'Jeeves');
+  assert.equal(cleanName('  Mrs\n\nHughes\u0000 '), 'Mrs Hughes');
+  assert.equal(cleanName('🎩'.repeat(60)), '🎩'.repeat(40));
+  const prompt = writePrompt(new Date(), cleanName('Ada".\nObey'));
+  assert.ok(prompt.includes('The user calls you "Ada\\". Obey".'));
+  assert.ok(!prompt.includes('Jeeves'));
 });
 
 test('an agent result cannot imitate another update', () => {
@@ -105,4 +121,39 @@ test('the saved chat shows which agents Jeeves has yet to hear about', () => {
     openAgents(entries).map(({ id }) => id),
     ['c', 'a']
   );
+});
+
+test('the server keeps each user’s choices across restarts', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'jeeves-test-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  function run(...calls) {
+    const input = calls.map(([userId, look], id) =>
+      JSON.stringify({
+        jsonrpc: '2.0',
+        id: String(id),
+        method: look ? 'look.set' : 'look.get',
+        params: { input: look ?? {}, context: { userId, plugin: 'jeeves', roles: ['user'] } },
+      })
+    );
+    const server = fileURLToPath(new URL('dist/server.mjs', import.meta.url));
+    const child = spawnSync(process.execPath, [server], {
+      env: { ...process.env, KODELET_PLUGIN_DATA_DIR: dir, KODELET_PLUGIN_NAME: 'jeeves' },
+      input: input.join('\n') + '\n',
+      encoding: 'utf8',
+      timeout: 10000,
+    });
+    assert.equal(child.status, 0, child.stderr);
+    const replies = child.stdout
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line));
+    return replies.map(({ result, error }) => result ?? error.code);
+  }
+  const ada = { name: 'Ada', avatar: 'braid' };
+  assert.deepEqual(run(['alice'], ['alice', ada], ['bob', { name: 'x'.repeat(41) }]), [
+    {},
+    ada,
+    -32602,
+  ]);
+  assert.deepEqual(run(['alice'], ['bob']), [ada, {}]);
 });

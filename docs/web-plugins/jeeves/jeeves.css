@@ -61,7 +61,7 @@ main:has(> .jeeves-launcher) {
   font: inherit;
   cursor: pointer;
 }
-.jeeves-panel :is(button, a, summary):focus-visible,
+.jeeves-panel :is(button, a, summary, input):focus-visible,
 .jeeves-launcher:focus-visible {
   outline: 2px solid var(--kodelet-link);
   outline-offset: 2px;
@@ -75,9 +75,33 @@ main:has(> .jeeves-launcher) {
   border-bottom: 1px solid var(--jeeves-line);
 }
 .jeeves-panel > header h2 {
+  display: flex;
   flex: 1;
-  margin: 0 0 0 0.45rem;
+  align-items: center;
+  min-width: 0;
+  margin: 0;
   font: 600 1rem var(--font-heading);
+}
+.jeeves-panel h2 button {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  margin-left: -0.35rem;
+  padding: 0.1rem 0.35rem;
+  border-radius: 0.25rem;
+}
+.jeeves-panel h2 button:hover {
+  background: var(--jeeves-tint);
+}
+.jeeves-panel h2 span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.jeeves-panel h2 svg {
+  flex: none;
+  color: var(--kodelet-muted);
 }
 .jeeves-panel small {
   color: var(--kodelet-muted);
@@ -85,7 +109,8 @@ main:has(> .jeeves-launcher) {
   font-weight: 400;
 }
 .jeeves-panel > header small {
-  margin-left: 0.6rem;
+  flex: none;
+  margin-left: 0.4rem;
 }
 .jeeves-icon {
   display: grid;
@@ -103,7 +128,7 @@ main:has(> .jeeves-launcher) {
   color: var(--kodelet-dark);
 }
 
-/* His bubbles are on the left beside his portrait, the user's on the right. */
+/* Replies are on the left beside the portrait, the user's messages on the right. */
 .jeeves-scroll {
   flex: 1;
   min-height: 0;
@@ -143,10 +168,10 @@ main:has(> .jeeves-launcher) {
   padding: 0.55rem 0.85rem;
   border-radius: 1.15rem;
 }
-.jeeves-bubble.is-his {
+.jeeves-bubble.is-reply {
   background: color-mix(in srgb, var(--kodelet-dark) 8%, var(--kodelet-elevated));
 }
-.jeeves-bubble.is-his:last-child {
+.jeeves-bubble.is-reply:last-child {
   border-bottom-left-radius: 0.3rem;
 }
 /* Themes keep this pair readable. The accent alone is too light behind body text. */
@@ -416,6 +441,45 @@ main:has(> .jeeves-launcher) {
 }
 .jeeves-composer button[type="button"] path {
   fill: currentColor;
+}
+
+.jeeves-look :is(label, legend) {
+  display: block;
+  color: var(--kodelet-muted);
+}
+.jeeves-look label input {
+  display: block;
+  width: 100%;
+  margin: 0.35rem 0 1.25rem;
+  padding: 0.5rem 0.7rem;
+  border: 1px solid var(--jeeves-line);
+  border-radius: 0.25rem;
+  background: transparent;
+  color: var(--kodelet-dark);
+  font: inherit;
+}
+.jeeves-look fieldset {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 0.9rem;
+}
+.jeeves-look .jeeves-note {
+  margin-top: 1.25rem;
+}
+.jeeves-look legend {
+  margin-bottom: 0.6rem;
+}
+.jeeves-look [type="radio"] {
+  appearance: none;
+  aspect-ratio: 1;
+  width: 100%;
+  border-radius: 50%;
+  background-size: cover;
+  cursor: pointer;
+}
+.jeeves-look [type="radio"]:checked {
+  outline: 3px solid var(--kodelet-link);
+  outline-offset: 3px;
 }
 
 .jeeves-history button {

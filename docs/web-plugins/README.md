@@ -94,14 +94,16 @@ Calls run serially per plugin: 30 seconds including queue time, 1 MiB per messag
 
 [Jeeves](jeeves/index.jsx) starts and follows agents, manages projects, organizes chats and searches past ones. It can't use the shell, files or web itself: each chat's saved `allowedTools` list has only its own tools and a few [read-only ones](jeeves/core.js). The agents it starts have your usual tools.
 
+Use Node.js 22.13+ and a daemon with [services enabled](../MANUAL.md#trusted-web-plugins).
+
 ```bash
 (cd sdk/typescript && npm ci)
 (cd pkg/webui/frontend && npm ci)
 mise run jeeves-test
-kodelet web-plugin install --trust ./docs/web-plugins/jeeves/dist
+kodelet web-plugin install --trust --trust-service ./docs/web-plugins/jeeves/dist
 ```
 
-Reload and press `Cmd+J` (`Ctrl+J` elsewhere). The runner must allow extensions.
+Reload and press `Cmd+J` (`Ctrl+J` elsewhere). The runner must allow extensions. Click the portrait to change the name or choose one of eight avatars. Its [service](jeeves/server.js) saves them per identity in `web-plugins/data/jeeves/kv.sqlite` under the daemon base directory, so they apply on every device.
 
 Jeeves asks before deleting anything or stopping a chat it didn't start. Agents keep running if you close the browser; it reports back when you reopen the chat that started them. Continue its chats in the panel, since they [need its live tools](#use-the-browser-sdk-in-a-plugin). It wraps `conversation.tabs` and uses some host methods and CSS classes outside the v1 contract.
 
