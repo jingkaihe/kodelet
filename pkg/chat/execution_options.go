@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"reflect"
 	"slices"
 	"strings"
@@ -17,11 +18,11 @@ import (
 	"github.com/spf13/viper"
 )
 
-// UnmarshalJSON validates the request and its execution-options envelope.
+// UnmarshalJSON validates the request and its optional policy envelopes.
 // Invalid requests leave the receiver untouched.
 func (r *ChatRequest) UnmarshalJSON(data []byte) error {
 	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(data, &fields); err != nil {
+	if err := jsonv2.Unmarshal(data, &fields); err != nil {
 		return errors.Wrap(err, "invalid chat request")
 	}
 	if fields == nil {
@@ -29,6 +30,11 @@ func (r *ChatRequest) UnmarshalJSON(data []byte) error {
 	}
 	if hasNullExecutionOptions(fields) {
 		return errors.New("execution options must be an object, not null; omit options to inherit")
+	}
+	for name, raw := range fields {
+		if strings.EqualFold(name, "session") && (name != "session" || raw.Kind() != '{') {
+			return errors.New("session must be an object; omit session to inherit")
+		}
 	}
 	type wireRequest ChatRequest
 	var value wireRequest
@@ -88,7 +94,17 @@ func ResolveExecutionOptions(ctx context.Context, store conversationservice.Conv
 		// ProfileReasoningEffort deferred this choice until the model override.
 		config.ReasoningEffort = req.ReasoningEffort
 	}
+	// The executor has already resolved the full, immutable session, even
+	// when this turn omitted it. Intersect before any environment is opened.
 	policy := config.EnvironmentOptions()
+	tools := req.Session.ToolRestrictions()
+	if tools != nil {
+		narrowed, err := llmtypes.ApplyEnvironmentOptions(config, tools)
+		if err != nil {
+			return llmtypes.Config{}, err
+		}
+		policy = narrowed.EnvironmentOptions()
+	}
 	config, err := applyExecutionOptions(config, req.Options, record)
 	if err != nil {
 		return llmtypes.Config{}, err
@@ -99,7 +115,7 @@ func ResolveExecutionOptions(ctx context.Context, store conversationservice.Conv
 		!slices.Contains(ConversationReasoningEffortOptions(ctx, record), config.ReasoningEffort) {
 		return llmtypes.Config{}, errors.Errorf("reasoning effort %q is not available for this conversation", config.ReasoningEffort)
 	}
-	if config.ExtensionProfile {
+	if config.ExtensionProfile || tools != nil {
 		restricted, err := llmtypes.ApplyEnvironmentOptions(config, policy)
 		if err != nil {
 			return llmtypes.Config{}, err

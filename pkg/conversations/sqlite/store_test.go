@@ -58,6 +58,40 @@ func TestStoreCompactionHistoryRoundTripAndFork(t *testing.T) {
 	assert.Equal(t, 1, unchanged.CompactionHistory.ActiveDisplayStart)
 }
 
+func TestStoreSessionIsImmutableAcrossCheckpoints(t *testing.T) {
+	store := NewStore(dbtest.Open(t, filepath.Join(t.TempDir(), "session.db")))
+	original := conversations.NewConversationRecord("test")
+	original.RawMessages = json.RawMessage(`[{"role":"user","content":"question"}]`)
+	session := conversations.Session{Instructions: "secret <text>", Metadata: map[string]string{"ui.label": "hint"}, AllowedTools: []string{}}
+	original.Metadata[conversations.SessionMetadataKey] = session.MetadataValue()
+	require.NoError(t, store.Save(t.Context(), original))
+	stale := conversations.NewConversationRecord(original.ID)
+	require.ErrorContains(t, store.Save(t.Context(), stale), "session")
+	stale.Metadata[conversations.SessionMetadataKey] = map[string]any{"noTools": false}
+	require.ErrorContains(t, store.Save(t.Context(), stale), "session")
+	plain := conversations.NewConversationRecord("plain")
+	require.NoError(t, store.Save(t.Context(), plain))
+	plain.Metadata[conversations.SessionMetadataKey] = session.MetadataValue()
+	require.ErrorContains(t, store.Save(t.Context(), plain), "session")
+
+	saved, err := store.Load(t.Context(), original.ID)
+	require.NoError(t, err)
+	assert.JSONEq(t, string(original.RawMessages), string(saved.RawMessages))
+	require.NoError(t, store.Save(t.Context(), saved))
+	fork := conversations.ForkConversationRecord(saved)
+	require.NoError(t, store.SaveConversationFork(t.Context(), saved.ID, fork))
+	for _, id := range []string{saved.ID, fork.ID} {
+		metadata, err := store.LoadMetadata(t.Context(), id)
+		require.NoError(t, err)
+		actual, err := session.Resume(metadata)
+		require.NoError(t, err)
+		assert.Equal(t, &session, actual)
+		summary, err := store.LoadSummary(t.Context(), id)
+		require.NoError(t, err)
+		assert.Equal(t, map[string]any{"metadata": map[string]any{"ui.label": "hint"}}, summary.Metadata["session"])
+	}
+}
+
 func TestStoreHierarchyMetadataSurvivesSaveAndFork(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "hierarchy.db")
 	store := NewStore(dbtest.Open(t, dbPath))

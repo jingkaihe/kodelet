@@ -169,6 +169,12 @@ func (s *Server) handleRealtime(w http.ResponseWriter, r *http.Request) {
 		s.writeErrorResponse(w, http.StatusInternalServerError, "could not load the voice conversation", err)
 		return
 	}
+	preferences, err := req.Session.Resume(record.Metadata)
+	if err != nil {
+		s.writeErrorResponse(w, http.StatusBadRequest, err.Error(), nil)
+		return
+	}
+	req.Session = nil // Delegated turns inherit the stored session.
 	profile := resolveConversationProfile(record.Metadata)
 	if req.Profile != "" && req.Profile != profile || req.CWD != "" && req.CWD != record.CWD {
 		s.writeErrorResponse(w, http.StatusConflict, "live voice must use the conversation's saved profile and workspace", nil)
@@ -227,7 +233,7 @@ func (s *Server) handleRealtime(w http.ResponseWriter, r *http.Request) {
 	defer stopDisconnect()
 	session, err := s.realtime.Open(ctx, llmtypes.RealtimeOffer{
 		SDP: request.Offer, Voice: request.Voice,
-		Instructions: s.realtimeInstructions(ctx, req.ConversationID),
+		Instructions: s.realtimeInstructions(ctx, req.ConversationID, preferences),
 	})
 	if err != nil {
 		call.close()

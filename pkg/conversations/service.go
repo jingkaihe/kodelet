@@ -204,6 +204,25 @@ func (s *ConversationService) ListConversations(ctx context.Context, req *ListCo
 	return response, nil
 }
 
+// ResolveConversationSession verifies a creation retry against full metadata,
+// never the redacted list projection. Omission inherits the saved restrictions.
+func ResolveConversationSession(ctx context.Context, service ConversationServiceInterface, id string, requested *conversations.Session) (*conversations.Session, error) {
+	if err := requested.Validate(); err != nil {
+		return nil, err
+	}
+	if service == nil {
+		return nil, errors.New("conversation service is unavailable")
+	}
+	metadata, err := getConversationMetadata(ctx, service, id)
+	if errors.Is(err, conversations.ErrConversationNotFound) {
+		return requested, nil
+	}
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to load conversation session")
+	}
+	return requested.Resume(metadata)
+}
+
 // ValidateParentConversation validates creation-time hierarchy or an idempotent retry.
 // Omitted parents leave existing metadata untouched; existing conversations cannot be reparented.
 func ValidateParentConversation(ctx context.Context, service ConversationServiceInterface, conversationID, parentID string) error {

@@ -124,7 +124,7 @@ func (t *Thread) ArchiveCompactionLocked(raw json.RawMessage, replacementCount i
 	if method == "summary" {
 		marker.Summary = summary
 	}
-	history, err := t.CompactionHistory.Append(raw, replacementCount, marker)
+	history, err := t.CompactionHistory.Append(withoutSessionPrompt(raw, t.Metadata), replacementCount, marker)
 	if err != nil {
 		return err
 	}

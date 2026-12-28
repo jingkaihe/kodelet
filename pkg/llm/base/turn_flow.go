@@ -9,6 +9,7 @@ import (
 	"github.com/jingkaihe/kodelet/pkg/extensions"
 	"github.com/jingkaihe/kodelet/pkg/logger"
 	"github.com/jingkaihe/kodelet/pkg/tools"
+	convtypes "github.com/jingkaihe/kodelet/pkg/types/conversations"
 	llmtypes "github.com/jingkaihe/kodelet/pkg/types/llm"
 	tooltypes "github.com/jingkaihe/kodelet/pkg/types/tools"
 )
@@ -58,7 +59,14 @@ func DispatchTurnStart(ctx context.Context, thread llmtypes.Thread, turnNumber i
 // ProcessSystemPrompt dispatches agent.init and returns the effective prompt.
 func ProcessSystemPrompt(ctx context.Context, thread llmtypes.Thread, systemPrompt string) (string, error) {
 	decision, err := ProcessAgentInit(ctx, thread, systemPrompt)
-	return decision.SystemPrompt, err
+	if err != nil || thread == nil {
+		return decision.SystemPrompt, err
+	}
+	session, err := convtypes.SessionFromMetadata(thread.GetMetadata())
+	if err != nil {
+		return "", err
+	}
+	return session.ApplyToPrompt(decision.SystemPrompt), nil
 }
 
 // AgentInitDecision is the host-side result of processing agent.init handlers.

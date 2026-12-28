@@ -1,6 +1,7 @@
 package base
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"strings"
@@ -46,6 +47,7 @@ func NameRecord[M ~StreamableMessage](
 
 // FinalizeRecord attaches the effective config to an isolated provider snapshot.
 func (t *Thread) FinalizeRecord(record convtypes.ConversationRecord, config llmtypes.Config) (convtypes.ConversationRecord, error) {
+	record.RawMessages = withoutSessionPrompt(record.RawMessages, record.Metadata)
 	if profile := strings.TrimSpace(config.Profile); profile != "" {
 		record.Metadata["profile"] = profile
 	}
@@ -63,4 +65,35 @@ func (t *Thread) FinalizeRecord(record convtypes.ConversationRecord, config llmt
 	record.CreatedAt = time.Now()
 	record.UpdatedAt = time.Now()
 	return record, nil
+}
+
+// Chat Completions keeps the rendered prompt in its first system message.
+// Strip only our exact suffix from the snapshot, not the live provider input,
+// user messages or the item itself (compaction offsets count this item).
+func withoutSessionPrompt(raw json.RawMessage, metadata map[string]any) json.RawMessage {
+	session, err := convtypes.SessionFromMetadata(metadata)
+	if err != nil || session == nil || session.Instructions == "" {
+		return raw
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	if start, err := decoder.Token(); err != nil || start != json.Delim('[') || !decoder.More() {
+		return raw
+	}
+	var first map[string]json.RawMessage
+	if decoder.Decode(&first) != nil || string(first["role"]) != `"system"` {
+		return raw
+	}
+	var prompt string
+	if json.Unmarshal(first["content"], &prompt) != nil {
+		return raw
+	}
+	base, ok := strings.CutSuffix(prompt, session.ApplyToPrompt(""))
+	if !ok {
+		return raw
+	}
+	first["content"], _ = json.Marshal(base)
+	head, _ := json.Marshal(first)
+	result := append(make(json.RawMessage, 0, len(raw)), '[')
+	result = append(result, head...)
+	return append(result, raw[decoder.InputOffset():]...)
 }

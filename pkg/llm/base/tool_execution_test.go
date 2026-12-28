@@ -145,6 +145,9 @@ func (t *environmentThreadStub) SetEnvironmentState(state tooltypes.State) {
 }
 
 func (t *environmentThreadStub) ApplyEnvironmentConfig(config agentenv.EnvironmentConfig) {
+	if config.Options != nil {
+		t.config.ExecutionOptions = config.Options.Clone()
+	}
 	t.config.WorkingDirectory = t.environment.Manifest().WorkingDirectory
 	t.config.ToolMode = config.ToolMode
 	t.config.CodeMode = config.CodeMode
@@ -359,6 +362,25 @@ func TestOpenEnvironmentAppliesPinnedRunnerConfiguration(t *testing.T) {
 	assert.Equal(t, "darwin", config.SystemInformation.Platform)
 	assert.Equal(t, "macOS 26.0", config.SystemInformation.OSVersion)
 	assert.Equal(t, "2026-08-09", config.SystemInformation.Date)
+}
+
+func TestSessionToolCeilingSurvivesRunnerManifest(t *testing.T) {
+	session := convtypes.Session{AllowedTools: []string{"file_read"}}
+	thread := &environmentThreadStub{
+		threadStub: &threadStub{
+			config:   llmtypes.Config{ExecutionOptions: session.ToolRestrictions()},
+			metadata: map[string]any{convtypes.SessionMetadataKey: session.MetadataValue()},
+		},
+		environment: &projectedEnvironment{manifest: agentenv.Manifest{
+			Config: &agentenv.EnvironmentConfig{Options: &llmtypes.ExecutionOptions{
+				AllowedTools: new([]string{"file_read", "bash"}),
+			}},
+		}},
+	}
+	_, err := OpenEnvironment(t.Context(), thread)
+	require.NoError(t, err)
+	assert.True(t, ToolAllowedForThread(thread, "file_read"))
+	assert.False(t, ToolAllowedForThread(thread, "bash"))
 }
 
 func TestForkInitiatorBecomesExtensionInvokedBy(t *testing.T) {

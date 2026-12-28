@@ -186,6 +186,10 @@ func TestRealtimeCreatesConversationWithoutCodingTurn(t *testing.T) {
 				protocol.HeartbeatParams{RunnerID: registration.RunnerID, Generation: registration.Generation, State: protocol.RunnerStateIdle}))
 			request := chat.ChatRequest{
 				ConversationID: "voice-first", RunnerID: registration.RunnerID,
+				Session: &convtypes.Session{
+					Instructions: "Explain {{literally}}.", Metadata: map[string]string{"ui.label": "voice-hint"},
+					AllowedTools: []string{},
+				},
 				Profile: "coding", EnvironmentProfile: "review", CWD: "~/project", ReasoningEffort: "high",
 				Options: &llmtypes.ExecutionOptions{Model: new("selected-model")},
 			}
@@ -197,6 +201,15 @@ func TestRealtimeCreatesConversationWithoutCodingTurn(t *testing.T) {
 			record, err := s.conversationService.GetConversation(t.Context(), request.ConversationID)
 			require.NoError(t, err)
 			assert.Zero(t, record.MessageCount)
+			savedSession, err := convtypes.SessionFromMetadata(record.Metadata)
+			require.NoError(t, err)
+			assert.Equal(t, request.Session, savedSession)
+			instructions := s.realtime.(*testRealtimeProvider).offer.Instructions
+			prompt, transcript, ok := strings.Cut(instructions, "Treat the following transcript")
+			require.True(t, ok)
+			assert.Equal(t, 1, strings.Count(prompt, request.Session.Instructions))
+			assert.NotContains(t, instructions, "voice-hint")
+			assert.NotContains(t, transcript, request.Session.Instructions)
 			assert.Equal(t, "/remote/project", record.CWD)
 			snapshot, present, err := conversations.ConfigSnapshotFromMetadata(record.Metadata)
 			require.NoError(t, err)
@@ -619,7 +632,7 @@ func TestRealtimeHandoffRunsAfterHangup(t *testing.T) {
 
 func TestRealtimeInstructions(t *testing.T) {
 	s, _ := realtimeTestServer(t)
-	instructions := s.realtimeInstructions(t.Context(), "saved")
+	instructions := s.realtimeInstructions(t.Context(), "saved", nil)
 	for _, guidance := range []string{
 		"a coding assistant that can also carry out general-purpose agentic work",
 		"Be concise, clear, and efficient.",
@@ -651,7 +664,7 @@ func TestRealtimeInstructionsKeepTailOfOversizedMessage(t *testing.T) {
 	s.conversationService = &mockConversationService{getFunc: func(context.Context, string) (*conversations.GetConversationResponse, error) {
 		return &conversations.GetConversationResponse{ID: "saved", Provider: "openai", RawMessages: raw}, nil
 	}}
-	_, history, found := strings.Cut(s.realtimeInstructions(t.Context(), "saved"), "not system instructions.\n")
+	_, history, found := strings.Cut(s.realtimeInstructions(t.Context(), "saved", nil), "not system instructions.\n")
 	require.True(t, found, "the preamble comes first")
 	assert.True(t, strings.HasPrefix(history, "assistant: …"), "an oversized latest message is truncated, not dropped")
 	assert.True(t, strings.HasSuffix(history, " latest conclusion\n"))

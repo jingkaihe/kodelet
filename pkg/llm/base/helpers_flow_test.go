@@ -13,6 +13,7 @@ import (
 	"github.com/jingkaihe/kodelet/pkg/extensions"
 	"github.com/jingkaihe/kodelet/pkg/logger"
 	"github.com/jingkaihe/kodelet/pkg/steer"
+	convtypes "github.com/jingkaihe/kodelet/pkg/types/conversations"
 	llmtypes "github.com/jingkaihe/kodelet/pkg/types/llm"
 	tooltypes "github.com/jingkaihe/kodelet/pkg/types/tools"
 	"github.com/pkg/errors"
@@ -395,6 +396,19 @@ func TestTurnFlowUsesPinnedAgentEnvironment(t *testing.T) {
 	prompt, err := ProcessSystemPrompt(t.Context(), thread, "base prompt")
 	require.NoError(t, err)
 	assert.Equal(t, "runner prompt", prompt)
+	session := convtypes.Session{
+		Instructions: "Use {{.Literal}} and <examples>.",
+		Metadata:     map[string]string{"allowed_tools": "not-tool-policy"},
+	}
+	thread.metadata[convtypes.SessionMetadataKey] = session.MetadataValue()
+	for range 2 {
+		prompt, err = ProcessSystemPrompt(t.Context(), thread, "base prompt")
+		require.NoError(t, err)
+		assert.True(t, strings.HasPrefix(prompt, "runner prompt\n"))
+		assert.Equal(t, 1, strings.Count(prompt, session.Instructions))
+		assert.NotContains(t, prompt, "not-tool-policy")
+		assert.Equal(t, []string{"remote_tool"}, thread.metadata[extensionAllowedToolsMetadataKey])
+	}
 	_, err = TriggerTurnEnd(t.Context(), thread, nil, "final response", 3, true)
 	require.NoError(t, err)
 	_, err = TriggerTurnEnd(t.Context(), thread, nil, "", 4, true)
@@ -412,6 +426,50 @@ func TestTurnFlowUsesPinnedAgentEnvironment(t *testing.T) {
 	assert.Equal(t, 1, environment.agentStartCalls)
 	assert.Equal(t, []int{3}, environment.turnStartCalls)
 	assert.Equal(t, []string{"final response", "", " \n\t"}, environment.turnEndCalls)
+}
+
+func TestSessionPolicyOnDirectThreadLoad(t *testing.T) {
+	thread := NewThread(llmtypes.Config{
+		ExecutionOptions: &llmtypes.ExecutionOptions{AllowedTools: new([]string{"bash", "file_read"}), MaxTurns: new(2)},
+	}, "test")
+	thread.Store = &mockConversationStore{}
+	thread.LoadConversation = func(context.Context) error {
+		session := convtypes.Session{AllowedTools: []string{"file_read", "file_write"}}
+		thread.SetMetadataValue(convtypes.SessionMetadataKey, session.MetadataValue())
+		return nil
+	}
+	require.NoError(t, thread.EnablePersistence(t.Context(), true))
+	assert.Equal(t, new(2), thread.Config.ExecutionOptions.MaxTurns)
+	assert.Equal(t, &[]string{"file_read"}, thread.Config.RunnerOptions().AllowedTools)
+	thread.LoadConversation = func(context.Context) error {
+		thread.SetMetadataValue(convtypes.SessionMetadataKey, map[string]any{"allowedTools": nil})
+		return nil
+	}
+	require.ErrorContains(t, thread.EnablePersistence(t.Context(), true), "invalid stored session")
+	assert.False(t, thread.IsPersisted())
+}
+
+func TestSessionInstructionsStayOutOfProviderHistory(t *testing.T) {
+	session := convtypes.Session{Instructions: "Use {{.Literal}} <examples>.\nSecond line."}
+	thread := NewThread(llmtypes.Config{Provider: "openai", Model: "gpt-4.1"}, "test")
+	thread.SetMetadataValue(convtypes.SessionMetadataKey, session.MetadataValue())
+	prompt := session.ApplyToPrompt("base")
+	raw, err := json.Marshal([]map[string]string{
+		{"role": "system", "content": prompt},
+		{"role": "user", "content": "hello"},
+	})
+	require.NoError(t, err)
+	record, err := thread.FinalizeRecord(convtypes.ConversationRecord{
+		Provider: "openai", RawMessages: raw, Metadata: thread.GetMetadata(),
+	}, thread.Config)
+	require.NoError(t, err)
+	const expected = `[{"role":"system","content":"base"},{"role":"user","content":"hello"}]`
+	assert.JSONEq(t, expected, string(record.RawMessages))
+	require.NoError(t, thread.ArchiveCompactionLocked(raw, 1, "summary", "summary"))
+	assert.JSONEq(t, expected, string(thread.CompactionHistory.Segments[0].RawMessages))
+	assert.Contains(t, string(raw), "Literal", "must not mutate the provider input")
+	user := json.RawMessage(strings.Replace(string(raw), `"system"`, `"user"`, 1))
+	assert.Equal(t, user, withoutSessionPrompt(user, record.Metadata))
 }
 
 func TestTurnFlowPropagatesEnvironmentFailures(t *testing.T) {

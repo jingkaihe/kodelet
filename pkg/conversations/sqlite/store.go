@@ -111,6 +111,9 @@ func saveConversationRecord(ctx context.Context, tx *sqlx.Tx, record conversatio
 	if err := record.CompactionHistory.Validate(record.RawMessages); err != nil {
 		return err
 	}
+	if _, err := conversations.SessionFromMetadata(record.Metadata); err != nil {
+		return err
+	}
 	// Ensure UpdatedAt is set to current time for saves
 	record.UpdatedAt = time.Now()
 
@@ -126,6 +129,8 @@ func saveConversationRecord(ctx context.Context, tx *sqlx.Tx, record conversatio
 
 	// Insert or update conversation record with UPSERT to preserve created_at.
 	// Tool results are saved as rows below, so the legacy blob is cleared.
+	// Compare the deterministically encoded session inside the write, too: a
+	// stale checkpoint cannot add, replace or discard another creator's policy.
 	conversationQuery := `
 		INSERT INTO conversations (
 			id, cwd, raw_messages, provider, usage,
@@ -144,10 +149,14 @@ func saveConversationRecord(ctx context.Context, tx *sqlx.Tx, record conversatio
 			metadata = excluded.metadata,
 			tool_results = NULL,
 			compaction_history = excluded.compaction_history
+		WHERE (conversations.metadata -> '$.session') IS (excluded.metadata -> '$.session')
 	`
-	_, err := tx.NamedExecContext(ctx, conversationQuery, dbRecord)
+	result, err := tx.NamedExecContext(ctx, conversationQuery, dbRecord)
 	if err != nil {
 		return errors.Wrap(err, "failed to save conversation record")
+	}
+	if count, err := result.RowsAffected(); err != nil || count != 1 {
+		return errors.New("session cannot be assigned or changed on an existing conversation")
 	}
 
 	// Insert or update conversation summary with UPSERT to preserve created_at

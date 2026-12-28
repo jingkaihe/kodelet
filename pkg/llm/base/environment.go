@@ -118,7 +118,23 @@ func OpenEnvironment(ctx context.Context, thread llmtypes.Thread) (agentenv.Mani
 			_ = environment.Close(context.WithoutCancel(ctx))
 			return agentenv.Manifest{}, errors.New("thread does not support environment configuration")
 		}
-		configHost.ApplyEnvironmentConfig(*manifest.Config)
+		config := *manifest.Config
+		// A runner snapshot (including a reload) may narrow the admitted
+		// permissions but cannot replace them with a broader tool policy.
+		session, err := convtypes.SessionFromMetadata(thread.GetMetadata())
+		if err != nil {
+			_ = environment.Close(context.WithoutCancel(ctx))
+			return agentenv.Manifest{}, err
+		}
+		if config.Options != nil && session.ToolRestrictions() != nil {
+			restricted, err := llmtypes.ApplyEnvironmentOptions(thread.GetConfig(), config.Options)
+			if err != nil {
+				_ = environment.Close(context.WithoutCancel(ctx))
+				return agentenv.Manifest{}, errors.Wrap(err, "invalid runner restrictions")
+			}
+			config.Options = restricted.ExecutionOptions
+		}
+		configHost.ApplyEnvironmentConfig(config)
 	}
 	if stateProvider, ok := environment.(agentenv.StateProvider); ok {
 		host.SetEnvironmentState(stateProvider.State())

@@ -2346,6 +2346,71 @@ func TestServer_handleForkConversationReturnsNotFound(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, w.Code)
 }
 
+func TestServerChatSessionAdmissionAndProjection(t *testing.T) {
+	s := &Server{
+		turns:       openTurnTestStore(t, filepath.Join(t.TempDir(), "sessions.db")),
+		activeChats: make(map[string]*activeChatRun),
+	}
+	attachTestDatabase(s, s.turns.db)
+	store := s.threadStorage.Conversations
+	var calls int
+	s.chatRunner = &mockChatRunner{runFunc: func(ctx context.Context, req ChatRequest, _ ChatEventSink) (string, error) {
+		calls++
+		assert.Equal(t, "hello", req.Message)
+		if calls > 1 {
+			assert.Nil(t, req.Session, "a resume need not resend the snapshot")
+			return req.ConversationID, nil
+		}
+		record := convtypes.NewConversationRecord(req.ConversationID)
+		record.Provider = "anthropic"
+		record.RawMessages = json.RawMessage(`[{"role":"user","content":[{"type":"text","text":"hello"}]}]`)
+		record.Metadata[convtypes.SessionMetadataKey] = req.Session.MetadataValue()
+		return record.ID, store.Save(ctx, record)
+	}}
+	post := func(turn, session string, status int) {
+		t.Helper()
+		body := `{"conversationId":"test","message":"hello","turnId":"` + turn + `"` + session + `}`
+		response := httptest.NewRecorder()
+		s.handleChat(response, httptest.NewRequest(http.MethodPost, "/api/chat", strings.NewReader(body)))
+		require.Equal(t, status, response.Code, response.Body.String())
+	}
+	const session = `,"session":{"instructions":"private instructions","metadata":{"ui.label":"one"},"noTools":false,"allowedTools":[]}`
+	post("first", session, http.StatusOK)
+	post("first", session, http.StatusOK)
+	assert.Equal(t, 1, calls, "replayed a receipt, not a second turn")
+	post("change", strings.Replace(session, "one", "two", 1), http.StatusBadRequest)
+	post("change", strings.Replace(session, "private instructions", "changed", 1), http.StatusBadRequest)
+	post("change", strings.Replace(session, "[]", `["bash"]`, 1), http.StatusBadRequest)
+	post("second", "", http.StatusOK)
+	assert.Equal(t, 2, calls)
+
+	get := func(format string) string {
+		t.Helper()
+		response := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/api/conversations/test?format="+format, nil)
+		s.handleGetConversation(response, mux.SetURLVars(req, map[string]string{"id": "test"}))
+		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+		return response.Body.String()
+	}
+	var details WebConversationResponse
+	require.NoError(t, json.Unmarshal([]byte(get("web")), &details))
+	require.NotNil(t, details.Session)
+	assert.Equal(t, "private instructions", details.Session.Instructions)
+	assert.Equal(t, []string{}, details.Session.AllowedTools)
+	assert.Equal(t, new(false), details.Session.NoTools)
+	assert.Equal(t, "one", details.Session.Metadata["ui.label"])
+	assert.NotContains(t, get("stream"), "private instructions")
+
+	response := httptest.NewRecorder()
+	s.handleListConversations(response, httptest.NewRequest(http.MethodGet, "/api/conversations", nil))
+	require.Equal(t, http.StatusOK, response.Code)
+	assert.NotContains(t, response.Body.String(), "private instructions")
+	var list conversations.ListConversationsResponse
+	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &list))
+	require.Len(t, list.Conversations, 1)
+	assert.Equal(t, map[string]any{"metadata": map[string]any{"ui.label": "one"}}, list.Conversations[0].Metadata["session"])
+}
+
 func TestServerChatParentValidation(t *testing.T) {
 	for _, test := range []struct {
 		name, body string

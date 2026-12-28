@@ -483,6 +483,12 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		s.writeErrorResponse(w, http.StatusBadRequest, err.Error(), nil)
 		return
 	}
+	if req.Session != nil {
+		if _, err := conversations.ResolveConversationSession(requestCtx, s.conversationService, conversationID, req.Session); err != nil {
+			s.writeErrorResponse(w, http.StatusBadRequest, err.Error(), nil)
+			return
+		}
+	}
 	projectID, projectDefaults, err := s.newConversationProject(requestCtx, req)
 	if err != nil {
 		s.writeProjectError(w, err)

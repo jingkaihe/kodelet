@@ -1406,6 +1406,9 @@ type WebConversationResponse struct {
 	PendingSteer           []WebMessage           `json:"pendingSteer,omitempty"`
 	ToolResults            any                    `json:"toolResults,omitempty"`
 	MessageCount           int                    `json:"messageCount"`
+
+	// The full creation snapshot is available on detail, never in history.
+	Session *conversationtypes.Session `json:"session,omitempty"`
 }
 
 type conversationHistoryResponse struct {
@@ -1823,10 +1826,14 @@ func (s *Server) handleGetConversation(w http.ResponseWriter, r *http.Request) {
 		logger.G(ctx).WithError(err).WithField("conversation_id", id).Warn("failed to read pending steering messages")
 	}
 
-	// Convert to web response format
-
+	session, err := conversationtypes.SessionFromMetadata(response.Metadata)
+	if err != nil {
+		s.writeErrorResponse(w, http.StatusInternalServerError, "failed to load conversation session", err)
+		return
+	}
 	webResponse := &WebConversationResponse{
 		ID:                   response.ID,
+		Session:              session,
 		ParentConversationID: conversationtypes.ParentConversationIDFromMetadata(response.Metadata),
 		ProjectID:            s.conversationProjectID(ctx, response.ID),
 		CreatedAt:            response.CreatedAt,

@@ -384,7 +384,7 @@ func (cr *ConversationRecord) ToSummary() ConversationSummary {
 		FirstMessage:         firstMessage,
 		Summary:              cr.Summary,
 		Provider:             cr.Provider,
-		Metadata:             cr.Metadata,
+		Metadata:             summaryMetadata(cr.Metadata),
 		Usage:                cr.Usage.ForDisplay(),
 		CreatedAt:            cr.CreatedAt,
 		UpdatedAt:            cr.UpdatedAt,

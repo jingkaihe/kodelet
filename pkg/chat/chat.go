@@ -47,6 +47,7 @@ type ChatRequest struct {
 	Content              []ChatContentBlock         `json:"content,omitempty"`
 	ConversationID       string                     `json:"conversationId,omitempty"`
 	ParentConversationID string                     `json:"parentConversationId,omitempty"`
+	Session              *convtypes.Session         `json:"session,omitempty"`
 	ProjectID            string                     `json:"projectId,omitempty"` // Joined by a new conversation; a child inherits its parent's.
 	TurnID               string                     `json:"turnId,omitempty"`
 	RunnerID             string                     `json:"runnerId,omitempty"`
@@ -430,17 +431,18 @@ func runDefaultChat(
 	if sessionID == "" {
 		sessionID = convtypes.GenerateID()
 	}
-	validateParent := func(ctx context.Context) error {
-		if req.ParentConversationID == "" {
-			return nil
-		}
-		service, err := conversationServiceFor(storage.Conversations)
-		if err != nil {
-			return err
-		}
-		return conversationservice.ValidateParentConversation(ctx, service, sessionID, req.ParentConversationID)
+	if strings.TrimSpace(req.RunnerID) == "" && strings.TrimSpace(req.EnvironmentProfile) != "" {
+		return sessionID, errors.New("environmentProfile requires a remote runner")
 	}
-	if err := validateParent(ctx); err != nil {
+	service, err := conversationServiceFor(storage.Conversations)
+	if err != nil {
+		return sessionID, err
+	}
+	if err := conversationservice.ValidateParentConversation(ctx, service, sessionID, req.ParentConversationID); err != nil {
+		return sessionID, err
+	}
+	req.Session, err = conversationservice.ResolveConversationSession(ctx, service, sessionID, req.Session)
+	if err != nil {
 		return sessionID, err
 	}
 	invokedBy := "main"
@@ -468,9 +470,6 @@ func runDefaultChat(
 			resolvedCWD, expectedCWD = resolveRemoteWorkingDirectory(req.CWD, llmConfig.WorkingDirectory)
 		}
 	} else {
-		if strings.TrimSpace(req.EnvironmentProfile) != "" {
-			return sessionID, errors.New("environmentProfile requires a remote runner")
-		}
 		llmConfig, resolvedCWD, err = ResolveConfigWithReasoning(
 			ctx, storage.Conversations, sessionID, strings.TrimSpace(req.Profile),
 			req.ProfileReasoningEffort(), strings.TrimSpace(req.CWD), defaultCWD,
@@ -564,8 +563,19 @@ func runDefaultChat(
 			}
 		}
 		// Another turn may have persisted this ID while we waited for its thread lock.
-		if err := validateParent(ctx); err != nil {
+		if err := conversationservice.ValidateParentConversation(ctx, service, sessionID, req.ParentConversationID); err != nil {
 			return err
+		}
+		_, hasSession := thread.GetMetadata()[convtypes.SessionMetadataKey]
+		if req.Session != nil {
+			if _, err := conversationservice.ResolveConversationSession(ctx, service, sessionID, req.Session); err != nil {
+				return err
+			}
+			if !hasSession {
+				thread.SetMetadataValue(convtypes.SessionMetadataKey, req.Session.MetadataValue())
+			}
+		} else if hasSession {
+			return errors.New("conversation session changed during setup; retry the turn")
 		}
 		if req.ParentConversationID != "" {
 			thread.SetMetadataValue(convtypes.ParentConversationIDMetadataKey, req.ParentConversationID)
@@ -581,7 +591,8 @@ func runDefaultChat(
 		// Never cache a thread whose durable history failed to load.
 		// A failed opening/user-message hook can leave admitted input only in the
 		// durable checkpoint. Reload it rather than reuse the pre-input live cache.
-		if threadOwner != nil && (loadFailed || (checkpointSaved && (resultErr != nil || ctx.Err() != nil))) {
+		// Also evict a failed first turn's as-yet unsaved preferences.
+		if threadOwner != nil && (loadFailed || ((checkpointSaved || req.Session != nil) && (resultErr != nil || ctx.Err() != nil))) {
 			_ = threadOwner.CloseConversation(sessionID)
 		}
 	}()
@@ -763,6 +774,7 @@ func runDefaultChat(
 	}
 	environmentHandedOff = true
 	messageOpt := executionMessageOpt(req.Options)
+	messageOpt.NoToolUse = messageOpt.NoToolUse || llmConfig.ExecutionOptions.ToolsDisabled()
 	if strings.TrimSpace(req.RunnerID) != "" {
 		ctx = contextWithCentralModelHelper(ctx, thread)
 	}
@@ -948,7 +960,12 @@ func chatThreadConfigFingerprint(config llmtypes.Config) (string, error) {
 	config.Profiles = nil
 	config.Aliases = nil
 	config.AllowedReasoningEfforts = nil
-	data, err := json.Marshal(config)
+	// Config deliberately excludes execution options from JSON. Never reuse a
+	// thread whose tool ceiling differs from this turn's effective restrictions.
+	data, err := json.Marshal(struct {
+		llmtypes.Config
+		Policy *llmtypes.ExecutionOptions
+	}{config, config.ExecutionOptions.Restrictions()})
 	if err != nil {
 		return "", errors.Wrap(err, "failed to fingerprint chat LLM configuration")
 	}

@@ -263,6 +263,28 @@ func (t *Thread) EnablePersistence(ctx context.Context, enabled bool) error {
 			t.Persisted = false
 			return errors.Wrapf(err, "failed to load conversation %s", t.ConversationID)
 		}
+		// Local consumers can load a saved thread without going through chat
+		// admission. Enforce its ceiling before opening their environment too.
+		session, err := convtypes.SessionFromMetadata(t.GetMetadata())
+		if err != nil {
+			t.Persisted = false
+			return err
+		}
+		if tools := session.ToolRestrictions(); tools != nil {
+			restricted, err := llmtypes.ApplyEnvironmentOptions(t.Config, tools)
+			if err != nil {
+				t.Persisted = false
+				return err
+			}
+			// Leave model, turn and other execution options untouched.
+			options := t.Config.ExecutionOptions.Clone()
+			if options == nil {
+				options = &llmtypes.ExecutionOptions{}
+			}
+			options.NoTools = restricted.ExecutionOptions.NoTools
+			options.AllowedTools = restricted.ExecutionOptions.AllowedTools
+			t.Config.ExecutionOptions = options
+		}
 	}
 	return nil
 }
