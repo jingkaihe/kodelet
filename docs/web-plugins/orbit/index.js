@@ -188,7 +188,6 @@ export default async function activate({ React, replace, service }) {
         null,
         crest(),
         h('span', null, 'Orbit'),
-        h('small', null, 'by Kodelet'),
         button('Collapse sidebar', actions.hide, icon('collapse', 19), { className: 'orbit-icon' })
       ),
       button(
@@ -357,8 +356,7 @@ export default async function activate({ React, replace, service }) {
           button(`View ${bot.name}’s instructions`, () => open('profile'), avatar(bot), {
             className: 'orbit-inspect',
           }),
-          h('span', null, bot.name),
-          h('small', null, 'via Kodelet')
+          h('span', null, bot.name)
         ),
       h(BuiltIn),
       !streaming &&

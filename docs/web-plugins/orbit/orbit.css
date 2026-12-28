@@ -39,7 +39,6 @@ body::before { display: none }
 .orbit-nav header > svg { color: var(--brass) }
 .orbit-nav header { display: flex; align-items: center; gap: 10px; padding: 2px 4px 23px 8px }
 .orbit-nav header span { color: #fff2d7; font: 500 31px/1 var(--orbit-serif); letter-spacing: .01em }
-.orbit-nav header small { font-size: 12px; color: var(--kodelet-muted); margin-top: 7px }
 .orbit-nav header button, .orbit-nav h2 button, .orbit-row kbd, .orbit-row small, .orbit-account > svg { margin-left: auto }
 .orbit-row, .orbit-account, .orbit-native > button { display: flex; align-items: center; gap: 12px; color: inherit; font-weight: 450; padding: 0 12px; border-radius: 5px; width: 100%; min-height: 41px; text-align: left }
 .orbit-row kbd, .orbit-row small { color: var(--kodelet-muted); font: 12px var(--orbit-font) }
@@ -282,7 +281,6 @@ body::before { display: none }
 .chat-message-panel-assistant:has(.orbit-byline) .chat-message-heading { display: none }
 .chat-assistant-blocks > div:has(> .orbit-message .orbit-byline) { padding-top: 44px }
 .orbit-byline { position: absolute; inset: 0 0 auto; display: flex; align-items: center; gap: 9px; color: var(--ivory); font: 550 16px var(--orbit-font); overflow-wrap: anywhere }
-.orbit-byline small { color: var(--kodelet-muted); font: 12px var(--orbit-font); white-space: nowrap }
 .orbit-byline span:not(.orbit-face) { white-space: nowrap; text-overflow: ellipsis; overflow: hidden }
 .orbit-shelf { position: fixed; inset: 0 0 0 auto; margin: 0; padding: 0; width: min(430px,100%); max-width: none; height: 100dvh; max-height: 100%; background: var(--iron); color: var(--ivory); border: 0; border-left: 1px solid var(--rule); box-shadow: -15px 0 80px #0005; font: 14px/1.45 var(--orbit-font) }
 .orbit-shelf::backdrop { background: #03030499; backdrop-filter: blur(3px) }
