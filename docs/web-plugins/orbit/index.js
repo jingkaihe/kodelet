@@ -29,10 +29,117 @@ export default function activate({ React, replace }) {
     );
   }
 
+  // Small, original SVG portraits; no external images or user-supplied markup.
+  function avatar({ face }) {
+    const { tint } = faces[face];
+    const ink = '#211c32';
+    const path = (d, fill = 'none', stroke = 'none', strokeWidth = 3) =>
+      h('path', { d, fill, stroke, strokeWidth });
+    const dot = (cx, cy, r, fill) => h('circle', { cx, cy, r, fill });
+    const rect = (x, y, width, height, rx, fill) => h('rect', { x, y, width, height, rx, fill });
+    const svg = (...children) =>
+      h(
+        'svg',
+        {
+          viewBox: '0 0 100 100',
+          className: 'orbit-face',
+          'aria-hidden': true,
+          strokeLinecap: 'round',
+          strokeLinejoin: 'round',
+          style: { '--tint': tint },
+        },
+        ...children
+      );
+    if (face === 'cat')
+      return svg(
+        path(
+          'M13 42Q10 7 17 8L39 22Q50 19 61 22L83 8Q90 7 87 42C105 93 -5 93 13 42Z',
+          '#ffae62',
+          ink,
+          3
+        ),
+        path('M18 35L18 16L32 26M82 35L82 16L68 26', '#ec7560'),
+        path(
+          'M34 24L39 34L42 22M47 22L50 36L54 22M59 22L61 34L67 24M13 45L25 50L12 51M87 45L75 50L88 51',
+          '#d57138'
+        ),
+        path('M17 64Q31 64 44 54Q50 49 56 54Q69 64 83 64C74 83 26 83 17 64', '#fff3d2'),
+        dot(32, 47, 4.2, ink),
+        dot(68, 47, 4.2, ink),
+        dot(24, 56, 4, '#fa8273'),
+        dot(76, 56, 4, '#fa8273'),
+        path('M46 53L50 57L54 53Z', ink, ink, 2),
+        path('M41 59Q46 64 50 57Q54 64 59 59', 'none', ink, 2.5),
+        path('M24 74Q50 85 76 74L65 95L51 88L37 95Z', '#d65244', ink, 2),
+        dot(51, 85, 5, '#ffda71')
+      );
+    if (face === 'robot')
+      return svg(
+        path('M50 25V12', 'none', ink, 4),
+        dot(50, 11, 7, ink),
+        dot(50, 11, 5, '#ffca64'),
+        rect(4, 39, 92, 27, 9, ink),
+        rect(6, 41, 88, 20, 7, '#4bb0a3'),
+        rect(28, 69, 44, 29, 13, ink),
+        rect(31, 70, 38, 28, 12, '#51b5a6'),
+        rect(41, 83, 18, 6, 2, '#3e746c'),
+        rect(12, 19, 76, 61, 21, ink),
+        rect(15, 22, 70, 55, 18, tint),
+        rect(21, 29, 58, 39, 14, '#11333b'),
+        path('M22 31Q26 25 39 25', 'none', '#eaffef', 3),
+        rect(31, 39, 7, 15, 4, '#98fceb'),
+        rect(62, 39, 7, 15, 4, '#98fceb'),
+        path('M45 55L48 58H52L55 55', 'none', '#98fceb', 3),
+        dot(74, 71, 2.3, '#216f6a')
+      );
+    if (face === 'astro')
+      return svg(
+        rect(22, 68, 56, 38, 20, ink),
+        rect(25, 71, 50, 36, 18, '#aba0f2'),
+        rect(37, 81, 26, 18, 6, '#625592'),
+        dot(44, 88, 3, '#b5ffdb'),
+        dot(50, 44, 39, ink),
+        dot(50, 44, 36, '#e4dbff'),
+        dot(50, 47, 34, tint),
+        rect(6, 34, 88, 27, 10, ink),
+        rect(8, 37, 84, 21, 7, '#8e78eb'),
+        rect(16, 21, 68, 51, 24, ink),
+        rect(19, 24, 62, 45, 21, '#312a61'),
+        path('M22 44C28 19 69 19 77 40Q51 29 22 44', '#514797'),
+        path('M28 36Q33 30 42 30', 'none', '#b5adff', 3),
+        rect(33, 43, 6, 11, 3, '#fff5d9'),
+        rect(61, 43, 6, 11, 3, '#fff5d9'),
+        path('M46 55Q50 59 54 55', 'none', '#f6e1ff', 2.5),
+        path('M76 9L79 19L89 22L79 25L76 35L73 25L63 22L73 19Z', '#ffdd92', '#fff0ce', 1)
+      );
+    return svg(
+      path(
+        'M50 3L61 16L78 12L80 30L96 36L88 52L96 68L79 74L76 91L59 87L49 98L39 86L22 90L20 73L4 67L12 50L4 35L20 29L23 12L39 16Z',
+        '#ff8b58',
+        ink
+      ),
+      dot(50, 51, 32, '#fdac46'),
+      dot(50, 48, 30, tint),
+      dot(36, 46, 3.7, ink),
+      dot(64, 46, 3.7, ink),
+      dot(29, 55, 5, '#f79867'),
+      dot(71, 55, 5, '#f79867'),
+      path('M43 54Q50 64 57 54', 'none', ink, 3)
+    );
+  }
+
   // These slots are siblings in the layout. Share one shelf,
   // in memory only: a reload or a new browser tab starts with no clippings.
   const listeners = new Set();
-  let shelf = { page: null, clips: [] };
+  let shelf = {
+    page: null,
+    clips: [],
+    personal: readBots(),
+    voices: new Map(),
+    pending: null,
+    seed: null,
+    selected: null,
+  };
   const subscribe = (notify) => {
     listeners.add(notify);
     return () => listeners.delete(notify);
@@ -45,11 +152,49 @@ export default function activate({ React, replace }) {
   }
   const open = (page) => update({ page });
   const remove = (clip) => update({ clips: shelf.clips.filter((item) => item !== clip) });
+  const choose = (bot) => update({ pending: { bot }, page: null });
+
+  function botRow(bot, active, start, edit) {
+    return h(
+      'div',
+      { className: 'orbit-bot-row', key: bot.name },
+      button(
+        `Chat with ${bot.name}`,
+        () => start(bot),
+        h(
+          Fragment,
+          null,
+          avatar(bot),
+          h('span', null, bot.name, h('small', null, bot.role)),
+          active && icon('check', 16)
+        ),
+        { className: 'orbit-row', 'aria-pressed': active, title: bot.instructions }
+      ),
+      !bot.starters &&
+        button(`Edit ${bot.name}`, () => edit(bot), icon('pen', 15), {
+          className: 'orbit-icon',
+        })
+    );
+  }
 
   function Sidebar({ data, actions, BuiltIn }) {
     const [native, setNative] = useState(false);
     const [filter, setFilter] = useState(null);
-    const { clips } = useShelf();
+    const { clips, personal, voices, selected } = useShelf();
+    const activeBot = data.activeId ? voices.get(data.activeId) : selected;
+    const closeOnMobile = () => {
+      // Close the native sidebar's focus trap before presenting a dialog.
+      if (window.matchMedia('(max-width: 1023px)').matches) actions.hide();
+    };
+    function start(bot) {
+      closeOnMobile();
+      if (data.activeId) actions.newChat();
+      choose(bot);
+    }
+    function editBot(edit) {
+      closeOnMobile();
+      open({ edit });
+    }
     if (native) {
       return h(
         'div',
@@ -113,8 +258,7 @@ export default function activate({ React, replace }) {
       button(
         'Open library',
         () => {
-          // Close the native sidebar's mobile focus trap before presenting the dialog.
-          if (window.matchMedia('(max-width: 1023px)').matches) actions.hide();
+          closeOnMobile();
           open(clips.length ? 'saved' : 'prompts');
         },
         h(
@@ -129,6 +273,15 @@ export default function activate({ React, replace }) {
       h(
         'div',
         { className: 'orbit-nav-scroll' },
+        h(
+          'h2',
+          null,
+          'Bots',
+          button('Create a bot', () => editBot(), icon('plus', 16), { className: 'orbit-icon' })
+        ),
+        [...personal, ...presets].map((bot) =>
+          botRow(bot, activeBot?.name === bot.name, start, editBot)
+        ),
         h(
           'h2',
           null,
@@ -180,7 +333,7 @@ export default function activate({ React, replace }) {
             h(
               Fragment,
               null,
-              h('span', null, chat.title),
+              historyTitle(chat),
               chat.running && h('i', { 'aria-label': 'Running' })
             ),
             {
@@ -223,57 +376,97 @@ export default function activate({ React, replace }) {
     );
   }
 
+  // The native preview can end halfway through the introduction. Prefer the
+  // question once we've opened the chat, but respect an explicitly renamed title.
+  function historyTitle(chat) {
+    const preview = identify(chat.title, shelf.personal);
+    const bot = shelf.voices.get(chat.id) || preview;
+    if (!bot) return h('span', null, chat.title);
+    const title = preview ? `${bot.name} · ${bot.question || bot.role}` : chat.title;
+    return h(Fragment, null, avatar(bot), h('span', null, title));
+  }
+
   function MessageActions({ data, BuiltIn }) {
-    const { clips } = useShelf();
+    const { clips, personal, voices } = useShelf();
+    const { conversationId, role, text, extensionId, streaming } = data;
+    useEffect(() => {
+      // Only a visible user introduction can label a chat. Never take a bot
+      // identity from the model, an extension message or a tool result.
+      if (!conversationId || role !== 'user' || extensionId || shelf.voices.has(conversationId))
+        return;
+      const bot = identify(text, personal);
+      if (bot) {
+        const question = text.split('\n\n', 2)[1]?.trim().slice(0, 80);
+        update({ voices: new Map(shelf.voices).set(conversationId, { ...bot, question }) });
+      }
+    }, [conversationId, role, text, extensionId, personal]);
     if (data.role === 'user') {
       // Only our own bubbles can omit the heading. Keep extension attribution visible.
       return data.extensionId
         ? h(BuiltIn)
         : h('div', { className: 'orbit-own-message' }, h(BuiltIn));
     }
-    if (data.streaming) return h(BuiltIn);
+    const bot = !extensionId && voices.get(conversationId);
+    if (streaming && !bot) return h(BuiltIn);
     const saved = clips.find((c) => c.text === data.text && c.id === data.conversationId);
     return h(
       'div',
       { className: 'orbit-message' },
+      bot &&
+        h(
+          'div',
+          { className: 'orbit-byline' },
+          avatar(bot),
+          h('span', null, bot.name),
+          h('small', null, 'via Kodelet')
+        ),
       h(BuiltIn),
-      button(
-        saved ? 'Remove from library' : 'Save reply in this tab',
-        () => {
-          if (saved) remove(saved);
-          else update({ clips: [{ id: data.conversationId, text: data.text }, ...shelf.clips] });
-        },
-        h(Fragment, null, icon(saved ? 'check' : 'bookmark', 15), saved ? 'Saved' : 'Save'),
-        { 'aria-pressed': !!saved }
-      ),
-      saved && button('View saved replies', () => open('saved'), 'View in library')
+      !streaming &&
+        button(
+          saved ? 'Remove from library' : 'Save reply in this tab',
+          () => {
+            if (saved) remove(saved);
+            else update({ clips: [{ id: data.conversationId, text: data.text }, ...shelf.clips] });
+          },
+          h(Fragment, null, icon(saved ? 'check' : 'bookmark', 15), saved ? 'Saved' : 'Save'),
+          { 'aria-pressed': !!saved }
+        ),
+      !streaming && saved && button('View saved replies', () => open('saved'), 'View in library')
     );
   }
 
-  function Library({ page, clips, insert }) {
+  function Drawer({ title, children }) {
     const modal = useRef(null);
-    const [query, search] = useState('');
     useEffect(() => {
       const dialog = modal.current;
       dialog.showModal();
       return () => dialog.close();
     }, []);
-    const prompts = page === 'prompts';
-    const matches = (text) => text.toLowerCase().includes(query.trim().toLowerCase());
-    const items = prompts
-      ? starters.filter(([name, , text]) => matches(`${name} ${text}`))
-      : clips.filter((c) => matches(c.text));
     return h(
       'dialog',
       {
         ref: modal,
-        'aria-label': 'Orbit library',
+        'aria-label': title,
         className: 'orbit-shelf',
         onCancel: () => open(null),
         onClick: (e) => {
           if (e.target === modal.current) open(null);
         },
       },
+      children
+    );
+  }
+
+  function Library({ page, clips, insert }) {
+    const [query, search] = useState('');
+    const prompts = page === 'prompts';
+    const matches = (text) => text.toLowerCase().includes(query.trim().toLowerCase());
+    const items = prompts
+      ? starters.filter(([name, , text]) => matches(`${name} ${text}`))
+      : clips.filter((c) => matches(c.text));
+    return h(
+      Drawer,
+      { title: 'Orbit library' },
       h(
         'div',
         null,
@@ -378,13 +571,200 @@ export default function activate({ React, replace }) {
     );
   }
 
+  function botHeader(title) {
+    return h(
+      'header',
+      null,
+      icon('bots', 21),
+      h('h2', null, title),
+      button('Close bots', () => open(null), icon('close', 20), { className: 'orbit-icon' })
+    );
+  }
+
+  function BotPicker({ selected, personal }) {
+    const editBot = (edit) => open({ edit });
+    return h(
+      Drawer,
+      { title: 'Choose a bot' },
+      h(
+        'div',
+        null,
+        botHeader('Choose a bot'),
+        h(
+          'p',
+          null,
+          'Pick a personality for this chat. You can edit the instructions in your first message.'
+        ),
+        h(
+          'div',
+          { className: 'orbit-shelf-scroll' },
+          [...personal, ...presets].map((bot) =>
+            botRow(bot, selected?.name === bot.name, choose, editBot)
+          ),
+          button('Create a bot', () => open({}), h(Fragment, null, icon('plus'), 'Create a bot'), {
+            className: 'orbit-create',
+          }),
+          selected &&
+            button('Chat without a bot', () => choose(null), 'Chat without a bot', {
+              className: 'orbit-create',
+            })
+        ),
+        h('small', null, 'Bots use your selected model and existing tool permissions.')
+      )
+    );
+  }
+
+  function BotEditor({ edit, newChat }) {
+    const [bot, setBot] = useState(edit || { name: '', role: '', instructions: '', face: 'sun' });
+    const [error, setError] = useState('');
+    const [confirming, confirm] = useState(false);
+    const title = edit ? 'Edit bot' : 'Create a bot';
+    function change(field, value) {
+      setError('');
+      confirm(false);
+      setBot({ ...bot, [field]: value });
+    }
+    function save(remove) {
+      const next = {
+        ...bot,
+        name: bot.name.trim(),
+        role: bot.role.trim(),
+        instructions: bot.instructions.trim(),
+      };
+      // Don't silently overwrite a bot edited or deleted in another tab.
+      const latest = readBots();
+      if (
+        edit &&
+        !latest.some(
+          (item) =>
+            item.name === edit.name &&
+            item.role === edit.role &&
+            item.face === edit.face &&
+            item.instructions === edit.instructions
+        )
+      ) {
+        update({ personal: latest });
+        return setError('This bot changed in another tab. Close and reopen the editor.');
+      }
+      const remaining = latest.filter((item) => item.name !== edit?.name);
+      if (!remove) {
+        if (!validBot(next))
+          return setError('Use a name and role without brackets, and fill in the instructions.');
+        if (
+          [...presets, ...remaining].some(
+            (item) => item.name.toLowerCase() === next.name.toLowerCase()
+          )
+        ) {
+          return setError('Choose a different name. You already have a bot with that name.');
+        }
+        remaining.unshift(next);
+      }
+      try {
+        localStorage.setItem(botKey, JSON.stringify(remaining));
+      } catch {
+        return setError('Could not save. Allow site storage for this browser and try again.');
+      }
+      update({ personal: remaining, page: null });
+      if (newChat && !remove) choose(next);
+      if (newChat && remove && shelf.selected?.name === edit.name) choose(null);
+    }
+    function field(key, label, placeholder, maxLength) {
+      return h(
+        'label',
+        null,
+        label,
+        h(key === 'instructions' ? 'textarea' : 'input', {
+          value: bot[key],
+          maxLength,
+          placeholder,
+          required: true,
+          onChange: (event) => change(key, event.target.value),
+        })
+      );
+    }
+    return h(
+      Drawer,
+      { title },
+      h(
+        'div',
+        null,
+        botHeader(title),
+        h(
+          'form',
+          {
+            className: 'orbit-bot-form orbit-shelf-scroll',
+            onSubmit: (e) => {
+              e.preventDefault();
+              save(false);
+            },
+          },
+          h(
+            'div',
+            { className: 'orbit-portraits', role: 'group', 'aria-label': 'Portrait' },
+            Object.entries(faces).map(([face, { label }]) =>
+              button(label, () => change('face', face), avatar({ face }), {
+                key: face,
+                'aria-pressed': bot.face === face,
+              })
+            )
+          ),
+          field('name', 'Name', 'e.g. Sunny', 24),
+          field('role', 'Role', 'e.g. Writing coach', 36),
+          field(
+            'instructions',
+            'How should your bot respond?',
+            'Start with one thing I did well. Suggest a specific edit, then ask a question.',
+            480
+          ),
+          h(
+            'p',
+            null,
+            'Saved in this browser. Instructions are included in your first message when you send it. Avoid secrets.'
+          ),
+          error && h('p', { role: 'alert' }, error),
+          h(
+            'button',
+            { type: 'submit', className: 'orbit-create orbit-save' },
+            newChat ? 'Save and use' : 'Save bot'
+          ),
+          edit &&
+            button(
+              confirming ? 'Confirm removal' : 'Remove bot',
+              () => (confirming ? save(true) : confirm(true)),
+              confirming ? 'Remove from this browser?' : 'Remove bot',
+              { className: 'orbit-create orbit-remove' }
+            )
+        )
+      )
+    );
+  }
+
   function Footer({ BuiltIn, data, actions }) {
-    const { page, clips } = useShelf();
+    const { page, clips, personal, pending, seed } = useShelf();
+    const { draft, conversationId } = data;
+    const { setDraft, focus } = actions;
+    const newChat = !conversationId;
+    const bot = newChat && seed && hasIntro(draft, seed) ? seed : null;
+    useEffect(() => {
+      if (newChat && shelf.selected !== bot) update({ selected: bot });
+    }, [bot, newChat]);
+    // The host restores a draft per tab. Wait for that handoff and only ever
+    // replace the exact preface we supplied; keep all other writing intact.
+    useEffect(() => {
+      if (!pending || !newChat) return;
+      const frame = requestAnimationFrame(() => {
+        const rest = bot ? draft.slice(introduction(bot).length).replace(/^\n\n/, '') : draft;
+        setDraft(pending.bot ? `${introduction(pending.bot)}\n\n${rest}` : rest);
+        update({ pending: null, seed: pending.bot });
+        focus();
+      });
+      return () => cancelAnimationFrame(frame);
+    }, [pending, newChat, bot, draft, setDraft, focus]);
     function insert(text) {
       // Never send a prompt or discard the user's existing text on selection.
-      actions.setDraft(data.draft ? `${data.draft}\n\n${text}` : text);
+      setDraft(draft && !draft.endsWith('\n\n') ? `${draft}\n\n${text}` : draft + text);
       open(null);
-      requestAnimationFrame(actions.focus);
+      requestAnimationFrame(focus);
     }
     return h(
       Fragment,
@@ -400,26 +780,53 @@ export default function activate({ React, replace }) {
           h(Fragment, null, icon('grid', 16), h('span', null, 'Prompts')),
           { 'aria-haspopup': 'dialog' }
         ),
-        page && h(Library, { page, clips, insert })
+        newChat &&
+          button(
+            'Choose a bot',
+            () => open('bots'),
+            h(
+              Fragment,
+              null,
+              bot ? avatar(bot) : icon('bots', 17),
+              h('span', null, bot ? bot.name : 'Bots')
+            ),
+            { className: 'orbit-bot-toggle', 'aria-haspopup': 'dialog' }
+          ),
+        page === 'bots'
+          ? h(BotPicker, { selected: bot, personal })
+          : page && typeof page === 'object'
+            ? h(BotEditor, { edit: page.edit, newChat })
+            : page && h(Library, { page, clips, insert })
       ),
-      !data.conversationId &&
+      newChat &&
         h(
           Fragment,
           null,
-          h('div', { className: 'orbit-hero' }, h(Eclipse), h('h1', null, 'What’s on your mind?')),
+          h(
+            'div',
+            { className: 'orbit-hero' },
+            bot
+              ? h(
+                  'div',
+                  { className: 'orbit-portrait', style: { '--tint': faces[bot.face].tint } },
+                  avatar(bot)
+                )
+              : h(Eclipse),
+            h('h1', null, bot ? `Chat with ${bot.name}` : 'What’s on your mind?'),
+            bot && h('p', null, bot.role)
+          ),
           h(
             'div',
             { className: 'orbit-starters' },
-            starters
-              .slice(0, 5)
-              .map(([name, symbol, text, color]) =>
+            (bot ? bot.starters || personalStarters : starters.slice(0, 5)).map(
+              ([name, symbol, text, color]) =>
                 button(
                   name,
                   () => insert(text),
                   h(Fragment, null, h('span', { style: { color } }, icon(symbol, 16)), name),
                   { key: name, title: text }
                 )
-              )
+            )
           )
         )
     );
@@ -436,6 +843,102 @@ export default function activate({ React, replace }) {
   replace('sidebar', Sidebar);
   replace('composer.footer', Footer);
   replace('message.footer', MessageActions);
+}
+
+const faces = {
+  astro: { label: 'Astronaut', tint: '#c2adff' },
+  robot: { label: 'Robot', tint: '#93e8d5' },
+  cat: { label: 'Cat', tint: '#ffc386' },
+  sun: { label: 'Sun', tint: '#ffe380' },
+};
+const presets = [
+  {
+    name: 'Nova',
+    role: 'Science tutor',
+    face: 'astro',
+    instructions: 'Explain with a vivid analogy, then ask me a question.',
+    starters: [
+      ['Black holes', 'learn', 'What happens to time near a black hole?', faces.astro.tint],
+      ['Moonlight', 'bulb', 'Why can we see the Moon during the day?', faces.sun.tint],
+      ['Test me', 'book', 'Quiz me on the solar system, one question at a time.', faces.robot.tint],
+    ],
+  },
+  {
+    name: 'Pip',
+    role: 'Coding partner',
+    face: 'robot',
+    instructions: 'Start with a tiny runnable example and point out an edge case.',
+    starters: [
+      ['Build', 'code', 'Show me a CSS-only loading spinner.', faces.robot.tint],
+      ['Debug', 'search', 'Why does 0.1 + 0.2 differ from 0.3 in JavaScript?', faces.cat.tint],
+      ['Teach me', 'learn', 'Show how a Go channel works.', faces.astro.tint],
+    ],
+  },
+  {
+    name: 'Miso',
+    role: 'Travel guide',
+    face: 'cat',
+    instructions: 'Think like a local. Suggest a walk and a snack, and flag what to verify.',
+    starters: [
+      ['Kyoto', 'map', 'Plan a slow morning near the Kamo River.', faces.cat.tint],
+      ['London', 'map', 'Where could I walk from London Bridge on a Sunday?', faces.robot.tint],
+      ['Surprise me', 'bulb', 'Pick a seaside town for a day trip from Tokyo.', faces.astro.tint],
+    ],
+  },
+];
+const personalStarters = [
+  [
+    'Say hello',
+    'book',
+    'Introduce yourself and suggest two things we could do together.',
+    faces.astro.tint,
+  ],
+  [
+    'Get started',
+    'bulb',
+    'Ask me one question about my goal to help us get started.',
+    faces.sun.tint,
+  ],
+];
+
+// Only explicitly saved bot definitions belong in browser storage. The bot's
+// introduction is an ordinary, editable user message, not a system prompt.
+const botKey = 'orbit.personal-bots.v1';
+function validBot(bot) {
+  return (
+    bot &&
+    Object.hasOwn(faces, bot.face) &&
+    typeof bot.name === 'string' &&
+    typeof bot.role === 'string' &&
+    /^[^()\r\n]{1,24}$/.test(bot.name) &&
+    /^[^()\r\n]{1,36}$/.test(bot.role) &&
+    typeof bot.instructions === 'string' &&
+    bot.instructions.trim().length > 0 &&
+    bot.instructions.length <= 480
+  );
+}
+function readBots() {
+  try {
+    return JSON.parse(localStorage.getItem(botKey) || '[]')
+      .filter(validBot)
+      .map(({ name, role, face, instructions }) => ({ name, role, face, instructions }));
+  } catch {
+    return [];
+  }
+}
+function introduction(bot) {
+  return `Be ${bot.name} (${bot.role}) for this chat. ${bot.instructions}`;
+}
+function hasIntro(text, bot) {
+  const intro = introduction(bot);
+  return text === intro || text.startsWith(`${intro}\n\n`);
+}
+function identify(text, personal) {
+  const match = /^Be ([^()\r\n]{1,24}) \(([^()\r\n]{1,36})\) for this chat\. /.exec(text);
+  if (!match) return null;
+  const [, name, role] = match;
+  const bot = [...presets, ...personal].find((item) => item.name === name && item.role === role);
+  return { name, role, face: bot?.face || 'sun' };
 }
 
 const starters = [
@@ -490,6 +993,7 @@ const starters = [
 ];
 
 const paths = {
+  bots: 'M12 3v3M7 6h10q3 0 3 3v8q0 3-3 3H7q-3 0-3-3V9q0-3 3-3ZM9 11v3m6-3v3M2 11v4m20-4v4',
   edit: 'M12 4H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-7 M17 3a2.8 2.8 0 0 1 4 4L11 17l-5 1 1-5z',
   plus: 'M5 12h14M12 5v14',
   close: 'M6 6l12 12M6 18 18 6',
@@ -667,7 +1171,14 @@ const css = `
   .orbit-project .orbit-row { min-width: 0; min-height: 38px }
   .orbit-project .orbit-row svg { color: var(--tint) }
   .orbit-project .orbit-icon { color: #8c8c96 }
-  .orbit-history { min-height: 37px; font-size: 13.5px; font-weight: 400; color: #c4c4cc; justify-content: space-between }
+  .orbit-face { width: 33px; height: 33px; flex: none; border-radius: 50%; padding: 2px; background: color-mix(in srgb, var(--tint) 17%, #191920) }
+  .orbit-bot-row { display: flex; align-items: center; gap: 3px; padding-right: 4px }
+  .orbit-bot-row .orbit-row { min-height: 51px; min-width: 0; gap: 11px; padding: 5px 10px; font-size: 14px; font-weight: 550 }
+  .orbit-bot-row .orbit-row small { display: block; margin-top: 1px; overflow: hidden; text-overflow: ellipsis; color: #a3a3af; font-weight: 400 }
+  .orbit-bot-row .orbit-row > svg + span { flex: 1 }
+  .orbit-history .orbit-face { width: 21px; height: 21px; padding: 0 }
+  .orbit-history { min-height: 37px; font-size: 13.5px; font-weight: 400; color: #c4c4cc; gap: 9px }
+  .orbit-history span { flex: 1 }
   .orbit-row span, .orbit-nav h2 span { white-space: nowrap; text-overflow: ellipsis; overflow: hidden }
   .orbit-nav i { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #73d6a3; flex: none }
   .orbit-account { padding: 10px; margin-top: 8px; margin-bottom: calc(12px + env(safe-area-inset-bottom)); flex: none }
@@ -709,6 +1220,9 @@ const css = `
   .composer-dock .composer-footer-divider { display: none }
   .composer-dock .composer-icon-button, .composer-dock .composer-action-icon-button, .orbit-tools > button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; width: 37px; height: 37px; border-radius: 50%; color: #dedee4 }
   .composer-dock .composer-attachment-icon { width: 19px; height: 19px }
+  .orbit-tools { display: flex; align-items: center; gap: 6px }
+  .orbit-tools .orbit-face { width: 23px; height: 23px; padding: 0 }
+  .orbit-tools .orbit-bot-toggle span { max-width: 98px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
   .composer-dock .composer-icon-button, .orbit-tools > button { border: 1px solid #ffffff20 }
   .orbit-tools > button { width: auto; border-radius: 22px; padding: 0 13px; font: 13px var(--orbit-font) }
   .orbit-tools > button:hover, .composer-dock .composer-icon-button:hover:not(:disabled) { background: #ffffff0e; color: #fff }
@@ -736,10 +1250,18 @@ const css = `
   .chat-main-panel:has(.chat-empty-state) .composer-dock:has(.orbit-hero) > div:has(.composer-surface:not(:first-child)) { padding-top: 24px }
   .orbit-hero canvas { height: var(--planet-h); width: 100%; object-fit: contain; mask-image: linear-gradient(transparent, black 10% 90%, transparent) }
   .orbit-hero h1 { margin-top: 7px; text-align: center; letter-spacing: -.045em; font-size: var(--headline); line-height: 1.2; font-weight: 500; color: #f2f2f4 }
+  .orbit-portrait { width: 100%; height: var(--planet-h); display: grid; place-items: center; position: relative; isolation: isolate;
+    background: radial-gradient(ellipse 38% 65%, color-mix(in srgb, var(--tint) 17%, transparent), transparent) }
+  .orbit-portrait::before, .orbit-portrait::after { content: ''; position: absolute; height: 37%; width: min(74%,330px); border: 1px solid color-mix(in srgb,var(--tint) 28%,transparent); border-radius: 50%; transform: rotate(-14deg); z-index: -1 }
+  .orbit-portrait::after { transform: rotate(14deg); width: min(64%,288px); opacity: .45 }
+  .orbit-portrait .orbit-face { width: calc(var(--planet-h) * .68); height: auto; padding: 5px; background: #1d1d27; border: 1px solid color-mix(in srgb,var(--tint) 42%,transparent); box-shadow: 0 0 44px color-mix(in srgb,var(--tint) 20%,transparent) }
+  .orbit-hero:has(.orbit-portrait) h1 { white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; font-size: min(34px,var(--headline)); padding-inline: 6px }
+  .orbit-hero p { color: #b6b6c3; text-align: center; font: 15px/1.45 var(--orbit-font); margin-top: 6px; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
   .chat-main-panel:has(.chat-empty-state) .orbit-starters { position: absolute; inset: calc(100% + 22px) 0 auto; display: flex; justify-content: center; flex-wrap: wrap; gap: 9px }
   .orbit-starters button { font: 13px var(--orbit-font); display: flex; align-items: center; gap: 8px; color: #d6d6df; border-radius: 99px; padding: 10px 16px; border: 1px solid #ffffff18; background: #ffffff04 }
   .orbit-starters button:hover { background: #ffffff0b; border-color: #ffffff35; color: white }
   @container (max-width: 610px) {
+    .orbit-tools { gap: 4px }
     .orbit-tools > button { width: 37px; padding: 0 }
     .orbit-tools > button span { display: none }
     .orbit-starters button { padding: 10px 13px }
@@ -752,10 +1274,17 @@ const css = `
     .orbit-starters { max-width: 385px; margin-inline: auto }
     .composer-dock .composer-control-grid:has(:is(.composer-leading-actions, .composer-status-actions) button + button) .composer-context-cluster { grid-row: 3; grid-column: 1 / -1; justify-content: center }
   }
+  @container (max-width: 410px) {
+    .composer-dock .composer-control-grid:has(.orbit-bot-toggle) .composer-context-cluster { grid-row: 3; grid-column: 1 / -1; justify-content: center }
+  }
+  @container (350px < width <= 410px) {
+    .composer-control-grid:has(.orbit-bot-toggle):not(:has(.composer-leading-actions button + button)) .orbit-tools > button { width: auto; padding: 0 10px }
+    .composer-control-grid:has(.orbit-bot-toggle):not(:has(.composer-leading-actions button + button)) .orbit-tools > button span { display: inline-block; max-width: 64px }
+  }
   @container (max-width: 350px) {
     .composer-dock .composer-control-grid .composer-context-cluster { grid-row: 3; grid-column: 1 / -1; justify-content: center }
-    .composer-control-grid:not(:has(.composer-leading-actions button + button)) .orbit-tools > button { width: auto; padding: 0 12px }
-    .composer-control-grid:not(:has(.composer-leading-actions button + button)) .orbit-tools > button span { display: inline }
+    .composer-control-grid:not(:has(.composer-leading-actions button + button)) .orbit-tools > button:first-child { width: auto; padding: 0 12px }
+    .composer-control-grid:not(:has(.composer-leading-actions button + button)) .orbit-tools > button:first-child span { display: inline }
   }
   @media (max-width: 650px) {
     .chat-main-panel:has(.orbit-hero):has(.chat-empty-state) { --planet-h: 141px; --headline: 28px }
@@ -764,7 +1293,7 @@ const css = `
     .orbit-nav .orbit-row, .orbit-project .orbit-icon { min-height: 42px }
   }
   @media (max-height: 600px) {
-    .orbit-hero canvas { display: none }
+    .orbit-hero canvas, .orbit-portrait, .orbit-hero p { display: none }
     .chat-main-panel:has(.chat-empty-state) .composer-dock:has(.orbit-hero) > div { padding-top: 74px; padding-bottom: 120px }
   }
   @media (max-height: 410px) {
@@ -786,6 +1315,11 @@ const css = `
   .orbit-message > button { display: flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 7px; border-radius: 9px }
   .orbit-message > button:hover { color: white; background: #ffffff0a }
   .orbit-message > button[aria-pressed=true] { color: #a9e6c0 }
+  .chat-message-panel-assistant:has(.orbit-byline) .chat-message-heading { display: none }
+  .chat-assistant-blocks > div:has(> .orbit-message .orbit-byline) { padding-top: 44px }
+  .orbit-byline { position: absolute; inset: 0 0 auto; display: flex; align-items: center; gap: 9px; color: #f0f0f4; font: 550 16px var(--orbit-font); overflow-wrap: anywhere }
+  .orbit-byline small { color: #9898a3; font: 12px var(--orbit-font); white-space: nowrap }
+  .orbit-byline span { white-space: nowrap; text-overflow: ellipsis; overflow: hidden }
   .orbit-shelf { position: fixed; inset: 0 0 0 auto; margin: 0; padding: 0; width: min(430px,100%); max-width: none; height: 100dvh; max-height: 100%; background: #141416; color: #eeeef2; border: 0; border-left: 1px solid #ffffff17; box-shadow: -15px 0 80px #0004; font: 14px/1.45 var(--orbit-font) }
   .orbit-shelf::backdrop { background: #04040791; backdrop-filter: blur(3px) }
   .orbit-shelf > div { height: 100%; display: flex; flex-direction: column; padding: calc(23px + env(safe-area-inset-top)) 22px calc(18px + env(safe-area-inset-bottom)); gap: 16px }
@@ -805,4 +1339,23 @@ const css = `
   .orbit-prompt > span, .orbit-shelf p { color: #bcbcc7; margin: 0; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere }
   .orbit-shelf footer { margin-top: 10px; justify-content: space-between; color: #abceff }
   .orbit-shelf small { color: #aaaab3; font-size: 12px; text-align: center }
+  .orbit-shelf .orbit-bot-row { margin-bottom: 8px; background: #1c1c20; border-radius: 16px; padding: 3px }
+  .orbit-shelf .orbit-bot-row .orbit-row { min-height: 68px; font-size: 16px; gap: 14px }
+  .orbit-shelf .orbit-bot-row small { text-align: left; font-size: 13px; margin-top: 3px }
+  .orbit-shelf .orbit-face { width: 46px; height: 46px }
+  .orbit-create { display: flex; align-items: center; justify-content: center; gap: 9px; width: 100%; min-height: 46px; border-radius: 14px; background: #ffffff0a; color: #e4e4ee; margin-top: 12px }
+  .orbit-create:hover { background: #ffffff14 }
+  .orbit-shelf .orbit-bot-form { padding: 3px; margin: -3px }
+  .orbit-portraits { display: flex; align-items: center; justify-content: space-evenly; margin: 7px 0 28px }
+  .orbit-portraits button { padding: 4px; border: 2px solid transparent; border-radius: 50% }
+  .orbit-portraits button[aria-pressed=true] { border-color: #fafafa }
+  .orbit-portraits .orbit-face { width: clamp(43px, 14vw, 66px); height: auto }
+  .orbit-bot-form label, .orbit-bot-form label:focus-within { display: block; padding: 0; margin: 0 0 19px; color: #cccdd6; font-size: 14px; border: none }
+  .orbit-bot-form :is(input,textarea) { display: block; width: 100%; padding: 12px 14px; margin-top: 7px; color: #f0f0f4; background: #1e1e22; border: 1px solid #ffffff22; border-radius: 13px; font: 16px/1.45 var(--orbit-font); outline: none }
+  .orbit-bot-form :is(input,textarea):focus { border-color: #b3c9fa }
+  .orbit-bot-form textarea { min-height: 130px; resize: vertical }
+  .orbit-bot-form p { font-size: 13px; margin-bottom: 16px }
+  .orbit-bot-form .orbit-save { background: #eeeef1; color: #111114; font-weight: 560 }
+  .orbit-bot-form .orbit-save:hover { background: white }
+  .orbit-bot-form :is(.orbit-remove,[role=alert]) { color: #ffb59e }
 `;

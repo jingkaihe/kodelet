@@ -65,6 +65,16 @@ kodelet web-plugin disable orbit
 
 Choose **Prompts** or a starter to add text to your draft without sending it. Use **Save → View in library → Quote in draft** to reuse a reply. Saved replies live in memory in this browser tab until reload. Clicking a project filters the sidebar; its **+** starts a chat in that project. Choose **Kodelet** at the bottom to reach the original sidebar and settings.
 
+### Give a conversation a named bot
+
+Try **Nova** (science tutor), **Pip** (coding partner) or **Miso** (travel guide) in the sidebar or under **Bots** in a new chat. Try asking Nova and Pip the same question: “Introduce yourself by name and explain a loop.” For a chat in a specific project, start in that project first, then choose the bot in the composer.
+
+Orbit uses `setDraft` to add a visible, editable introduction above your question. Nothing is sent until you send the draft. Switching bots replaces only the unmodified introduction, leaving your question intact. Choose **Chat without a bot** in the picker to remove it. Selecting a bot from a saved chat opens the new-chat draft instead of changing the old conversation.
+
+Choose **Bots → Create a bot** to set a portrait, name, role and instructions. The pencil edits or removes a personal bot. Definitions are stored in this browser profile for this origin, not in the project. Do not put secrets in them. The introduction you send becomes ordinary chat history and is visible wherever that conversation is shared. Editing or removing a bot does not rewrite past chats.
+
+These are prompt-based personalities, not separate accounts, system prompts or permission boundaries. They use the conversation's model, tools and project access. Orbit recognises the introduction in a user message to display a name beside replies; it does not change Kodelet's native role or grant any privileges.
+
 ### Add Flight plan to just one project
 
 The right workspace rail is not a web plugin slot. [Flight plan](orbit/flight-plan.html) is a separate sandboxed checklist that uses the selected project's shared data, even with Orbit disabled. Installing Orbit does not create a collection or publish the panel.
