@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -315,29 +314,17 @@ func TestServicesHTTP(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	const prefix = "KODELET_WEB_SERVICE_MY_BOTS_"
 	call := func(method string) (json.RawMessage, error) {
 		return services.Call(t.Context(), store, p.Name, p.Digest, Call{Method: method, Input: json.RawMessage("null")})
 	}
-	t.Setenv(prefix+"TOKEN", "private-token")
-	for _, endpoint := range []string{"", "http://localhost", "http://127.0.0.1.example.org", "http://192.0.2.1", "http://user@127.0.0.1", "file:///secret"} {
-		t.Setenv(prefix+"URL", endpoint)
-		_, err := call("bots.list")
-		require.ErrorContains(t, err, prefix+"URL")
-		assert.NotContains(t, err.Error(), "private-token")
-	}
-	for _, endpoint := range []string{"https://example.org", "http://[::1]:8000", "http://127.0.0.2:8080"} {
-		u, err := url.Parse(endpoint)
-		require.NoError(t, err)
-		assert.True(t, validServiceURL(u))
-	}
-	t.Setenv(prefix+"URL", server.URL+"/rpc")
-	t.Setenv(prefix+"TOKEN", " ")
-	_, err := call("bots.list")
-	require.ErrorContains(t, err, prefix+"TOKEN")
+	endpoint, err := NewHTTPService(server.URL+"/rpc", "private-token")
+	require.NoError(t, err)
+	services.HTTP = map[string]HTTPService{"other": endpoint}
+	_, err = call("bots.list")
+	require.ErrorIs(t, err, ErrNotFound)
 	assert.Zero(t, calls.Load())
 
-	t.Setenv(prefix+"TOKEN", "private-token")
+	services.HTTP[p.Name] = endpoint
 	result, err := call("bots.list")
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"input":null,"context":{"plugin":"my-bots","userId":"","roles":[]}}`, string(result))
@@ -359,6 +346,22 @@ func TestServicesHTTP(t *testing.T) {
 	}
 	services.Stop(p.Name)
 	assert.ErrorIs(t, <-blocked, context.Canceled)
+}
+
+func TestHTTPServiceConfig(t *testing.T) {
+	for _, endpoint := range []string{"", "http://localhost", "http://127.0.0.1.example.org", "http://192.0.2.1", "https://user@127.0.0.1", "file:///secret"} {
+		_, err := NewHTTPService(endpoint, "private-token")
+		require.ErrorContains(t, err, "HTTPS or literal loopback")
+		assert.NotContains(t, err.Error(), "private-token")
+	}
+	for _, endpoint := range []string{"https://example.org", "http://[::1]:8000", "http://127.0.0.2:8080"} {
+		_, err := NewHTTPService(endpoint, "token")
+		require.NoError(t, err)
+	}
+	for _, token := range []string{"", " ", "line1\nline2"} {
+		_, err := NewHTTPService("https://example.org", token)
+		require.ErrorContains(t, err, "token_file")
+	}
 }
 
 func TestServiceWireLimitsAndErrors(t *testing.T) {

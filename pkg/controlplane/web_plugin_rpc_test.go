@@ -17,7 +17,7 @@ import (
 )
 
 func TestWebPluginServiceAdmission(t *testing.T) {
-	t.Setenv("KODELET_ALLOW_WEB_PLUGIN_SERVICES", "")
+	t.Setenv("KODELET_ALLOW_WEB_PLUGIN_SERVICES", "1") // Legacy environment settings cannot enable services.
 	server := newWebPluginTestServer(t, &ServerConfig{AuthToken: "admin"})
 	install := func(check func(*http.Request), status int) {
 		t.Helper()
@@ -31,7 +31,7 @@ func TestWebPluginServiceAdmission(t *testing.T) {
 		servePluginRequest(t, server, r, status)
 	}
 	install(nil, http.StatusForbidden)
-	t.Setenv("KODELET_ALLOW_WEB_PLUGIN_SERVICES", "1")
+	server.config.WebPluginServicesEnabled = true
 	install(func(r *http.Request) {
 		r.Header.Del("Authorization")
 		r.AddCookie(&http.Cookie{Name: webUIAuthCookieName, Value: "admin"})
@@ -51,15 +51,39 @@ func TestWebPluginServiceAdmission(t *testing.T) {
 	assert.Contains(t, public, `"service":true`)
 	assert.NotContains(t, public, "example-program")
 	assert.NotContains(t, public, "private-argument")
-	t.Setenv("KODELET_ALLOW_WEB_PLUGIN_SERVICES", "")
+	server.config.WebPluginServicesEnabled = false
+	assert.JSONEq(t, `{"plugins":[]}`, list())
+}
+
+func TestWebPluginHTTPRequiresConfiguredEndpoint(t *testing.T) {
+	s := newWebPluginTestServer(t, &ServerConfig{AuthToken: "admin", WebPluginServicesEnabled: true})
+	install := func(status int) {
+		t.Helper()
+		body := `{"trust":true,"trustService":true,"manifest":{"name":"notes","apiVersion":1,"service":{"transport":"http"}},"bundle":"Ly8="}`
+		r := httptest.NewRequest("POST", adminPluginAPI, strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Authorization", "Bearer admin")
+		servePluginRequest(t, s, r, status)
+	}
+	install(http.StatusBadRequest)
+	endpoint, err := webplugins.NewHTTPService("https://example.org", "service-only")
+	require.NoError(t, err)
+	s.webPluginServices.HTTP = map[string]webplugins.HTTPService{"notes": endpoint}
+	install(http.StatusOK)
+	list := func() string {
+		r := httptest.NewRequest("GET", pluginAPI, nil)
+		r.Header.Set("Authorization", "Bearer admin")
+		return servePluginRequest(t, s, r, http.StatusOK).Body.String()
+	}
+	public := list()
+	assert.Contains(t, public, `"service":true`)
+	assert.NotContains(t, public, "example.org")
+	assert.NotContains(t, public, "service-only")
+	s.webPluginServices.HTTP = nil
 	assert.JSONEq(t, `{"plugins":[]}`, list())
 }
 
 func TestWebPluginServiceCalls(t *testing.T) {
-	t.Setenv("KODELET_ALLOW_WEB_PLUGIN_SERVICES", "1")
-	s := newWebPluginTestServer(t, &ServerConfig{WebAuthMode: WebAuthModeOIDC})
-	project, err := s.projects.Create(t.Context(), projects.CreateRequest{Settings: projects.Settings{Name: "Sky"}})
-	require.NoError(t, err)
 	var calls atomic.Int32
 	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
@@ -85,8 +109,15 @@ func TestWebPluginServiceCalls(t *testing.T) {
 		}
 	}))
 	t.Cleanup(service.Close)
-	t.Setenv("KODELET_WEB_SERVICE_ECHO_URL", service.URL)
-	t.Setenv("KODELET_WEB_SERVICE_ECHO_TOKEN", "plugin-only")
+	endpoint, err := webplugins.NewHTTPService(service.URL, "plugin-only")
+	require.NoError(t, err)
+	s := newWebPluginTestServer(t, &ServerConfig{
+		WebAuthMode:              WebAuthModeOIDC,
+		WebPluginServicesEnabled: true,
+		WebPluginHTTP:            map[string]webplugins.HTTPService{"echo": endpoint},
+	})
+	project, err := s.projects.Create(t.Context(), projects.CreateRequest{Settings: projects.Settings{Name: "Sky"}})
+	require.NoError(t, err)
 	install := webplugins.InstallRequest{
 		Manifest: webplugins.Manifest{Name: "echo", APIVersion: 1, Service: &webplugins.ServiceConfig{Transport: "http"}},
 		Bundle:   []byte("// demo"), Trust: true, TrustService: true,
@@ -114,6 +145,9 @@ func TestWebPluginServiceCalls(t *testing.T) {
 		return servePluginRequest(t, s, r, status).Body.String()
 	}
 	const body = `{"method":"whoami"}`
+	s.config.WebPluginServicesEnabled = false
+	call("anne", body, http.StatusForbidden)
+	s.config.WebPluginServicesEnabled = true
 	call("", body, http.StatusUnauthorized)
 	call("missing-csrf", body, http.StatusForbidden)
 	call("cross-origin", body, http.StatusForbidden)

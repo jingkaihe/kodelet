@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
-	"os"
 	"strings"
 
 	"github.com/pkg/errors"
@@ -32,20 +31,34 @@ func validServiceURL(u *url.URL) bool {
 	return u.Scheme == "http" && err == nil && addr.Zone() == "" && addr.IsLoopback()
 }
 
-func serviceHTTP(ctx context.Context, name string, request []byte) ([]byte, error) {
-	prefix := "KODELET_WEB_SERVICE_" + strings.ToUpper(strings.ReplaceAll(name, "-", "_"))
-	endpoint := os.Getenv(prefix + "_URL")
-	token := strings.TrimSpace(os.Getenv(prefix + "_TOKEN"))
-	if endpoint == "" || token == "" {
-		return nil, errors.Errorf("%s_URL and %s_TOKEN are required", prefix, prefix)
+// HTTPService is resolved from trusted daemon settings, never the plugin manifest.
+type HTTPService struct {
+	endpoint string
+	token    string
+}
+
+func NewHTTPService(endpoint, token string) (HTTPService, error) {
+	u, err := url.Parse(endpoint)
+	if err != nil || !validServiceURL(u) {
+		return HTTPService{}, errors.New("url must use HTTPS or literal loopback HTTP")
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(request))
-	if err != nil || !validServiceURL(req.URL) {
-		return nil, errors.Errorf("%s_URL must use HTTPS or loopback HTTP", prefix)
+	if token == "" || strings.IndexFunc(token, func(r rune) bool { return r < 0x21 || r > 0x7e }) >= 0 {
+		return HTTPService{}, errors.New("token_file must contain a single bearer token")
+	}
+	return HTTPService{endpoint: endpoint, token: token}, nil
+}
+
+func (s HTTPService) call(ctx context.Context, request []byte) ([]byte, error) {
+	if s.endpoint == "" {
+		return nil, ErrNotFound
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.endpoint, bytes.NewReader(request))
+	if err != nil {
+		return nil, errors.New("invalid web plugin service HTTP request")
 	}
 	req.GetBody = nil
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Authorization", "Bearer "+s.token)
 	resp, err := serviceTransport.RoundTrip(req)
 	if err != nil {
 		// Neither the configured endpoint nor the token is browser-facing.

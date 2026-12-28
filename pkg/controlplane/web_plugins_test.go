@@ -30,7 +30,11 @@ func pluginUpload(name, bundle string) string {
 func newWebPluginTestServer(t *testing.T, config *ServerConfig) *Server {
 	t.Helper()
 	t.Setenv("KODELET_BASE_PATH", t.TempDir())
-	server := &Server{router: mux.NewRouter(), config: config}
+	server := &Server{
+		router:            mux.NewRouter(),
+		config:            config,
+		webPluginServices: webplugins.Services{HTTP: config.WebPluginHTTP},
+	}
 	if config.WebAuthMode == WebAuthModeOIDC {
 		server.authStore, _ = newAuthStoreTest(t)
 		server.projects = projects.NewStore(server.authStore.db)

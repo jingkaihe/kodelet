@@ -33,7 +33,7 @@ func newWebPluginCommand() *cobra.Command {
 Review the bundle before passing --trust. It runs unsandboxed on every user's page and can read data and act with that user's signed-in privileges, including an admin's. Installing the same name replaces and enables it.
 
 If plugin.json declares a service, review it separately and also pass --trust-service. A stdio command runs unsandboxed as the daemon user. An exact server.mjs argument uploads that self-contained script (up to 4 MiB). HTTP service endpoints and tokens are configured only on the daemon.
-Service installs require an admin bearer token, authenticated web mode and KODELET_ALLOW_WEB_PLUGIN_SERVICES=1 on the daemon.`,
+Service installs require an admin bearer token, authenticated web mode and serve.web_plugin_services.enabled: true on the daemon.`,
 		Args: cobra.ExactArgs(1),
 		RunE: runWebPluginCommand,
 	}

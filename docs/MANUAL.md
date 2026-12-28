@@ -305,7 +305,15 @@ kodelet web-plugin disable token-budget
 
 Use `--server` to target another daemon. Reinstall the same name to update or re-enable it. Reload after changes: disabling doesn't unload JavaScript in open tabs. If the UI breaks, open `/?safe-mode=1` to skip plugins on that page. Saved chat instructions and permissions still apply.
 
-[Plugin services](web-plugins/README.md#add-a-plugin-service) are off by default. They can run commands **as the daemon OS user** or call an external server. To opt in, start a token- or OIDC-authenticated daemon with `KODELET_ALLOW_WEB_PLUGIN_SERVICES=1` and install the reviewed bundle with `--trust --trust-service`. Safe mode doesn't stop services; disabling the plugin blocks calls without deleting its data.
+[Plugin services](web-plugins/README.md#add-a-plugin-service) are off by default. They can run commands **as the daemon OS user** or call an [external HTTP service](web-plugins/README.md#external-http-service). To opt in, add this to the trusted daemon configuration and restart with token or OIDC web authentication:
+
+```yaml
+serve:
+  web_plugin_services:
+    enabled: true
+```
+
+Install each reviewed service with `--trust --trust-service` and an administrator bearer credential. Safe mode doesn't stop services; disabling the plugin blocks calls without deleting its data.
 
 #### Web UI authentication
 

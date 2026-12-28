@@ -39,6 +39,8 @@ func (e *RPCError) Error() string { return e.Message }
 
 // Services supervises the daemon's plugin services. Its zero value is ready to use.
 type Services struct {
+	HTTP map[string]HTTPService
+
 	mu     sync.Mutex
 	closed bool
 	slots  map[string]*serviceSlot
@@ -180,7 +182,7 @@ func (s *Services) Call(ctx context.Context, store *Store, name, digest string, 
 		}
 		reply, err = slot.child.exchange(ctx, request)
 	case "http":
-		reply, err = serviceHTTP(ctx, name, request)
+		reply, err = s.HTTP[name].call(ctx, request)
 	default:
 		return nil, errors.New("unsupported web plugin service transport")
 	}

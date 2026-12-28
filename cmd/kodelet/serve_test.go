@@ -39,6 +39,38 @@ func TestServeBrowserPolicyIsOptIn(t *testing.T) {
 	assert.False(t, getServeConfigFromFlags(cmd).BrowserEnabled, "explicit flag overrides trusted configuration")
 }
 
+func TestServeWebPluginServices(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "plugin-token")
+	require.NoError(t, os.WriteFile(path, []byte("service-only\n"), 0o600))
+	setTrustedServeConfigForTest(t, map[string]any{
+		"embedded_runner": false,
+		"web_plugin_services": map[string]any{
+			"enabled": true,
+			"http": map[string]any{
+				"my-bots": map[string]any{"url": "https://example.org/rpc", "token_file": path},
+			},
+		},
+	})
+	config := getServeConfigFromFlags(newServeCommandForTest())
+	server, err := buildControlPlaneServerConfig(config)
+	require.NoError(t, err)
+	assert.True(t, server.WebPluginServicesEnabled)
+	assert.Contains(t, server.WebPluginHTTP, "my-bots")
+	config.WebAuthMode = controlplane.WebAuthModeNone
+	_, err = buildControlPlaneServerConfig(config)
+	require.ErrorContains(t, err, "requires token or OIDC")
+	config.WebAuthMode = controlplane.WebAuthModeToken
+	require.NoError(t, os.Chmod(path, 0o640))
+	_, err = buildControlPlaneServerConfig(config)
+	require.ErrorContains(t, err, "serve.web_plugin_services.http.my-bots.token_file")
+	assert.NotContains(t, err.Error(), "service-only")
+	config.WebPluginServices.Enabled = false
+	server, err = buildControlPlaneServerConfig(config)
+	require.NoError(t, err)
+	assert.False(t, server.WebPluginServicesEnabled)
+	assert.Empty(t, server.WebPluginHTTP)
+}
+
 func TestValidateServeConfig(t *testing.T) {
 	tests := []struct {
 		name          string
@@ -591,7 +623,7 @@ func TestLoadOIDCClientSecret(t *testing.T) {
 	t.Run("trims file contents", func(t *testing.T) {
 		path := writeOIDCSecretFile(t, "  super-secret\n")
 
-		secret, err := loadOIDCClientSecret(path)
+		secret, err := loadSecretFile(path, "OIDC client secret file")
 		require.NoError(t, err)
 		assert.Equal(t, "super-secret", secret)
 	})
@@ -599,7 +631,7 @@ func TestLoadOIDCClientSecret(t *testing.T) {
 	t.Run("rejects empty file", func(t *testing.T) {
 		path := writeOIDCSecretFile(t, " \n\t")
 
-		secret, err := loadOIDCClientSecret(path)
+		secret, err := loadSecretFile(path, "OIDC client secret file")
 		assert.Empty(t, secret)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "is empty")
@@ -608,7 +640,7 @@ func TestLoadOIDCClientSecret(t *testing.T) {
 	t.Run("rejects unreadable file", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "missing-secret")
 
-		secret, err := loadOIDCClientSecret(path)
+		secret, err := loadSecretFile(path, "OIDC client secret file")
 		assert.Empty(t, secret)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "failed to read OIDC client secret file")
@@ -619,7 +651,7 @@ func TestLoadOIDCClientSecret(t *testing.T) {
 		path := writeOIDCSecretFile(t, "super-secret")
 		require.NoError(t, os.Chmod(path, 0o640))
 
-		_, err := loadOIDCClientSecret(path)
+		_, err := loadSecretFile(path, "OIDC client secret file")
 		require.ErrorContains(t, err, "must not be accessible by group or other users")
 	})
 }
@@ -1102,6 +1134,14 @@ func TestGetServeConfigFromFlags_RejectsInvalidTrustedYAML(t *testing.T) {
 			name: "scalar CORS origins",
 			config: map[string]any{
 				"cors_origins": "https://app.example.com",
+			},
+		},
+		{
+			name: "direct web plugin token",
+			config: map[string]any{
+				"web_plugin_services": map[string]any{
+					"http": map[string]any{"notes": map[string]any{"token": "must-not-be-accepted"}},
+				},
 			},
 		},
 		{

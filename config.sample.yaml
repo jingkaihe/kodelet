@@ -67,6 +67,14 @@ log_format: "json"
 #   embedded_runner: true
 #   # Browser UI/tools for terminal/admin users; runner needs browser.executable.
 #   browser_enabled: false
+#   # Trusted plugin services (off by default). Local services need only enabled: true.
+#   web_plugin_services:
+#     enabled: false
+#     # Optional external endpoints, keyed by exact plugin name.
+#     http:
+#       notebook:
+#         url: https://notebook.example.com/rpc
+#         token_file: /run/secrets/notebook-token # owner-only, e.g. 0600
 #   # runner_workspace: "/srv/workspaces"
 #   # Optional workspace overrides; otherwise inherits daemon settings.
 #   # runner_settings:

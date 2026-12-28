@@ -127,8 +127,18 @@ Use injected `z` for tool schemas. The runner must permit extensions. Callbacks 
 Use component state for open menus. Browser storage is local to an origin, not an identity or a cross-device database. For durable templates or saved replies, use a separately reviewed service. The plugin owns its schema, migrations and backups.
 
 - **Local:** add `"service":{"transport":"stdio","command":"node","args":["server.mjs"]}` to the manifest. The exact `server.mjs` argument uploads that separate bundle (≤4 MiB). It runs as the daemon OS user. Use `kodelet/service` only there; reserve stdout for JSON-RPC and log to stderr.
-- **HTTP:** use `"service":{"transport":"http"}`. For `draft-meter`, configure `KODELET_WEB_SERVICE_DRAFT_METER_URL` and `KODELET_WEB_SERVICE_DRAFT_METER_TOKEN` on the daemon. Authenticate the daemon before trusting forwarded context. Never ship secrets to the browser.
-- **Both:** enable `KODELET_ALLOW_WEB_PLUGIN_SERVICES=1` on a token- or OIDC-authenticated daemon. Install with an administrator bearer credential and both `--trust --trust-service`. Safe mode skips browser plugins; it doesn't stop services.
+- **HTTP:** use `"service":{"transport":"http"}`. Configure HTTPS or literal loopback HTTP under the exact plugin name. Authenticate the daemon before trusting forwarded context. Keep the token in a nonempty, owner-only regular file (e.g. `0600`), never in the browser.
+- **Both:** opt in via trusted daemon configuration, not project YAML. Restart with token or OIDC web authentication after changes, including token rotation. Install with an administrator bearer credential and `--trust --trust-service`. Safe mode skips browser plugins; it doesn't stop services.
+
+```yaml
+serve:
+  web_plugin_services:
+    enabled: true
+    http: # Omit this section for local services.
+      draft-meter:
+        url: https://example.com/rpc
+        token_file: /run/secrets/draft-meter
+```
 
 Call `await service.call('notes.add', { text }, { projectId, signal })`. Any chat user can call it without your UI. Validate input and authorize using daemon-provided `ctx.userId`, `ctx.roles` and `ctx.projectId`. A shared web token means one identity. With `sqlite()` (Node 22.13+), `db.scope(ctx).user` spans projects; `.project` is **per user per project**, not shared team storage.
 

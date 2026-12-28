@@ -27,6 +27,7 @@ import (
 	runnerclient "github.com/jingkaihe/kodelet/pkg/runner/client"
 	convtypes "github.com/jingkaihe/kodelet/pkg/types/conversations"
 	llmtypes "github.com/jingkaihe/kodelet/pkg/types/llm"
+	"github.com/jingkaihe/kodelet/pkg/webplugins"
 	"github.com/jingkaihe/kodelet/pkg/webui"
 	"github.com/pkg/errors"
 	"github.com/spf13/cobra"
@@ -60,6 +61,7 @@ type ServeConfig struct {
 	EmbeddedRunner       bool
 	BrowserEnabled       bool
 	Browser              browser.Config
+	WebPluginServices    webPluginServicesConfig
 	TerminalMaxSessions  int
 	RunnerWorkspace      string
 	RunnerSettings       map[string]any
@@ -84,6 +86,16 @@ type trustedServeConfig struct {
 	RunnerSettings  map[string]any          `mapstructure:"runner_settings"`
 	CORSOrigins     []string                `mapstructure:"cors_origins"`
 	OIDC            *trustedServeOIDCConfig `mapstructure:"oidc"`
+
+	WebPluginServices webPluginServicesConfig `mapstructure:"web_plugin_services"`
+}
+
+type webPluginServicesConfig struct {
+	Enabled bool `mapstructure:"enabled"`
+	HTTP    map[string]struct {
+		URL       string `mapstructure:"url"`
+		TokenFile string `mapstructure:"token_file"`
+	} `mapstructure:"http"`
 }
 
 type trustedServeOIDCConfig struct {
@@ -359,6 +371,7 @@ func applyTrustedServeConfig(config *ServeConfig) error {
 		config.RunnerWorkspace = strings.TrimSpace(*trusted.RunnerWorkspace)
 	}
 	config.RunnerSettings = trusted.RunnerSettings
+	config.WebPluginServices = trusted.WebPluginServices
 	if trusted.CORSOrigins != nil {
 		config.CORSOrigins = trusted.CORSOrigins
 	}
@@ -546,38 +559,61 @@ func resolveServeAuthModes(config *ServeConfig) (controlplane.WebAuthMode, contr
 	return webAuthMode, runnerAuthMode, nil
 }
 
-func loadOIDCClientSecret(path string) (string, error) {
+func loadSecretFile(path, label string) (string, error) {
 	path = strings.TrimSpace(path)
 	if path == "" {
-		return "", errors.New("OIDC client secret file path cannot be empty")
+		return "", errors.Errorf("%s path cannot be empty", label)
 	}
 	file, err := os.Open(path)
 	if err != nil {
-		return "", errors.Wrapf(err, "failed to read OIDC client secret file %q", path)
+		return "", errors.Wrapf(err, "failed to read %s %q", label, path)
 	}
 	defer file.Close()
 	info, err := file.Stat()
 	if err != nil {
-		return "", errors.Wrapf(err, "failed to inspect OIDC client secret file %q", path)
+		return "", errors.Wrapf(err, "failed to inspect %s %q", label, path)
 	}
 	if !info.Mode().IsRegular() {
-		return "", errors.Errorf("OIDC client secret file %q must be a regular file", path)
+		return "", errors.Errorf("%s %q must be a regular file", label, path)
 	}
 	if info.Mode().Perm()&0o077 != 0 {
-		return "", errors.Errorf("OIDC client secret file %q must not be accessible by group or other users", path)
+		return "", errors.Errorf("%s %q must not be accessible by group or other users", label, path)
 	}
 	contents, err := io.ReadAll(io.LimitReader(file, 64*1024+1))
 	if err != nil {
-		return "", errors.Wrapf(err, "failed to read OIDC client secret file %q", path)
+		return "", errors.Wrapf(err, "failed to read %s %q", label, path)
 	}
 	if len(contents) > 64*1024 {
-		return "", errors.Errorf("OIDC client secret file %q exceeds 65536 bytes", path)
+		return "", errors.Errorf("%s %q exceeds 65536 bytes", label, path)
 	}
-	clientSecret := strings.TrimSpace(string(contents))
-	if clientSecret == "" {
-		return "", errors.Errorf("OIDC client secret file %q is empty", path)
+	secret := strings.TrimSpace(string(contents))
+	if secret == "" {
+		return "", errors.Errorf("%s %q is empty", label, path)
 	}
-	return clientSecret, nil
+	return secret, nil
+}
+
+func (c webPluginServicesConfig) loadHTTP() (map[string]webplugins.HTTPService, error) {
+	services := make(map[string]webplugins.HTTPService)
+	if !c.Enabled {
+		return services, nil
+	}
+	for name, entry := range c.HTTP {
+		key := "serve.web_plugin_services.http." + name
+		if err := webplugins.ValidateName(name); err != nil {
+			return nil, errors.Wrap(err, key)
+		}
+		token, err := loadSecretFile(entry.TokenFile, key+".token_file")
+		if err != nil {
+			return nil, err
+		}
+		service, err := webplugins.NewHTTPService(strings.TrimSpace(entry.URL), token)
+		if err != nil {
+			return nil, errors.Wrap(err, key)
+		}
+		services[name] = service
+	}
+	return services, nil
 }
 
 func buildControlPlaneServerConfig(config *ServeConfig) (*controlplane.ServerConfig, error) {
@@ -613,12 +649,16 @@ func buildControlPlaneServerConfig(config *ServeConfig) (*controlplane.ServerCon
 	var oidcConfig controlplane.OIDCConfig
 	if webAuthMode == controlplane.WebAuthModeOIDC {
 		oidcConfig = config.OIDC
-		oidcConfig.ClientSecret, err = loadOIDCClientSecret(config.OIDCClientSecretFile)
+		oidcConfig.ClientSecret, err = loadSecretFile(config.OIDCClientSecretFile, "OIDC client secret file")
 		if err != nil {
 			return nil, err
 		}
 	}
 
+	httpServices, err := config.WebPluginServices.loadHTTP()
+	if err != nil {
+		return nil, err
+	}
 	serverConfig := &controlplane.ServerConfig{
 		Host:            config.Host,
 		Port:            config.Port,
@@ -632,6 +672,9 @@ func buildControlPlaneServerConfig(config *ServeConfig) (*controlplane.ServerCon
 		BrowserEnabled:  config.BrowserEnabled,
 		OIDC:            oidcConfig,
 		CORSOrigins:     config.CORSOrigins,
+
+		WebPluginServicesEnabled: config.WebPluginServices.Enabled,
+		WebPluginHTTP:            httpServices,
 	}
 	if webAuthMode == controlplane.WebAuthModeOIDC && localServerHost(config.Host) != "" {
 		// Same-host clients manage the daemon without an OIDC browser login.

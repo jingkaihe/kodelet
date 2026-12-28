@@ -33,7 +33,12 @@ func (s *Server) setupWebPluginRoutes(api *mux.Router) {
 }
 
 func (s *Server) webPluginServicesAllowed() bool {
-	return os.Getenv("KODELET_ALLOW_WEB_PLUGIN_SERVICES") == "1" && s.config.resolvedWebAuthMode() != WebAuthModeNone
+	return s.config.WebPluginServicesEnabled && s.config.resolvedWebAuthMode() != WebAuthModeNone
+}
+
+func (s *Server) hasServiceEndpoint(m webplugins.Manifest) bool {
+	_, configured := s.webPluginServices.HTTP[m.Name]
+	return m.Service.Transport != "http" || configured
 }
 
 // RoleAdmin is already required. A browser session must not authorize a service install.
@@ -58,7 +63,7 @@ func (s *Server) listWebPlugins(admin bool) http.HandlerFunc {
 		servicesAllowed := s.webPluginServicesAllowed()
 		active := []webPluginDescriptor{}
 		for _, p := range installed {
-			if p.Enabled && (p.Service == nil || servicesAllowed) {
+			if p.Enabled && (p.Service == nil || servicesAllowed && s.hasServiceEndpoint(p.Manifest)) {
 				active = append(active, webPluginDescriptor{
 					Name: p.Name, APIVersion: p.APIVersion, Digest: p.Digest, Service: p.Service != nil,
 				})
@@ -122,11 +127,15 @@ func (s *Server) handleWebPluginChange(w http.ResponseWriter, r *http.Request) {
 		}
 		if request.Manifest.Service != nil {
 			if !s.webPluginServicesAllowed() {
-				s.writeErrorResponse(w, http.StatusForbidden, "plugin services require authenticated web access and KODELET_ALLOW_WEB_PLUGIN_SERVICES=1 on the daemon", nil)
+				s.writeErrorResponse(w, http.StatusForbidden, "plugin services require authenticated web access and serve.web_plugin_services.enabled: true on the daemon", nil)
 				return
 			}
 			if !serviceInstallAuthorized(r) {
 				s.writeErrorResponse(w, http.StatusForbidden, "install services with the CLI and an administrator bearer credential", nil)
+				return
+			}
+			if !s.hasServiceEndpoint(request.Manifest) {
+				s.writeErrorResponse(w, http.StatusBadRequest, "configure the plugin under serve.web_plugin_services.http before installing", nil)
 				return
 			}
 		}

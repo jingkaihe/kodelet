@@ -63,7 +63,19 @@ The daemon starts one process per plugin on first use, **with its own environmen
 
 ### External HTTP service
 
-Declare `"service":{"transport":"http"}`. Set `KODELET_WEB_SERVICE_NOTEBOOK_URL` and `KODELET_WEB_SERVICE_NOTEBOOK_TOKEN` on the daemon (uppercase the plugin name and replace dashes with underscores). Use HTTPS or literal loopback HTTP. Validate the bearer token before trusting context. The daemon sends JSON POSTs without redirects, environment proxies or browser cookies. Return JSON-RPC with HTTP 2xx even for application errors. You operate this server separately.
+Declare `"service":{"transport":"http"}`. Configure the endpoint under the exact plugin name in the trusted daemon configuration before installing. Local services such as Orbit don't need the `http` section.
+
+```yaml
+serve:
+  web_plugin_services:
+    enabled: true
+    http:
+      notebook:
+        url: https://notebook.example.com/rpc
+        token_file: /run/secrets/notebook-token
+```
+
+Use HTTPS or literal loopback HTTP. Store the bearer token in a nonempty, owner-only regular file (e.g. `0600`). Restart the daemon after changing settings or rotating the token. Validate the bearer token before trusting context. The daemon sends JSON POSTs without redirects, environment proxies or browser cookies. Return JSON-RPC with HTTP 2xx even for application errors.
 
 ### Wire format and authorization
 

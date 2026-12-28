@@ -229,6 +229,9 @@ type ServerConfig struct {
 	EmbeddedRunner  *EmbeddedRunnerConfig
 	InstanceID      string             // Identity of this process for local discovery.
 	LocalShutdown   context.CancelFunc // Set only by managed server hosts, including wildcard listeners.
+
+	WebPluginServicesEnabled bool
+	WebPluginHTTP            map[string]webplugins.HTTPService
 }
 
 // Validate validates the server configuration
@@ -272,6 +275,9 @@ func (c *ServerConfig) Validate() error {
 	}
 	if err := c.validateAuthModes(); err != nil {
 		return err
+	}
+	if c.WebPluginServicesEnabled && c.resolvedWebAuthMode() == WebAuthModeNone {
+		return errors.New("serve.web_plugin_services.enabled requires token or OIDC web authentication")
 	}
 
 	if _, err := normalizeConfiguredCORSOrigins(c.CORSOrigins); err != nil {
@@ -382,6 +388,7 @@ func NewServer(ctx context.Context, config *ServerConfig, frontendHandler Fronte
 		return nil, errors.Wrap(err, "failed to open image artifact storage")
 	}
 	s := &Server{
+		webPluginServices:   webplugins.Services{HTTP: config.WebPluginHTTP},
 		router:              mux.NewRouter(),
 		database:            database,
 		steer:               threadStorage.Steering,

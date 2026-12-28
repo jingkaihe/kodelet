@@ -354,6 +354,10 @@ serve:
   public_base_url: https://repo.example/images
   skip_auth: true
   auth_token: repo-secret
+  web_plugin_services:
+    enabled: true
+    http:
+      notebook: {url: https://repo.example, token_file: /repo/token}
   oidc:
     issuer: http://repo-issuer.example
 profile: null
@@ -391,6 +395,7 @@ extensions:
 	assert.Equal(t, "enrollment", viper.GetString("serve.runner_auth_mode"))
 	assert.False(t, viper.GetBool("serve.skip_auth"))
 	assert.Empty(t, viper.GetString("serve.auth_token"))
+	assert.Nil(t, viper.Get("serve.web_plugin_services"))
 	assert.Equal(t, "https://global-issuer.example", viper.GetString("serve.oidc.issuer"))
 	assert.Empty(t, viper.GetStringMap("extensions.tools"), "startup repository policy must not leak into other execution directories")
 }

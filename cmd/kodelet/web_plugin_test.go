@@ -132,7 +132,7 @@ func TestWebPluginCommandService(t *testing.T) {
 	})
 	help, err := run("install", "--help")
 	require.NoError(t, err)
-	for _, warning := range []string{"--trust-service", "KODELET_ALLOW_WEB_PLUGIN_SERVICES=1", "admin bearer token", "authenticated web mode"} {
+	for _, warning := range []string{"--trust-service", "serve.web_plugin_services.enabled: true", "admin bearer token", "authenticated web mode"} {
 		assert.Contains(t, help, warning)
 	}
 	_, err = run("install", "--trust-service", dir)
