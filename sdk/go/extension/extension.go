@@ -40,7 +40,8 @@ type Extension struct {
 	composerButtons []ComposerButton
 	shortcuts       []*registeredShortcut
 	handlers        []*registeredHandler
-	names           map[string]struct{}
+	toolByName      map[string]*registeredTool
+	commandByName   map[string]*registeredCommand
 
 	initHooks []func(context.Context, InitializeParams) error
 	initOnce  sync.Once
@@ -55,7 +56,6 @@ type registeredTool struct {
 
 type registeredCommand struct {
 	declaration CommandDeclaration
-	names       []string
 	execute     func(context.Context, json.RawMessage, *CommandContext) (CommandResult, error)
 }
 
@@ -74,7 +74,7 @@ type registeredHandler struct {
 
 // New creates an extension.
 func New(metadata Metadata) *Extension {
-	return &Extension{metadata: metadata, names: make(map[string]struct{})}
+	return &Extension{metadata: metadata, commandByName: make(map[string]*registeredCommand)}
 }
 
 // SetMetadata replaces the non-empty metadata fields.
@@ -158,9 +158,13 @@ func RegisterTool[In any](e *Extension, tool Tool[In]) {
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if slices.ContainsFunc(e.tools, func(existing *registeredTool) bool { return existing.declaration.Name == tool.Name }) {
+	if e.toolByName[tool.Name] != nil {
 		panic("extension: duplicate tool registration: " + tool.Name)
 	}
+	if e.toolByName == nil {
+		e.toolByName = make(map[string]*registeredTool)
+	}
+	e.toolByName[tool.Name] = registered
 	e.tools = append(e.tools, registered)
 }
 
@@ -175,7 +179,7 @@ func (e *Extension) RegisterToolCard(card ToolCard) {
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if !slices.ContainsFunc(e.tools, func(tool *registeredTool) bool { return tool.declaration.Name == card.Tool }) {
+	if e.toolByName[card.Tool] == nil {
 		panic("extension: tool card requires a tool registered by this extension: " + card.Tool)
 	}
 	if slices.ContainsFunc(e.toolCards, func(existing ToolCard) bool { return existing.Tool == card.Tool }) {
@@ -246,7 +250,6 @@ func RegisterCommand[In any](e *Extension, command Command[In]) {
 			Kind:         command.Kind,
 			TimeoutInSec: timeoutSeconds(command.Timeout),
 		},
-		names: names,
 		execute: func(ctx context.Context, raw json.RawMessage, cc *CommandContext) (CommandResult, error) {
 			if !jsonrpc.HasValue(raw) {
 				raw = json.RawMessage("{}")
@@ -267,12 +270,12 @@ func RegisterCommand[In any](e *Extension, command Command[In]) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	for _, name := range names {
-		if _, exists := e.names[name]; exists {
+		if e.commandByName[name] != nil {
 			panic("extension: duplicate command registration: " + name)
 		}
 	}
 	for _, name := range names {
-		e.names[name] = struct{}{}
+		e.commandByName[name] = registered
 	}
 	e.commands = append(e.commands, registered)
 }
@@ -301,7 +304,8 @@ func (e *Extension) RegisterComposerButton(button ComposerButton) {
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if !slices.ContainsFunc(e.commands, func(command *registeredCommand) bool { return command.names[0] == button.Command }) {
+	command := e.commandByName[button.Command]
+	if command == nil || normalizeCommandName(command.declaration.Name) != button.Command {
 		panic("extension: composer button requires a primary command registered by this extension: " + button.Command)
 	}
 	if slices.ContainsFunc(e.composerButtons, func(existing ComposerButton) bool { return existing.Command == button.Command }) {
@@ -531,11 +535,7 @@ func (e *Extension) subscriptions() []SubscriptionDeclaration {
 
 func (e *Extension) executeTool(ctx context.Context, env *callEnv, params executeToolParams) (ToolResult, error) {
 	e.mu.RLock()
-	index := slices.IndexFunc(e.tools, func(tool *registeredTool) bool { return tool.declaration.Name == params.Name })
-	var tool *registeredTool
-	if index >= 0 {
-		tool = e.tools[index]
-	}
+	tool := e.toolByName[params.Name]
 	e.mu.RUnlock()
 	if tool == nil {
 		return ToolResult{}, fmt.Errorf("unknown extension tool: %s", params.Name)
@@ -544,15 +544,8 @@ func (e *Extension) executeTool(ctx context.Context, env *callEnv, params execut
 }
 
 func (e *Extension) executeCommand(ctx context.Context, env *callEnv, params executeCommandParams) (CommandResult, error) {
-	name := normalizeCommandName(params.Name)
 	e.mu.RLock()
-	var command *registeredCommand
-	for _, candidate := range e.commands {
-		if slices.Contains(candidate.names, name) {
-			command = candidate
-			break
-		}
-	}
+	command := e.commandByName[normalizeCommandName(params.Name)]
 	e.mu.RUnlock()
 	if command == nil {
 		return CommandResult{}, fmt.Errorf("unknown extension command: %s", params.Name)

@@ -156,19 +156,13 @@ func (t *Tool) execute(ctx context.Context, parameters string, onUpdate tooltype
 	})
 	executionTime := time.Since(start)
 	if err != nil {
-		kind := "transport"
+		failure := t.resultFromExecution(ToolExecutionResult{Error: err.Error()}, executionTime)
+		failure.failureKind = "transport"
+		failure.failureOutcome = "unknown"
 		if execCtx.Err() != nil {
-			kind = "cancelled"
+			failure.failureKind = "cancelled"
 		}
-		return &ToolResult{
-			toolName:       t.name,
-			extensionID:    t.extensionID,
-			cardHTML:       t.cardHTML,
-			executionTime:  executionTime,
-			err:            err.Error(),
-			failureKind:    kind,
-			failureOutcome: "unknown",
-		}
+		return failure
 	}
 	return t.resultFromExecution(*result, executionTime)
 }
