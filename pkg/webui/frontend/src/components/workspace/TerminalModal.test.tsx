@@ -3,7 +3,14 @@ import type { ITerminalOptions } from 'ghostty-web';
 import type { ComponentProps } from 'react';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import foundationCSS from '../../styles/foundation.css?raw';
-import { initializeTheme, setTheme, THEME_STORAGE_KEY, THEMES } from '../../theme';
+import {
+  compileTheme,
+  initializeTheme,
+  setPluginThemes,
+  setTheme,
+  THEME_STORAGE_KEY,
+  THEMES,
+} from '../../theme';
 import TerminalModal from './TerminalModal';
 import {
   clearTerminalPopOutRecord,
@@ -261,17 +268,15 @@ describe('TerminalModal', () => {
     });
 
     it('replays the terminal for an override of the same base theme', async () => {
-      cleanupTheme();
-      cleanupTheme = initializeTheme(async () => [
-        {
-          id: 'forest',
+      setPluginThemes([
+        compileTheme({
+          name: 'forest',
           label: 'Forest',
           base: 'gruvbox-dark',
           colors: { background: '#1b2420', foreground: '#c1e1e0' },
           fonts: { mono: 'Menlo' },
-        },
+        }),
       ]);
-      await Promise.resolve();
       setTheme('gruvbox-dark');
       await openTerminal();
       act(() => setTheme('forest'));

@@ -14,7 +14,7 @@
           const saved = localStorage.getItem('kodelet.theme');
           if (['system', 'kodelet', 'kodelet-classic', 'gruvbox-dark'].includes(saved)) {
             preference = saved;
-          } else if (saved) {
+          } else if (saved && new URLSearchParams(location.search).get('safe-mode') !== '1') {
             const palette = JSON.parse(localStorage.getItem('kodelet.theme.palette'));
             if (palette?.id === saved && ['kodelet', 'kodelet-classic', 'gruvbox-dark'].includes(palette.base)
               && typeof palette.label === 'string' && typeof palette.background === 'string'

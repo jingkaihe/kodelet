@@ -288,16 +288,7 @@ The sidebar groups chats by project or working directory. Open a chat's **••
 
 #### Custom Web UI themes
 
-To change colors and local fonts without running code, save a theme on the daemon, reload the page and select it from the sidebar palette. Use `$KODELET_BASE_PATH/web-themes/` if you changed the base directory.
-
-```yaml
-# ~/.kodelet/web-themes/forest.yaml
-base: gruvbox-dark
-colors: { background: "#1b2420", accent: "#7fb069" }
-fonts: { body: Inter, mono: Menlo }
-```
-
-The terminal and project panels follow your selection. If the file doesn't appear, check the [theme options](web-plugins/README.md#theme-options) and the daemon log.
+Use **Choose theme** in the sidebar. The browser remembers your choice, and the terminal and project panels follow its palette. To add a theme, [register it with `theme()`](web-plugins/README.md#theme-options) in a trusted web plugin, install it and reload. Optional theme CSS applies only in chat while selected. Safe mode skips plugin themes without forgetting your choice.
 
 #### Trusted web plugins
 

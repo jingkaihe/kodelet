@@ -1,7 +1,13 @@
 import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { initializeTheme, setTheme, THEME_STORAGE_KEY } from '../theme';
+import {
+  compileTheme,
+  initializeTheme,
+  setPluginThemes,
+  setTheme,
+  THEME_STORAGE_KEY,
+} from '../theme';
 import ThemePicker from './ThemePicker';
 
 describe('ThemePicker', () => {
@@ -18,23 +24,21 @@ describe('ThemePicker', () => {
     delete document.documentElement.dataset.themePreference;
   });
 
-  it('updates an open picker when daemon palettes arrive', async () => {
-    cleanup();
+  it('updates an open picker when a plugin registers themes', async () => {
     const user = userEvent.setup();
-    let finish!: () => void;
-    const pending = new Promise<void>((resolve) => {
-      finish = resolve;
-    });
-    cleanup = initializeTheme(async () => {
-      await pending;
-      return [
-        { id: 'forest', label: 'Forest', base: 'gruvbox-dark', colors: { accent: '#7fb069' } },
-      ];
-    });
     render(<ThemePicker />);
     const trigger = screen.getByRole('button', { name: 'Choose theme' });
     await user.click(trigger);
-    await act(async () => finish());
+    act(() => {
+      setPluginThemes([
+        compileTheme({
+          name: 'forest',
+          label: 'Forest',
+          base: 'gruvbox-dark',
+          colors: { accent: '#7fb069' },
+        }),
+      ]);
+    });
     await user.click(screen.getByRole('menuitemradio', { name: 'Forest' }));
     expect(trigger).toHaveAttribute('title', 'Theme: Forest');
     expect(document.documentElement.style.getPropertyValue('--color-primary')).toBe('#7fb069');

@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import page from '../index.html?raw';
 import {
+  compileTheme,
   getTheme,
   initializeTheme,
+  setPluginThemes,
   setTheme,
   subscribeTheme,
   THEME_STORAGE_KEY,
@@ -38,6 +40,7 @@ describe('Web UI themes', () => {
 
   afterEach(() => {
     cleanup?.();
+    window.history.replaceState({}, '', '/');
     vi.restoreAllMocks();
     localStorage.removeItem('kodelet.theme.palette');
     meta.remove();
@@ -47,56 +50,102 @@ describe('Web UI themes', () => {
   });
 
   const forest = {
-    id: 'forest',
+    name: 'forest',
     label: 'Forest',
     base: 'gruvbox-dark',
     colors: { background: '#1b2420', accent: '#7fb069' },
     fonts: { body: 'Inter', mono: 'Menlo' },
+    css: ':root { --forest-art: trees; }',
   } as const;
 
-  it('paints a cached palette before JS loads, reconciles edits and resets a removed file', async () => {
-    cleanup = initializeTheme(async () => [forest]);
-    await Promise.resolve();
+  const bootstrap = new DOMParser().parseFromString(page, 'text/html').querySelector('script');
+  const firstPaint = new Function(bootstrap?.textContent ?? '');
+
+  it.each([
+    { name: 'system' },
+    { name: 'kodelet' },
+    { name: 'two words' },
+    { label: ' ' },
+    { colors: { accent: 'pink' } },
+    { fonts: { body: 'url(remote)' } },
+  ])('rejects invalid plugin theme options: %o', (overrides) => {
+    expect(() => compileTheme({ ...forest, ...overrides })).toThrow();
+  });
+
+  it('paints only the cached palette, reconciles edits and resets a removed theme', () => {
+    cleanup = initializeTheme();
+    setPluginThemes([compileTheme(forest)]);
     setTheme('forest');
+    expect(localStorage.getItem('kodelet.theme.palette')).not.toContain('--forest-art');
     cleanup();
     const root = document.documentElement;
     root.removeAttribute('style');
     root.dataset.theme = 'kodelet';
     meta.content = '';
-    // Execute the actual blocking script without the app or a daemon response.
-    const bootstrap = new DOMParser().parseFromString(page, 'text/html').querySelector('script');
-    expect(bootstrap?.textContent).toBeTruthy();
-    new Function(bootstrap?.textContent ?? '')();
+    firstPaint();
     expect(root.dataset.theme).toBe('gruvbox-dark');
     expect(root.dataset.themePreference).toBe('forest');
     expect(meta.content).toBe('#1b2420');
     expect(root.style.getPropertyValue('--kodelet-light-rgb')).toBe('27 36 32');
     expect(root.style.getPropertyValue('--kodelet-link')).toBe('#7fb069');
     expect(root.style.getPropertyValue('--font-body')).toContain('Inter');
-    cleanup = initializeTheme(async () => [{ ...forest, colors: { background: '#102030' } }]);
+    cleanup = initializeTheme();
     expect(getTheme()).toBe('forest');
     expect(meta.content).toBe('#1b2420');
-    await Promise.resolve();
+    expect(document.head.textContent).not.toContain('--forest-art');
+    setPluginThemes([compileTheme({ ...forest, colors: { background: '#102030' } })]);
     expect(meta.content).toBe('#102030');
     expect(root.style.getPropertyValue('--kodelet-link')).toBe('');
-    cleanup();
-    cleanup = initializeTheme(async () => []);
-    await Promise.resolve();
+    expect(document.head.textContent).toContain('--forest-art');
+    setPluginThemes([]);
     expect(getTheme()).toBe('system');
+    expect(document.head.textContent).not.toContain('--forest-art');
     expect(root.style.getPropertyValue('--font-body')).toBe('');
     expect(localStorage.getItem('kodelet.theme.palette')).toBeNull();
   });
 
-  it('accepts a saved choice without its cache but does not race a newer choice', async () => {
+  it('skips the saved plugin palette in safe mode without forgetting it', () => {
+    cleanup = initializeTheme();
+    setPluginThemes([compileTheme(forest)]);
+    setTheme('forest');
+    cleanup();
+    window.history.replaceState({}, '', '/?safe-mode=1');
+    document.documentElement.removeAttribute('style');
+    firstPaint();
+    expect(getTheme()).toBe('system');
+    expect(document.documentElement.style.getPropertyValue('--font-body')).toBe('');
+    cleanup = initializeTheme();
+    expect(getTheme()).toBe('system');
+    expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('forest');
+    expect(localStorage.getItem('kodelet.theme.palette')).toContain('Inter');
+  });
+
+  it('syncs the palette but never loads stylesheets from storage in a standalone window', () => {
+    cleanup = initializeTheme();
+    const { palette, css } = compileTheme(forest);
+    localStorage.setItem('kodelet.theme.palette', JSON.stringify({ ...palette, css }));
+    window.dispatchEvent(
+      new StorageEvent('storage', {
+        storageArea: localStorage,
+        key: THEME_STORAGE_KEY,
+        newValue: 'forest',
+      })
+    );
+    expect(getTheme()).toBe('forest');
+    expect(meta.content).toBe('#1b2420');
+    expect(document.head.textContent).not.toContain('--forest-art');
+  });
+
+  it('accepts a saved choice without its cache but does not race a newer choice', () => {
     localStorage.setItem(THEME_STORAGE_KEY, 'forest');
     localStorage.setItem('kodelet.theme.palette', '{');
-    cleanup = initializeTheme(async () => [forest]);
-    await Promise.resolve();
+    cleanup = initializeTheme();
+    setPluginThemes([compileTheme(forest)]);
     expect(getTheme()).toBe('forest');
     cleanup();
-    cleanup = initializeTheme(async () => [forest]);
+    cleanup = initializeTheme();
     setTheme('kodelet');
-    await Promise.resolve();
+    setPluginThemes([compileTheme(forest)]);
     expect(getTheme()).toBe('kodelet');
     expect(document.documentElement.style.getPropertyValue('--kodelet-light-rgb')).toBe('');
   });

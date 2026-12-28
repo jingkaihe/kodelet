@@ -120,6 +120,33 @@ export type SlotProps<K extends SlotName> = {
   BuiltIn: React.ComponentType;
 };
 
+export interface PluginTheme {
+  name: string;
+  label: string;
+  base: 'kodelet' | 'gruvbox-dark' | 'kodelet-classic';
+  colors?: Partial<
+    Record<
+      | 'background'
+      | 'surface'
+      | 'foreground'
+      | 'accent'
+      | 'onAccent'
+      | 'muted'
+      | 'link'
+      | 'success'
+      | 'warning'
+      | 'error'
+      | 'elevated'
+      | 'border'
+      | 'selection',
+      string
+    >
+  >;
+  fonts?: Partial<Record<'body' | 'heading' | 'mono', string>>;
+  /** Applied only while this theme is selected in chat. Never cached with the palette. */
+  css?: string;
+}
+
 export interface WebPluginAPI {
   apiVersion: 1;
   /** Shares the host's authenticated browser transport, not its active conversation. */
@@ -129,6 +156,7 @@ export interface WebPluginAPI {
   defineExtension: typeof defineExtension;
   z: typeof z;
   React: typeof React;
+  theme: (definition: PluginTheme) => void;
   replace: <K extends SlotName>(name: K, component: React.ComponentType<SlotProps<K>>) => void;
 }
 

@@ -1,3 +1,5 @@
+import type { PluginTheme } from './plugins/api';
+
 export const THEMES = [
   {
     id: 'kodelet',
@@ -22,22 +24,13 @@ export const THEMES = [
   },
 ] as const;
 
-type Base = (typeof THEMES)[number]['id'];
-export interface WebTheme {
-  id: string;
-  label: string;
-  base: Base;
-  colors?: Record<string, string>;
-  fonts?: Partial<Record<'body' | 'heading' | 'mono', string>>;
-}
-
 interface Palette {
   id: string;
   label: string;
   background: string;
   surface: string;
   foreground: string;
-  base?: Base;
+  base?: PluginTheme['base'];
   variables?: Record<string, string>;
 }
 
@@ -46,45 +39,93 @@ const PALETTE_KEY = 'kodelet.theme.palette';
 const THEME_CHANGE_EVENT = 'kodelet:theme-change';
 const SYSTEM_DARK_QUERY = '(prefers-color-scheme: dark)';
 const system = { id: 'system', label: 'System' } as const;
-let options: (Palette | typeof system)[] = [system, ...THEMES];
+const builtins: (Palette | typeof system)[] = [system, ...THEMES];
+let options = builtins;
+let plugins: RegisteredTheme[] | undefined;
+let stylesheet: HTMLStyleElement | undefined;
+let preference: string | null = null;
 let active: Palette = THEMES[0];
 
-// Some utilities use individual RGB channels for translucent colors. Keep
-// these and DaisyUI's solid colors in step with the panel and terminal tokens.
-function palette({ id, label, base, colors = {}, fonts = {} }: WebTheme): Palette {
-  const parent = THEMES.find((theme) => theme.id === base) ?? THEMES[0];
+export interface RegisteredTheme {
+  palette: Palette;
+  css?: string;
+}
+
+// Translucent utilities need RGB channels alongside the solid UI and terminal colors.
+const colorTokens: Record<string, string[]> = {
+  background: ['color-base-100', 'kodelet-light-rgb'],
+  surface: ['color-base-200', 'kodelet-surface'],
+  foreground: ['color-base-content', 'kodelet-dark-rgb', 'sidebar-surface-ink', 'tui-text'],
+  accent: ['color-primary', 'kodelet-orange-rgb'],
+  onAccent: ['color-primary-content', 'kodelet-on-accent'],
+  link: ['kodelet-link'],
+  muted: ['kodelet-muted', 'tui-muted'],
+  elevated: ['kodelet-elevated'],
+  border: ['kodelet-mid-gray-rgb', 'sidebar-stroke-strong'],
+  selection: ['kodelet-light-gray-rgb'],
+  success: ['kodelet-success', 'tui-green'],
+  warning: ['kodelet-warning', 'tui-yellow'],
+  error: ['kodelet-error', 'tui-red', 'color-error'],
+};
+const fontFallbacks: Record<string, string> = {
+  mono: 'ui-monospace, monospace',
+  body: 'Georgia, serif',
+  heading: 'system-ui, sans-serif',
+};
+
+export function compileTheme({
+  name: id,
+  label,
+  base,
+  colors = {},
+  fonts = {},
+  css,
+}: PluginTheme): RegisteredTheme {
+  const parent = THEMES.find((theme) => theme.id === base);
+  if (
+    typeof id !== 'string' ||
+    !/^[a-z][a-z0-9-]{0,63}$/.test(id) ||
+    builtins.some((theme) => theme.id === id)
+  ) {
+    throw new Error(`Invalid or reserved theme name: ${id}`);
+  }
+  if (
+    !parent ||
+    typeof label !== 'string' ||
+    !label.trim() ||
+    /[\r\n]/.test(label) ||
+    label.length > 60 ||
+    (css !== undefined && typeof css !== 'string')
+  ) {
+    throw new Error(`Invalid base, label or stylesheet for theme ${id}`);
+  }
   const variables: Record<string, string> = {};
-  function color(value: string | undefined, ...names: string[]) {
-    if (!value) return;
-    for (const name of names) {
+  for (const [key, value] of Object.entries(colors)) {
+    if (
+      !Object.hasOwn(colorTokens, key) ||
+      typeof value !== 'string' ||
+      !/^#[0-9a-f]{6}$/i.test(value)
+    ) {
+      throw new Error(`Invalid theme color: ${key}`);
+    }
+    for (const name of colorTokens[key]) {
       variables[`--${name}`] = name.endsWith('-rgb')
         ? [1, 3, 5].map((offset) => Number.parseInt(value.slice(offset, offset + 2), 16)).join(' ')
         : value;
     }
   }
-  color(colors.background, 'color-base-100', 'kodelet-light-rgb');
-  color(colors.surface, 'color-base-200', 'kodelet-surface');
-  color(
-    colors.foreground,
-    'color-base-content',
-    'kodelet-dark-rgb',
-    'sidebar-surface-ink',
-    'tui-text'
-  );
-  color(colors.accent, 'color-primary', 'kodelet-orange-rgb');
-  color(colors.onAccent, 'color-primary-content', 'kodelet-on-accent');
-  color(colors.link ?? colors.accent, 'kodelet-link');
-  color(colors.muted, 'kodelet-muted', 'tui-muted');
-  color(colors.elevated, 'kodelet-elevated');
-  color(colors.border, 'kodelet-mid-gray-rgb', 'sidebar-stroke-strong');
-  color(colors.selection, 'kodelet-light-gray-rgb');
-  color(colors.success, 'kodelet-success', 'tui-green');
-  color(colors.warning, 'kodelet-warning', 'tui-yellow');
-  color(colors.error, 'kodelet-error', 'tui-red', 'color-error');
-  if (fonts.mono) variables['--font-mono'] = `"${fonts.mono}", ui-monospace, monospace`;
-  if (fonts.body) variables['--font-body'] = `"${fonts.body}", Georgia, serif`;
-  if (fonts.heading) variables['--font-heading'] = `"${fonts.heading}", system-ui, sans-serif`;
-  return {
+  if (colors.accent && !colors.link) variables['--kodelet-link'] = colors.accent;
+  for (const [key, family] of Object.entries(fonts)) {
+    if (
+      !Object.hasOwn(fontFallbacks, key) ||
+      typeof family !== 'string' ||
+      !/^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,79}$/u.test(family)
+    ) {
+      throw new Error(`Invalid theme font: ${key}`);
+    }
+    variables[`--font-${key}`] = `"${family}", ${fontFallbacks[key]}`;
+  }
+  const palette = {
     id,
     label,
     base,
@@ -93,6 +134,7 @@ function palette({ id, label, base, colors = {}, fonts = {} }: WebTheme): Palett
     surface: colors.surface ?? parent.surface,
     foreground: colors.foreground ?? parent.foreground,
   };
+  return { palette, css };
 }
 
 export const getThemeOptions = () => options;
@@ -113,16 +155,25 @@ function applyTheme(id?: string | null) {
   root.dataset.theme = active.base ?? active.id;
   for (const [name, value] of Object.entries(active.variables ?? {}))
     root.style.setProperty(name, value);
+  stylesheet?.remove();
+  stylesheet = undefined;
+  const css = plugins?.find(({ palette }) => palette === active)?.css;
+  if (css) {
+    stylesheet = document.createElement('style');
+    stylesheet.textContent = css;
+    document.head.append(stylesheet);
+  }
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', active.background);
   window.dispatchEvent(new Event(THEME_CHANGE_EVENT));
 }
 
 export const setTheme = (id: string) => {
   applyTheme(id);
+  preference = getTheme();
   try {
     if (active.base) localStorage.setItem(PALETTE_KEY, JSON.stringify(active));
     else localStorage.removeItem(PALETTE_KEY);
-    localStorage.setItem(THEME_STORAGE_KEY, getTheme());
+    localStorage.setItem(THEME_STORAGE_KEY, preference);
   } catch {
     // A blocked/full storage area must not prevent changing the current tab.
   }
@@ -160,50 +211,51 @@ function cachedPalette(storage: Storage, id: string | null) {
   }
 }
 
-export const initializeTheme = (load?: () => Promise<WebTheme[]>) => {
-  let saved: string | null = null;
+export function setPluginThemes(themes: RegisteredTheme[]) {
+  plugins = themes;
+  options = [...builtins, ...themes.map(({ palette }) => palette)];
+  // Refresh a changed palette or clear a removed one, respecting picks made during activation.
+  if (preference && !builtins.some(({ id }) => id === preference)) setTheme(preference);
+  else applyTheme(preference);
+  return () => {
+    plugins = undefined;
+    options = active.base ? [...builtins, active] : builtins;
+    applyTheme(preference);
+  };
+}
+
+export const isSafeMode = () =>
+  new URLSearchParams(window.location.search).get('safe-mode') === '1';
+
+export const initializeTheme = () => {
+  const safeMode = isSafeMode();
   let storage: Storage | undefined;
-  options = [system, ...THEMES];
+  plugins = undefined;
+  preference = null;
   try {
     storage = window.localStorage;
-    saved = storage.getItem(THEME_STORAGE_KEY);
-    const cached = cachedPalette(storage, saved);
-    if (cached) options.push(cached);
+    preference = storage.getItem(THEME_STORAGE_KEY);
   } catch {
-    // Use the default when browser storage is unavailable.
+    // Browser storage is optional.
   }
-  applyTheme(saved);
-
-  let disposed = false;
-  if (load) {
-    void load()
-      .then((themes) => {
-        if (disposed) return;
-        options = [system, ...THEMES, ...themes.map(palette)];
-        // Reconcile removed/changed files, without overwriting a choice made
-        // while the request was in flight or resetting a blocked-storage tab.
-        const id = getTheme();
-        if (active.base) {
-          setTheme(id);
-        } else if (
-          id === 'system' &&
-          saved &&
-          storage?.getItem(THEME_STORAGE_KEY) === saved &&
-          themes.some((theme) => theme.id === saved)
-        ) {
-          setTheme(saved);
-        } else {
-          window.dispatchEvent(new Event(THEME_CHANGE_EVENT));
-        }
-      })
-      .catch(() => {
-        /* Keep the cached palette if the daemon cannot be reached. */
-      });
-  }
-  const onStorage = (event: StorageEvent) => {
-    if (event.storageArea === storage && (event.key === THEME_STORAGE_KEY || event.key === null)) {
-      applyTheme(event.newValue);
+  const restore = () => {
+    if (!plugins) {
+      options = builtins;
+      try {
+        const cached = !safeMode && storage && cachedPalette(storage, preference);
+        if (cached) options = [...builtins, cached];
+      } catch {
+        // Ignore a damaged palette; plugin activation can still restore the preference.
+      }
     }
+    applyTheme(preference);
+  };
+  restore();
+  const onStorage = (event: StorageEvent) => {
+    if (event.storageArea !== storage) return;
+    if (event.key === THEME_STORAGE_KEY || event.key === null) preference = event.newValue;
+    else if (event.key !== PALETTE_KEY || plugins) return;
+    restore();
   };
   const systemAppearance = window.matchMedia(SYSTEM_DARK_QUERY);
   const onSystemAppearanceChange = () => {
@@ -212,7 +264,7 @@ export const initializeTheme = (load?: () => Promise<WebTheme[]>) => {
   window.addEventListener('storage', onStorage);
   systemAppearance.addEventListener('change', onSystemAppearanceChange);
   return () => {
-    disposed = true;
+    stylesheet?.remove();
     window.removeEventListener('storage', onStorage);
     systemAppearance.removeEventListener('change', onSystemAppearanceChange);
   };

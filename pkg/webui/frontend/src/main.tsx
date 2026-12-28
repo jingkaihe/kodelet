@@ -2,10 +2,9 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App.tsx';
 import './styles/index.css';
-import apiService from './services/api';
 import { initializeTheme } from './theme';
 
-const cleanupTheme = initializeTheme(() => apiService.getWebThemes());
+const cleanupTheme = initializeTheme();
 import.meta.hot?.dispose(cleanupTheme);
 
 const rootElement = document.getElementById('root');

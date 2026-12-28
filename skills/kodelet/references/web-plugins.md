@@ -1,6 +1,6 @@
 # Build a web plugin
 
-Use `kodelet web-plugin` for trusted chat UI code, not `kodelet plugin`. Installation affects **every user and project on the daemon**. For colors use a theme, for a project workspace use a sandboxed panel, and for a tool result or command button use a [runner extension](extensions.md).
+Use `kodelet web-plugin` for trusted chat themes and UI code, not `kodelet plugin`. Installation affects **every user and project on the daemon**. For a project workspace use a sandboxed panel; for a tool result or command button use a [runner extension](extensions.md).
 
 ## Wrap a slot without a build step
 
@@ -25,6 +25,8 @@ export default function activate({ React, replace }) {
 ```
 
 Each slot gets read-only `data`, host `actions` and a ready-to-render `BuiltIn`. Omit `BuiltIn` to replace the control. Register during activation; don't claim a slot already in use.
+
+For a theme, take `theme` instead of (or alongside) `replace` and call `theme({ name: 'forest', label: 'Forest', base: 'gruvbox-dark', colors: { accent: '#7fb069' } })`. Each unique name adds a sidebar choice. Pass optional CSS as `css` rather than injecting a style tag. Switch themes to verify it comes off.
 
 | Slot | Typical use |
 | --- | --- |

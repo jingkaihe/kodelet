@@ -2,7 +2,7 @@
 
 Kodelet is an agentic coding CLI: Go backend in `cmd/kodelet/` and `pkg/`, React/TypeScript UI in `pkg/webui/frontend/`.
 
-Keep the Web UI trust boundaries separate: daemon themes are declarative, runner extensions supply sandboxed result cards and host-drawn controls, and only explicitly installed daemon web plugins run in the signed-in page. See [the web plugin guide](docs/web-plugins/README.md), `pkg/webplugins/` for storage and `pkg/webui/frontend/src/plugins/api.ts` for the versioned contract. Do not import runner-supplied scripts into the page.
+Only explicitly installed daemon web plugins supply themes and components in signed-in chat. Cache palette values, never plugin CSS or code. Keep runner extensions limited to sandboxed result cards and host-drawn controls. See [the web plugin guide](docs/web-plugins/README.md), `pkg/webplugins/` for storage and `pkg/webui/frontend/src/plugins/api.ts` for the versioned contract.
 
 Optional web plugin services require a separate daemon opt-in, authenticated administrator install and `--trust-service`. Keep identity and service resolution on the daemon, and plugin state in the service, not the core database. Keep Node-only `kodelet/service` out of the browser graph. Run `mise run orbit-test` to build and test the [Orbit example](docs/web-plugins/orbit/) with the local TypeScript SDK (Node 22.13+).
 

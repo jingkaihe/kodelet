@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import apiService from '../services/api';
+import { isSafeMode, setPluginThemes } from '../theme';
 import { showToast } from '../utils';
 import type { SlotName, WebPluginSlots } from './api';
 import { loadPlugins, pluginRevision, type Replacements } from './loader';
@@ -65,15 +66,12 @@ async function startPlugins() {
     return await loadPlugins(await apiService.getWebPlugins());
   } catch (error) {
     console.error('Failed to list web plugins', error);
-    return loadPlugins([]);
   }
 }
 
 export function WebPlugins({ children }: { children: React.ReactNode }) {
   // Latch safe mode before the router can change the query string.
-  const [safeMode] = useState(
-    () => new URLSearchParams(window.location.search).get('safe-mode') === '1'
-  );
+  const [safeMode] = useState(isSafeMode);
   const [slots, setSlots] = useState<Replacements>({});
   const [changed, setChanged] = useState(false);
   const [dismissed, setDismissed] = useState(false);
@@ -82,20 +80,22 @@ export function WebPlugins({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (safeMode) return;
     let active = true;
+    let removeThemes: (() => void) | undefined;
     let checking = false;
     // A StrictMode effect replay must not activate page code twice.
     startup.current ??= startPlugins();
     const initial = startup.current;
-    initial.then(({ slots, failed }) => {
-      if (!active) return;
-      setSlots(slots);
-      failed.forEach(reportFailure);
+    initial.then((result) => {
+      if (!active || !result) return;
+      removeThemes = setPluginThemes(result.themes);
+      setSlots(result.slots);
+      result.failed.forEach(reportFailure);
     });
     const check = async () => {
       if (checking || document.hidden) return;
       checking = true;
       try {
-        const { revision } = await initial;
+        const revision = (await initial)?.revision;
         const latest = await apiService.getWebPlugins();
         if (active) setChanged(pluginRevision(latest) !== revision);
       } catch {
@@ -108,6 +108,7 @@ export function WebPlugins({ children }: { children: React.ReactNode }) {
     window.addEventListener('focus', check);
     return () => {
       active = false;
+      removeThemes?.();
       window.clearInterval(timer);
       window.removeEventListener('focus', check);
     };

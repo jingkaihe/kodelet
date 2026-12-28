@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import React, { StrictMode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import apiService from '../services/api';
+import { getThemeOptions, setTheme } from '../theme';
 import { definePlugin } from './api';
 import * as loader from './loader';
 import { WebPlugins, WebSlot } from './WebPlugins';
@@ -38,7 +39,13 @@ function setup(activate = definePlugin(() => {})) {
     );
   }
   const view = render(<Host draft="first" />);
-  return { list, load, setDraft, update: (draft: string) => view.rerender(<Host draft={draft} />) };
+  return {
+    list,
+    load,
+    setDraft,
+    unmount: view.unmount,
+    update: (draft: string) => view.rerender(<Host draft={draft} />),
+  };
 }
 
 afterEach(() => {
@@ -48,6 +55,58 @@ afterEach(() => {
 });
 
 describe('daemon web plugins', () => {
+  const forest = {
+    name: 'forest',
+    label: 'Forest',
+    base: 'kodelet',
+    css: ':root{--art: trees}',
+  } as const;
+
+  it('registers multiple themes alongside slots and only mounts the selected stylesheet in chat', async () => {
+    const { unmount } = setup(({ theme, replace }) => {
+      theme(forest);
+      theme({ ...forest, name: 'sea', label: 'Sea', css: ':root{--art: waves}' });
+      replace('composer.footer', () => <span>Plugin footer</span>);
+    });
+    await screen.findByText('Plugin footer');
+    expect(
+      getThemeOptions()
+        .slice(-2)
+        .map(({ id }) => id)
+    ).toEqual(['forest', 'sea']);
+    const art = () => getComputedStyle(document.documentElement).getPropertyValue('--art');
+    expect(art()).toBe('');
+    setTheme('forest');
+    expect(art()).toBe('trees');
+    setTheme('sea');
+    expect(art()).toBe('waves');
+    setTheme('kodelet');
+    expect(art()).toBe('');
+    setTheme('forest');
+    unmount();
+    expect(art()).toBe('');
+    setTheme('system');
+  });
+
+  it('discards all claims of a plugin that conflicts with an earlier theme', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { slots, themes, failed } = await realLoader(
+      [manifest, { ...manifest, name: 'other' }],
+      async (path) => ({
+        default: definePlugin(({ theme, replace }) => {
+          if (path.includes('/other/')) {
+            replace('sidebar', () => null);
+            theme({ ...forest, name: 'extra' });
+          }
+          theme(forest);
+        }),
+      })
+    );
+    expect(failed).toEqual(['other']);
+    expect(slots).toEqual({});
+    expect(themes.map(({ palette }) => palette.id)).toEqual(['forest']);
+  });
+
   it('exposes a pinned service only to a plugin installed with one', async () => {
     const withService = { ...manifest, name: 'orbit', service: true };
     const call = vi.fn().mockResolvedValue([]);

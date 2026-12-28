@@ -1,6 +1,7 @@
 import { Client, defineExtension, type WebPluginManifest, z } from 'kodelet/web';
 import React from 'react';
 import apiService from '../services/api';
+import { compileTheme, type RegisteredTheme } from '../theme';
 import type { SlotName, SlotProps, WebPlugin } from './api';
 
 export type { WebPluginManifest } from 'kodelet/web';
@@ -27,6 +28,7 @@ const importBundle = (url: string): Promise<{ default: WebPlugin }> =>
 // The manifest is sorted by the daemon. First successful registration wins.
 export async function loadPlugins(plugins: WebPluginManifest[], load = importBundle) {
   const slots: Replacements = {};
+  const themes: RegisteredTheme[] = [];
   const failed: string[] = [];
   for (const plugin of plugins) {
     const { name, apiVersion, digest } = plugin;
@@ -41,6 +43,7 @@ export async function loadPlugins(plugins: WebPluginManifest[], load = importBun
       }
       const { default: activate } = await load(`/api/web-plugins/${name}/${digest}.js`);
       const pending: Replacements = {};
+      const pendingThemes: RegisteredTheme[] = [];
       await activate({
         apiVersion,
         client,
@@ -48,6 +51,14 @@ export async function loadPlugins(plugins: WebPluginManifest[], load = importBun
         defineExtension,
         z,
         React,
+        theme(definition) {
+          const theme = compileTheme(definition);
+          const id = theme.palette.id;
+          if ([...themes, ...pendingThemes].some(({ palette }) => palette.id === id)) {
+            throw new Error(`Theme already registered: ${id}`);
+          }
+          pendingThemes.push(theme);
+        },
         replace(key, component) {
           if (supported[key] !== true || typeof component !== 'function') {
             throw new Error(`Invalid replacement for ${key}`);
@@ -59,11 +70,12 @@ export async function loadPlugins(plugins: WebPluginManifest[], load = importBun
       });
       // A failed activation must not leave a half-installed plugin behind.
       Object.assign(slots, pending);
+      themes.push(...pendingThemes);
     } catch (error) {
       await client.close().catch((cause) => console.error('Failed to close plugin session', cause));
       console.error(`Could not load web plugin ${name}`, error);
       failed.push(name);
     }
   }
-  return { revision: pluginRevision(plugins), slots, failed };
+  return { revision: pluginRevision(plugins), slots, themes, failed };
 }
