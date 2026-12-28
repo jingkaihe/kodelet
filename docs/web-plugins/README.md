@@ -140,3 +140,15 @@ export default function activate({ theme }) {
 Use the plugin naming rules for `name`. The three bases (`kodelet`, `gruvbox-dark`, `kodelet-classic`) and `system` are reserved. Supply a single-line `label` of up to 60 characters. See [`PluginTheme`](../../pkg/webui/frontend/src/plugins/api.ts) for optional `#rrggbb` colors and local font families. Links follow the accent unless overridden.
 
 Pass optional `css` as a string. Chat mounts it only while selected, so don't add style tags yourself. The browser caches the palette for first paint, terminals and panels, not the stylesheet. Switching themes doesn't unload plugin JavaScript; use `/?safe-mode=1` to skip it.
+
+## Try Hedgerow, an illustrated theme
+
+[Hedgerow](hedgerow/index.js) bundles its palette, paintings and [stylesheet](hedgerow/hedgerow.css) in one plugin. It keeps the native controls, but claims `composer.footer` to name the assistant, so it can't be enabled alongside another plugin that replaces that slot.
+
+```bash
+(cd sdk/typescript && npm ci)
+mise run hedgerow-build
+kodelet web-plugin install --trust ./docs/web-plugins/hedgerow/dist
+```
+
+Reload and choose **Hedgerow** in the sidebar. While it is selected, the page shows the name Jeeves from `--assistant`, and new chats save instructions telling the model to use it. Hedgerow hides that text above the composer, but not other conversation instructions. Existing chats keep their settings. Its CSS targets internal classes outside the v1 contract.
