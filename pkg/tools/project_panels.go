@@ -80,8 +80,9 @@ type PanelTemplate struct {
 	Sidebar     *panels.Sidebar `json:"sidebar,omitempty"`
 }
 
-// panelTools returns the tools that read, try and publish panels.
-func panelTools(chrome panels.Browser, templates []panels.Template) []tooltypes.Tool {
+// PanelTools returns the tools that read, try and publish a project's panels.
+// They run on the runner, because they need the workspace's files and Chrome.
+func PanelTools(chrome panels.Browser, templates []panels.Template) []tooltypes.Tool {
 	return []tooltypes.Tool{
 		&projectTool[PanelGetInput, PanelGetOutput]{
 			name:  PanelGetToolName,

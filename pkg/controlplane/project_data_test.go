@@ -184,11 +184,14 @@ type agentFixture struct {
 	project string
 }
 
-func newAgentFixture(t *testing.T, settings map[string]any) agentFixture {
+func newAgentFixture(t *testing.T, settings map[string]any, configure ...func(*ServerConfig)) agentFixture {
 	t.Helper()
 	agent := &scriptedAgent{}
 	checkpointTestModelPolicy(t)
 	config := embeddedRunnerTestConfig(t)
+	for _, change := range configure {
+		change(config)
+	}
 	for name, value := range settings {
 		config.EmbeddedRunner.Settings[name] = value
 	}
@@ -269,6 +272,13 @@ func TestProjectToolsInARun(t *testing.T) {
 		assert.Equal(t, f.prefixes[0], prefix)
 	}
 
+	// The server holds the data, so the tools do not depend on the runner. Its
+	// panel tools do.
+	projectID, panels, err := f.server.projectAccess(t.Context(), chat.ChatRequest{}, "inside", runnerregistry.Runner{})
+	require.NoError(t, err)
+	assert.Equal(t, f.project, projectID)
+	assert.Nil(t, panels, "an older runner has none")
+
 	// A child keeps the tools and names itself. Once a conversation leaves the
 	// project, its next run has no access.
 	answers = f.run(chat.ChatRequest{ConversationID: "child", ParentConversationID: "inside"},
@@ -297,22 +307,37 @@ func TestProjectToolsInCodeMode(t *testing.T) {
 	assert.JSONEq(t, `{"n":20}`, string(items.Items[1].Data))
 }
 
-func TestProjectToolsNeedTheirOwnActiveCall(t *testing.T) {
+func TestPanelToolsNeedTheirOwnActiveCall(t *testing.T) {
+	for conversation, answer := range map[string]string{
+		"chat":     "bash cannot use project data",
+		"subagent": "this conversation has no panels",
+	} {
+		t.Run(conversation, func(t *testing.T) { testPanelRequests(t, conversation, answer) })
+	}
+}
+
+func testPanelRequests(t *testing.T, conversation, answer string) {
 	f := newAgentFixture(t, nil)
+	request := chat.ChatRequest{ConversationID: conversation, TurnID: "turn", ProjectID: f.project, Message: "Work."}
+	if conversation == "subagent" {
+		f.run(chat.ChatRequest{ConversationID: "parent", ProjectID: f.project})
+		request.ProjectID, request.ParentConversationID = "", "parent"
+	}
 	server := f.server
 	runner, found := server.runnerRegistry.Runner(server.EmbeddedRunnerStatus().RunnerID)
 	require.True(t, found)
 	identity := runnerregistry.UIRequestIdentity{RunnerID: runner.ID, ConnectionID: runner.ConnectionID, Generation: runner.Generation}
 	attempts := map[string]string{}
+	f.prefixes = nil // Start again at call-1.
 	f.calls = append(f.calls, calls("bash", `{"description":"wait","command":"until [ -e finish ]; do sleep 0.01; done","timeout":10}`))
 	finished := make(chan error, 1)
 	go func() {
-		_, err := f.client.Run(t.Context(), chat.ChatRequest{ConversationID: "chat", TurnID: "turn", ProjectID: f.project, Message: "Work."}, &recordingChatSink{})
+		_, err := f.client.Run(t.Context(), request, &recordingChatSink{})
 		finished <- err
 	}()
 	var runID string
 	require.Eventually(t, func() bool {
-		receipt, err := server.turns.get(t.Context(), "chat", "turn")
+		receipt, err := server.turns.get(t.Context(), conversation, "turn")
 		runID = receipt.RunID
 		if err == nil {
 			_, err = server.runnerRegistry.ActiveTool(identity, runID, "call-1")
@@ -336,7 +361,7 @@ func TestProjectToolsNeedTheirOwnActiveCall(t *testing.T) {
 	}
 	require.NoError(t, os.WriteFile(filepath.Join(server.config.EmbeddedRunner.Workspace, "finish"), nil, 0o600))
 	require.NoError(t, <-finished)
-	assert.Contains(t, attempts["another tool"], "bash cannot use project data")
+	assert.Contains(t, attempts["another tool"], answer)
 	assert.Contains(t, attempts["no such call"], "requires active tool")
 	assert.Contains(t, attempts["stale connection"], "requires active tool")
 }

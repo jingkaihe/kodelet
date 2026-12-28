@@ -14,12 +14,14 @@ import type {
   CommandContext,
   CommandInvocation,
   ConversationForkOptions,
+  ConversationQueryResult,
   EventContext,
   ExecResult,
   ExtensionToolData,
   FileInfo,
   InitializeParams,
   LogContext,
+  QueryConversationsOptions,
   ShortcutContext,
   SharedContext,
   ToolContext,
@@ -135,6 +137,17 @@ export function createToolContext(
         payload.data = data;
       }
       await client.request("kodelet.tool.update", payload);
+    },
+    async queryConversations(sql: string, options: QueryConversationsOptions = {}) {
+      const conversations = init?.capabilities?.conversations;
+      if (!client || !isRecord(conversations) || conversations.query !== true) {
+        throw new Error("Conversation queries are available only to daemon extensions");
+      }
+      const response = await client.request("kodelet.conversations.query", { ...options, sql: sql.trim() });
+      if (!isRecord(response) || !Array.isArray(response.columns) || !Array.isArray(response.rows)) {
+        throw new Error("Invalid conversation query response from Kodelet host");
+      }
+      return response as unknown as ConversationQueryResult;
     },
     async forkConversation(options: ConversationForkOptions = {}) {
       if (!conversationForkSupported(init)) {
@@ -264,6 +277,7 @@ function createSharedContext(
 
   return {
     ...call,
+    runnerId: context.runnerId ?? call.runnerId, // Set per call for daemon extensions.
     uiScopeId: uiScopeId || undefined,
     cwd,
     storage: {

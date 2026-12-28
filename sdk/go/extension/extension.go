@@ -24,6 +24,36 @@ import (
 type Metadata struct {
 	Name    string
 	Version string
+	// Host is where Kodelet runs the extension; empty means HostRunner.
+	Host Host
+}
+
+// Host is the side of Kodelet that runs an extension.
+type Host string
+
+const (
+	// HostRunner extensions run beside a workspace and may register anything.
+	HostRunner Host = "runner"
+	// HostDaemon extensions run once in the Kodelet server, for every
+	// conversation, if they are installed there. They can
+	// register only tools, and cannot assume that a conversation's files are on
+	// the same machine.
+	HostDaemon Host = "daemon"
+)
+
+// ConfiguredHost reads the user's choice of host from an extension's setting
+// "host", for extensions that work on either. Declare the result with
+// SetMetadata in an OnInitialize handler.
+func ConfiguredHost(config map[string]any, fallback Host) (Host, error) {
+	value := config["host"]
+	if value == nil {
+		return fallback, nil
+	}
+	name, _ := value.(string)
+	if host := Host(name); host == HostRunner || host == HostDaemon {
+		return host, nil
+	}
+	return "", fmt.Errorf("config.host must be %s or %s", HostDaemon, HostRunner)
 }
 
 // Extension holds an extension's registrations. It is safe to serve one
@@ -86,6 +116,9 @@ func (e *Extension) SetMetadata(metadata Metadata) {
 	}
 	if metadata.Version != "" {
 		e.metadata.Version = metadata.Version
+	}
+	if metadata.Host != "" {
+		e.metadata.Host = metadata.Host
 	}
 }
 
@@ -487,6 +520,7 @@ func (e *Extension) initialize(ctx context.Context, params InitializeParams) (In
 	result := InitializeResult{
 		Name:            name,
 		Version:         e.metadata.Version,
+		Host:            e.metadata.Host,
 		Tools:           make([]ToolDeclaration, 0, len(e.tools)),
 		Commands:        make([]CommandDeclaration, 0, len(e.commands)),
 		Shortcuts:       make([]ShortcutDeclaration, 0, len(e.shortcuts)),

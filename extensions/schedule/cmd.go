@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"text/tabwriter"
 	"time"
 
@@ -41,7 +42,8 @@ const rootLong = `Run agent instructions on recurring schedules.
 
 Without a command, serve the Kodelet extension protocol on stdin and stdout.
 Kodelet starts the executable this way to give agents tools that manage the
-schedules of their workspace. Run "daemon install" to start due runs in the
+schedules of their workspace. The Kodelet server also starts due runs, unless
+the extension runs on a runner; then run "daemon install" to start them in the
 background.
 
 Settings come from flags, KODELET_SCHEDULE_* environment variables (for
@@ -69,6 +71,12 @@ func newCLI() *cli {
 	// default.
 	v.SetDefault(keyAutoApprove, true)
 	v.SetDefault(keyLoginShellEnv, true)
+	defaults := defaultDaemonConfig()
+	v.SetDefault(keyKodelet, "kodelet")
+	v.SetDefault(keyPollInterval, defaults.PollInterval)
+	v.SetDefault(keyConcurrency, defaults.Concurrency)
+	v.SetDefault(keyRunTimeout, defaults.RunTimeout)
+	v.SetDefault(keyMisfireGrace, defaults.MisfireGrace)
 	return &cli{
 		v:            v,
 		runExtension: runExtension,
@@ -514,10 +522,12 @@ type extensionSettings struct {
 	// Kodelet's extensions.config, so a repository's kodelet-config.yaml
 	// cannot turn approval off.
 	AutoApprove bool
+	// Daemon reads the scheduler's settings when the extension hosts it.
+	Daemon func() (daemonSettings, error)
 }
 
 func extensionSettingsFrom(v *viper.Viper) (extensionSettings, error) {
-	var settings extensionSettings
+	settings := extensionSettings{Daemon: func() (daemonSettings, error) { return daemonSettingsFrom(v) }}
 	var err error
 	if settings.DBPath, err = dbPathFrom(v); err != nil {
 		return settings, err
@@ -578,6 +588,21 @@ func runExtension(ctx context.Context, settings extensionSettings) error {
 	stores := &storeOpener{path: settings.DBPath}
 	defer stores.Close()
 	ext := extension.New(extension.Metadata{Name: "schedule", Version: version})
+	schedulerCtx, stopScheduler := context.WithCancel(ctx)
+	var scheduler sync.WaitGroup
+	defer scheduler.Wait() // It detaches from its runs, which continue on the server.
+	defer stopScheduler()
+	configureHost(ext, settings.AutoApprove, func() {
+		scheduler.Go(func() {
+			hostScheduler(schedulerCtx, schedulerRetry, func(ctx context.Context) error {
+				daemon, err := settings.Daemon()
+				if err != nil {
+					return err
+				}
+				return runDaemon(ctx, daemon, slog.Default())
+			})
+		})
+	})
 	configureExtension(ext, stores, time.Now, settings.AutoApprove)
 	if err := ext.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
 		return err

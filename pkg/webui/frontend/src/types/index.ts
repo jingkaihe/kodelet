@@ -309,7 +309,7 @@ export interface PanelTemplate {
 }
 
 /** Where an inventory item was installed. */
-export type InventoryScope = 'repo' | 'global' | 'path' | 'session';
+export type InventoryScope = 'repo' | 'global' | 'path' | 'session' | 'daemon';
 
 export interface InventoryTool {
   name: string;

@@ -30,10 +30,13 @@ func TestLifecycleFollowUpFieldsAreOptionalAndCompatible(t *testing.T) {
 	assert.Equal(t, result, restored)
 }
 
-func TestTurnEndSubscriptionHintIsOptionalAndDigestNeutral(t *testing.T) {
+func TestSubscriptionHintsAreOptionalAndDigestNeutral(t *testing.T) {
 	legacy := Manifest{}
 	digest, err := ComputeManifestDigest(legacy)
 	require.NoError(t, err)
+	withToolHooks, err := ComputeManifestDigest(Manifest{ToolHooks: &ToolHooks{Subscribed: true}})
+	require.NoError(t, err)
+	assert.Equal(t, digest, withToolHooks)
 	for _, subscribed := range []*bool{nil, new(false), new(true)} {
 		manifest := legacy
 		manifest.TurnEndSubscribed = subscribed

@@ -588,6 +588,10 @@ See the [TypeScript](../sdk/typescript/README.md#web-ui-registrations) and [Go](
 
 The opaque card sandbox exposes `window.kodelet.result` (`tool`, `success` and optional `output`, `error`, `data`) and panel theme variables. Use `textContent` for untrusted values. Inline scripts, styles, data images and local fonts are allowed; project access, forms, popups and host actions are not. The host accepts only a bounded height. Don't include secrets.
 
+### Extensions in the daemon
+
+`InitializeResult.host` is `runner` (the default) or `daemon`. A runtime stops an extension that declares the other side. Daemon runtimes ([daemon.go](../pkg/extensions/daemon.go)) find installed extensions as a runner does, except a workspace's own, accept only tools and their cards, and send `extension.host: "daemon"` with reduced capabilities. Their tool calls add `context.runnerId`, and may request `kodelet.conversations.query` with `{ sql, maxRows?, maxCellChars? }` under the call's `parentId`. See [control-plane tools](control-plane-tools-design.md#daemon-extensions).
+
 ### Live conversation forks
 
 When initialization advertises `capabilities.conversations.fork: true`, an active tool handler may request `kodelet.conversation.fork` with optional params `{ "name": "Delegated task", "asChild": true }`. The request requires the originating `parentId` and returns `{ "conversationId": "..." }`. `asChild` defaults to false and requires `capabilities.conversations.hierarchy: true`.

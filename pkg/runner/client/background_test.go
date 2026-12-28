@@ -635,7 +635,7 @@ func TestReloadRunContinuesWithoutExtensionsThatFailToStart(t *testing.T) {
 	run := service.runs["run"]
 	require.NotNil(t, run)
 	require.NoError(t, run.ctx.Err())
-	_, _, finish, err := service.beginRunOperation(t.Context(), "run", 2, false)
+	_, _, finish, err := service.beginRunOperation(t.Context(), "run", 2)
 	require.NoError(t, err)
 	finish()
 

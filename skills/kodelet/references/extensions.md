@@ -165,6 +165,23 @@ The TypeScript SDK's `runExtension(...)` helper implements this protocol for ext
 
 Shortcut keys are case-insensitive ASCII single chords. Supported forms are `ctrl+<ASCII letter>`, `alt+<ASCII letter-or-digit>`, `ctrl+alt+<ASCII letter>`, and an unmodified `f1` through `f12`; `control` and `option` are accepted aliases. `ctrl+i` and `ctrl+m`, including Ctrl+Alt variants, are rejected because terminals report them as Tab and Enter. Shift, Command/Meta/Super, modified function keys, punctuation, spaces, non-ASCII characters, and navigation-key combinations are unsupported. Invalid registrations are not advertised. The native TUI skips conflicts with reserved host keys, allows other built-in composer bindings to be overridden with a warning, and uses the later-loaded extension when two extensions register the same shortcut. Shortcuts currently run only in local native `kodelet chat` sessions.
 
+## Where an extension runs
+
+An extension runs in one place, which it declares in its metadata as `host`:
+
+- `runner`, the default: beside a workspace, with everything on this page.
+- `daemon`: once in the Kodelet server, for every conversation. It can register only tools.
+
+Both sides find installed extensions [the same way](#discovery), except that the server skips a repository's own. Only starting an extension tells where it belongs, so each side briefly starts them all and stops those that belong to the other. In the initialize hook, `params.extension.host` is `daemon` in the server: skip slow setup there if your extension runs on runners.
+
+When writing a daemon extension:
+
+- **Calls come from many conversations at once.** Use the call context, not globals. It has the conversation, `runnerId` and `cwd`, a folder that may be on another machine.
+- **Query saved conversations** during a tool call with `ctx.queryConversations(sql)` (TypeScript) or `tc.QueryConversations(ctx, sql, opts)` (Go).
+- **Start background work only when `params.extension.host` is `daemon`** in the initialize hook. The server restarts an extension that exits.
+- **UI, conversation forks, the browser, commands, shortcuts, events, profiles and panel templates are unavailable.**
+- **To let users choose the host,** read a setting in the initialize hook and set the metadata there. In Go, `extension.ConfiguredHost` reads `config.host`.
+
 ## Discovery
 
 Kodelet discovers executable files named `kodelet-extension-*` in this precedence order:

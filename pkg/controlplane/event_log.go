@@ -86,12 +86,7 @@ func (s *Server) handleQueryConversationEvents(w http.ResponseWriter, r *http.Re
 		s.writeErrorResponse(w, http.StatusBadRequest, "invalid query request body", nil)
 		return
 	}
-	ctx := r.Context()
-	pending, err := s.eventIndexer.Refresh(ctx)
-	if err != nil && ctx.Err() == nil {
-		logger.G(ctx).WithError(err).Warn("failed to refresh the conversation event log before a query")
-	}
-	response, err := s.eventIndexer.Store().Query(ctx, request)
+	response, err := s.queryConversationEvents(r.Context(), request)
 	if errors.Is(err, eventlog.ErrInvalidQuery) {
 		s.writeErrorResponse(w, http.StatusBadRequest, err.Error(), nil)
 		return
@@ -100,6 +95,18 @@ func (s *Server) handleQueryConversationEvents(w http.ResponseWriter, r *http.Re
 		s.writeErrorResponse(w, http.StatusInternalServerError, "failed to query the conversation event log", err)
 		return
 	}
-	response.IndexPending = pending
 	s.writeJSONResponse(w, response)
+}
+
+func (s *Server) queryConversationEvents(ctx context.Context, request convtypes.EventQueryRequest) (convtypes.EventQueryResponse, error) {
+	if s.eventIndexer == nil {
+		return convtypes.EventQueryResponse{}, errors.New("the conversation event log is unavailable on this server")
+	}
+	pending, err := s.eventIndexer.Refresh(ctx)
+	if err != nil && ctx.Err() == nil {
+		logger.G(ctx).WithError(err).Warn("failed to refresh the conversation event log before a query")
+	}
+	response, err := s.eventIndexer.Store().Query(ctx, request)
+	response.IndexPending = pending
+	return response, err
 }

@@ -46,7 +46,7 @@ func WithRemoteClientCapabilities(capabilities protocol.ClientCapabilities) Remo
 	}
 }
 
-// WithRemoteProject offers the tools of the conversation's project.
+// WithRemoteProject offers the runner's tools for the panels of a project.
 func WithRemoteProject(project *protocol.ProjectGrant) RemoteEnvironmentOption {
 	return func(environment *RemoteEnvironment) {
 		environment.project = project
@@ -150,14 +150,15 @@ func (e *RemoteEnvironment) Open(ctx context.Context, spec RunSpec) (Manifest, e
 	// Keep model identity separate from the embedded runner's configuration
 	// lookup, which can select shared settings for extension or removed profiles.
 	params := protocol.RunOpenParams{
-		Reload:         spec.Reload,
-		CodeExecution:  true,
-		RunID:          runID,
-		ConversationID: spec.ConversationID,
-		CWD:            strings.TrimSpace(spec.Config.WorkingDirectory),
-		ExpectedCWD:    strings.TrimSpace(spec.ExpectedWorkingDirectory),
-		ConfigProfile:  e.modelProfile,
-		ToolMode:       spec.Config.ExtensionToolMode,
+		Reload:          spec.Reload,
+		CodeExecution:   true,
+		ScriptToolCalls: true,
+		RunID:           runID,
+		ConversationID:  spec.ConversationID,
+		CWD:             strings.TrimSpace(spec.Config.WorkingDirectory),
+		ExpectedCWD:     strings.TrimSpace(spec.ExpectedWorkingDirectory),
+		ConfigProfile:   e.modelProfile,
+		ToolMode:        spec.Config.ExtensionToolMode,
 		Agent: protocol.AgentDescriptor{
 			Provider:           spec.Config.Provider,
 			Model:              spec.Config.Model,
@@ -380,6 +381,7 @@ func (e *RemoteEnvironment) DispatchToolCall(ctx context.Context, request ToolRe
 		ToolName:   request.Name,
 		ToolInput:  input,
 		ToolCallID: request.ToolCallID,
+		Strict:     request.Script || request.Name == codeExecuteToolName,
 	})
 	if err != nil {
 		return ToolCallDecision{}, err
@@ -413,6 +415,7 @@ func (e *RemoteEnvironment) dispatchToolOutput(ctx context.Context, event runner
 		ToolInput:        input,
 		ToolCallID:       request.ToolCallID,
 		StructuredResult: &structured,
+		Strict:           request.Script || request.Name == codeExecuteToolName,
 	})
 	if err != nil {
 		return ToolOutputDecision{}, err
@@ -443,20 +446,12 @@ func (e *RemoteEnvironment) ExecuteTool(ctx context.Context, request ToolRequest
 	if err != nil {
 		return ToolExecution{}, err
 	}
-	e.mu.RLock()
-	turnTools, config := e.turnTools, e.hostConfig
-	capabilities, digest := e.wireManifest.Capabilities, e.wireManifest.Digest
-	e.mu.RUnlock()
-	if !turnTools.Allows(request.Name) {
-		return BlockedTurnTool(request.Name, request.Input, turnTools.Denial(config, request.Name)), nil
+	if denial := e.toolDenial(request.Name); denial != "" {
+		return BlockedTurnTool(request.Name, request.Input, denial), nil
 	}
 	input, err := rawToolInput(request.Input)
 	if err != nil {
 		return ToolExecution{}, err
-	}
-	if request.Name == ReloadResourcesToolName {
-		request.Input = string(input)
-		return e.requestReload(ctx, request)
 	}
 	params := runnerpayload.ToolExecuteParams{
 		EnvironmentRevision: revision,
@@ -464,24 +459,13 @@ func (e *RemoteEnvironment) ExecuteTool(ctx context.Context, request ToolRequest
 		ToolCallID:          request.ToolCallID,
 		Name:                request.Name,
 		Input:               input,
-		CallableTools:       request.CallableTools,
-	}
-	if request.Name == "code_execute" {
-		if !capabilities.CodeExecution || request.CallableTools == nil {
-			return ToolExecution{}, errors.New("runner does not support authorized code execution")
-		}
-		if turnTools != nil {
-			callable := slices.DeleteFunc(slices.Clone(*request.CallableTools), func(name string) bool {
-				return !turnTools.Allows(name)
-			})
-			params.CallableTools = &callable
-		}
-		params.ManifestDigest = digest
+		Script:              request.Script,
 	}
 	var updateCallback func(runnerpayload.ToolUpdateParams)
-	if updates != nil && capabilities.ToolUpdates {
+	if updates != nil && e.CanStreamToolUpdates() {
 		updateCallback = func(update runnerpayload.ToolUpdateParams) {
 			updates(ToolUpdate{
+				Input:            string(update.Input),
 				Result:           newRemoteToolResult(update.Result),
 				StructuredResult: update.Result.Structured,
 				Modified:         update.Modified,
@@ -499,6 +483,8 @@ func (e *RemoteEnvironment) ExecuteTool(ctx context.Context, request ToolRequest
 				Input:            request.Input,
 				Result:           toolResult,
 				StructuredResult: structured,
+				FailureKind:      "invalid_output",
+				FailureOutcome:   "completed",
 			}, nil
 		}
 		return ToolExecution{}, err
@@ -512,6 +498,8 @@ func (e *RemoteEnvironment) ExecuteTool(ctx context.Context, request ToolRequest
 		Result:           newRemoteToolResult(result.Result),
 		StructuredResult: result.Result.Structured,
 		Modified:         result.Modified,
+		FailureKind:      result.FailureKind,
+		FailureOutcome:   result.FailureOutcome,
 	}, nil
 }
 
@@ -582,6 +570,20 @@ func (e *RemoteEnvironment) activeRunSnapshot() (string, int64, error) {
 	return e.runID, e.wireManifest.EnvironmentRevision, nil
 }
 
+// runnerManifest returns what the runner reported and the host's configuration.
+func (e *RemoteEnvironment) runnerManifest() (runnerpayload.Manifest, llmtypes.Config) {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.wireManifest, e.hostConfig
+}
+
+// toolDenial reports why this turn may not call a tool.
+func (e *RemoteEnvironment) toolDenial(name string) tooltypes.ToolOutcome {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.turnTools.Denial(e.hostConfig, name)
+}
+
 func (e *RemoteEnvironment) dispatchLifecycle(ctx context.Context, params runnerpayload.LifecycleDispatchParams) (runnerpayload.LifecycleDispatchResult, error) {
 	runID, revision, err := e.activeRunSnapshot()
 	if err != nil {
@@ -597,9 +599,9 @@ func (e *RemoteEnvironment) dispatchLifecycle(ctx context.Context, params runner
 }
 
 func (e *RemoteEnvironment) convertManifest(wire runnerpayload.Manifest, config llmtypes.Config) (Manifest, error) {
-	if wire.Config.CodeMode == "only" && !wire.Capabilities.CodeExecution &&
-		!config.ExecutionOptions.ToolsDisabled() && !wire.Config.Options.ToolsDisabled() {
-		return Manifest{}, errors.New("code_mode only requires a runner with code execution support; upgrade the runner or use code_mode on/off")
+	codeMode := wire.Config.CodeMode
+	if !wire.Capabilities.ScriptToolCalls {
+		codeMode = "" // An older runner cannot serve scripts, so offer its tools directly.
 	}
 	contexts := make(map[string]string, len(wire.ContextFiles))
 	for _, contextFile := range wire.ContextFiles {
@@ -619,7 +621,7 @@ func (e *RemoteEnvironment) convertManifest(wire runnerpayload.Manifest, config 
 	policy := config.EnvironmentOptions()
 	definitions := make([]ToolDefinition, 0, len(wire.Tools))
 	for _, definition := range wire.Tools {
-		if definition.Name == "code_execute" && !wire.Capabilities.CodeExecution {
+		if definition.Name == codeExecuteToolName && codeMode == "" {
 			continue
 		}
 		if !policy.ToolAllowed(definition.Name) {
@@ -638,9 +640,6 @@ func (e *RemoteEnvironment) convertManifest(wire runnerpayload.Manifest, config 
 			Tool:         proxy,
 		})
 	}
-	if wire.Capabilities.EnvironmentReload && policy.ToolAllowed(ReloadResourcesToolName) && wire.Config.Options.ToolAllowed(ReloadResourcesToolName) {
-		definitions = append(definitions, reloadResourcesDefinition())
-	}
 
 	return Manifest{
 		EnvironmentRevision: wire.EnvironmentRevision,
@@ -651,7 +650,7 @@ func (e *RemoteEnvironment) convertManifest(wire runnerpayload.Manifest, config 
 		Config: (&EnvironmentConfig{
 			Options:             wire.Config.Options.Clone(),
 			ToolMode:            wire.Config.ToolMode,
-			CodeMode:            wire.Config.CodeMode,
+			CodeMode:            codeMode,
 			EnableFSSearchTools: wire.Config.EnableFSSearchTools,
 			SystemPromptPath:    wire.Config.SystemPromptPath,
 			SystemPromptContent: wire.Config.SystemPromptContent,

@@ -127,6 +127,9 @@ func buildWorkspaceInventory(
 	}
 
 	for _, status := range statuses {
+		if status.Host == extensions.HostDaemon {
+			continue // The daemon lists its own.
+		}
 		item := inventoryExtension(status, extensionOwners, cwd, homeDir)
 		if prefix := status.Extension.PluginPrefix; prefix != "" {
 			owner := plugin(prefix, item.Scope, filepath.Dir(status.Extension.RootDir))

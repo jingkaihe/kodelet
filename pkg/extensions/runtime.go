@@ -49,6 +49,10 @@ type Runtime struct {
 	sessionExtensions   bool
 	initializationError error
 	statuses            []ExtensionStatus
+	host                Host
+	queryConversations  ConversationQuerier
+	starting            sync.WaitGroup // Daemon extensions that have not answered.
+	cancelStarting      context.CancelFunc
 }
 
 // ExtensionTool is a tool an extension registered. Enabled is false when
@@ -69,7 +73,10 @@ type ExtensionStatus struct {
 	Shortcuts      []string
 	Hooks          []string
 	PanelTemplates []string
-	Err            error
+	// Host is where the extension runs. When that is not this runtime's host,
+	// the extension was stopped and registered nothing.
+	Host Host
+	Err  error
 }
 
 // Command is an extension command registration bound to its process.
@@ -107,6 +114,7 @@ func emptyRuntimeWithContext(ctx context.Context) *Runtime {
 	runtimeCtx, cancelRuntime := context.WithCancel(context.WithoutCancel(ctx))
 	return &Runtime{
 		config:              DefaultConfig(),
+		host:                HostRunner,
 		runtimeCtx:          runtimeCtx,
 		cancelRuntime:       cancelRuntime,
 		tools:               map[string]*Tool{},
@@ -157,49 +165,14 @@ func (r *Runtime) initialize(ctx context.Context, discovery *Discovery) error {
 	if err != nil {
 		return err
 	}
-	initialized := make([]struct {
-		process *Process
-		result  *InitializeResult
-		err     error
-		cause   error
-	}, len(extensions))
+	initialized := make([]startedExtension, len(extensions))
 	var group errgroup.Group
 	group.SetLimit(maxConcurrentExtensionInitializations)
 	for i, ext := range extensions {
 		group.Go(func() error {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			proc, err := StartProcess(r.runtimeCtx, ext, r.config, r.workingDir)
-			if err != nil {
-				if ctxErr := ctx.Err(); ctxErr != nil {
-					return ctxErr
-				}
-				logger.G(ctx).WithError(err).WithField("extension", ext.ID).Warn("failed to start extension; disabling for this process")
-				initialized[i].err = errors.Wrapf(err, "failed to start extension %s", ext.ID)
-				initialized[i].cause = err
-				return nil
-			}
-			initCtx, cancel := context.WithTimeout(ctx, extensionInitializeTimeout)
-			result, err := proc.Initialize(initCtx, r.workingDir)
-			cancel()
-			if err != nil {
-				_ = proc.Close()
-				if ctxErr := ctx.Err(); ctxErr != nil {
-					return ctxErr
-				}
-				logger.G(ctx).WithError(err).WithField("extension", ext.ID).Warn("failed to initialize extension; disabling for this process")
-				initialized[i].err = errors.Wrapf(err, "failed to initialize extension %s", ext.ID)
-				// The extension's own stderr usually explains a failed handshake.
-				if output := proc.recentStderr(); output != "" {
-					err = errors.Wrap(err, output)
-				}
-				initialized[i].cause = err
-				return nil
-			}
-			initialized[i].process = proc
-			initialized[i].result = result
-			return ctx.Err()
+			var err error
+			initialized[i], err = r.startExtension(ctx, ext)
+			return err
 		})
 	}
 	err = group.Wait()
@@ -215,21 +188,72 @@ func (r *Runtime) initialize(ctx context.Context, discovery *Discovery) error {
 		return err
 	}
 	// Completion order must not change shortcut precedence or event ordering.
-	for i, init := range initialized {
+	for _, init := range initialized {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if init.cause != nil {
-			r.statuses = append(r.statuses, ExtensionStatus{Extension: extensions[i], Err: init.cause})
+		if init.process == nil {
+			r.statuses = append(r.statuses, init.status)
 			continue
 		}
-		if init.process != nil {
-			if err := r.register(ctx, init.process, init.result); err != nil {
-				return err
-			}
+		if err := r.register(ctx, init.process, init.result); err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+// startedExtension is an extension that answered, or the reason that it is not
+// running here.
+type startedExtension struct {
+	process *Process
+	result  *InitializeResult
+	err     error
+	status  ExtensionStatus // Set without a process.
+}
+
+// startExtension starts and initializes one extension without registering it.
+// Its error means that ctx ended; the caller still owns any process.
+func (r *Runtime) startExtension(ctx context.Context, ext Extension) (started startedExtension, err error) {
+	if err := ctx.Err(); err != nil {
+		return started, err
+	}
+	proc, err := startProcess(r.runtimeCtx, ext, r.config, r.workingDir, r.host, r.queryConversations)
+	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return started, ctxErr
+		}
+		logger.G(ctx).WithError(err).WithField("extension", ext.ID).Warn("failed to start extension; disabling for this process")
+		started.err = errors.Wrapf(err, "failed to start extension %s", ext.ID)
+		started.status = ExtensionStatus{Extension: ext, Err: err}
+		return started, nil
+	}
+	initCtx, cancel := context.WithTimeout(ctx, extensionInitializeTimeout)
+	result, err := proc.Initialize(initCtx, r.workingDir)
+	cancel()
+	if err == nil {
+		err = r.checkHost(result)
+		started.status = ExtensionStatus{Extension: ext, Version: result.Version, Host: result.Host}
+	}
+	if err != nil {
+		_ = proc.Close()
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return started, ctxErr
+		}
+		if errors.Is(err, errRunsElsewhere) {
+			return started, nil
+		}
+		logger.G(ctx).WithError(err).WithField("extension", ext.ID).Warn("failed to initialize extension; disabling for this process")
+		started.err = errors.Wrapf(err, "failed to initialize extension %s", ext.ID)
+		// The extension's own stderr usually explains a failed handshake.
+		if output := proc.recentStderr(); output != "" {
+			err = errors.Wrap(err, output)
+		}
+		started.status.Extension, started.status.Err = ext, err
+		return started, nil
+	}
+	started.process, started.result = proc, result
+	return started, ctx.Err()
 }
 
 // InitializationError reports extensions skipped during best-effort startup.
@@ -267,6 +291,9 @@ func (r *Runtime) attach(ctx context.Context, attachments []Attachment) error {
 		initCtx, cancel := context.WithTimeout(ctx, extensionInitializeTimeout)
 		result, err := proc.Initialize(initCtx, r.workingDir)
 		cancel()
+		if err == nil {
+			err = r.checkHost(result)
+		}
 		if err != nil {
 			return errors.Wrapf(err, "failed to initialize session extension %s", ext.ID)
 		}
@@ -358,7 +385,7 @@ func (r *Runtime) register(ctx context.Context, proc *Process, result *Initializ
 		}
 		profiles[profile.Name] = profile
 	}
-	status := ExtensionStatus{Extension: proc.Extension, Version: result.Version}
+	status := ExtensionStatus{Extension: proc.Extension, Version: result.Version, Host: r.host}
 	templates := make([]panels.Template, 0, len(result.PanelTemplates))
 	for _, template := range result.PanelTemplates {
 		template.ID = proc.Extension.ID + "/" + template.Name
@@ -558,6 +585,9 @@ func (r *Runtime) ExtensionCount() int {
 
 // Tools returns registered extension tools sorted by name.
 func (r *Runtime) Tools() []tooltypes.Tool {
+	if r == nil {
+		return nil
+	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	names := make([]string, 0, len(r.tools))
@@ -699,6 +729,10 @@ func (r *Runtime) UpdateUICapabilities(ctx context.Context, capabilities Extensi
 func (r *Runtime) Close() error {
 	if r == nil {
 		return nil
+	}
+	if r.cancelStarting != nil {
+		r.cancelStarting()
+		r.starting.Wait()
 	}
 	r.mu.Lock()
 	lifecycleStarted := r.lifecycleStarted

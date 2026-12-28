@@ -33,9 +33,18 @@ type CodeExecutionContext struct {
 	ValidateImage func(detail string) error
 }
 
-type codeExecutionContextKey struct{}
+type (
+	codeExecutionContextKey struct{}
+	scriptCallKey           struct{}
+)
 
-// ContextWithCodeExecution installs the authorized runner-local child dispatcher.
+// ContextWithScriptCall marks a tool call that a script made, for which some
+// tools report failures as ordinary results.
+func ContextWithScriptCall(ctx context.Context) context.Context {
+	return context.WithValue(ctx, scriptCallKey{}, true)
+}
+
+// ContextWithCodeExecution installs the authorized child dispatcher.
 func ContextWithCodeExecution(ctx context.Context, execution CodeExecutionContext) context.Context {
 	return context.WithValue(ctx, codeExecutionContextKey{}, execution)
 }
@@ -80,7 +89,7 @@ func (e *encodedCodeToolError) Error() string { return e.message }
 
 func (e *encodedCodeToolError) MarshalJSON() ([]byte, error) { return e.encoded, nil }
 
-// CodeExecuteTool runs an async JavaScript function body inside the runner.
+// CodeExecuteTool runs an async JavaScript function body in the daemon.
 type CodeExecuteTool struct{}
 
 type codeExecuteInput struct {
@@ -158,7 +167,7 @@ func (t *CodeExecuteTool) ExecuteStreaming(ctx context.Context, state tooltypes.
 	}
 	authority, ok := ctx.Value(codeExecutionContextKey{}).(CodeExecutionContext)
 	if !ok || authority.Call == nil {
-		return finish(errors.New("code execution requires an authorized runner invocation"))
+		return finish(errors.New("code execution requires an authorized invocation"))
 	}
 	var input codeExecuteInput
 	_ = json.Unmarshal([]byte(parameters), &input)

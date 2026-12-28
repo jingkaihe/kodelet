@@ -69,7 +69,6 @@ func buildWireManifest(
 	sort.Slice(definitions, func(i, j int) bool { return definitions[i].Name < definitions[j].Name })
 	wireTools := make([]runnerpayload.ToolDefinition, 0, len(definitions))
 	codeMode := config.EffectiveCodeMode()
-	codeExecution := codeMode != ""
 	var skillDefinitions []runnerpayload.SkillDefinition
 	for _, definition := range definitions {
 		if definition.Placement == agentenv.ToolPlacementControlPlane {
@@ -89,7 +88,7 @@ func buildWireManifest(
 		})
 		// Legacy decoders rehash their typed manifest after dropping unknown
 		// fields. Keep their wire shape identical unless code mode is negotiated.
-		if codeExecution {
+		if codeMode != "" {
 			wireTools[len(wireTools)-1].OutputSchema = cloneJSONMap(definition.OutputSchema)
 			wireTools[len(wireTools)-1].Group = definition.Group
 			wireTools[len(wireTools)-1].Short = definition.Short
@@ -152,8 +151,14 @@ func buildWireManifest(
 		ExtensionGeneration: 1,
 		ExtensionCount:      new(runtime.ExtensionCount()),
 		TurnEndSubscribed:   new(runtime.HasEventSubscribers(extensions.EventTurnEnd)),
+		ToolHooks: &runnerpayload.ToolHooks{
+			Subscribed: runtime.HasEventSubscribers(extensions.EventToolCall) ||
+				runtime.HasEventSubscribers(extensions.EventToolUpdate) ||
+				runtime.HasEventSubscribers(extensions.EventToolResult),
+			Updates: runtime.CanStreamToolUpdates(),
+		},
 		Capabilities: runnerpayload.EnvironmentCapabilities{
-			CodeExecution:      codeExecution,
+			ScriptToolCalls:    codeMode != "",
 			ToolUpdates:        true,
 			InteractiveUI:      true,
 			PersistentWidgets:  true,

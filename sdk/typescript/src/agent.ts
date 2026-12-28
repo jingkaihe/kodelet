@@ -6,12 +6,16 @@ import { createExtensionHost } from "./api.js";
 import { ExtensionRuntime, type ExtensionRPCMessage } from "./runtime.js";
 import { executionArgs, executionOptionsSchema, remoteExecutionOptions, type ExecutionOptions } from "./execution.js";
 import type {
+  ConversationQueryResult,
   ExtensionEntrypoint,
+  QueryConversationsOptions,
   UIConfirmRequest,
   UIInputRequest,
   UINotifyRequest,
   UISelectRequest,
 } from "./types.js";
+
+export type { ConversationQueryResult, QueryConversationsOptions } from "./types.js";
 
 const ACP_PROTOCOL_VERSION = 1;
 /** ACP's error code for a missing resource, such as an unknown conversation. */
@@ -203,30 +207,6 @@ export interface ConversationSearchResults {
   total: number;
   /** Conversations not yet indexed; results may be incomplete while nonzero. */
   searchPending: number;
-}
-
-export interface QueryConversationsOptions {
-  /** Maximum rows, 1-1000; defaults to 100. */
-  maxRows?: number;
-  /** Maximum characters per text value, 1-100000; defaults to 4000. */
-  maxCellChars?: number;
-}
-
-/**
- * One read-only query's columns and rows. Values are numbers, strings, or
- * null; integers beyond ±(2^53-1) arrive as decimal strings, and text cut at
- * `maxCellChars` ends with "… [+N chars]".
- */
-export interface ConversationQueryResult {
-  columns: string[];
-  rows: Array<Array<string | number | null>>;
-  /** The query produced more rows than were returned. */
-  truncated: boolean;
-  /** Text values cut at `maxCellChars`. */
-  truncatedCells: number;
-  /** Conversations not yet in the event log; results may be incomplete while nonzero. */
-  indexPending: number;
-  elapsedMs: number;
 }
 
 /**

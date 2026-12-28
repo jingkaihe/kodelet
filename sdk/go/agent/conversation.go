@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/jingkaihe/kodelet/sdk/go/extension"
 )
 
 const (
@@ -191,28 +193,10 @@ type ConversationMessage struct {
 }
 
 // QueryConversationsOptions configures QueryConversations.
-type QueryConversationsOptions struct {
-	// MaxRows is the maximum number of rows, 1-1000; 0 uses 100.
-	MaxRows int
-	// MaxCellChars caps each text value, 1-100000; 0 uses 4000.
-	MaxCellChars int
-}
+type QueryConversationsOptions = extension.QueryConversationsOptions
 
-// ConversationQueryResult holds a query's columns and rows. Values decode as
-// float64, string, or nil; integers beyond ±(2^53-1) arrive as decimal
-// strings, and text cut at MaxCellChars ends with "… [+N chars]".
-type ConversationQueryResult struct {
-	Columns []string `json:"columns"`
-	Rows    [][]any  `json:"rows"`
-	// Truncated reports that the query produced more rows than were returned.
-	Truncated bool `json:"truncated"`
-	// TruncatedCells counts text values cut at MaxCellChars.
-	TruncatedCells int `json:"truncatedCells"`
-	// IndexPending counts conversations not yet in the event log; results
-	// may be incomplete while it is nonzero.
-	IndexPending int   `json:"indexPending"`
-	ElapsedMs    int64 `json:"elapsedMs"`
-}
+// ConversationQueryResult holds a query's columns and rows.
+type ConversationQueryResult = extension.ConversationQueryResult
 
 // QueryConversations runs one read-only SQL statement (SELECT, WITH, or
 // VALUES) against the daemon's conversation event log through a short-lived

@@ -449,11 +449,6 @@ func TestViewImageLocalPathRunnerRoundTrip(t *testing.T) {
 			Environment: local,
 			execute: func(ctx context.Context, request agentenv.ToolRequest, updates agentenv.ToolUpdateSink) (agentenv.ToolExecution, error) {
 				execution, err := local.ExecuteTool(ctx, request, updates)
-				if request.Name == "code_execute" && strings.Contains(request.Input, "// modified") {
-					// Simulate an effective result hook retaining explicit media.
-					execution.Modified = true
-					execution.Result = tooltypes.BaseToolResult{Result: "pre-hook secret"}
-				}
 				if err == nil && request.Input == `{"path":"vanishing.png"}` {
 					// Losing the source after inspection must not lose the model's pixels.
 					err = os.Remove(vanishingPath)
@@ -466,23 +461,24 @@ func TestViewImageLocalPathRunnerRoundTrip(t *testing.T) {
 	require.Eventually(t, func() bool {
 		return server.EmbeddedRunnerStatus().Ready
 	}, 5*time.Second, 10*time.Millisecond)
-	manifest, err := server.runnerRegistry.OpenRun(t.Context(), server.EmbeddedRunnerStatus().RunnerID, protocol.RunOpenParams{
-		RunID:          "view-path-run",
-		ConversationID: "view-path-conversation",
-		CodeExecution:  true,
-	})
-	require.NoError(t, err)
 	controller := artifactController{
 		RemoteController: server.runnerRegistry,
 		server:           server,
 		conversationID:   "view-path-conversation",
 		config:           llmtypes.Config{Provider: "openai", Model: "gpt-4.1"},
 	}
+	environment := agentenv.NewControlPlaneEnvironment(agentenv.NewRemoteEnvironment(
+		controller, server.EmbeddedRunnerStatus().RunnerID,
+		agentenv.WithRemoteRunIDGenerator(func() (string, error) { return "view-path-run", nil }),
+	), agentenv.ControlPlaneOptions{FinishResult: controller.finishResult})
+	manifest, err := environment.Open(t.Context(), agentenv.RunSpec{ConversationID: "view-path-conversation", Config: controller.config})
+	require.NoError(t, err)
 	viewed, err := controller.ExecuteTool(t.Context(), runnerpayload.ToolExecuteParams{
-		RunID:      "view-path-run",
-		ToolCallID: "view-path",
-		Name:       "view_image",
-		Input:      json.RawMessage(`{"path":"screenshot.png"}`),
+		RunID:               "view-path-run",
+		EnvironmentRevision: manifest.EnvironmentRevision,
+		ToolCallID:          "view-path",
+		Name:                "view_image",
+		Input:               json.RawMessage(`{"path":"screenshot.png"}`),
 	}, nil)
 	require.NoError(t, err)
 	require.Empty(t, viewed.Result.Error)
@@ -516,21 +512,19 @@ func TestViewImageLocalPathRunnerRoundTrip(t *testing.T) {
 	input, err := json.Marshal(map[string]string{"artifactId": attachment.ArtifactID})
 	require.NoError(t, err)
 	revisited, err := controller.ExecuteTool(t.Context(), runnerpayload.ToolExecuteParams{
-		RunID: "view-path-run", ToolCallID: "revisit", Name: "view_image", Input: input,
+		RunID: "view-path-run", EnvironmentRevision: manifest.EnvironmentRevision, ToolCallID: "revisit", Name: "view_image", Input: input,
 	}, nil)
 	require.NoError(t, err)
 	require.Empty(t, revisited.Result.Error)
 	assert.Equal(t, viewed.Result.ContentParts, revisited.Result.ContentParts)
 	assert.Equal(t, viewed.Result.Structured.Attachments, revisited.Result.Structured.Attachments)
 
-	// A real runner-local VM sees only the child reference. Explicit image
+	// A script sees only the reference. Explicit image
 	// selection is materialized beside the model, retention alone sends no pixels.
-	for _, mode := range []string{"image", "modified image", "artifact", "json", "unsupported detail"} {
+	for _, mode := range []string{"image", "artifact", "json", "unsupported detail"} {
 		t.Run("code "+mode, func(t *testing.T) {
 			selection := `emit.` + mode + `(r.attachments[0]);`
 			switch mode {
-			case "modified image":
-				selection = "emit.image(r.attachments[0]); // modified"
 			case "json":
 				selection = `return {type: "image", artifactId: r.attachments[0].artifactId};`
 			case "unsupported detail":
@@ -543,45 +537,44 @@ emit("before");
 emit("after");
 `, attachment.ArtifactID, selection)})
 			require.NoError(t, err)
-			result, err := controller.ExecuteTool(t.Context(), runnerpayload.ToolExecuteParams{
-				RunID: "view-path-run", ToolCallID: "code-" + mode, Name: "code_execute", Input: input,
-				ManifestDigest: manifest.Digest, CallableTools: new([]string{"view_image"}),
+			execution, err := environment.ExecuteTool(t.Context(), agentenv.ToolRequest{
+				ToolCallID: "code-" + mode, Name: "code_execute", Input: string(input), CallableTools: new([]string{"view_image"}),
 			}, nil)
 			require.NoError(t, err)
+			parts := execution.Result.(tooltypes.MultiModalToolResult).ContentParts()
 			if mode == "unsupported detail" {
-				assert.Contains(t, result.Result.Error, "compatible models")
-				assert.Empty(t, result.Result.ContentParts)
+				assert.Contains(t, execution.Result.GetError(), "compatible models")
+				assert.Empty(t, parts)
 				return
 			}
-			require.Empty(t, result.Result.Error)
-			assert.NotContains(t, result.Result.AssistantFacing, "pre-hook secret")
-			assert.False(t, result.Modified, "materialized effective output must reach provider adapters unchanged")
-			meta := result.Result.Structured.Metadata.(tooltypes.CodeExecutionMetadata)
+			require.Empty(t, execution.Result.GetError())
+			meta := execution.StructuredResult.Metadata.(tooltypes.CodeExecutionMetadata)
 			require.Len(t, meta.Calls, 1)
 			assert.Equal(t, "completed", meta.Calls[0].Status)
+			attachments := execution.StructuredResult.Attachments
 			if mode == "json" {
-				assert.Empty(t, result.Result.Structured.Attachments)
-				assert.Empty(t, result.Result.ContentParts)
+				assert.Empty(t, attachments)
+				assert.Empty(t, parts)
 				return
 			}
-			require.Len(t, result.Result.Structured.Attachments, 1)
-			assert.Equal(t, attachment.ArtifactID, result.Result.Structured.Attachments[0].ArtifactID)
+			require.Len(t, attachments, 1)
+			assert.Equal(t, attachment.ArtifactID, attachments[0].ArtifactID)
 			if mode == "artifact" {
-				assert.Empty(t, result.Result.ContentParts)
-				assert.Contains(t, result.Result.AssistantFacing, "pixels not sent")
+				assert.Empty(t, parts)
+				assert.Contains(t, execution.Result.AssistantFacing(), "pixels not sent")
 				return
 			}
-			require.Len(t, result.Result.ContentParts, 6)
-			assert.Equal(t, "before", result.Result.ContentParts[1].Text)
-			assert.Equal(t, viewed.Result.ContentParts[1], result.Result.ContentParts[3])
-			assert.Equal(t, "after", result.Result.ContentParts[4].Text)
-			assert.Contains(t, result.Result.ContentParts[5].Text, "Image URL: "+attachment.ViewURL)
-			assert.NotContains(t, result.Result.ContentParts[5].Text, "Use view_image")
+			require.Len(t, parts, 6)
+			assert.Equal(t, "before", parts[1].Text)
+			assert.Equal(t, viewed.Result.ContentParts[1], parts[3])
+			assert.Equal(t, "after", parts[4].Text)
+			assert.Contains(t, parts[5].Text, "Image URL: "+attachment.ViewURL)
+			assert.NotContains(t, parts[5].Text, "Use view_image")
 		})
 	}
 
 	failedUpload, err := controller.ExecuteTool(t.Context(), runnerpayload.ToolExecuteParams{
-		RunID: "view-path-run", ToolCallID: "vanishing", Name: "view_image", Input: json.RawMessage(`{"path":"vanishing.png"}`),
+		RunID: "view-path-run", EnvironmentRevision: manifest.EnvironmentRevision, ToolCallID: "vanishing", Name: "view_image", Input: json.RawMessage(`{"path":"vanishing.png"}`),
 	}, nil)
 	require.NoError(t, err)
 	require.Empty(t, failedUpload.Result.Error)
@@ -592,7 +585,7 @@ emit("after");
 	assert.Contains(t, failedUpload.Result.AssistantFacing, "Image attachment could not be saved")
 	assert.NotContains(t, failedUpload.Result.AssistantFacing, "Artifact ID:")
 	assert.Equal(t, viewed.Result.ContentParts[1:], failedUpload.Result.ContentParts)
-	require.NoError(t, server.runnerRegistry.CloseRun(t.Context(), "view-path-run", protocol.RunStatusSucceeded, nil))
+	require.NoError(t, environment.Close(t.Context()))
 }
 
 type staticToolResultController struct {

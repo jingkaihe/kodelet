@@ -387,7 +387,7 @@ func TestSetStructuredToolResultDropsMachineData(t *testing.T) {
 	})
 
 	stored := thread.GetStructuredToolResults()["call"]
-	assert.Nil(t, stored.Data, "machine data is runner-local and never enters conversation history")
+	assert.Nil(t, stored.Data, "machine data is for scripts and never enters conversation history")
 	assert.Equal(t, "bash", stored.ToolName)
 	assert.True(t, stored.Success)
 }

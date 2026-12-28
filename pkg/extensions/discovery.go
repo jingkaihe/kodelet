@@ -52,6 +52,7 @@ type Discovery struct {
 	config     Config
 	roots      []Root
 	workingDir string
+	installed  bool // Skip what only the working directory provides.
 }
 
 // DiscoveryOption configures extension discovery.
@@ -85,6 +86,13 @@ func WithWorkingDir(workingDir string) DiscoveryOption {
 	}
 }
 
+// installedOnly skips a workspace's own extensions, for a host that serves
+// every workspace.
+func installedOnly(d *Discovery) error {
+	d.installed = true
+	return nil
+}
+
 // NewDiscovery creates an extension discovery instance.
 func NewDiscovery(opts ...DiscoveryOption) (*Discovery, error) {
 	wd, err := os.Getwd()
@@ -116,10 +124,11 @@ func (d *Discovery) defaultRoots() ([]Root, error) {
 		return nil, errors.Wrap(err, "failed to get user home directory")
 	}
 
-	roots := []Root{
-		{Dir: d.config.LocalDir, Kind: SourceKindLocalStandalone},
+	var roots []Root
+	if !d.installed {
+		roots = append(roots, Root{Dir: d.config.LocalDir, Kind: SourceKindLocalStandalone})
+		roots = append(roots, pluginExtensionRoots(normalizePath(filepath.Join(".kodelet", "plugins"), d.workingDir), SourceKindLocalPlugin)...)
 	}
-	roots = append(roots, pluginExtensionRoots(normalizePath(filepath.Join(".kodelet", "plugins"), d.workingDir), SourceKindLocalPlugin)...)
 	roots = append(roots, Root{Dir: d.config.GlobalDir, Kind: SourceKindGlobalStandalone})
 	roots = append(roots, pluginExtensionRoots(filepath.Join(homeDir, ".kodelet", "plugins"), SourceKindGlobalPlugin)...)
 	if d.config.DiscoverPath {

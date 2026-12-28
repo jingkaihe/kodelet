@@ -270,6 +270,7 @@ export class ExtensionHostCore<C extends ExtensionContexts> implements Extension
     return {
       name: this.metadata.name ?? params.extension.id,
       version: this.metadata.version,
+      ...(this.metadata.host ? { host: this.metadata.host } : {}),
       ...(this.profiles.size ? { profiles: structuredClone([...this.profiles.values()]) } : {}),
       ...(this.panelTemplates.size ? { panelTemplates: structuredClone([...this.panelTemplates.values()]) } : {}),
       ...(this.toolCards.size ? { toolCards: structuredClone([...this.toolCards.values()]) } : {}),

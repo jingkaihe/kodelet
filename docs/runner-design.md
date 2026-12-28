@@ -469,7 +469,7 @@ authoritative assistant-facing and structured result
 
 Only post-policy updates and results cross the runner boundary.
 
-Tool responses optionally include `metrics: { durationNs, outcome }`, measured around the runner-side lifecycle. Execution errors carry the same summary in JSON-RPC error data. The control plane records and exports `kodelet.tool.*` metrics from these reports; runners do not record the OTel instruments or need connectivity to the metrics backend. Missing reports, including responses from older runners or interrupted connections, are not reconstructed from RPC wall time. Code-mode child summaries use `tool.child.end` instead of forwarding child result bodies.
+Tool responses optionally include `metrics: { durationNs, outcome }`, measured around the runner-side lifecycle. Execution errors carry the same summary in JSON-RPC error data. The control plane records and exports `kodelet.tool.*` metrics from these reports; runners do not record the OTel instruments or need connectivity to the metrics backend. Missing reports, including responses from older runners or interrupted connections, are not reconstructed from RPC wall time.
 
 ### Tool lifecycle protocol compatibility
 

@@ -594,19 +594,7 @@ func snapshotManifest(ctx context.Context, state tooltypes.State, runtime *exten
 		if tool == nil {
 			continue
 		}
-		definitions = append(definitions, ToolDefinition{
-			Name:         tool.Name(),
-			Description:  tool.Description(),
-			InputSchema:  tooltypes.JSONSchemaForTool(tool),
-			OutputSchema: tooltypes.OutputSchemaForTool(tool),
-			Short:        tooltypes.ShortForTool(tool),
-			ModelOnly:    tooltypes.IsModelOnly(tool),
-			Placement:    ToolPlacementEnvironment,
-			Tool:         tool,
-		})
-		if grouped, ok := tool.(tooltypes.ToolGroupProvider); ok {
-			definitions[len(definitions)-1].Group = grouped.ToolGroup()
-		}
+		definitions = append(definitions, newToolDefinition(tool, ToolPlacementEnvironment))
 	}
 
 	commands := workspaceCommands(ctx, state.WorkingDirectory(), runtime)
@@ -616,6 +604,23 @@ func snapshotManifest(ctx context.Context, state tooltypes.State, runtime *exten
 		Tools:            definitions,
 		Commands:         commands,
 	}
+}
+
+func newToolDefinition(tool tooltypes.Tool, placement ToolPlacement) ToolDefinition {
+	definition := ToolDefinition{
+		Name:         tool.Name(),
+		Description:  tool.Description(),
+		InputSchema:  tooltypes.JSONSchemaForTool(tool),
+		OutputSchema: tooltypes.OutputSchemaForTool(tool),
+		Short:        tooltypes.ShortForTool(tool),
+		ModelOnly:    tooltypes.IsModelOnly(tool),
+		Placement:    placement,
+		Tool:         tool,
+	}
+	if grouped, ok := tool.(tooltypes.ToolGroupProvider); ok {
+		definition.Group = grouped.ToolGroup()
+	}
+	return definition
 }
 
 func workspaceCommands(ctx context.Context, workingDirectory string, runtime *extensions.Runtime) []slashcommands.Command {

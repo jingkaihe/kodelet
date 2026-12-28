@@ -3,6 +3,7 @@ package tools
 import (
 	"encoding/json"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -222,6 +223,7 @@ func TestStructuredToolResult_MachineDataRoundTrip(t *testing.T) {
 	for _, payload := range []string{
 		`{"items":[{"id":42}],"empty":null,"enabled":false}`,
 		`[1,"value",null,false]`,
+		`9007199254740993`,
 		`false`,
 		`0`,
 		`""`,
@@ -230,7 +232,9 @@ func TestStructuredToolResult_MachineDataRoundTrip(t *testing.T) {
 	} {
 		t.Run(payload, func(t *testing.T) {
 			var data any
-			require.NoError(t, json.Unmarshal([]byte(payload), &data))
+			decoder := json.NewDecoder(strings.NewReader(payload))
+			decoder.UseNumber()
+			require.NoError(t, decoder.Decode(&data))
 			original := StructuredToolResult{
 				ToolName: "structured_tool",
 				Success:  true,
@@ -263,7 +267,7 @@ func TestStructuredToolResult_MachineDataRoundTrip(t *testing.T) {
 	t.Run("unknown metadata does not discard machine data", func(t *testing.T) {
 		var result StructuredToolResult
 		require.NoError(t, json.Unmarshal([]byte(`{"toolName":"future","data":{"id":42},"metadataType":"future","metadata":{}}`), &result))
-		assert.Equal(t, map[string]any{"id": float64(42)}, result.Data)
+		assert.Equal(t, map[string]any{"id": json.Number("42")}, result.Data)
 		assert.Nil(t, result.Metadata)
 	})
 }

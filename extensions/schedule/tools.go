@@ -100,6 +100,8 @@ type toolset struct {
 	autoApprove bool
 	// profiles schedules may choose; empty means the conversation's profile.
 	profiles profileCatalog
+	// hosted means that the Kodelet server runs the task scheduler.
+	hosted bool
 }
 
 // configureExtension registers tools and defined profiles from the config.
@@ -119,7 +121,9 @@ func configureExtension(ext *extension.Extension, stores *storeOpener, now func(
 				profiles = profiles.withoutDefinitions()
 			}
 		}
-		registerTools(ext, stores, now, autoApprove, profiles)
+		registerTools(ext, &toolset{
+			stores: stores, now: now, autoApprove: autoApprove, profiles: profiles, hosted: params.Extension.Host == extension.HostDaemon,
+		})
 		return nil
 	})
 }
@@ -130,8 +134,7 @@ func remoteProfilesSupported(capabilities map[string]any) bool {
 	return supported
 }
 
-func registerTools(ext *extension.Extension, stores *storeOpener, now func() time.Time, autoApprove bool, profiles profileCatalog) {
-	t := &toolset{stores: stores, now: now, autoApprove: autoApprove, profiles: profiles}
+func registerTools(ext *extension.Extension, t *toolset) {
 	extension.RegisterTool(ext, extension.Tool[listInput]{
 		Name:         "schedule_list",
 		Description:  "List scheduled instructions with their next and most recent runs. Each run is a new agent conversation started by the task scheduler, which must be running for schedules to fire.",
@@ -492,7 +495,11 @@ func (t *toolset) daemonHealth(ctx context.Context, store *Store) daemonHealth {
 	if err != nil {
 		return daemonHealth{State: daemonUnknown, Warning: "Could not read the task scheduler status: " + err.Error()}
 	}
-	return assessDaemon(status, found, t.now())
+	health := assessDaemon(status, found, t.now())
+	if t.hosted && health.State != daemonRunning {
+		health.Warning = "the task scheduler is not running in the Kodelet server, so schedules will not fire; the server's log says why"
+	}
+	return health
 }
 
 // currentWorkspace returns the runner hosting this extension. Schedules are
@@ -518,6 +525,11 @@ func resolveCWD(tc *extension.ToolContext, requested string) (string, error) {
 	path, err := tc.ResolveWorkspacePath(strings.TrimSpace(requested))
 	if err != nil {
 		return "", errors.Errorf("cwd %q must be inside the current directory %s", requested, tc.CWD)
+	}
+	if _, err := os.Stat(tc.CWD); errors.Is(err, fs.ErrNotExist) {
+		// In the Kodelet server, the conversation's runner can be another
+		// machine. That runner checks the directory when a run starts.
+		return path, nil
 	}
 	resolved, err := filepath.EvalSymlinks(path)
 	if errors.Is(err, fs.ErrNotExist) {

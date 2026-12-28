@@ -1603,7 +1603,18 @@ Extensions are Kodelet's unified external extensibility primitive. They replace 
 
 Extensions communicate with Kodelet over stdio JSON-RPC using `Content-Length` framing. `stdout` is reserved for protocol messages and `stderr` is used for logs.
 
-The standalone installer and Linux RPM and deb packages include extensions that runners discover on `PATH`: `kodelet-extension-mcp` for [MCP servers](../skills/kodelet/references/mcp.md); `kodelet-extension-schedule`, which runs agent instructions on recurring cron schedules through a daemon that `kodelet-extension-schedule daemon install` runs as a launchd agent or systemd user service (see the [schedule extension guide](../extensions/schedule/README.md)); and `kodelet-extension-memory`, which lets agents search past conversations (see the [memory extension guide](../extensions/memory/README.md)).
+The standalone installer and Linux RPM and deb packages include three extensions: `kodelet-extension-mcp` for [MCP servers](../skills/kodelet/references/mcp.md); `kodelet-extension-schedule`, which runs agent instructions on recurring cron schedules (see the [schedule extension guide](../extensions/schedule/README.md)); and `kodelet-extension-memory`, which lets agents search past conversations (see the [memory extension guide](../extensions/memory/README.md)).
+
+### Extensions in the server
+
+An extension normally runs beside a workspace, on the runner. One that needs only Kodelet's own data can run in the server instead: once, for every conversation. [Memory](../extensions/memory/README.md#where-it-runs) and [schedules](../extensions/schedule/README.md#where-it-runs) do so by default.
+
+Install such an extension like any other. The server looks in `~/.kodelet/extensions`, installed plugins and `PATH`, but not in a repository. Restart it after installing or changing one; `/reload` affects only runners.
+
+- **About Kodelet → Tools** marks those that run there with `server`.
+- **The `extensions` settings** in the server's configuration apply to them too. For example, `deny` turns one off.
+- **Install only what you trust.** These extensions run as the server's user, which can read its credentials and every conversation.
+- **With separate runners,** install these extensions where the server runs. A runner that sets `host: runner` for one keeps its own copy.
 
 ### TypeScript Agent SDK
 
@@ -2059,7 +2070,7 @@ code_mode: on
 | `on` | Adds the `code_execute` tool alongside ordinary tools. |
 | `only` | Uses scripts for all tools except those the model must call directly, such as `skill` and `clock_sleep`. |
 
-Scripts run in a sandbox and can use only the tools the agent is already allowed to use; existing permissions and hooks still apply. A session whose tool allowlist leaves out `code_execute`, such as a narrowly scoped subagent profile, runs with code mode off and uses its allowed tools directly. In `only` mode, provider-native web search is unavailable; use `on` if you need it. Both the daemon and the runner must support code mode.
+Scripts run in a sandbox and can use only the tools the agent is already allowed to use; existing permissions and hooks still apply. A session whose tool allowlist leaves out `code_execute`, such as a narrowly scoped subagent profile, runs with code mode off and uses its allowed tools directly. In `only` mode, provider-native web search is unavailable; use `on` if you need it. Upgrade the daemon and runners together: with mismatched versions, code mode is off and the agent calls its tools directly.
 
 To choose a mode for a single run, pass `--code-mode off|on|only` to `kodelet run` or `kodelet acp`, set `codeMode` in SDK session options, or set `code_mode` in an extension-registered profile.
 

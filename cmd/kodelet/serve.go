@@ -21,6 +21,7 @@ import (
 	"github.com/jingkaihe/kodelet/pkg/controlplane"
 	"github.com/jingkaihe/kodelet/pkg/db"
 	"github.com/jingkaihe/kodelet/pkg/db/migrations"
+	"github.com/jingkaihe/kodelet/pkg/extensions"
 	"github.com/jingkaihe/kodelet/pkg/llm"
 	"github.com/jingkaihe/kodelet/pkg/logger"
 	"github.com/jingkaihe/kodelet/pkg/presenter"
@@ -659,20 +660,21 @@ func buildControlPlaneServerConfig(config *ServeConfig) (*controlplane.ServerCon
 	if err != nil {
 		return nil, err
 	}
+	extensionConfig := extensions.LoadConfigFromViper()
 	serverConfig := &controlplane.ServerConfig{
-		Host:            config.Host,
-		Port:            config.Port,
-		PublicBaseURL:   publicBaseURL,
-		CWD:             config.CWD,
-		CompactRatio:    config.CompactRatio,
-		AuthToken:       authToken,
-		RunnerAuthToken: runnerAuthToken,
-		WebAuthMode:     webAuthMode,
-		RunnerAuthMode:  runnerAuthMode,
-		BrowserEnabled:  config.BrowserEnabled,
-		OIDC:            oidcConfig,
-		CORSOrigins:     config.CORSOrigins,
-
+		Host:                     config.Host,
+		Port:                     config.Port,
+		PublicBaseURL:            publicBaseURL,
+		CWD:                      config.CWD,
+		CompactRatio:             config.CompactRatio,
+		AuthToken:                authToken,
+		RunnerAuthToken:          runnerAuthToken,
+		WebAuthMode:              webAuthMode,
+		RunnerAuthMode:           runnerAuthMode,
+		BrowserEnabled:           config.BrowserEnabled,
+		OIDC:                     oidcConfig,
+		CORSOrigins:              config.CORSOrigins,
+		Extensions:               &extensionConfig,
 		WebPluginServicesEnabled: config.WebPluginServices.Enabled,
 		WebPluginHTTP:            httpServices,
 	}

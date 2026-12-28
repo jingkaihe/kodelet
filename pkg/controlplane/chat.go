@@ -22,8 +22,10 @@ import (
 	runnerpayload "github.com/jingkaihe/kodelet/pkg/runner/protocol/payload"
 	runnerregistry "github.com/jingkaihe/kodelet/pkg/runner/registry"
 	"github.com/jingkaihe/kodelet/pkg/telemetry"
+	"github.com/jingkaihe/kodelet/pkg/tools"
 	convtypes "github.com/jingkaihe/kodelet/pkg/types/conversations"
 	llmtypes "github.com/jingkaihe/kodelet/pkg/types/llm"
+	tooltypes "github.com/jingkaihe/kodelet/pkg/types/tools"
 	"github.com/pkg/errors"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
@@ -177,13 +179,14 @@ func (r *serverChatRunner) ResolveEnvironment(ctx context.Context, req chat.Chat
 		server:           r.server,
 		profile:          config.Profile,
 	}
-	controller = artifactController{
+	artifacts := artifactController{
 		RemoteController: controller,
 		server:           r.server,
 		conversationID:   conversationID,
 		config:           config,
 	}
-	project, err := r.server.projectGrant(ctx, req, conversationID, runner)
+	controller = artifacts
+	projectID, panels, err := r.server.projectAccess(ctx, req, conversationID, runner)
 	if err != nil {
 		return nil, err
 	}
@@ -193,12 +196,12 @@ func (r *serverChatRunner) ResolveEnvironment(ctx context.Context, req chat.Chat
 		allowed: r.server.config != nil && r.server.config.BrowserEnabled &&
 			authenticated && principal.HasRole(RoleTerminal) && runner.WorkspaceBrowser,
 	}
-	return agentenv.NewRemoteEnvironment(
+	remote := agentenv.NewRemoteEnvironment(
 		controller,
 		runnerID,
 		profileOption,
 		attachmentOption,
-		agentenv.WithRemoteProject(project),
+		agentenv.WithRemoteProject(panels),
 		agentenv.WithRemoteClientCapabilities(capabilities),
 		agentenv.WithRemoteRunIDGenerator(func() (string, error) {
 			if id, ok := ctx.Value(turnRunIDKey{}).(string); ok && admitted {
@@ -206,7 +209,20 @@ func (r *serverChatRunner) ResolveEnvironment(ctx context.Context, req chat.Chat
 			}
 			return convtypes.GenerateID(), nil
 		}),
-	), nil
+	)
+	var projectTools []tooltypes.Tool
+	if projectID != "" {
+		projectTools = tools.ProjectDataTools()
+	}
+	return agentenv.NewControlPlaneEnvironment(remote, agentenv.ControlPlaneOptions{
+		Tools:        projectTools,
+		Extensions:   r.server.daemonExtensions.Tools(),
+		FinishResult: artifacts.finishResult,
+		Services: func(ctx context.Context, toolName string) context.Context {
+			ctx = extensions.ContextWithRunnerID(ctx, runnerID)
+			return r.server.contextWithProjectTool(ctx, toolName, conversationID, projectID)
+		},
+	}), nil
 }
 
 // Browser policy is resolved by the server, not by the runner's advertised

@@ -47,8 +47,6 @@ const (
 	MethodLifecycleDispatch          = "lifecycle.dispatch"
 	MethodToolExecute                = "tool.execute"
 	MethodToolWakeClock              = "tool.wakeClock"
-	MethodToolChildBegin             = "tool.child.begin"
-	MethodToolChildEnd               = "tool.child.end"
 	MethodToolUpdate                 = "tool.update"
 	MethodConversationFork           = "conversation.fork"
 	MethodWorkspaceGitDiff           = "workspace.git.diff"
@@ -287,7 +285,8 @@ type RegisterResult struct {
 	HeartbeatIntervalMS   int64  `json:"heartbeatIntervalMs"`
 	RemoteProfiles        bool   `json:"remoteProfiles,omitempty"`
 	ConversationHierarchy bool   `json:"conversationHierarchy,omitempty"`
-	CodeExecution         bool   `json:"codeExecution,omitempty"`
+	CodeExecution         bool   `json:"codeExecution,omitempty"` // For older runners; see RunOpenParams.
+	ScriptToolCalls       bool   `json:"scriptToolCalls,omitempty"`
 }
 
 // RunnerState is the application-level availability reported by heartbeats.
@@ -405,8 +404,12 @@ type RunOpenParams struct {
 	Reload bool `json:"reload,omitempty"`
 	// EnvironmentReload opts into revision-fenced, same-run environment replacement.
 	EnvironmentReload bool `json:"environmentReload,omitempty"`
-	// CodeExecution advertises support for runner-owned nested tool capabilities.
+	// CodeExecution lets older runners, which ran scripts themselves, open a run
+	// with code_mode only. The daemon then offers their tools directly.
 	CodeExecution bool `json:"codeExecution,omitempty"`
+	// ScriptToolCalls advertises that the daemon runs scripts and calls the
+	// runner's tools for them. Without it, code mode is off.
+	ScriptToolCalls bool `json:"scriptToolCalls,omitempty"`
 	// BrowserEnabled is a server-authorized grant, never a workspace setting.
 	BrowserEnabled bool `json:"browserEnabled,omitempty"`
 	// Project offers the project tools. The daemon sends it only for a
@@ -450,12 +453,10 @@ func (p RunOpenParams) Validate() error {
 	return p.Options.Validate()
 }
 
-// ProjectGrant names the project whose data a run's tools can use. The daemon
-// keeps its own copy for the run and never trusts the runner's.
+// ProjectGrant names the project whose panels a run's tools can read and publish.
+// The daemon keeps its own copy for the run and never trusts the runner's.
 type ProjectGrant struct {
 	ID string `json:"id"`
-	// Panels also offers the panel tools, which subagents do not get.
-	Panels bool `json:"panels,omitempty"`
 }
 
 // SessionExtensions identifies a live session attachment, never executable paths.

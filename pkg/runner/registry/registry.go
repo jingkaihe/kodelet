@@ -247,10 +247,8 @@ type runEntry struct {
 	environmentOps      int
 	reloading           bool
 	reservedToolNames   []string
-	codeExecution       bool
 	project             *protocol.ProjectGrant
-	codeStopping        bool
-	codeChildren        map[string]*codeChildRegistration
+	stopping            bool
 	sessionExtensions   *protocol.SessionExtensions
 	checkpoint          *runCheckpoint
 	connectionID        string
@@ -289,7 +287,6 @@ type Registry struct {
 	toolForkers       map[toolForkKey]*toolForkRegistration
 	modelHelpers      map[modelHelperKey]*modelHelperRegistration
 	artifactTools     map[modelHelperKey]*artifactToolRegistration
-	codeParents       map[modelHelperKey]*codeParentRegistration
 	onRunFailure      func(string)
 	heartbeatInterval time.Duration
 	heartbeatTimeout  time.Duration
@@ -311,7 +308,6 @@ type toolForkKey struct {
 type toolForkRegistration struct {
 	forker   llmtypes.ConversationForker
 	toolName string
-	ctx      context.Context // Nested forks inherit their child owner's lifetime.
 }
 
 // New creates a live registry and restores any configured durable state.
@@ -703,6 +699,7 @@ func (r *Registry) register(params protocol.RegisterParams, link Link, principal
 		RemoteProfiles:        true,
 		ConversationHierarchy: true,
 		CodeExecution:         true,
+		ScriptToolCalls:       true,
 	}
 	r.mu.Unlock()
 
@@ -1144,7 +1141,6 @@ func (r *Registry) OpenRun(ctx context.Context, runnerID string, params protocol
 		connectionID:      connectionID,
 		generation:        generation,
 		leaseCancel:       leaseCancel,
-		codeExecution:     params.CodeExecution,
 		project:           params.Project,
 		checkpoint:        checkpoint,
 		reservedToolNames: slices.Clone(params.ReservedToolNames),
@@ -1302,7 +1298,7 @@ func (r *Registry) ReloadRun(ctx context.Context, params protocol.RunReloadParam
 	run = r.runs[params.RunID]
 	runner := r.runners[fence.runnerID]
 	if !runMatchesFence(run, fence) || !runnerMatchesFence(runner, fence) ||
-		!runnerHasActiveRun(runner, params.RunID) || run.Status != RunStatusRunning || run.codeStopping || ctx.Err() != nil {
+		!runnerHasActiveRun(runner, params.RunID) || run.Status != RunStatusRunning || run.stopping || ctx.Err() != nil {
 		r.mu.Unlock()
 		return runnerpayload.RunReloadResult{}, r.failReload(fence, errors.New("run stopped or connection changed during environment reload"))
 	}
@@ -1337,7 +1333,7 @@ func (r *Registry) failReload(fence runFence, cause error) error {
 		case RunStatusRunning:
 			run.Status = RunStatusFailed
 		}
-		run.codeStopping = true
+		run.stopping = true
 	}
 	r.mu.Unlock()
 	// A replacement may already have committed and retained new workers even
@@ -1545,13 +1541,6 @@ func (r *Registry) ExecuteTool(ctx context.Context, params runnerpayload.ToolExe
 		return runnerpayload.ToolExecuteResult{}, err
 	}
 	defer cleanupArtifacts()
-	if params.Name == "code_execute" {
-		cleanupCode, err := r.registerCodeParent(ctx, params)
-		if err != nil {
-			return runnerpayload.ToolExecuteResult{}, err
-		}
-		defer cleanupCode()
-	}
 	params.WantUpdates = updates != nil
 	cleanup := func() {}
 	if updates != nil {
@@ -1582,13 +1571,13 @@ func (r *Registry) ExecuteTool(ctx context.Context, params runnerpayload.ToolExe
 			// Execution failures can still carry a runner-measured completion.
 			data, marshalErr := json.Marshal(rpcErr.Data)
 			if marshalErr == nil && json.Unmarshal(data, &result) == nil {
-				recordToolMetrics(ctx, params.Name, false, result.Metrics)
+				recordToolMetrics(ctx, params.Name, params.Script, result.Metrics)
 			}
 			return runnerpayload.ToolExecuteResult{}, err
 		}
 		return runnerpayload.ToolExecuteResult{}, errors.Wrap(err, "runner tool response was not received; execution may have started and side effects are uncertain")
 	}
-	recordToolMetrics(ctx, params.Name, false, result.Metrics)
+	recordToolMetrics(ctx, params.Name, params.Script, result.Metrics)
 	return result, nil
 }
 
@@ -1632,22 +1621,12 @@ func (r *Registry) forkToolConversation(ctx context.Context, runnerID, connectio
 	run := r.runs[key.runID]
 	registration := r.toolForkers[key]
 	valid := run != nil && run.Status == RunStatusRunning && run.RunnerID == runnerID && run.connectionID == connectionID && run.generation == generation
-	if !valid || registration == nil || registration.forker == nil || (registration.ctx != nil && registration.ctx.Err() != nil) {
+	if !valid || registration == nil || registration.forker == nil {
 		r.mu.RUnlock()
 		return runnerpayload.ConversationForkResult{}, llmtypes.ErrConversationForkUnavailable
 	}
 	affinity, _ := r.affinities.get(run.ConversationID)
 	r.mu.RUnlock()
-	if registration.ctx != nil {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithCancel(ctx)
-		stop := context.AfterFunc(registration.ctx, cancel)
-		defer stop()
-		defer cancel()
-		if registration.ctx.Err() != nil {
-			cancel()
-		}
-	}
 	if registration.toolName != "" {
 		ctx = convtypes.ContextWithConversationForkInitiator(ctx, convtypes.ConversationForkInitiator{
 			Type:     convtypes.ConversationForkInitiatorTypeExtensionTool,
@@ -1691,9 +1670,7 @@ func (r *Registry) CancelRun(ctx context.Context, runID, reason string) error {
 		return err
 	}
 	r.mu.Lock()
-	r.clearRunCodeParentsLocked(runID)
-	r.clearRunModelHelpersLocked(runID)
-	r.clearRunArtifactToolsLocked(runID)
+	r.revokeRunToolsLocked(runID)
 	// Fence publication before the RPC: a late reload response must not revive
 	// a run whose cancellation is already in progress.
 	var persistenceErr error
@@ -1739,8 +1716,7 @@ func (r *Registry) CloseRunWithOutcome(ctx context.Context, runID string, outcom
 		return err
 	}
 	r.mu.Lock()
-	r.clearRunCodeParentsLocked(runID)
-	r.clearRunArtifactToolsLocked(runID)
+	r.revokeRunToolsLocked(runID)
 	// Publish the same failure the durable run will retain, rather than sending
 	// a successful termination notification before applying the stored failure below.
 	if run := r.runs[runID]; run != nil && run.Status == RunStatusFailed {
@@ -1828,8 +1804,7 @@ func (r *Registry) EnvironmentError(runnerID, connectionID string, generation in
 	}
 	run.Status = RunStatusFailed
 	run.Error = params.Message
-	r.clearRunCodeParentsLocked(params.RunID)
-	r.clearRunArtifactToolsLocked(params.RunID)
+	r.revokeRunToolsLocked(params.RunID)
 	now := r.now().UTC()
 	run.UpdatedAt = now
 	entry.Status = RunnerStatusBusy
@@ -2192,11 +2167,19 @@ func (r *Registry) finishRunLocked(runID string, status RunStatus, message strin
 	}
 }
 
-func (r *Registry) clearRunTransientStateLocked(runID string) {
-	r.toolUpdates.clearRun(runID)
-	r.clearRunCodeParentsLocked(runID)
+// revokeRunToolsLocked ends what a run's active tool calls may ask for, and
+// admits no more of them.
+func (r *Registry) revokeRunToolsLocked(runID string) {
+	if run := r.runs[runID]; run != nil {
+		run.stopping = true
+	}
 	r.clearRunModelHelpersLocked(runID)
 	r.clearRunArtifactToolsLocked(runID)
+}
+
+func (r *Registry) clearRunTransientStateLocked(runID string) {
+	r.toolUpdates.clearRun(runID)
+	r.revokeRunToolsLocked(runID)
 }
 
 func (r *Registry) persistRunnerLocked(entry *runnerEntry) error {
@@ -2253,7 +2236,7 @@ func (r *Registry) activeRunLinkLocked(runID string, allowCanceled bool) (Link, 
 	if run.Status != RunStatusRunning && run.Status != RunStatusOpening && (!allowCanceled || (run.Status != RunStatusCanceled && run.Status != RunStatusFailed)) {
 		return nil, errors.Errorf("run is not active: %s", run.Status)
 	}
-	if !allowCanceled && (run.reloading || run.codeStopping) {
+	if !allowCanceled && (run.reloading || run.stopping) {
 		return nil, errors.New("run environment is reloading or stopping")
 	}
 	runner := r.runners[run.RunnerID]

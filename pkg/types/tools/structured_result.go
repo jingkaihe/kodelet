@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"bytes"
 	"encoding/json"
 	"reflect"
 	"time"
@@ -85,7 +86,9 @@ var metadataTypeRegistry = map[string]reflect.Type{
 // UnmarshalJSON implements custom JSON unmarshaling for StructuredToolResult
 func (s *StructuredToolResult) UnmarshalJSON(data []byte) error {
 	var raw rawStructuredToolResult
-	if err := json.Unmarshal(data, &raw); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber() // Scripts receive machine data after this, so keep large numbers exact.
+	if err := decoder.Decode(&raw); err != nil {
 		return err
 	}
 

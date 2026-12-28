@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/jingkaihe/kodelet/pkg/extensions"
@@ -20,7 +21,7 @@ import (
 
 func TestRunnerExtensionButtonDiscoveryAndToolCardWire(t *testing.T) {
 	service, workspace := newBackgroundTestService(t, "presentation")
-	require.NoError(t, service.SetRegistration(protocol.RegisterResult{RunnerID: "runner", Generation: 1, CodeExecution: true}))
+	require.NoError(t, service.SetRegistration(protocol.RegisterResult{RunnerID: "runner", Generation: 1, ScriptToolCalls: true}))
 	discover := func(options *llmtypes.ExecutionOptions) runnerpayload.WorkspaceDiscoverResult {
 		return callService[runnerpayload.WorkspaceDiscoverResult](t, service, protocol.MethodWorkspaceDiscover,
 			protocol.WorkspaceDiscoverParams{CWD: workspace, Options: options})
@@ -33,7 +34,7 @@ func TestRunnerExtensionButtonDiscoveryAndToolCardWire(t *testing.T) {
 	assert.NotContains(t, string(mustJSON(t, disabled.Commands)), `"button"`)
 
 	manifest, err := service.openRun(t.Context(), protocol.RunOpenParams{
-		RunID: "run", ConversationID: "saved", CWD: workspace, CodeExecution: true,
+		RunID: "run", ConversationID: "saved", CWD: workspace, ScriptToolCalls: true,
 		Options: &llmtypes.ExecutionOptions{CodeMode: new("on")},
 	})
 	require.NoError(t, err)
@@ -46,33 +47,22 @@ func TestRunnerExtensionButtonDiscoveryAndToolCardWire(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, manifest.Digest, digest, "dropping the display-only button must not invalidate a v1 manifest")
 
-	execute := func(params runnerpayload.ToolExecuteParams) tooltypes.StructuredToolResult {
-		t.Helper()
-		params.RunID = manifest.RunID
-		execution, err := service.executeTool(t.Context(), params)
+	for _, script := range []bool{false, true} {
+		execution, err := service.executeTool(t.Context(), runnerpayload.ToolExecuteParams{
+			RunID: manifest.RunID, ToolCallID: "inspect", Name: "lifetime", Script: script,
+			Input: json.RawMessage(`{"operation":"inspect"}`),
+		})
 		require.NoError(t, err)
 		var wire runnerpayload.ToolResult
 		require.NoError(t, json.Unmarshal(mustJSON(t, execution.Result), &wire))
 		require.True(t, wire.Structured.Success, wire.Error)
-		assert.Contains(t, wire.AssistantFacing, "handled inspect")
+		metadata := wire.Structured.Metadata.(tooltypes.ExtensionToolMetadata)
+		assert.Contains(t, metadata.Output, "handled inspect")
+		assert.Equal(t, "  <b>ui-only & café</b>\r\n", metadata.CardHTML)
+		assert.Equal(t, !script, strings.Contains(wire.AssistantFacing, "handled inspect"))
 		assert.NotContains(t, wire.AssistantFacing, "ui-only")
 		assert.NotContains(t, wire.DisplayOutput, "ui-only")
 		assert.NotContains(t, string(mustJSON(t, wire.ContentParts)), "ui-only")
-		return wire.Structured
-	}
-	direct := execute(runnerpayload.ToolExecuteParams{
-		ToolCallID: "direct", Name: "lifetime", Input: json.RawMessage(`{"operation":"inspect"}`),
-	})
-	parent := execute(runnerpayload.ToolExecuteParams{
-		ToolCallID: "parent", Name: "code_execute", ManifestDigest: manifest.Digest,
-		CallableTools: new([]string{"lifetime"}),
-		Input:         mustJSON(t, map[string]string{"code": `return await tools.lifetime({operation: "inspect"})`}),
-	})
-	code := parent.Metadata.(tooltypes.CodeExecutionMetadata)
-	require.Len(t, code.Calls, 1)
-	require.NotNil(t, code.Calls[0].Result)
-	for _, result := range []tooltypes.StructuredToolResult{direct, *code.Calls[0].Result} {
-		assert.Equal(t, "  <b>ui-only & café</b>\r\n", result.Metadata.(tooltypes.ExtensionToolMetadata).CardHTML)
 	}
 }
 

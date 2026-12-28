@@ -34,82 +34,46 @@ Call it once after editing these resources, rebuilding compiled extensions first
 
 Your next turn starts with a message reporting the outcome. If reload is refused, the existing resources stay active. If an extension fails to start, fix the reported error and reload again.`
 
-func reloadResourcesDefinition() ToolDefinition {
-	wire := runnerpayload.ToolDefinition{
+// reloadResourcesTool only validates the request. The environment queues it, and
+// the provider loop performs it between turns.
+type reloadResourcesTool struct{ *remoteToolProxy }
+
+func newReloadResourcesTool() reloadResourcesTool {
+	return reloadResourcesTool{newRemoteToolProxy(runnerpayload.ToolDefinition{
 		Name:        ReloadResourcesToolName,
 		Description: reloadResourcesDescription,
 		InputSchema: map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false},
 		ModelOnly:   true,
+	})}
+}
+
+func (reloadResourcesTool) ValidateInput(_ tooltypes.State, parameters string) error {
+	var input map[string]json.RawMessage
+	if json.Unmarshal([]byte(parameters), &input) != nil || input == nil || len(input) != 0 {
+		return errors.New("reload_resources expects an empty object")
 	}
-	return ToolDefinition{
-		Name: wire.Name, Description: wire.Description, InputSchema: wire.InputSchema,
-		ModelOnly: true, Placement: ToolPlacementControlPlane, Tool: newRemoteToolProxy(wire),
+	return nil
+}
+
+func (reloadResourcesTool) Execute(context.Context, tooltypes.State, string) tooltypes.ToolResult {
+	return tooltypes.BaseToolResult{
+		Result: "Reload requested. The current tool batch will finish before resources are replaced; the next message will report the outcome.",
 	}
 }
 
-// requestReload completes the old environment's tool hooks before queuing a
-// host-owned request. It must never wait for reload from inside a tool batch.
-func (e *RemoteEnvironment) requestReload(ctx context.Context, request ToolRequest) (ToolExecution, error) {
-	definition, allowed := e.Manifest().ToolDefinition(ReloadResourcesToolName)
-	if !allowed || definition.Placement != ToolPlacementControlPlane {
-		result := tooltypes.BaseToolResult{
-			Error:          "resource reload is not available or permitted for this run",
-			FailureKind:    "blocked",
-			FailureOutcome: "not_started",
-		}
-		structured := result.StructuredData()
-		structured.ToolName = ReloadResourcesToolName
-		return ToolExecution{Input: request.Input, Result: result, StructuredResult: structured}, nil
+// queueReload runs once the old environment's hooks have accepted the call. It
+// must never wait for the reload from inside a tool batch.
+func (e *RemoteEnvironment) queueReload(ctx context.Context) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-	decision, err := e.DispatchToolCall(ctx, request)
-	if err != nil {
-		return ToolExecution{}, err
+	if !e.opened || e.closing || e.reloading || e.reloadFailed {
+		return errors.New("remote environment cannot queue a reload")
 	}
-	request.Input = decision.Input
-	var input map[string]json.RawMessage
-	var result tooltypes.ToolResult
-	switch {
-	case decision.Blocked:
-		reason := decision.Reason
-		if reason == "" {
-			reason = "resource reload is not permitted"
-		}
-		result = tooltypes.NewBlockedToolResult(request.Name, reason)
-	case json.Unmarshal([]byte(request.Input), &input) != nil || input == nil || len(input) != 0:
-		result = tooltypes.BaseToolResult{
-			Error:          "reload_resources expects an empty object",
-			FailureKind:    "invalid_input",
-			FailureOutcome: "not_started",
-		}
-	default:
-		result = tooltypes.BaseToolResult{
-			Result: "Reload requested. The current tool batch will finish before resources are replaced; the next message will report the outcome.",
-		}
-	}
-	structured := result.StructuredData()
-	structured.ToolName = ReloadResourcesToolName
-	output, err := e.DispatchToolResult(ctx, ToolOutputRequest{
-		Name: request.Name, Input: request.Input, ToolCallID: request.ToolCallID, StructuredResult: structured,
-	})
-	if err != nil {
-		return ToolExecution{}, err
-	}
-	if !result.IsError() {
-		e.mu.Lock()
-		if err := ctx.Err(); err != nil {
-			e.mu.Unlock()
-			return ToolExecution{}, err
-		}
-		if !e.opened || e.closing || e.reloading || e.reloadFailed {
-			e.mu.Unlock()
-			return ToolExecution{}, errors.New("remote environment cannot queue a reload")
-		}
-		e.reloadPending = true
-		e.mu.Unlock()
-	}
-	return ToolExecution{
-		Input: request.Input, Result: result, StructuredResult: output.StructuredResult, Modified: output.Modified,
-	}, nil
+	e.reloadPending = true
+	return nil
 }
 
 // HasPendingReload reports a request awaiting the next between-turn checkpoint.
