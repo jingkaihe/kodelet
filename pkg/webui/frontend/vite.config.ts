@@ -103,7 +103,9 @@ export default defineConfig({
 
   // Path resolution
   resolve: {
+    dedupe: ['zod'],
     alias: {
+      'kodelet/web': path.resolve(import.meta.dirname, '../../../sdk/typescript/src/web.ts'),
       '@': path.resolve(import.meta.dirname, 'src'),
     },
   },

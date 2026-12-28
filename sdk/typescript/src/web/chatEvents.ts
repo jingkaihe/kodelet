@@ -5,8 +5,8 @@ import type {
   ProjectNotice,
   RealtimeEvent,
   TurnReceipt,
-} from '../types';
-import { type ChatEventDelivery, createChatEventDelivery } from './chatEventDelivery';
+} from './types.js';
+import { type ChatEventDelivery, createChatEventDelivery } from './chatEventDelivery.js';
 
 /**
  * One WebSocket carries the events of every conversation a page follows.

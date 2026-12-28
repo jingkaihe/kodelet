@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import type { ProjectWatchOptions } from 'kodelet/web';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PanelHostOptions } from '../../features/panels/panelHost';
-import type { ProjectWatchOptions } from '../../services/chatEvents';
 import { sampleProjectPanels, sampleProjects } from '../../stories/fixtures';
 import type { ProjectPanel } from '../../types';
 import ProjectPanelView from './ProjectPanelView';

@@ -1,6 +1,6 @@
+import { ChatEventSocket, EVENT_CONNECTION_HEADER, EVENT_SUBSCRIPTION_HEADER } from 'kodelet/web';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ChatStreamEvent, TurnReceipt } from '../types';
-import { ChatEventSocket, EVENT_CONNECTION_HEADER, EVENT_SUBSCRIPTION_HEADER } from './chatEvents';
 
 class FakeSocket {
   static instances: FakeSocket[] = [];

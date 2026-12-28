@@ -33,6 +33,7 @@ RUN go mod download
 # Copy source code
 COPY cmd/ ./cmd/
 COPY pkg/ ./pkg/
+COPY sdk/typescript/src/ ./sdk/typescript/src/
 
 # Build the application using mise
 RUN mise run build

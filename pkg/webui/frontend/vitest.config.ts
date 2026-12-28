@@ -22,8 +22,10 @@ export default defineConfig({
     },
   },
   resolve: {
+    dedupe: ['zod'],
     alias: {
-      '@': path.resolve(__dirname, './src'),
+      'kodelet/web': path.resolve(import.meta.dirname, '../../../sdk/typescript/src/web.ts'),
+      '@': path.resolve(import.meta.dirname, './src'),
     },
   },
 });

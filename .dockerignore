@@ -12,6 +12,7 @@ Dockerfile
 /extensions/
 /recipes/
 /sdk/
+!/sdk/typescript/src/
 /skills/
 /*.md
 

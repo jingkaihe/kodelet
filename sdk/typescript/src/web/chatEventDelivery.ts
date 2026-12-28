@@ -1,4 +1,4 @@
-import type { ChatStreamEvent } from '../types';
+import type { ChatStreamEvent } from './types.js';
 
 export const STREAM_TEXT_UPDATE_INTERVAL_MS = 75;
 

@@ -1,7 +1,7 @@
+import type { ChatEventSocket } from 'kodelet/web';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BrowserTarget, ContentBlock, GitDiffResponse } from '../types';
 import apiService from './api';
-import type { ChatEventSocket } from './chatEvents';
 
 const mockFetch = vi.fn();
 

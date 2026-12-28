@@ -1,6 +1,60 @@
 # Kodelet TypeScript SDK
 
-The SDK starts `kodelet acp` as a client of the Kodelet daemon. The daemon owns the model loop and conversation history; the selected embedded or standalone runner owns workspace execution and tool policy. Configure credentials and model profiles on the daemon, not in temporary SDK launch files.
+Choose `kodelet` for Node.js (starts `kodelet acp`) or `kodelet/web` for a signed-in browser (HTTP and WebSockets). The daemon owns the model loop and conversation history; the selected embedded or standalone runner owns workspace execution and tool policy. Configure credentials and model profiles on the daemon, not in client code.
+
+## Browser SDK
+
+Bundle this entry point for a page served from the daemon's origin. It uses the browser's session cookie and CSRF token, not a pasted admin key. [Trusted web plugins](../../docs/web-plugins/README.md#use-the-browser-sdk-in-a-plugin) already receive `client`, `defineExtension` and `z`; they don't need to import or bundle the SDK.
+
+```ts
+import { Client, defineExtension, z } from "kodelet/web";
+
+const clock = defineExtension((ext) => {
+  ext.on("agent.init", () => ({
+    systemPrompt: { append: "Use browser_time for questions about my local time." },
+  }));
+  ext.registerTool({
+    name: "browser_time",
+    description: "Read the local time in the user's browser",
+    inputSchema: z.object({}),
+    async execute() {
+      return new Date().toString();
+    },
+  });
+});
+
+const client = new Client();
+try {
+  const session = await client.createSession({
+    instructions: "Explain things simply, in one sentence.",
+    metadata: { "example.label": "Clock" },
+    allowedTools: ["browser_time"],
+    extensions: [clock],
+  });
+  const reply = await session.send("What time is it here?", {
+    onEvent(event) {
+      if (event.kind === "text-delta") console.log(event.delta);
+    },
+  });
+  console.log(reply.content);
+  await session.close();
+
+  const resumed = await client.createSession({ resume: session.id, extensions: [clock] });
+  console.log((await resumed.getConversation()).session?.metadata);
+} finally {
+  await client.close();
+}
+```
+
+The first submitted turn creates the conversation. Select a `projectId`, `runner` or `profile` on creation, or use daemon defaults. Pass execution overrides such as `options: { reasoningEffort: "low", maxTurns: 4 }` only when the selected model and policy support them. `session.runAndWait({ message, content, signal, onEvent })` is the object form of `send`. While a run is active, use `session.steer(text)` to send guidance or `session.cancel()` to stop that turn. Closing a handle stops its active run and detaches its callbacks, not its saved history. Use `client.api` for lower-level operations such as `getProjects()`, `getConversations()` and `streamConversation()`.
+
+### What survives a reload?
+
+- **Saved settings:** `instructions`, `metadata`, `noTools` and `allowedTools` are an immutable snapshot, sent as `session` in the initial chat request. Resume by ID without supplying them again. Instructions are literal user preferences appended to the rendered system prompt, not chat messages or executable templates. Conversation detail exposes the snapshot; lists include only its metadata hints. Don't store secrets here.
+- **Tool limits:** `noTools: true` or `allowedTools: []` denies all tools. An allowlist restricts existing permissions; it never grants access. Restrictions inside `options` apply to turns sent through that handle and cannot widen saved restrictions.
+- **Live code:** `onEvent` observes the chat stream. To intercept events, pass `extensions`: these share the Node SDK's typed hook dispatcher, including `agent.init`, `user.message`, `tool.call`, `tool.result`, `turn.end` and `agent.finished`. The runner must support and allow session extensions; `options.noExtensions` prevents attachment. Callbacks stay in the page. After a reload or connection loss, resume with the same entrypoints in the same order to reattach them. Browser contexts have no Node filesystem, subprocess or runner reverse-RPC helpers. Treat tool input as untrusted; never evaluate runner-provided code.
+
+Instructions are limited to 8,192 UTF-8 bytes. Metadata accepts up to 32 identifier keys (64 bytes each) with nonempty single-line string values (1,024 bytes each), 8,192 bytes total. An allowlist accepts up to 128 unique tool names (128 bytes each).
 
 ## Extension model profiles
 

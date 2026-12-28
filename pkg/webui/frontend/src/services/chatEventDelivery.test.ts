@@ -1,6 +1,6 @@
+import { createChatEventDelivery } from 'kodelet/web';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ChatStreamEvent } from '../types';
-import { createChatEventDelivery } from './chatEventDelivery';
 
 afterEach(() => {
   vi.useRealTimers();

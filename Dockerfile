@@ -22,6 +22,7 @@ COPY pkg/webui/frontend/package.json pkg/webui/frontend/package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci
 
 COPY pkg/webui/frontend/ ./
+COPY sdk/typescript/src/ /src/sdk/typescript/src/
 RUN npm run build
 
 FROM --platform=$BUILDPLATFORM ${GO_IMAGE} AS build
