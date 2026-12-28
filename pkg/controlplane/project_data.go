@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
-	"strings"
 	"sync"
 
 	"github.com/gorilla/mux"
@@ -131,7 +130,7 @@ func userRequest[Request, Result any](
 	}
 }
 
-// HandleRunnerProjectRequest answers a project tool on a runner. The active
+// HandleRunnerProjectRequest answers a panel tool on a runner. The active
 // tool call decides the tool, project and author, so a runner can name none of
 // them.
 func (s *Server) HandleRunnerProjectRequest(ctx context.Context, identity runnerregistry.UIRequestIdentity, raw json.RawMessage) (any, *protocol.RPCError) {
@@ -144,7 +143,7 @@ func (s *Server) HandleRunnerProjectRequest(ctx context.Context, identity runner
 		return nil, &protocol.RPCError{Code: protocol.ErrorCodeStale, Message: err.Error()}
 	}
 	if tool.Project == nil || s.projects == nil {
-		return nil, &protocol.RPCError{Code: protocol.ErrorCodeUnavailable, Message: "this conversation is not in a project"}
+		return nil, &protocol.RPCError{Code: protocol.ErrorCodeUnavailable, Message: "this conversation has no panels"}
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -177,11 +176,11 @@ func (s *Server) answerProjectTool(ctx context.Context, tool runnerregistry.Acti
 
 // contextWithProjectTool lets a data tool run in the daemon. As for a runner, the
 // call decides the tool, project and author.
-func (s *Server) contextWithProjectTool(ctx context.Context, toolName, conversationID string, grant *protocol.ProjectGrant) context.Context {
-	if grant == nil || s.projects == nil {
-		return tooltypes.ContextWithProjectCaller(ctx, nil)
+func (s *Server) contextWithProjectTool(ctx context.Context, toolName, conversationID, projectID string) context.Context {
+	if projectID == "" {
+		return ctx
 	}
-	tool := runnerregistry.ActiveTool{Name: toolName, ConversationID: conversationID, Project: grant}
+	tool := runnerregistry.ActiveTool{Name: toolName, ConversationID: conversationID, Project: &protocol.ProjectGrant{ID: projectID}}
 	return tooltypes.ContextWithProjectCaller(ctx, func(ctx context.Context, input json.RawMessage) (tooltypes.ProjectReply, error) {
 		return s.answerProjectTool(ctx, tool, input)
 	})
@@ -189,9 +188,6 @@ func (s *Server) contextWithProjectTool(ctx context.Context, toolName, conversat
 
 func (s *Server) callProjectTool(ctx context.Context, tool runnerregistry.ActiveTool, input json.RawMessage) (any, error) {
 	projectID, actor, body := tool.Project.ID, projects.ConversationActor(tool.ConversationID), bytes.NewReader(input)
-	if strings.HasPrefix(tool.Name, "panel_") && !tool.Project.Panels {
-		return nil, projects.Invalidf("%s is not available to this conversation", tool.Name)
-	}
 	switch tool.Name {
 	case tools.PanelGetToolName:
 		return performRequest(ctx, projectID, actor, body, s.getPanelForAgent)

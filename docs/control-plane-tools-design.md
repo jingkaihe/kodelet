@@ -35,7 +35,7 @@ Not goals: one conversation using several runners, extensions that run partly on
 [`ControlPlaneEnvironment`](../pkg/agentenv/control_plane.go) wraps the runner's environment and routes each call, whether it comes from the model or a script.
 
 - **Tool list.** The daemon adds its tools to the runner's manifest when a run opens. The list is sorted and fixed for the run, which keeps prompt caches stable.
-- **Settings.** The runner still decides whether to offer code mode and the project data tools. The daemon only takes them over.
+- **Settings.** Code mode is a runner setting, so the daemon runs `code_execute` only when the runner offers it. It offers its other tools itself, whatever the runner's version.
 - **Permissions.** Request, recipe, `agent.init` and runner restrictions apply to daemon tools too. The conversation, project and runner come from the daemon, never from a tool's input.
 - **Same name twice.** The daemon's extension wins over a runner's, so a runner that still has memory installed keeps working. It never replaces a built-in tool. `reload_resources` is reserved, so a clash fails visibly.
 - **Hooks.** The runner's `tool.call`, `tool.update` and `tool.result` hooks run around daemon tools through `lifecycle.dispatch`, so moving a tool never bypasses a policy. The manifest says whether anyone handles them, which saves the round trips when nobody does.

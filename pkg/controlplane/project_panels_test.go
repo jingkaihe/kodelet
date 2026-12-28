@@ -17,7 +17,6 @@ import (
 	"github.com/jingkaihe/kodelet/pkg/projects"
 	"github.com/jingkaihe/kodelet/pkg/runner/protocol"
 	runnerpayload "github.com/jingkaihe/kodelet/pkg/runner/protocol/payload"
-	runnerregistry "github.com/jingkaihe/kodelet/pkg/runner/registry"
 	"github.com/jingkaihe/kodelet/pkg/tools"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -299,7 +298,7 @@ func TestPanelTemplatesAskTheSelectedRunner(t *testing.T) {
 }
 
 func TestPanelIconsMatchTheTool(t *testing.T) {
-	for _, tool := range tools.ProjectTools(protocol.ProjectGrant{Panels: true}, nil, nil) {
+	for _, tool := range tools.PanelTools(nil, nil) {
 		if tool.Name() != tools.PanelApplyToolName {
 			continue
 		}
@@ -315,16 +314,4 @@ func TestPanelIconsMatchTheTool(t *testing.T) {
 		return
 	}
 	t.Fatal("panel_apply is missing")
-}
-
-func TestPanelToolsNeedAGrantForPanels(t *testing.T) {
-	f := newProjectFixture(t)
-	project := f.create(t, projects.Settings{Name: "Webshop"})
-	for _, name := range []string{tools.PanelGetToolName, tools.PanelApplyToolName, tools.PanelCheckToolName} {
-		// The daemon refuses a subagent even if its runner offers the tool.
-		_, err := f.server.callProjectTool(t.Context(), runnerregistry.ActiveTool{
-			Name: name, ConversationID: "child", Project: &protocol.ProjectGrant{ID: project.ID},
-		}, json.RawMessage(`{}`))
-		assert.ErrorContains(t, err, "not available to this conversation")
-	}
 }

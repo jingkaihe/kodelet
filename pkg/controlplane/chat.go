@@ -22,8 +22,10 @@ import (
 	runnerpayload "github.com/jingkaihe/kodelet/pkg/runner/protocol/payload"
 	runnerregistry "github.com/jingkaihe/kodelet/pkg/runner/registry"
 	"github.com/jingkaihe/kodelet/pkg/telemetry"
+	"github.com/jingkaihe/kodelet/pkg/tools"
 	convtypes "github.com/jingkaihe/kodelet/pkg/types/conversations"
 	llmtypes "github.com/jingkaihe/kodelet/pkg/types/llm"
+	tooltypes "github.com/jingkaihe/kodelet/pkg/types/tools"
 	"github.com/pkg/errors"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
@@ -184,7 +186,7 @@ func (r *serverChatRunner) ResolveEnvironment(ctx context.Context, req chat.Chat
 		config:           config,
 	}
 	controller = artifacts
-	project, err := r.server.projectGrant(ctx, req, conversationID, runner)
+	projectID, panels, err := r.server.projectAccess(ctx, req, conversationID, runner)
 	if err != nil {
 		return nil, err
 	}
@@ -199,7 +201,7 @@ func (r *serverChatRunner) ResolveEnvironment(ctx context.Context, req chat.Chat
 		runnerID,
 		profileOption,
 		attachmentOption,
-		agentenv.WithRemoteProject(project),
+		agentenv.WithRemoteProject(panels),
 		agentenv.WithRemoteClientCapabilities(capabilities),
 		agentenv.WithRemoteRunIDGenerator(func() (string, error) {
 			if id, ok := ctx.Value(turnRunIDKey{}).(string); ok && admitted {
@@ -208,12 +210,17 @@ func (r *serverChatRunner) ResolveEnvironment(ctx context.Context, req chat.Chat
 			return convtypes.GenerateID(), nil
 		}),
 	)
+	var projectTools []tooltypes.Tool
+	if projectID != "" {
+		projectTools = tools.ProjectDataTools()
+	}
 	return agentenv.NewControlPlaneEnvironment(remote, agentenv.ControlPlaneOptions{
+		Tools:        projectTools,
 		Extensions:   r.server.daemonExtensions.Load().Tools(),
 		FinishResult: artifacts.finishResult,
 		Services: func(ctx context.Context, toolName string) context.Context {
 			ctx = extensions.ContextWithRunnerID(ctx, runnerID)
-			return r.server.contextWithProjectTool(ctx, toolName, conversationID, project)
+			return r.server.contextWithProjectTool(ctx, toolName, conversationID, projectID)
 		},
 	}), nil
 }

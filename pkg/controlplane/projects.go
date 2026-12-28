@@ -153,15 +153,15 @@ func (s *Server) conversationProjectID(ctx context.Context, conversationID strin
 	return projectID
 }
 
-// projectGrant offers a conversation the tools of its project, when its runner
-// has them. A subagent gets only the data tools.
-func (s *Server) projectGrant(ctx context.Context, req chat.ChatRequest, conversationID string, runner runnerregistry.Runner) (*protocol.ProjectGrant, error) {
-	if s.projects == nil || !runner.Projects {
-		return nil, nil //nolint:nilnil // Outside a project there is nothing to offer.
+// projectAccess returns the project whose data a conversation shares, if any, and
+// a grant for its panels when the runner has the tools. A subagent gets no panels.
+func (s *Server) projectAccess(ctx context.Context, req chat.ChatRequest, conversationID string, runner runnerregistry.Runner) (projectID string, panels *protocol.ProjectGrant, err error) {
+	if s.projects == nil {
+		return "", nil, nil
 	}
-	projectID, _, err := s.projects.Membership(ctx, conversationID)
-	if err != nil || projectID == "" {
-		return nil, err
+	projectID, _, err = s.projects.Membership(ctx, conversationID)
+	if err != nil || projectID == "" || !runner.Projects {
+		return projectID, nil, err
 	}
 	parentID := req.ParentConversationID
 	if parentID == "" && s.conversationService != nil {
@@ -170,10 +170,13 @@ func (s *Server) projectGrant(ctx context.Context, req chat.ChatRequest, convers
 		case err == nil:
 			parentID = convtypes.ParentConversationIDFromMetadata(record.Metadata)
 		case !errors.Is(err, convtypes.ErrConversationNotFound):
-			return nil, err
+			return "", nil, err
 		}
 	}
-	return &protocol.ProjectGrant{ID: projectID, Panels: parentID == ""}, nil
+	if parentID == "" {
+		panels = &protocol.ProjectGrant{ID: projectID}
+	}
+	return projectID, panels, nil
 }
 
 // resolveProjectSettings validates changed settings and returns the folder as

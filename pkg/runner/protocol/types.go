@@ -453,12 +453,10 @@ func (p RunOpenParams) Validate() error {
 	return p.Options.Validate()
 }
 
-// ProjectGrant names the project whose data a run's tools can use. The daemon
-// keeps its own copy for the run and never trusts the runner's.
+// ProjectGrant names the project whose panels a run's tools can read and publish.
+// The daemon keeps its own copy for the run and never trusts the runner's.
 type ProjectGrant struct {
 	ID string `json:"id"`
-	// Panels also offers the panel tools, which subagents do not get.
-	Panels bool `json:"panels,omitempty"`
 }
 
 // SessionExtensions identifies a live session attachment, never executable paths.

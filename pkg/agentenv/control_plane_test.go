@@ -153,12 +153,16 @@ func TestControlPlaneEnvironmentCombinesTools(t *testing.T) {
 
 func TestControlPlaneEnvironmentTakesOverTools(t *testing.T) {
 	manifest := centralManifest()
-	manifest.Tools = append(manifest.Tools, runnerpayload.ToolDefinition{Name: "memory_lookup", ExtensionID: "memory"}, runnerpayload.ToolDefinition{Name: "project_data_get"})
-	fixture := openCentral(t, manifest, llmtypes.Config{}, ControlPlaneOptions{Extensions: []tooltypes.Tool{newCentralTool("bash", &[]string{})}})
+	builtin := newCentralTool("project_data_get", &[]string{})
+	manifest.Tools = append(manifest.Tools, runnerpayload.ToolDefinition{Name: "memory_lookup", ExtensionID: "memory"})
+	fixture := openCentral(t, manifest, llmtypes.Config{}, ControlPlaneOptions{
+		Extensions: []tooltypes.Tool{newCentralTool("bash", &[]string{}), newCentralTool("project_data_get", &[]string{})},
+		Tools:      []tooltypes.Tool{builtin},
+	})
 	assert.Equal(t, ToolPlacementControlPlane, fixture.placement("memory_lookup"), "the daemon's extension wins over a runner's")
 	assert.Equal(t, ToolPlacementEnvironment, fixture.placement("bash"), "an extension never replaces a built-in tool")
-	assert.Equal(t, ToolPlacementControlPlane, fixture.placement("project_data_get"))
-	assert.Empty(t, fixture.placement("project_data_apply"), "a tool the runner did not offer stays absent")
+	definition, _ := fixture.Manifest().ToolDefinition("project_data_get")
+	assert.Same(t, builtin, definition.Tool, "a built-in tool needs no offer from the runner, and wins over every extension")
 }
 
 func TestOlderRunnerOffersItsToolsDirectly(t *testing.T) {

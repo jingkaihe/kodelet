@@ -30,6 +30,8 @@ type ControlPlaneEnvironment struct {
 
 // ControlPlaneOptions connects an environment to central services.
 type ControlPlaneOptions struct {
+	// Tools are built-in tools for this conversation, such as its project's data.
+	Tools []tooltypes.Tool
 	// Extensions are the tools of the daemon's own extensions. They take over
 	// the same tool of a runner extension, but never a built-in tool.
 	Extensions []tooltypes.Tool
@@ -83,9 +85,9 @@ func (e *ControlPlaneEnvironment) ReloadPendingResources(ctx context.Context) (R
 	return outcome, err
 }
 
-// pin adds the control-plane tools this run permits to the runner's. Built-in
-// ones other than reload_resources are only taken over, so the runner's settings
-// still decide whether to offer them. Sorting keeps provider prompt caches stable.
+// pin adds the control-plane tools this run permits to the runner's. It only
+// takes over code_execute, because code mode is a runner setting. Sorting keeps
+// provider prompt caches stable.
 func (e *ControlPlaneEnvironment) pin(manifest Manifest) Manifest {
 	wire, config := e.runnerManifest()
 	define := func(tool tooltypes.Tool) ToolDefinition {
@@ -95,31 +97,35 @@ func (e *ControlPlaneEnvironment) pin(manifest Manifest) Manifest {
 		}
 		return definition
 	}
-	add := func(tool tooltypes.Tool) {
-		if config.EnvironmentOptions().ToolAllowed(tool.Name()) && wire.Config.Options.ToolAllowed(tool.Name()) {
-			manifest.Tools = append(manifest.Tools, define(tool))
-		}
-	}
 	index := func(name string) int {
 		return slices.IndexFunc(manifest.Tools, func(definition ToolDefinition) bool { return definition.Name == name })
 	}
-	for _, tool := range append(tools.ProjectDataTools(), &tools.CodeExecuteTool{}) {
+	put := func(tool tooltypes.Tool) {
+		if !config.EnvironmentOptions().ToolAllowed(tool.Name()) || !wire.Config.Options.ToolAllowed(tool.Name()) {
+			return
+		}
 		if i := index(tool.Name()); i >= 0 {
 			manifest.Tools[i] = define(tool)
+		} else {
+			manifest.Tools = append(manifest.Tools, define(tool))
 		}
 	}
 	for _, tool := range e.options.Extensions {
 		fromExtension := slices.ContainsFunc(wire.Tools, func(definition runnerpayload.ToolDefinition) bool {
 			return definition.Name == tool.Name() && definition.ExtensionID != ""
 		})
-		if i := index(tool.Name()); i < 0 {
-			add(tool)
-		} else if fromExtension {
-			manifest.Tools[i] = define(tool)
+		if index(tool.Name()) < 0 || fromExtension {
+			put(tool)
 		}
 	}
+	for _, tool := range e.options.Tools {
+		put(tool)
+	}
+	if index(codeExecuteToolName) >= 0 {
+		put(&tools.CodeExecuteTool{})
+	}
 	if wire.Capabilities.EnvironmentReload {
-		add(newReloadResourcesTool())
+		put(newReloadResourcesTool())
 	}
 	slices.SortStableFunc(manifest.Tools, func(a, b ToolDefinition) int { return strings.Compare(a.Name, b.Name) })
 	e.pinnedMu.Lock()

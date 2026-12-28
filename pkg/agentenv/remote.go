@@ -46,7 +46,7 @@ func WithRemoteClientCapabilities(capabilities protocol.ClientCapabilities) Remo
 	}
 }
 
-// WithRemoteProject offers the tools of the conversation's project.
+// WithRemoteProject offers the runner's tools for the panels of a project.
 func WithRemoteProject(project *protocol.ProjectGrant) RemoteEnvironmentOption {
 	return func(environment *RemoteEnvironment) {
 		environment.project = project
