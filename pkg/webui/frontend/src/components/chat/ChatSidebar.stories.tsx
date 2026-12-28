@@ -104,10 +104,7 @@ const ConversationSearchStory = (
 
 export const GroupedConversations: Story = {};
 
-/**
- * Projects come first. Chats without one are grouped by runner and folder, so the same path on two
- * runners is two groups.
- */
+/** Chats without a project are grouped by runner and folder, so a path can appear twice. */
 export const Projects: Story = {
   args: {
     activeConversationId: 'apple-pay',

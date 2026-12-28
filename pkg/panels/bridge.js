@@ -1,7 +1,5 @@
-// The API that Kodelet adds to every panel, before the panel's own code. It
-// talks to the page around the panel over one private port. The page checks
-// everything again, so nothing here is a security boundary. Its counterparts are
-// panelHost.ts in the Web UI and check.html for panel_check.
+// The API that Kodelet adds to every panel. panelHost.ts checks everything again,
+// so nothing here is a security boundary. check.html stands in for it in panel_check.
 (() => {
   "use strict";
   const MAX_CALLS = 32;
@@ -82,10 +80,7 @@
     note("blocked", { address: event.blockedURI, directive: event.effectiveDirective });
   });
 
-  /**
-   * One collection as the panel sees it: the saved items, with changes that are
-   * not saved yet on top.
-   */
+  /** A collection as the panel sees it: saved items under any unsaved changes. */
   class Collection {
     constructor(name) {
       this.name = name;

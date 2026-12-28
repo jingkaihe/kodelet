@@ -16,11 +16,8 @@ import (
 )
 
 // ControlPlaneEnvironment adds tools that run beside central conversation state
-// to a runner's environment. The model and its scripts see one list of tools,
-// and ExecuteTool sends each call to the side that owns the tool.
-//
-// Control-plane tools have no workspace, so their ValidateInput and Execute
-// methods receive a nil State.
+// to a runner's environment. Those tools have no workspace, so their
+// ValidateInput and Execute methods receive a nil State.
 type ControlPlaneEnvironment struct {
 	*RemoteEnvironment
 	options ControlPlaneOptions

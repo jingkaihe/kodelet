@@ -34,10 +34,9 @@ type Host string
 const (
 	// HostRunner extensions run beside a workspace and may register anything.
 	HostRunner Host = "runner"
-	// HostDaemon extensions run once in the Kodelet server, for every
-	// conversation, if they are installed there. They can
-	// register only tools, and cannot assume that a conversation's files are on
-	// the same machine.
+	// HostDaemon extensions installed on the Kodelet server run once, for every
+	// conversation. They can register only tools, and a conversation's files may
+	// be on another machine.
 	HostDaemon Host = "daemon"
 )
 

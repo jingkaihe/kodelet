@@ -63,7 +63,6 @@ export const Muted = ({
 
 interface SmallButtonProps extends Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, 'type'> {
   primary?: boolean;
-  /** Deletes something. */
   danger?: boolean;
 }
 

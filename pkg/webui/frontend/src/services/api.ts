@@ -251,7 +251,6 @@ class ApiService extends DaemonAPI {
     return response.sections;
   }
 
-  /** Publishes an HTML file as a new panel. */
   async uploadProjectPanel(
     projectId: string,
     panel: { name: string; title: string; sites: string[]; html: Blob }
@@ -354,10 +353,6 @@ class ApiService extends DaemonAPI {
     });
   }
 
-  /**
-   * Reports changes to a project until aborted. onChange is also called without
-   * a notice each time watching starts, because changes may have been missed.
-   */
   async watchProject(id: string, options: ProjectWatchOptions): Promise<void> {
     const socket = await this.eventSocket();
     return socket.watchProject(id, options);

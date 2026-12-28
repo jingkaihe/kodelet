@@ -2,10 +2,7 @@ import { useEffect, useEffectEvent } from 'react';
 import apiService from '../../services/api';
 import type { ProjectNotice } from '../../types';
 
-/**
- * Calls load at once and after every change to a project. Notices only say what
- * changed, so load reads the current state. Without a notice anything may have.
- */
+/** Calls load at once and after every change. Without a notice, anything may have changed. */
 export const useProjectWatch = (
   projectId: string | undefined,
   load: (notice?: ProjectNotice) => Promise<void>,

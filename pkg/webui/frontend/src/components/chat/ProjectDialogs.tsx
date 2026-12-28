@@ -31,14 +31,12 @@ interface ProjectDialogsProps {
   projects: Project[];
   runners: Runner[];
   profiles: ChatProfileOption[];
-  /** The panels of the project shown, for changing one of them. */
   panels: ProjectPanel[];
   /** Preselected for a project that is not created from a folder. */
   defaultRunnerId?: string;
   onClose: () => void;
   /** Opens a new panel if it can, and says whether it did. */
   onPanelAdded?: (panel: ProjectPanel) => boolean;
-  /** Reloads the sidebar after a change. */
   onSaved: () => Promise<unknown>;
 }
 

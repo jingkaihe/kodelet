@@ -20,7 +20,6 @@ import {
 import { PANEL_ICONS } from './panelIcons';
 
 interface PanelSettingsDialogProps {
-  /** The project's panels, which include the one to change. */
   panels: ProjectPanel[];
   panelId: string;
   onClose: () => void;

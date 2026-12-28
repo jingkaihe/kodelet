@@ -1,9 +1,6 @@
 import { useEffect, useEffectEvent, useState } from 'react';
 
-/**
- * Loads a value, and loads it again when the key changes. Until then, and when
- * loading fails, the previous value stays. Without a key nothing is loaded.
- */
+/** Loads a value for each new key, if any. The previous value stays until loading succeeds. */
 export const useLoaded = <Value>(
   key: string | null,
   initial: Value,

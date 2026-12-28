@@ -2,8 +2,7 @@ import type apiService from '../../services/api';
 import type { ProjectPanel } from '../../types';
 
 /**
- * The page's side of the bridge in pkg/panels/bridge.js. An agent wrote the
- * panel and may have read hostile text, so nothing it sends is trusted: it can
+ * The page's side of pkg/panels/bridge.js. Never trust what a panel sends: it can
  * only do what is listed here, and only in its own project.
  */
 

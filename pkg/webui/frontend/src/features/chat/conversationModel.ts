@@ -15,10 +15,7 @@ export interface OptimisticRemoteConversation extends ChatTarget {
   confirmed: boolean;
 }
 
-/**
- * The project and workspace of a new chat. The server takes omitted settings from the project, so
- * settings the user left at the runner's defaults must be stated.
- */
+/** States settings left at the runner's defaults, or the server would use the project's. */
 export const newChatTarget = (
   { projectId, runnerId, environmentProfile, cwd }: ChatContextSettings,
   runner: Runner | undefined

@@ -92,7 +92,7 @@ interface RealtimeSubscription {
 
 export interface ProjectWatchOptions {
   signal: AbortSignal;
-  /** Called without a notice when watching starts, or starts again. */
+  /** Called without a notice when watching starts or restarts: changes may have been missed. */
   onChange: (notice?: ProjectNotice) => void;
   /** Called when the connection is lost, before the socket tries again. */
   onDisconnect?: () => void;
@@ -368,11 +368,7 @@ export class ChatEventSocket {
     return finished;
   }
 
-  /**
-   * Reports changes to a project's data until aborted or the project is deleted.
-   * After a disconnect it watches again, and onChange is called without a notice
-   * because changes may have been missed.
-   */
+  /** Reports changes to a project's data, across reconnects, until aborted or it is deleted. */
   watchProject(projectId: string, { signal, ...callbacks }: ProjectWatchOptions): Promise<void> {
     if (signal.aborted) return Promise.reject(abortError());
     const subscription: ProjectSubscription = {

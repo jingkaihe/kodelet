@@ -14,9 +14,8 @@ export interface ExtensionMetadata {
   name?: string;
   version?: string;
   /**
-   * Where Kodelet runs the extension; "runner" when omitted. A "daemon" extension runs once in the
-   * Kodelet server, for every conversation, if it is installed there. It can
-   * register only tools, and cannot assume that a conversation's files are on the same machine.
+   * Defaults to "runner". A "daemon" extension installed on the Kodelet server runs once, for every
+   * conversation. It can register only tools, and a conversation's files may be on another machine.
    */
   host?: ExtensionHostKind;
 }
@@ -388,10 +387,7 @@ export interface ConversationQueryResult {
 }
 
 export interface ToolContext extends SharedContext {
-  /**
-   * Run one read-only SQL statement on the event log of saved conversations. Only available to
-   * daemon extensions, during a tool call.
-   */
+  /** Query saved conversations with read-only SQL. Only for daemon extensions, during a tool call. */
   queryConversations(sql: string, options?: QueryConversationsOptions): Promise<ConversationQueryResult>;
   browser: {
     /** Acquire the shared browser for this tool invocation; remote inline extensions are unsupported. */

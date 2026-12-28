@@ -218,11 +218,8 @@ func (s *Server) resolveProjectSettings(ctx context.Context, current, next proje
 }
 
 // newConversationProject returns the project a new conversation joins and the
-// defaults it takes. Both are empty for a saved conversation, which keeps its
-// own project and settings.
-//
-// A child joins its parent's project but takes no defaults from it, because its
-// creator chooses where a child works.
+// defaults it takes, both empty for a saved one. A child joins its parent's
+// project without defaults, because its creator chooses where it works.
 func (s *Server) newConversationProject(ctx context.Context, req chat.ChatRequest) (projectID string, defaults projects.Settings, err error) {
 	if s.projects == nil {
 		return "", defaults, nil

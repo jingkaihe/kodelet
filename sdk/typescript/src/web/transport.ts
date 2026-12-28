@@ -189,7 +189,6 @@ export class DaemonAPI {
 
     const response = await this.request<ConversationListResponse>(endpoint, { signal });
 
-    // Ensure conversations is always an array
     if (!response.conversations || !Array.isArray(response.conversations)) {
       response.conversations = [];
     }
@@ -337,10 +336,7 @@ export class DaemonAPI {
     return socket;
   }
 
-  /**
-   * Submits a turn and delivers its events until it ends. The request returns
-   * once the turn starts; its events arrive on the page's event socket.
-   */
+  /** Submits a turn and delivers its events from the page's event socket until it ends. */
   async streamChat(
     request: ChatRequest & { conversationId: string },
     options: {
@@ -368,9 +364,7 @@ export class DaemonAPI {
 
   /**
    * Follows a conversation until aborted or ended by the server. The lifecycle
-   * level, for conversations the page is not showing, omits transcript detail.
-   * onResubscribed reports that events may have been missed; see
-   * ChatEventSocket.watch.
+   * level omits transcript detail. Events may be missed before onResubscribed.
    */
   async streamConversation(
     conversationId: string,

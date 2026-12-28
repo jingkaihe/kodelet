@@ -121,7 +121,6 @@ func (m *model) renderTranscript() (string, []detailRegion) {
 
 const userPanelPadding = 2
 
-// renderUserPanel draws a user message across the transcript's full width.
 func (m model) renderUserPanel(entry chatEntry) string {
 	tint := m.messageTint()
 	panel := assistantStyle.Background(tint).

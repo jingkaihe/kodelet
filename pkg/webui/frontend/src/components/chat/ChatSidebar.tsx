@@ -53,7 +53,6 @@ interface ChatSidebarProps {
   /** Starts a new chat with the conversation's workspace and model settings. */
   onNewChatFromConversation?: (conversationId: string) => void;
   onDeleteConversation: (conversationId: string) => void;
-  /** Starts a new chat in a project or folder. */
   onNewChatWith: (seed: ChatContextSeed) => void;
   onProjectDialog: (request: ProjectDialogRequest) => void;
   onSelectPanel?: ProjectSectionsProps['onSelectPanel'];

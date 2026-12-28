@@ -81,7 +81,6 @@ func (m model) copyLabel() copyLabel {
 	return label
 }
 
-// overlayCopyLabel draws the copy label over the visible transcript.
 func (m model) overlayCopyLabel(transcript string) string {
 	label := m.copyLabel()
 	if label.text == "" {
