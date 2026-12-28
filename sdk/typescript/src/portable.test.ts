@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { EventEmitter, once } from "node:events";
 import test, { type TestContext } from "node:test";
+import { setImmediate as tick } from "node:timers/promises";
 
 import {
   createExtensionHost,
@@ -26,10 +27,8 @@ const init = {
 async function attach(t: TestContext, entrypoint: ExtensionEntrypoint) {
   const host = await createExtensionHost(entrypoint);
   const replies = new EventEmitter();
-  const transport: ExtensionRuntimeTransport = {
-    async send(message) { replies.emit("reply", message); },
-  };
-  const runtime = new ExtensionRuntime(host, transport);
+  const send = t.mock.fn<ExtensionRuntimeTransport["send"]>(async message => { replies.emit("reply", message); });
+  const runtime = new ExtensionRuntime(host, { send });
   t.after(() => runtime.close());
 
   let nextId = 0;
@@ -47,7 +46,7 @@ async function attach(t: TestContext, entrypoint: ExtensionEntrypoint) {
     assert.equal(response.error, undefined);
     return response.result;
   }
-  return { runtime, request, call };
+  return { runtime, send, request, call };
 }
 
 function checkContext(ctx: EventContext | ToolContext) {
@@ -135,10 +134,10 @@ test("portable tools use Zod schemas, runner metadata, and no reverse RPC even w
   assert.equal((await request("kodelet.browser.acquire", {})).error?.code, -32601);
 });
 
-test("portable cancellation and disconnect abort callbacks without late replies and end a session once", async () => {
+test("ID reuse, cancellation and disconnect abort callbacks without late replies and end a session once", async (t) => {
   const signals: AbortSignal[] = [];
   let ended = 0;
-  const host = await createExtensionHost((ext) => {
+  const { runtime, send } = await attach(t, (ext) => {
     ext.on("turn.end", async (_, ctx) => {
       signals.push(ctx.signal);
       await once(ctx.signal, "abort");
@@ -146,8 +145,6 @@ test("portable cancellation and disconnect abort callbacks without late replies 
     });
     ext.on("session.end", () => { ended++; });
   });
-  const sent: ExtensionRPCMessage[] = [];
-  const runtime = new ExtensionRuntime(host, { async send(message) { sent.push(message); } });
   const start = (id: string) => runtime.receive({
     jsonrpc: "2.0", id, method: "extension.event.handle", params: { id, event: "turn.end", payload: { response: "" } },
   });
@@ -155,10 +152,13 @@ test("portable cancellation and disconnect abort callbacks without late replies 
   start("b");
   runtime.receive({ jsonrpc: "2.0", method: "$/cancelRequest", params: { id: "a" } });
   assert.deepEqual(signals.map((signal) => signal.aborted), [true, false]);
-  await new Promise((resolve) => setImmediate(resolve));
+  start("b");
+  await tick();
+  assert.deepEqual(signals.map((signal) => signal.aborted), [true, true, false]);
+  assert.equal(send.mock.callCount(), 0);
   await Promise.all([runtime.close(), runtime.close()]);
-  assert.ok(signals[1].aborted);
+  assert.ok(signals[2].aborted);
   assert.equal(ended, 1);
-  assert.deepEqual(sent, []);
+  assert.equal(send.mock.callCount(), 0);
   assert.throws(() => start("c"), /closed/);
 });

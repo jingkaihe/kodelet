@@ -60,12 +60,9 @@ export interface ReverseRPC {
   close(error: Error): void;
 }
 
-type SessionEndHandler = (params: HandleEventParams<"session.end">, signal?: AbortSignal) => Promise<unknown>;
-
 export class ActiveRequest {
   readonly controller = new AbortController();
   readonly cancelled: Promise<never>;
-  active = true;
   private rejectCancellation!: (error: Error) => void;
 
   constructor(readonly id: number | string) {
@@ -74,32 +71,29 @@ export class ActiveRequest {
     });
   }
 
+  get active(): boolean {
+    return !this.controller.signal.aborted;
+  }
+
   cancel(error: Error): void {
-    if (!this.active) {
-      return;
-    }
-    this.active = false;
+    if (!this.active) return;
     this.controller.abort(error);
     this.rejectCancellation(error);
   }
 
   finish(): void {
-    const wasActive = this.active;
-    this.active = false;
-    if (wasActive) {
-      this.controller.abort(new Error("Extension request completed"));
-    }
+    if (this.active) this.controller.abort(new Error("Extension request completed"));
   }
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /** Shared forward dispatcher for stdio and session-scoped relays. */
 export class ExtensionRuntimeCore {
   private readonly activeRequests = new Map<number | string, ActiveRequest>();
-  private readonly handleSessionEnd: SessionEndHandler;
+  private sessionEnd?: Promise<unknown>;
   private closed = false;
   private closePromise?: Promise<void>;
 
@@ -107,9 +101,7 @@ export class ExtensionRuntimeCore {
     private readonly host: RuntimeHost,
     private readonly transport: ExtensionRuntimeTransport,
     private readonly reverse?: ReverseRPC,
-  ) {
-    this.handleSessionEnd = createSessionEndHandler(host);
-  }
+  ) {}
 
   receive(message: ExtensionRPCMessage): void {
     if (this.closed) throw new Error("Extension runtime is closed");
@@ -118,19 +110,17 @@ export class ExtensionRuntimeCore {
       this.reverse?.handleResponse(message);
       return;
     }
-    if (message.id === undefined || message.id === null) {
-      if (message.method === "$/cancelRequest") {
-        const params = message.params;
-        if (isRecord(params) && (typeof params.id === "number" || typeof params.id === "string")) {
-          const request = this.activeRequests.get(params.id);
-          if (request) this.cancel(request, new Error("Extension request cancelled"));
-        }
-      } else {
-        this.reverse?.handleNotification(message.method, message.params);
+    const { id, method, params } = message;
+    if (id != null) {
+      this.startRequest(id, message);
+    } else if (method === "$/cancelRequest") {
+      if (isRecord(params) && (typeof params.id === "number" || typeof params.id === "string")) {
+        const request = this.activeRequests.get(params.id);
+        if (request) this.finishRequest(request, new Error("Extension request cancelled"));
       }
-      return;
+    } else {
+      this.reverse?.handleNotification(method, params);
     }
-    this.startRequest(message.id, message);
   }
 
   close(error = new Error("Extension host disconnected")): Promise<void> {
@@ -138,9 +128,8 @@ export class ExtensionRuntimeCore {
     this.closed = true;
     this.reverse?.close(error);
     for (const request of this.activeRequests.values()) {
-      this.cancel(request, error);
+      this.finishRequest(request, error);
     }
-    this.activeRequests.clear();
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     const timeout = new Promise<void>((resolve) => {
@@ -149,7 +138,7 @@ export class ExtensionRuntimeCore {
         resolve();
       }, hostDisconnectShutdownTimeoutMs);
     });
-    const cleanup = this.run(undefined, () => this.handleSessionEnd(
+    const cleanup = this.run(undefined, () => this.handleEvent(
       { id: "host-disconnected", event: "session.end", context: {} }, controller.signal,
     )).then(() => undefined, () => undefined);
     this.closePromise = Promise.race([cleanup, timeout]).finally(() => {
@@ -163,14 +152,11 @@ export class ExtensionRuntimeCore {
     return this.reverse ? this.reverse.run(request, fn) : fn();
   }
 
-  private cancel(request: ActiveRequest, error: Error): void {
-    request.cancel(error);
+  private finishRequest(request: ActiveRequest, error?: Error): void {
+    this.activeRequests.delete(request.id);
+    if (error) request.cancel(error);
+    else request.finish();
     this.reverse?.finishRequest(request, error);
-  }
-
-  private finishRequest(request: ActiveRequest): void {
-    request.finish();
-    this.reverse?.finishRequest(request);
   }
 
   private send(message: JsonRpcResponse): void {
@@ -180,68 +166,48 @@ export class ExtensionRuntimeCore {
     }).catch((error) => this.close(asError(error)));
   }
 
-  private startRequest(requestId: number | string, request: JsonRpcRequest): void {
-    const previous = this.activeRequests.get(requestId);
-    if (previous) this.cancel(previous, new Error("Extension request id was reused"));
-    const active = new ActiveRequest(requestId);
-    this.activeRequests.set(requestId, active);
+  private startRequest(id: number | string, message: JsonRpcRequest): void {
+    const previous = this.activeRequests.get(id);
+    if (previous) this.finishRequest(previous, new Error("Extension request id was reused"));
+    const request = new ActiveRequest(id);
+    this.activeRequests.set(id, request);
 
-    const execution = this.run(active, () => dispatch(this.host, request, active.controller.signal, this.handleSessionEnd));
-    void Promise.race([execution, active.cancelled])
-      .then((result) => {
-        const shouldRespond = active.active;
-        this.finishRequest(active);
-        if (shouldRespond) {
-          this.send({ jsonrpc: "2.0", id: requestId, result: result ?? null });
-        }
-      })
+    const respond = (reply: Pick<JsonRpcResponse, "result" | "error">) => {
+      if (this.activeRequests.get(id) !== request) return;
+      this.finishRequest(request);
+      this.send({ jsonrpc: "2.0", id, ...reply });
+    };
+    const execution = this.run(request, () => this.dispatch(message, request.controller.signal));
+    void Promise.race([execution, request.cancelled])
+      .then((result) => respond({ result: result ?? null }))
       .catch((error) => {
-        const shouldRespond = active.active;
-        this.finishRequest(active);
-        if (shouldRespond) {
-          this.send({ jsonrpc: "2.0", id: requestId, error: { code: error instanceof HostRPCError ? error.code : -32000, message: errorMessage(error) } });
-        }
-      })
-      .finally(() => {
-        this.finishRequest(active);
-        if (this.activeRequests.get(requestId) === active) {
-          this.activeRequests.delete(requestId);
-        }
+        const code = error instanceof HostRPCError ? error.code : -32000;
+        respond({ error: { code, message: errorMessage(error) } });
       });
   }
-}
 
-function createSessionEndHandler(host: RuntimeHost): SessionEndHandler {
-  let execution: Promise<unknown> | undefined;
-  return (params, signal) => {
-    execution ??= host.handleEvent(params, signal);
-    return execution;
-  };
-}
-
-async function dispatch(
-  host: RuntimeHost,
-  request: JsonRpcRequest,
-  signal: AbortSignal,
-  handleSessionEnd: SessionEndHandler,
-): Promise<unknown> {
-  switch (request.method) {
-    case "extension.initialize":
-      return await host.initialize(request.params as InitializeParams, signal);
-    case "extension.tool.execute":
-      return await host.executeTool(request.params as ExecuteToolParams, signal);
-    case "extension.command.execute":
-      return await host.executeCommand(request.params as ExecuteCommandParams, signal);
-    case "extension.shortcut.execute":
-      return (await host.executeShortcut(request.params as ExecuteShortcutParams, signal)) ?? null;
-    case "extension.event.handle": {
-      if (isRecord(request.params) && request.params.event === "session.end") {
-        return await handleSessionEnd(request.params as unknown as HandleEventParams<"session.end">, signal);
-      }
-      return await host.handleEvent(request.params as HandleEventParams, signal);
+  private handleEvent(params: HandleEventParams, signal: AbortSignal): Promise<unknown> {
+    if (isRecord(params) && params.event === "session.end") {
+      return this.sessionEnd ??= this.host.handleEvent(params, signal);
     }
-    default:
-      throw new HostRPCError({ code: -32601, message: `Unknown JSON-RPC method: ${request.method}` });
+    return this.host.handleEvent(params, signal);
+  }
+
+  private async dispatch({ method, params }: JsonRpcRequest, signal: AbortSignal): Promise<unknown> {
+    switch (method) {
+      case "extension.initialize":
+        return await this.host.initialize(params as InitializeParams, signal);
+      case "extension.tool.execute":
+        return await this.host.executeTool(params as ExecuteToolParams, signal);
+      case "extension.command.execute":
+        return await this.host.executeCommand(params as ExecuteCommandParams, signal);
+      case "extension.shortcut.execute":
+        return await this.host.executeShortcut(params as ExecuteShortcutParams, signal);
+      case "extension.event.handle":
+        return await this.handleEvent(params as HandleEventParams, signal);
+      default:
+        throw new HostRPCError({ code: -32601, message: `Unknown JSON-RPC method: ${method}` });
+    }
   }
 }
 

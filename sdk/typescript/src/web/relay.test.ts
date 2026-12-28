@@ -5,7 +5,7 @@ import { setImmediate as tick } from 'node:timers/promises';
 import type { ExtensionEntrypoint } from '../portable.js';
 import { attachExtensions } from './relay.js';
 
-const options = { clientId: 'page_1', conversationId: 'conversation', runnerId: 'runner' };
+const options = { clientId: 'page_1', conversationId: 'conversation', runnerId: 'runner', extensions: [() => {}] };
 const route = { attachmentId: 'attachment', runId: 'run', extensionId: 'inline-1' };
 const protocol = 'kodelet.session.extensions.v1.jsonrpc';
 const frameMethod = 'session.extension.frame';
@@ -246,45 +246,46 @@ test('delivery errors are terminal and never replay an invocation', async t => {
   assert.deepEqual(socket.sent, []);
 });
 
+async function rejectHandshake(
+  interrupt: (socket: Socket) => void,
+  expected: assert.AssertPredicate,
+  signal?: AbortSignal,
+) {
+  const pending = attachExtensions({ ...options, signal });
+  const socket = Socket.current;
+  interrupt(socket);
+  await assert.rejects(pending, expected);
+  assert.equal(socket.readyState, Socket.CLOSED);
+}
+
 test('denied or interrupted handshakes close the socket and reject the attachment', async t => {
   browser(t);
-  const args = { ...options, extensions: [() => {}] };
-  const denied = attachExtensions(args);
-  Socket.current.open();
-  Socket.current.receive({ id: Socket.current.take().id, error: { code: -32000, message: 'runner offline' } });
-  await assert.rejects(denied, /runner offline/);
-  assert.equal(Socket.current.readyState, Socket.CLOSED);
-  const broken = attachExtensions(args);
-  Socket.current.onerror?.();
-  await assert.rejects(broken, /WebSocket failed/);
-  assert.equal(Socket.current.readyState, Socket.CLOSED);
-  const malformed = attachExtensions(args);
-  Socket.current.open();
-  Socket.current.onmessage?.({ data: 'not JSON' });
-  await assert.rejects(malformed, SyntaxError);
-  assert.equal(Socket.current.readyState, Socket.CLOSED);
+  await rejectHandshake(socket => {
+    socket.open();
+    socket.receive({ id: socket.take().id, error: { code: -32000, message: 'runner offline' } });
+  }, /runner offline/);
+  await rejectHandshake(socket => socket.onerror?.(), /WebSocket failed/);
+  await rejectHandshake(socket => {
+    socket.open();
+    socket.onmessage?.({ data: 'not JSON' });
+  }, SyntaxError);
 });
 
 test('requires a browser window, HTTP(S), a negotiated subprotocol and a matching descriptor', async t => {
-  const args = { ...options, extensions: [() => {}] };
-  await assert.rejects(attachExtensions(args), /browser window/);
+  await assert.rejects(attachExtensions(options), /browser window/);
   browser(t, 'file:///tmp/test');
-  await assert.rejects(attachExtensions(args), /browser window/);
+  await assert.rejects(attachExtensions(options), /browser window/);
   window.location.href = 'https://app.example';
-  await assert.rejects(attachExtensions({ ...args, clientId: 'page&token=foo' }), /client/);
-  const wrongProtocol = attachExtensions(args);
-  Socket.current.protocol = '';
-  Socket.current.open();
-  await assert.rejects(wrongProtocol, /protocol/);
+  await assert.rejects(attachExtensions({ ...options, clientId: 'page&token=foo' }), /client/);
+  await rejectHandshake(socket => {
+    socket.protocol = '';
+    socket.open();
+  }, /protocol/);
   assert.deepEqual(Socket.current.sent, []);
-  const mismatch = attachExtensions(args);
-  Socket.current.open();
-  Socket.current.receive({ id: Socket.current.take().id, result: { id: 'attachment', extensionIds: ['wrong'] } });
-  await assert.rejects(mismatch, /attachment/);
-  assert.equal(Socket.current.readyState, Socket.CLOSED);
+  await rejectHandshake(socket => {
+    socket.open();
+    socket.receive({ id: socket.take().id, result: { id: 'attachment', extensionIds: ['wrong'] } });
+  }, /attachment/);
   const controller = new AbortController();
-  const pending = attachExtensions({ ...args, signal: controller.signal });
-  controller.abort();
-  await assert.rejects(pending, { name: 'AbortError' });
-  assert.equal(Socket.current.readyState, Socket.CLOSED);
+  await rejectHandshake(() => controller.abort(), { name: 'AbortError' }, controller.signal);
 });

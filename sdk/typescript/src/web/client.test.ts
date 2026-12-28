@@ -87,10 +87,9 @@ test('resume pins the saved runner, rejects creation overrides and recovers a mi
     runnerId: 'saved',
   });
   const client = new Client(api);
-  await assert.rejects(
-    client.createSession({ resume: 'chat', instructions: 'replace' }),
-    /inherits/
-  );
+  for (const override of [{ instructions: 'replace' }, { noTools: false }, { projectId: 'other' }]) {
+    await assert.rejects(client.createSession({ resume: 'chat', ...override }), /inherits/);
+  }
   await assert.rejects(client.createSession({ resume: 'chat', runner: 'wrong' }), /Runner/);
   await assert.rejects(
     client.createSession({
@@ -117,16 +116,22 @@ test('resume pins the saved runner, rejects creation overrides and recovers a mi
   await client.close();
 });
 
+function untilAborted(signal?: AbortSignal) {
+  assert.ok(signal);
+  return new Promise<never>((_, reject) => {
+    signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+  });
+}
+
 test('steer, abort and close target only this session’s running turn', async () => {
   const api = new DaemonAPI();
   const stopped: string[] = [];
   const started: string[] = [];
   const session = await new Client(api).createSession();
-  api.streamChat = (req, { signal }) =>
-    new Promise((_, reject) => {
-      started.push(req.turnId!);
-      signal?.addEventListener('abort', () => reject(signal.reason));
-    });
+  api.streamChat = (req, { signal }) => {
+    started.push(req.turnId!);
+    return untilAborted(signal);
+  };
   api.stopTurn = async (id, turnId) => {
     assert.equal(id, session.id);
     stopped.push(turnId);
@@ -153,10 +158,7 @@ test('closing an owned client reports stop failures but still releases its socke
   const client = new Client();
   const socket = t.mock.method(client.api, 'setChatEventSocket');
   const session = await client.createSession();
-  client.api.streamChat = (_, { signal }) =>
-    new Promise((_, reject) => {
-      signal?.addEventListener('abort', () => reject(signal.reason));
-    });
+  client.api.streamChat = (_, { signal }) => untilAborted(signal);
   client.api.stopTurn = async () => {
     throw new Error('Stop failed');
   };

@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { extensionProfileOptionsSchema } from "./execution.js";
+import { isRecord } from "./runtime-core.js";
 import { composerButtonIcons } from "./types.js";
 import type {
   AnyZodSchema,
@@ -205,7 +206,7 @@ export class ExtensionHostCore<C extends ExtensionContexts> implements Extension
         throw new Error(`Duplicate extension command registration: ${name}`);
       }
     }
-    this.commands.set(normalizeCommandName(registration.name), {
+    this.commands.set(primaryName, {
       registration: registration as CommandRegistration<AnyZodSchema | undefined, C["command"]>,
       inputSchema: registration.inputSchema ? zodSchemaToJsonSchema(registration.inputSchema) : undefined,
     });
@@ -506,10 +507,6 @@ function mergeToolPatch(
     disable: [...(current?.disable ?? []), ...(next.disable ?? [])],
     enable: [...(current?.enable ?? []), ...(next.enable ?? [])],
   };
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function validateProfileSlug(name: unknown): asserts name is string {

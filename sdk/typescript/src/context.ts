@@ -6,7 +6,7 @@ import path from "node:path";
 import nodeProcess from "node:process";
 import { promisify } from "node:util";
 
-import { HostRPCError } from "./runtime-core.js";
+import { HostRPCError, isRecord } from "./runtime-core.js";
 import { createCallContext } from "./shared-context.js";
 import type {
   BaseCallContext,
@@ -850,10 +850,6 @@ function isPathInside(target: string, parent: string): boolean {
 
 function isNotFound(error: unknown): boolean {
   return typeof error === "object" && error !== null && "code" in error && (error as { code?: string }).code === "ENOENT";
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function toolUpdatesSupported(init: InitializeParams | undefined): boolean {

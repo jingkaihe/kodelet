@@ -1,10 +1,11 @@
 import { createExtensionHost, ExtensionRuntime, type ExtensionEntrypoint, type ExtensionRPCMessage } from '../portable.js';
+import { asError, isRecord } from '../runtime-core.js';
 
 const protocol = 'kodelet.session.extensions.v1.jsonrpc';
 const attachId = 'web:attach';
 const frameMethod = 'session.extension.frame';
 
-interface Attachment {
+export interface Attachment {
   id: string;
   close(): Promise<void>;
   readonly closed: boolean;
@@ -22,24 +23,16 @@ interface Channel {
   closing?: Promise<void>;
 }
 
-function record(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
 function identity(value: unknown): value is string {
   return typeof value === 'string' && value !== '' && value.trim() === value && !/[\0\r\n\t]/.test(value);
 }
 
 function rpcMessage(value: unknown): value is ExtensionRPCMessage {
-  if (!record(value) || value.jsonrpc !== '2.0') return false;
+  if (!isRecord(value) || value.jsonrpc !== '2.0') return false;
   if (value.id != null && !identity(value.id) && !Number.isSafeInteger(value.id)) return false;
   if (value.method !== undefined) return identity(value.method) && !('error' in value || 'result' in value);
   if (value.id == null || ('result' in value) === ('error' in value)) return false;
-  return !('error' in value) || (record(value.error) && Number.isInteger(value.error.code) && typeof value.error.message === 'string');
-}
-
-function asError(error: unknown): Error {
-  return error instanceof Error ? error : new Error(String(error));
+  return !('error' in value) || (isRecord(value.error) && Number.isInteger(value.error.code) && typeof value.error.message === 'string');
 }
 
 function closeChannel(channel: Channel, error?: Error): Promise<void> {
@@ -70,7 +63,7 @@ class Channels {
   // ACK delivery before invoking user code. The runner waits for that ACK
   // before forwarding more messages, including cancellation.
   accept(attachmentId: string, frame: unknown): () => Promise<void> {
-    if (!record(frame) || frame.attachmentId !== attachmentId || !identity(frame.runId) ||
+    if (!isRecord(frame) || frame.attachmentId !== attachmentId || !identity(frame.runId) ||
         !identity(frame.extensionId) || (frame.close !== undefined && typeof frame.close !== 'boolean')) {
       throw new Error('Invalid session extension frame');
     }
@@ -86,8 +79,8 @@ class Channels {
     if (!rpcMessage(message)) throw new Error('Invalid extension RPC message');
     const initialize = 'method' in message && message.method === 'extension.initialize';
     if (existing?.closing || (existing && initialize)) throw new Error('Cannot reopen a session extension channel');
-    if (!existing && (!initialize || message.id == null || !record(message.params) ||
-        !record(message.params.extension) || !identity(message.params.extension.id))) {
+    if (!existing && (!initialize || message.id == null || !isRecord(message.params) ||
+        !isRecord(message.params.extension) || !identity(message.params.extension.id))) {
       throw new Error('A session extension channel must start with extension.initialize');
     }
 
@@ -243,7 +236,7 @@ export async function attachExtensions(options: {
           return;
         }
         if (rpc.error) throw new Error(rpc.error.message);
-        if (!record(rpc.result)) throw new Error('Invalid session extension RPC result');
+        if (!isRecord(rpc.result)) throw new Error('Invalid session extension RPC result');
         if (!attachmentId) {
           const { id, extensionIds: ids } = rpc.result;
           if (rpc.id !== attachId || !identity(id) || !Array.isArray(ids) || ids.length !== extensionIds.length ||

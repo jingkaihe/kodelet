@@ -1,6 +1,6 @@
 import { executionOptionsSchema, type ExecutionOptions } from '../execution.js';
 import type { ExtensionEntrypoint } from '../portable.js';
-import { attachExtensions } from './relay.js';
+import { attachExtensions, type Attachment } from './relay.js';
 import { DaemonAPI, generateConversationId } from './transport.js';
 import type {
   ChatRequest,
@@ -37,7 +37,11 @@ export interface AgentResponse {
   content: string;
 }
 
-type Attachment = Awaited<ReturnType<typeof attachExtensions>>;
+function activeSignal(controller: AbortController, external?: AbortSignal): AbortSignal {
+  const signal = external ? AbortSignal.any([controller.signal, external]) : controller.signal;
+  signal.throwIfAborted();
+  return signal;
+}
 
 /** A new client owns its event socket unless a host supplies a shared API. */
 export class Client {
@@ -53,38 +57,16 @@ export class Client {
   }
 
   async createSession(input: CreateSessionOptions = {}): Promise<Session> {
-    const signal = input.signal
-      ? AbortSignal.any([this.shutdown.signal, input.signal])
-      : this.shutdown.signal;
-    signal.throwIfAborted();
-    const {
-      resume,
-      profile,
-      environmentProfile,
-      cwd,
-      projectId,
-      parentConversationId,
-      instructions,
-      metadata,
-      noTools,
-      allowedTools,
-      extensions,
-    } = input;
+    const signal = activeSignal(this.shutdown, input.signal);
+    const { resume, extensions, profile, environmentProfile, cwd, projectId, parentConversationId } = input;
+    const { instructions, metadata, noTools, allowedTools } = input;
     const options = input.options && executionOptionsSchema.parse(input.options);
+    const workspace = { profile, environmentProfile, cwd, projectId, parentConversationId };
     const settings = { instructions, metadata, noTools, allowedTools };
     const session = Object.values(settings).some((value) => value !== undefined)
       ? structuredClone(settings)
       : undefined;
-    if (
-      resume !== undefined &&
-      (!resume.trim() ||
-        session ||
-        parentConversationId ||
-        projectId ||
-        cwd ||
-        environmentProfile ||
-        profile)
-    ) {
+    if (resume !== undefined && (!resume.trim() || session || Object.values(workspace).some(Boolean))) {
       throw new Error(
         'Resume requires a conversation ID and inherits its saved session and workspace'
       );
@@ -118,9 +100,7 @@ export class Client {
       await attachment?.close();
       signal.throwIfAborted();
     }
-    const creation = resume
-      ? undefined
-      : { runnerId, profile, environmentProfile, cwd, projectId, parentConversationId, session };
+    const creation = resume ? undefined : { runnerId, ...workspace, session };
     const handle = new Session(this.api, id, creation, options, attachment, () =>
       this.sessions.delete(handle)
     );
@@ -170,10 +150,7 @@ export class Session {
     if (this.attachment?.closed)
       throw new Error('Session extensions disconnected; resume and reattach them');
     const controller = new AbortController();
-    const signal = input.signal
-      ? AbortSignal.any([controller.signal, input.signal])
-      : controller.signal;
-    signal.throwIfAborted();
+    const signal = activeSignal(controller, input.signal);
     const finished = this.run(input, signal);
     this.running = { controller, finished };
     try {

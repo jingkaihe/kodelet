@@ -1,4 +1,14 @@
 import type { ExecutionOptions } from '../execution.js';
+import type {
+  UIConfirmRequest,
+  UIInputRequest,
+  UINotifyRequest as UINotifyEvent,
+  UISelectRequest,
+  UIStyle,
+  UIStyledSpan,
+} from '../types.js';
+
+export type { UINotifyEvent, UIStyle, UIStyledSpan };
 
 /** Settings snapshotted when the first turn creates a conversation. */
 export interface SessionSettings {
@@ -443,22 +453,6 @@ export interface ChatSubmissionResponse {
   receipt?: TurnReceipt;
 }
 
-export interface UIStyle {
-  foreground?: string;
-  background?: string;
-  bold?: boolean;
-  dim?: boolean;
-  italic?: boolean;
-  underline?: boolean;
-  strikethrough?: boolean;
-  reverse?: boolean;
-}
-
-export interface UIStyledSpan {
-  text: string;
-  style?: UIStyle;
-}
-
 export type UIFrameLine = string | { spans: UIStyledSpan[] };
 
 export interface UIFrame {
@@ -476,42 +470,19 @@ export interface UIWidgetEvent {
   removed?: boolean;
 }
 
-export interface UIInputRequestEvent {
+export interface UIInputRequestEvent extends UIInputRequest {
   id: string;
   conversationId?: string;
-  title: string;
-  helpText?: string;
-  message?: string;
-  placeholder?: string;
-  defaultValue?: string;
-  submitButtonText?: string;
-  cancelButtonText?: string;
-  required?: boolean;
-  secret?: boolean;
 }
 
-export interface UIConfirmRequestEvent {
+export interface UIConfirmRequestEvent extends UIConfirmRequest {
   id: string;
   conversationId?: string;
-  title: string;
-  message?: string;
-  confirmButtonText?: string;
-  cancelButtonText?: string;
 }
 
-export interface UISelectRequestEvent {
+export interface UISelectRequestEvent extends UISelectRequest {
   id: string;
   conversationId?: string;
-  title: string;
-  message?: string;
-  options: string[];
-  submitButtonText?: string;
-  cancelButtonText?: string;
-}
-
-export interface UINotifyEvent {
-  title?: string;
-  message: string;
 }
 
 export interface FileMetadata {
