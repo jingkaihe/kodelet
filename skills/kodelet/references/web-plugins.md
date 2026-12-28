@@ -132,6 +132,8 @@ Use component state for open menus. Browser storage is local to an origin, not a
 
 Call `await service.call('notes.add', { text }, { projectId, signal })`. Any chat user can call it without your UI. Validate input and authorize using daemon-provided `ctx.userId`, `ctx.roles` and `ctx.projectId`. A shared web token means one identity. With `sqlite()` (Node 22.13+), `db.scope(ctx).user` spans projects; `.project` is **per user per project**, not shared team storage.
 
+If implementing the service without the SDK, expect JSON-RPC 2.0 with `params.input` and `params.context`. Echo the string `id` and return either `result` or `error`. Use one JSON object per line over stdio, or respond to HTTP POST with a 2xx status and a JSON-RPC body.
+
 Version writes so stale tabs cannot overwrite newer edits. On conflict, reload the current state. On timeout, read back before retrying: a write may have committed. Keep below the 1 MiB message and 30-second call limits, including queue time. An old bundle cannot call a replaced service; reload the page.
 
 ## Prove it works and recover
@@ -149,5 +151,3 @@ kodelet web-plugin list --server "$KODELET_SERVER"
 2. **Switch:** Try a narrow viewport, keyboard navigation, a long draft and rapid tab changes. For a theme, select it, switch to a built-in, then reload. Check computed colors and the absence of leftover artwork. Change themes with a terminal and project panel already open.
 3. **Persist:** For bots, compare submitted text with the saved session. Edit a template and check both old and new chats. For services, test a second window, a different identity and a restart. To prove a tool ran, ask it to read a fresh fixture value absent from the prompt and inspect the saved tool result.
 4. **Recover:** Open `/?safe-mode=1`: native controls should return without erasing the theme choice or saved session policy. Reinstall the same name to update or re-enable. Run `kodelet web-plugin disable --server "$KODELET_SERVER" draft-meter` and reload all tabs. Disabling stops the service but cannot unload JavaScript already running.
-
-In a checkout, check `pkg/webui/frontend/src/plugins/api.ts` for v1 types, `docs/web-plugins/README.md` for the service protocol, and `docs/web-plugins/orbit/` for shared slots and versioned SQLite writes (`mise run orbit-test`).
