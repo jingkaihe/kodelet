@@ -772,7 +772,7 @@ Choose **Project data** in the project's menu to see the data, undo a change, or
 
 #### Panels
 
-A panel is a web page that shows and changes the project's data, such as a board, a chart or a timeline. Ask for one in a chat ("make a board of our tasks"), or choose **Add panel from file** in the project's menu. Extensions can offer ready-made panels too, which an agent adds when you ask. With a [runner browser](#runner-browser), agents also try a panel before they publish it.
+A panel is a web page that shows and changes the project's data, such as a board, a chart or a timeline. Ask for one in a chat ("make a board of our tasks"), or choose the **+** below the panel icons, or **Add a panel** in the project's menu, to pick a template from your extensions or an HTML file. With a [runner browser](#runner-browser), agents also try a panel before they publish it.
 
 Panels appear as icons beside every chat in the project, and each can open on a page of its own. A panel's settings rename, reorder or delete it, or bring back an earlier version.
 

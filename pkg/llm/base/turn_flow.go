@@ -72,6 +72,9 @@ func ProcessAgentInit(ctx context.Context, thread llmtypes.Thread, systemPrompt 
 		config, manifest := thread.GetConfig(), environment.Manifest()
 		if _, inProject := manifest.ToolDefinition(tools.ProjectDataDescribeToolName); inProject {
 			systemPrompt += "\n\n" + tools.ProjectInstructions
+			if _, hasPanels := manifest.ToolDefinition(tools.PanelGetToolName); hasPanels {
+				systemPrompt += tools.PanelInstructions
+			}
 		}
 		environmentDecision, err := environment.ProcessAgentInit(ctx, systemPrompt, agentInitEnvironmentToolNames(config, manifest.AvailableTools()))
 		if err != nil {

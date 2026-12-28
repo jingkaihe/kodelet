@@ -37,14 +37,14 @@ type ExtensionInfo struct {
 
 // InitializeResult declares an extension's registrations.
 type InitializeResult struct {
-	Name          string                    `json:"name"`
-	Version       string                    `json:"version,omitempty"`
-	Profiles      []ProfileDeclaration      `json:"profiles,omitempty"`
-	Panels        []Panel                   `json:"panels,omitempty"`
-	Tools         []ToolDeclaration         `json:"tools"`
-	Commands      []CommandDeclaration      `json:"commands"`
-	Shortcuts     []ShortcutDeclaration     `json:"shortcuts"`
-	Subscriptions []SubscriptionDeclaration `json:"subscriptions"`
+	Name           string                    `json:"name"`
+	Version        string                    `json:"version,omitempty"`
+	Profiles       []ProfileDeclaration      `json:"profiles,omitempty"`
+	PanelTemplates []PanelTemplate           `json:"panelTemplates,omitempty"`
+	Tools          []ToolDeclaration         `json:"tools"`
+	Commands       []CommandDeclaration      `json:"commands"`
+	Shortcuts      []ShortcutDeclaration     `json:"shortcuts"`
+	Subscriptions  []SubscriptionDeclaration `json:"subscriptions"`
 }
 
 // ProfileDeclaration is a registered model profile.
@@ -54,8 +54,8 @@ type ProfileDeclaration struct {
 	Hidden  bool           `json:"hidden"`
 }
 
-// Panel is a web page over a project's data, for projects to copy.
-type Panel struct {
+// PanelTemplate is a web page over a project's data, for projects to copy.
+type PanelTemplate struct {
 	Name        string            `json:"name"` // Lowercase letters, numbers and dashes.
 	Title       string            `json:"title"`
 	Description string            `json:"description,omitempty"`
@@ -65,7 +65,7 @@ type Panel struct {
 	Collections []PanelCollection `json:"collections,omitempty"`
 }
 
-// PanelCollection defines items that a panel needs. A project that has the
+// PanelCollection defines items that a template needs. A project that has the
 // collection keeps its own definition.
 type PanelCollection struct {
 	Name        string         `json:"name"`

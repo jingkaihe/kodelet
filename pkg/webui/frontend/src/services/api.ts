@@ -20,6 +20,7 @@ import type {
   DeviceLogin,
   ForkConversationResponse,
   GitDiffResponse,
+  PanelTemplate,
   Project,
   ProjectChange,
   ProjectCollection,
@@ -408,6 +409,27 @@ class ApiService {
     );
   }
 
+  async getPanelTemplates(
+    projectId: string,
+    target?: ToolInventoryTarget
+  ): Promise<PanelTemplate[]> {
+    const response = await this.request<{ templates: PanelTemplate[] }>(
+      this.url('projects', projectId, 'panel-templates') + this.inventoryQuery(target)
+    );
+    return response.templates;
+  }
+
+  async addPanelFromTemplate(
+    projectId: string,
+    id: string,
+    target?: ToolInventoryTarget
+  ): Promise<ProjectPanel> {
+    return this.request<ProjectPanel>(
+      this.url('projects', projectId, 'panel-templates') + this.inventoryQuery(target),
+      { method: 'POST', body: JSON.stringify({ id }) }
+    );
+  }
+
   async updateProjectPanel(
     id: string,
     settings: { title?: string; icon?: string; position?: number }
@@ -567,15 +589,19 @@ class ApiService {
     );
   }
 
-  async getToolInventory(target: ToolInventoryTarget): Promise<ToolInventory> {
+  private inventoryQuery(target: ToolInventoryTarget = {}): string {
     const params = new URLSearchParams();
     for (const [key, value] of Object.entries(target)) {
       if (key === 'profile' && (!value?.trim() || target.conversationId)) continue;
       if (key === 'cwd' && (!value || target.conversationId)) continue;
       if (value !== undefined) params.append(key, value);
     }
-    const suffix = params.toString();
-    return this.request<ToolInventory>(`/api/chat/tool-inventory${suffix ? `?${suffix}` : ''}`);
+    const query = params.toString();
+    return query ? `?${query}` : '';
+  }
+
+  async getToolInventory(target: ToolInventoryTarget): Promise<ToolInventory> {
+    return this.request<ToolInventory>(`/api/chat/tool-inventory${this.inventoryQuery(target)}`);
   }
 
   async getCWDHints(query: string, target?: RunnerDiscoveryTarget): Promise<CWDHintsResponse> {

@@ -37,7 +37,7 @@ type Runtime struct {
 	processes           []*Process
 	tools               map[string]*Tool
 	profiles            map[string]Profile
-	panels              []panels.ReadyMade
+	panelTemplates      []panels.Template
 	commands            []Command
 	shortcuts           map[string]registeredShortcut
 	subs                []Subscription
@@ -61,14 +61,14 @@ type ExtensionTool struct {
 // ExtensionStatus describes one discovered extension and what it registered.
 // Err is set when the extension failed to start or initialize.
 type ExtensionStatus struct {
-	Extension Extension
-	Version   string
-	Tools     []ExtensionTool
-	Commands  []string
-	Shortcuts []string
-	Hooks     []string
-	Panels    []string
-	Err       error
+	Extension      Extension
+	Version        string
+	Tools          []ExtensionTool
+	Commands       []string
+	Shortcuts      []string
+	Hooks          []string
+	PanelTemplates []string
+	Err            error
 }
 
 // Command is an extension command registration bound to its process.
@@ -357,19 +357,19 @@ func (r *Runtime) register(ctx context.Context, proc *Process, result *Initializ
 		profiles[profile.Name] = profile
 	}
 	status := ExtensionStatus{Extension: proc.Extension, Version: result.Version}
-	offered := make([]panels.ReadyMade, 0, len(result.Panels))
-	for _, panel := range result.Panels {
-		panel.ID = proc.Extension.ID + "/" + panel.Name
-		err := panel.Validate()
-		if slices.ContainsFunc(offered, func(other panels.ReadyMade) bool { return other.ID == panel.ID }) {
-			err = errors.New("another panel has this name")
+	templates := make([]panels.Template, 0, len(result.PanelTemplates))
+	for _, template := range result.PanelTemplates {
+		template.ID = proc.Extension.ID + "/" + template.Name
+		err := template.Validate()
+		if slices.ContainsFunc(templates, func(other panels.Template) bool { return other.ID == template.ID }) {
+			err = errors.New("another template has this name")
 		}
 		if err != nil {
-			r.reportDiagnostic(ctx, proc.Extension.ID, fmt.Sprintf("skipped panel %q: %v", panel.Name, err))
+			r.reportDiagnostic(ctx, proc.Extension.ID, fmt.Sprintf("skipped panel template %q: %v", template.Name, err))
 			continue
 		}
-		offered = append(offered, panel)
-		status.Panels = append(status.Panels, panel.Title)
+		templates = append(templates, template)
+		status.PanelTemplates = append(status.PanelTemplates, template.Title)
 	}
 	for _, registration := range result.Tools {
 		if !r.toolEnabled(registration.Name) {
@@ -454,7 +454,7 @@ func (r *Runtime) register(ctx context.Context, proc *Process, result *Initializ
 	for name, profile := range profiles {
 		r.profiles[name] = profile
 	}
-	r.panels = append(r.panels, offered...)
+	r.panelTemplates = append(r.panelTemplates, templates...)
 	r.statuses = append(r.statuses, status)
 	return nil
 }
@@ -473,7 +473,7 @@ func (r *Runtime) ExtensionStatuses() []ExtensionStatus {
 		status.Commands = slices.Clone(status.Commands)
 		status.Shortcuts = slices.Clone(status.Shortcuts)
 		status.Hooks = slices.Clone(status.Hooks)
-		status.Panels = slices.Clone(status.Panels)
+		status.PanelTemplates = slices.Clone(status.PanelTemplates)
 		statuses[i] = status
 	}
 	return statuses
@@ -585,14 +585,14 @@ func (r *Runtime) Profiles() []Profile {
 	return profiles
 }
 
-// Panels returns the ready-made panels that extensions offer, sorted by ID.
-func (r *Runtime) Panels() []panels.ReadyMade {
+// PanelTemplates returns the panels that extensions offer, sorted by ID.
+func (r *Runtime) PanelTemplates() []panels.Template {
 	if r == nil {
 		return nil
 	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	return slices.SortedFunc(slices.Values(r.panels), func(a, b panels.ReadyMade) int { return strings.Compare(a.ID, b.ID) })
+	return slices.SortedFunc(slices.Values(r.panelTemplates), func(a, b panels.Template) int { return strings.Compare(a.ID, b.ID) })
 }
 
 // Commands returns registered extension commands.

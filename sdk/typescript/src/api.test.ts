@@ -324,7 +324,7 @@ test("initialize handlers register tools and profiles from extension config", as
   assert.equal("profiles" in plain, false);
 });
 
-test("panels are declared as registered and checked", async () => {
+test("panel templates are declared as registered and checked", async () => {
   const schema: Record<string, unknown> = { type: "object" };
   const board = {
     name: "board",
@@ -336,24 +336,24 @@ test("panels are declared as registered and checked", async () => {
     collections: [{ name: "tasks", description: "Work to do.", schema }],
   };
   const ext = new ExtensionHost();
-  ext.registerPanel(board);
+  ext.registerPanelTemplate(board);
   schema.type = "changed later";
-  ext.registerPanel({ name: "a", title: "A", html: "<p>A</p>" });
+  ext.registerPanelTemplate({ name: "a", title: "A", html: "<p>A</p>" });
   const params = { protocolVersion: "1", extension: { id: "work" } };
-  const { panels } = await ext.initialize(params);
+  const { panelTemplates } = await ext.initialize(params);
   // The host's runtime test reads the same JSON.
-  assert.deepEqual(panels, [
+  assert.deepEqual(panelTemplates, [
     { ...board, collections: [{ name: "tasks", description: "Work to do.", schema: { type: "object" } }] },
     { name: "a", title: "A", html: "<p>A</p>" },
   ]);
 
-  assert.throws(() => ext.registerPanel({ name: "Board", title: "B", html: "<p>B</p>" }), /lowercase letters/);
-  assert.throws(() => ext.registerPanel({ name: "b", title: " ", html: "<p>B</p>" }), /needs a title and html/);
-  assert.throws(() => ext.registerPanel({ name: "b", title: "B", html: "" }), /needs a title and html/);
+  assert.throws(() => ext.registerPanelTemplate({ name: "Board", title: "B", html: "<p>B</p>" }), /lowercase letters/);
+  assert.throws(() => ext.registerPanelTemplate({ name: "b", title: " ", html: "<p>B</p>" }), /needs a title and html/);
+  assert.throws(() => ext.registerPanelTemplate({ name: "b", title: "B", html: "" }), /needs a title and html/);
   const untyped = { name: "c", description: "C." } as PanelCollection;
-  assert.throws(() => ext.registerPanel({ name: "b", title: "B", html: "<p>B</p>", collections: [untyped] }), /description and schema/);
-  assert.throws(() => ext.registerPanel({ name: "a", title: "Again", html: "<p>A</p>" }), /Duplicate/);
-  assert.equal("panels" in (await new ExtensionHost().initialize(params)), false);
+  assert.throws(() => ext.registerPanelTemplate({ name: "b", title: "B", html: "<p>B</p>", collections: [untyped] }), /description and schema/);
+  assert.throws(() => ext.registerPanelTemplate({ name: "a", title: "Again", html: "<p>A</p>" }), /Duplicate/);
+  assert.equal("panelTemplates" in (await new ExtensionHost().initialize(params)), false);
 });
 
 test("initialize handlers run once in registration order before declarations", async () => {

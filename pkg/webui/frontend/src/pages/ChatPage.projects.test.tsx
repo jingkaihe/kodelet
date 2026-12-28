@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { sampleProjectPanels } from '../stories/fixtures';
+import { samplePanelTemplates, sampleProjectPanels } from '../stories/fixtures';
 import type { Project } from '../types';
 import {
   ChatPage,
@@ -10,10 +10,12 @@ import {
   flushAsyncUpdates,
   makeConversation,
   makeRunner,
+  mockAddPanelFromTemplate,
   mockCreateProject,
   mockGetChatSettings,
   mockGetConversation,
   mockGetConversations,
+  mockGetPanelTemplates,
   mockGetProjectPanels,
   mockGetProjects,
   mockGetRunners,
@@ -71,11 +73,11 @@ describe('ChatPage projects', () => {
     mockStreamChat.mockResolvedValue(undefined);
   });
 
-  it("shows the project's panels beside its chats, even without the runner", async () => {
+  /** Opens a saved chat in Webshop, whose runner is offline. */
+  const openSavedChat = async () => {
     mockGetRunners.mockResolvedValue({
       runners: [makeRunner({ connected: false, status: 'offline' })],
     });
-    mockGetProjectPanels.mockResolvedValue(sampleProjectPanels);
     mockGetConversations.mockResolvedValue(
       conversationList([makeConversation('inside', { projectId: 'webshop' })])
     );
@@ -89,6 +91,11 @@ describe('ChatPage projects', () => {
       </MemoryRouter>
     );
     await flushAsyncUpdates();
+  };
+
+  it("shows the project's panels beside its chats, even without the runner", async () => {
+    mockGetProjectPanels.mockResolvedValue(sampleProjectPanels);
+    await openSavedChat();
 
     expect(mockGetProjectPanels).toHaveBeenCalledWith('webshop');
     fireEvent.click(await screen.findByRole('button', { name: 'Show Task board' }));
@@ -103,12 +110,50 @@ describe('ChatPage projects', () => {
     expect(screen.getByRole('dialog', { name: 'Panel settings' })).toBeVisible();
   });
 
+  it('adds a panel from the chat and opens it', async () => {
+    mockGetProjectPanels.mockResolvedValue(sampleProjectPanels);
+    mockGetPanelTemplates.mockResolvedValue(samplePanelTemplates);
+    const [board] = sampleProjectPanels;
+    mockAddPanelFromTemplate.mockResolvedValue({ ...board, project_id: 'webshop' });
+    await openSavedChat();
+    fireEvent.click(screen.getByRole('button', { name: 'Add a panel' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Add Diagram' }));
+    await waitFor(() =>
+      expect(document.querySelector('iframe')).toHaveAttribute('src', board.document)
+    );
+    expect(mockAddPanelFromTemplate).toHaveBeenCalledWith(
+      'webshop',
+      'mermaid/diagram',
+      expect.objectContaining({ runnerId: 'runner-1', conversationId: 'inside' })
+    );
+    expect(screen.queryByRole('dialog', { name: 'Add a panel to Webshop' })).toBeNull();
+  });
+
+  it('offers the first panel where there is nothing else to show', async () => {
+    mockGetProjectPanels.mockResolvedValue([]);
+    mockGetPanelTemplates.mockRejectedValue(new Error('runner is offline'));
+    await openSavedChat();
+    fireEvent.click(screen.getByRole('button', { name: 'Show workspace panel' }));
+    const dialog = screen.getByRole('dialog', { name: 'Add a panel to Webshop' });
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('runner is offline');
+  });
+
+  it("asks where the project's chats start when opened from its menu", async () => {
+    mockGetPanelTemplates.mockResolvedValue([]);
+    render(<ChatPage />);
+    await flushAsyncUpdates();
+    openMenuItem('More actions for Checkout', 'Add a panel');
+    await flushAsyncUpdates();
+    expect(mockGetPanelTemplates).toHaveBeenCalledWith('checkout', undefined);
+  });
+
   it('shows no panels outside a project', async () => {
     mockGetProjectPanels.mockResolvedValue(sampleProjectPanels);
     render(<ChatPage />);
     await flushAsyncUpdates();
     expect(mockGetProjectPanels).not.toHaveBeenCalled();
     expect(screen.queryByRole('button', { name: 'Show Task board' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Add a panel' })).not.toBeInTheDocument();
   });
 
   it("starts a chat with the project's defaults and lists it in the project", async () => {

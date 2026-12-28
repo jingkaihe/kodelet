@@ -471,18 +471,18 @@ func TestProfilesPreserveConfigurationAndRequireHostSupport(t *testing.T) {
 	}
 }
 
-func TestPanelsAreDeclaredAndChecked(t *testing.T) {
+func TestPanelTemplatesAreDeclaredAndChecked(t *testing.T) {
 	ext := extension.New(extension.Metadata{Name: "work"})
 	schema := map[string]any{"type": "object"}
-	ext.RegisterPanel(extension.Panel{
+	ext.RegisterPanelTemplate(extension.PanelTemplate{
 		Name: "board", Title: "Task board", Description: "Tasks by status.", Icon: "board", Sites: []string{"unpkg.com"}, HTML: "<p>Board</p>",
 		Collections: []extension.PanelCollection{{Name: "tasks", Description: "Work to do.", Schema: schema}},
 	})
 	schema["type"] = "changed later"
-	ext.RegisterPanel(extension.Panel{Name: "a", Title: "A", HTML: "<p>A</p>"})
+	ext.RegisterPanelTemplate(extension.PanelTemplate{Name: "a", Title: "A", HTML: "<p>A</p>"})
 	initialized, err := newHarness(t, ext, nil).Initialize(t.Context(), nil)
 	require.NoError(t, err)
-	declared, err := json.Marshal(initialized.Panels)
+	declared, err := json.Marshal(initialized.PanelTemplates)
 	require.NoError(t, err)
 	// The host's runtime test reads the same JSON.
 	assert.JSONEq(t, `[{
@@ -490,7 +490,7 @@ func TestPanelsAreDeclaredAndChecked(t *testing.T) {
 		"collections":[{"name":"tasks","description":"Work to do.","schema":{"type":"object"}}]
 	},{"name":"a","title":"A","html":"<p>A</p>"}]`, string(declared))
 
-	for _, invalid := range []extension.Panel{
+	for _, invalid := range []extension.PanelTemplate{
 		{Name: "Board", Title: "B", HTML: "<p>B</p>"},
 		{Name: "b", HTML: "<p>B</p>"},
 		{Name: "b", Title: "B"},
@@ -498,7 +498,7 @@ func TestPanelsAreDeclaredAndChecked(t *testing.T) {
 		{Name: "b", Title: "B", HTML: "<p>B</p>", Collections: []extension.PanelCollection{{Name: "c", Description: "C.", Schema: map[string]any{"bad": func() {}}}}},
 		{Name: "b", Title: "B", HTML: "<p>B</p>", Collections: []extension.PanelCollection{{Name: "c", Description: "C."}}},
 	} {
-		assert.Panics(t, func() { ext.RegisterPanel(invalid) }, "%+v", invalid)
+		assert.Panics(t, func() { ext.RegisterPanelTemplate(invalid) }, "%+v", invalid)
 	}
 }
 

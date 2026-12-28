@@ -537,6 +537,17 @@ export interface ToolInventoryTarget extends RunnerDiscoveryTarget {
   cwd?: string;
 }
 
+/** A panel that an extension offers, ready to be copied into a project. */
+export interface PanelTemplate {
+  /** The extension's name, a slash, and the template's name. */
+  id: string;
+  title: string;
+  description?: string;
+  sites?: string[];
+  /** Whether the project already has a panel by this name. */
+  added: boolean;
+}
+
 /** Where an inventory item was installed. */
 export type InventoryScope = 'repo' | 'global' | 'path' | 'session';
 
@@ -559,7 +570,7 @@ export interface InventoryExtension {
   commands?: string[];
   shortcuts?: string[];
   hooks?: string[];
-  panels?: string[];
+  panelTemplates?: string[];
 }
 
 export interface InventorySkill {

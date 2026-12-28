@@ -2,6 +2,7 @@ package controlplane
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	"github.com/jingkaihe/kodelet/pkg/panels"
 	"github.com/jingkaihe/kodelet/pkg/projects"
 	"github.com/jingkaihe/kodelet/pkg/runner/protocol"
+	runnerpayload "github.com/jingkaihe/kodelet/pkg/runner/protocol/payload"
 	runnerregistry "github.com/jingkaihe/kodelet/pkg/runner/registry"
 	"github.com/jingkaihe/kodelet/pkg/tools"
 	"github.com/stretchr/testify/assert"
@@ -118,6 +120,10 @@ func TestPanelToolsInARun(t *testing.T) {
 		calls("panel_apply", `{"name":"other","path":"missing.html","title":"Other"}`),
 		calls("panel_get", `{"name":"other"}`),
 	)
+	for _, prefix := range f.prefixes {
+		assert.Contains(t, prefix, tools.ProjectInstructions+tools.PanelInstructions)
+		assert.Equal(t, f.prefixes[0], prefix, "panels must not change what precedes the conversation")
+	}
 	assert.Contains(t, answers[0], "kodelet.items.watch")
 	assert.Contains(t, answers[1], "This runner has no Chrome")
 	assert.Contains(t, answers[2], `{"version":1,"url":"/projects/`+f.project+`/panels/board","needs_approval":["unpkg.com"]}`)
@@ -136,6 +142,8 @@ func TestPanelToolsInARun(t *testing.T) {
 		f.run(request)
 		assert.Contains(t, f.tools, tools.ProjectDataApplyToolName)
 		assert.NotContains(t, strings.Join(f.tools, " "), "panel_")
+		assert.Contains(t, f.prefixes[0], tools.ProjectInstructions)
+		assert.NotContains(t, f.prefixes[0], tools.PanelInstructions)
 	}
 }
 
@@ -155,7 +163,7 @@ func TestPanelExtensionProcess(_ *testing.T) {
 		}
 		var result any = extensions.EventResult{}
 		if request.Method == "extension.initialize" {
-			result = extensions.InitializeResult{Name: "work", Panels: []panels.ReadyMade{{
+			result = extensions.InitializeResult{Name: "work", PanelTemplates: []panels.Template{{
 				Name: "board", Title: "Task board", Description: "Tasks by status.", Icon: "board", Sites: []string{"unpkg.com"}, HTML: "<p>Ready</p>",
 				Collections: []panels.Collection{
 					{Name: "tasks", Description: "Work to do.", Schema: map[string]any{"type": "object", "required": []string{"title"}}},
@@ -168,25 +176,30 @@ func TestPanelExtensionProcess(_ *testing.T) {
 	}
 }
 
-func TestReadyMadePanelInARun(t *testing.T) {
+// newPanelExtensionFixture has the extension in its runner's folder.
+func newPanelExtensionFixture(t *testing.T) agentFixture {
+	t.Helper()
 	f := newAgentFixture(t, map[string]any{"extensions": map[string]any{"enabled": true, "discover_path": false}})
-	workspace := f.server.config.EmbeddedRunner.Workspace
-	directory := filepath.Join(workspace, ".kodelet", "extensions")
+	directory := filepath.Join(f.server.config.EmbeddedRunner.Workspace, ".kodelet", "extensions")
 	require.NoError(t, os.MkdirAll(directory, 0o700))
 	executable, err := os.Executable()
 	require.NoError(t, err)
 	script := fmt.Sprintf("#!/bin/sh\nKODELET_PANEL_EXTENSION=1 exec %q -test.run '^TestPanelExtensionProcess$'\n", executable)
 	require.NoError(t, os.WriteFile(filepath.Join(directory, "kodelet-extension-work"), []byte(script), 0o700))
+	return f
+}
 
+func TestPanelTemplateInARun(t *testing.T) {
+	f := newPanelExtensionFixture(t)
 	watcher, stop := f.server.projectWatchers.watch(f.project)
 	defer stop()
 
 	answers := f.run(chat.ChatRequest{ConversationID: "chat", ProjectID: f.project},
 		calls("project_data_apply", `{"collection":"notes","definition":{"description":"Our notes."}}`),
 		calls("panel_get", `{}`),
-		calls("panel_apply", `{"name":"tasks","ready_made":"work/board","path":"board.html"}`),
-		calls("panel_apply", `{"name":"tasks","ready_made":"work/other"}`),
-		calls("panel_apply", `{"name":"tasks","ready_made":"work/board"}`),
+		calls("panel_apply", `{"name":"tasks","template":"work/board","path":"board.html"}`),
+		calls("panel_apply", `{"name":"tasks","template":"work/other"}`),
+		calls("panel_apply", `{"name":"tasks","template":"work/board"}`),
 		calls("project_data_describe", `{}`),
 		calls("project_data_apply", `{"collection":"tasks","items":[{"data":{"done":true}}]}`),
 		calls("panel_get", `{"name":"tasks","path":"copy.html"}`),
@@ -196,20 +209,20 @@ func TestReadyMadePanelInARun(t *testing.T) {
 			assert.NoError(t, err)
 			_, err = f.server.projects.UpdatePanel(t.Context(), panel.ID, projects.PanelSettings{Title: new("Our board")})
 			assert.NoError(t, err)
-			return "panel_apply", `{"name":"tasks","ready_made":"work/board","version":1}`
+			return "panel_apply", `{"name":"tasks","template":"work/board","version":1}`
 		},
 	)
-	assert.Contains(t, answers[1], `"ready_made":[{"id":"work/board","title":"Task board","description":"Tasks by status.","sites":["unpkg.com"],"collections":["tasks","notes"]}]`)
+	assert.Contains(t, answers[1], `"templates":[{"id":"work/board","title":"Task board","description":"Tasks by status.","icon":"board","sites":["unpkg.com"],"collections":["tasks","notes"]}]`)
 	assert.NotContains(t, answers[1], "<p>Ready</p>", "listing a panel must not fill the context with its page")
 	assert.NotContains(t, f.prefixes[0], "work/board", "what an extension offers must not change the tool definitions")
-	assert.Contains(t, answers[2], "either path or ready_made")
-	assert.Contains(t, answers[3], `there is no ready-made panel "work/other"`)
+	assert.Contains(t, answers[2], "either path or template")
+	assert.Contains(t, answers[3], `there is no template "work/other"`)
 	assert.Contains(t, answers[4], `"needs_approval":["unpkg.com"],"new_collections":["tasks"]`)
 	assert.Contains(t, answers[5], "Our notes.")
 	assert.Contains(t, answers[6], "missing property 'title'")
 	notice, _ := f.server.projectWatchers.take(watcher)
 	assert.Equal(t, projectNotice{Collections: []string{"notes", "tasks"}, Panels: true}, notice, "open pages must hear about a new collection")
-	copied, err := os.ReadFile(filepath.Join(workspace, "copy.html"))
+	copied, err := os.ReadFile(filepath.Join(f.server.config.EmbeddedRunner.Workspace, "copy.html"))
 	require.NoError(t, err)
 	assert.Equal(t, "<p>Ready</p>", string(copied))
 	panel, err := f.server.projects.FindPanel(t.Context(), f.project, "tasks")
@@ -217,7 +230,72 @@ func TestReadyMadePanelInARun(t *testing.T) {
 	assert.Equal(t, []any{"Our board", "board", int64(2)}, []any{panel.Title, panel.Icon, panel.Version})
 	versions, err := f.server.projects.PanelVersions(t.Context(), panel.ID)
 	require.NoError(t, err)
-	assert.Equal(t, "Ready-made panel from work", versions[1].Note)
+	assert.Equal(t, "From the template work/board", versions[1].Note)
+}
+
+func TestAddPanelFromTemplate(t *testing.T) {
+	f := newPanelExtensionFixture(t)
+	f.run(chat.ChatRequest{ConversationID: "chat", ProjectID: f.project})
+	web := projectFixture{conversationMoveFixture: &conversationMoveFixture{url: f.url}}
+	templates := "/api/projects/" + f.project + "/panel-templates"
+	watcher, stop := f.server.projectWatchers.watch(f.project)
+	defer stop()
+
+	status, list := web.request(t, http.MethodGet, templates, "")
+	assert.Equal(t, http.StatusOK, status, list)
+	assert.JSONEq(t, `{"templates":[{"id":"work/board","title":"Task board","description":"Tasks by status.","icon":"board","sites":["unpkg.com"],"collections":["tasks","notes"],"added":false}]}`, list)
+	status, body := web.request(t, http.MethodPost, templates, `{"id":"work/other"}`)
+	assert.Equal(t, http.StatusBadRequest, status)
+	assert.Contains(t, body, `"error":"there is no template \"work/other\""`)
+
+	var added shownPanel
+	web.call(t, http.MethodPost, templates+"?conversationId=chat", `{"id":"work/board"}`, &added)
+	assert.Equal(t, []any{"board", "Task board", "board", "user"}, []any{added.Name, added.Title, added.Icon, added.CreatedBy})
+	assert.Equal(t, []string{"unpkg.com"}, added.UnapprovedSites(), "a site still needs approval")
+	assert.Equal(t, http.StatusOK, web.document(t, added.Document).StatusCode)
+	notice, _ := f.server.projectWatchers.take(watcher)
+	assert.Equal(t, projectNotice{Collections: []string{"tasks", "notes"}, Panels: true}, notice)
+
+	_, list = web.request(t, http.MethodGet, templates+"?conversationId=chat", "")
+	assert.Contains(t, list, `"added":true`)
+	status, body = web.request(t, http.MethodPost, templates, `{"id":"work/board"}`)
+	assert.Equal(t, http.StatusBadRequest, status)
+	assert.Contains(t, body, "already has the panel board")
+}
+
+func TestPanelTemplatesAskTheSelectedRunner(t *testing.T) {
+	f := newProjectFixture(t)
+	mac, macLink := f.register(t, "mac", "ready")
+	linux, linuxLink := f.register(t, "linux", "ready")
+	offline, _ := f.register(t, "server", "offline")
+	var asked []string
+	answer := func(name string) func(context.Context, string, any, any) error {
+		return func(_ context.Context, _ string, params, result any) error {
+			switch request := params.(type) {
+			case protocol.WorkspaceCWDHintsParams:
+				result.(*protocol.WorkspaceCWDHintsResult).BaseDir = request.CWD
+			case runnerpayload.WorkspacePanelTemplatesParams:
+				asked = append(asked, strings.Join([]string{name, request.CWD, request.EnvironmentProfile}, " "))
+			}
+			return nil
+		}
+	}
+	macLink.call, linuxLink.call = answer("mac"), answer("linux")
+	templates := func(runner string) string {
+		return "/api/projects/" + f.create(t, projects.Settings{Name: "Webshop", RunnerID: runner, CWD: "/webshop", EnvironmentProfile: "node"}).ID + "/panel-templates"
+	}
+	path := templates(mac.RunnerID)
+	f.call(t, http.MethodGet, path, "", nil)
+	f.call(t, http.MethodGet, path+"?runnerId="+linux.RunnerID+"&cwd=/other&environmentProfile=", "", nil)
+	assert.Equal(t, []string{"mac /webshop node", "linux /other "}, asked)
+
+	_, body := f.request(t, http.MethodGet, templates(offline.RunnerID), "")
+	assert.Contains(t, body, `"error":"runner is offline"`)
+	macLink.call = func(context.Context, string, any, any) error {
+		return &protocol.RPCError{Code: protocol.ErrorCodeMethodNotFound, Message: "method not found"}
+	}
+	_, body = f.request(t, http.MethodGet, path, "")
+	assert.Contains(t, body, "this runner is too old for panel templates")
 }
 
 func TestPanelIconsMatchTheTool(t *testing.T) {

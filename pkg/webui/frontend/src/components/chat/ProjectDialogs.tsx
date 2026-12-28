@@ -9,9 +9,10 @@ import {
   type ProjectPanel,
   type ProjectSettings,
   type Runner,
+  type ToolInventoryTarget,
 } from '../../types';
 import { runnerOptionLabel } from '../../utils';
-import { PanelSettingsDialog, UploadPanelDialog } from '../panels/PanelDialogs';
+import { AddPanelDialog, PanelSettingsDialog } from '../panels/PanelDialogs';
 import { ActionDialog } from './ActionDialog';
 import ProjectDataDialog from './ProjectDataDialog';
 import { SettingsSelect, SettingsTextField, WorkingDirectoryField } from './SettingsDialog';
@@ -20,7 +21,7 @@ export type ProjectDialogRequest =
   | { kind: 'create'; settings?: Partial<ProjectSettings> }
   | { kind: 'settings'; project: Project }
   | { kind: 'data'; project: Project }
-  | { kind: 'upload-panel'; project: Project }
+  | { kind: 'add-panel'; project: Project; target?: ToolInventoryTarget }
   | { kind: 'panel'; panelId: string }
   | { kind: 'delete'; project: Project }
   | { kind: 'assign'; conversation: Conversation };
@@ -35,6 +36,8 @@ interface ProjectDialogsProps {
   /** Preselected for a project that is not created from a folder. */
   defaultRunnerId?: string;
   onClose: () => void;
+  /** Opens a new panel if it can, and says whether it did. */
+  onPanelAdded?: (panel: ProjectPanel) => boolean;
   /** Reloads the sidebar after a change. */
   onSaved: () => Promise<unknown>;
 }
@@ -265,8 +268,15 @@ const ProjectDialogs = ({ request, ...props }: ProjectDialogsProps) => {
   switch (request.kind) {
     case 'data':
       return <ProjectDataDialog onClose={props.onClose} project={request.project} />;
-    case 'upload-panel':
-      return <UploadPanelDialog onClose={props.onClose} project={request.project} />;
+    case 'add-panel':
+      return (
+        <AddPanelDialog
+          onAdded={props.onPanelAdded}
+          onClose={props.onClose}
+          project={request.project}
+          target={request.target}
+        />
+      );
     case 'panel':
       return (
         <PanelSettingsDialog

@@ -4,6 +4,7 @@ import { fn, spyOn } from 'storybook/test';
 import apiService from '../../services/api';
 import {
   sampleConversations,
+  samplePanelTemplates,
   sampleProfiles,
   sampleProjectChanges,
   sampleProjectCollections,
@@ -51,6 +52,7 @@ const meta = {
       spyOn(apiService, 'getProjectItems').mockResolvedValue(sampleProjectItems),
       spyOn(apiService, 'getProjectItemHistory').mockResolvedValue([]),
       spyOn(apiService, 'watchProject').mockResolvedValue(undefined),
+      spyOn(apiService, 'getPanelTemplates').mockResolvedValue(samplePanelTemplates),
       spyOn(apiService, 'getProjectPanelVersions').mockResolvedValue(
         ['First version.', 'Add due dates.', 'Show who works on what.']
           .map((note, index) => ({
@@ -118,7 +120,15 @@ export const PanelSettings: Story = {
 };
 
 export const AddPanel: Story = {
-  args: { request: { kind: 'upload-panel', project: sampleProjects[0] } },
+  args: { request: { kind: 'add-panel', project: sampleProjects[0] } },
+};
+
+/** Templates come from the runner, but a file does not need it. */
+export const AddPanelWithoutRunner: Story = {
+  ...AddPanel,
+  beforeEach: () => {
+    spyOn(apiService, 'getPanelTemplates').mockRejectedValue(new Error('runner is offline'));
+  },
 };
 
 export const AddToProject: Story = {

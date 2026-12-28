@@ -1511,6 +1511,8 @@ func runnerSupportsWorkspaceMethod(entry *runnerEntry, method string) bool {
 		return entry.WorkspaceDiscovery
 	case protocol.MethodWorkspaceInventory:
 		return entry.WorkspaceInventory
+	case protocol.MethodWorkspacePanelTemplates:
+		return entry.Projects
 	case protocol.MethodWorkspaceGitDiff:
 		return entry.WorkspaceGitDiff
 	case protocol.MethodWorkspaceGitPrepare, protocol.MethodWorkspaceGitCommit:

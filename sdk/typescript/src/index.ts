@@ -116,7 +116,7 @@ export type {
   JSONSchema,
   LogContext,
   PanelCollection,
-  PanelRegistration,
+  PanelTemplate,
   PathContext,
   ProcessExecOptions,
   ProcessContext,

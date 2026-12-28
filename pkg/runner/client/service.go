@@ -482,6 +482,13 @@ func (s *Service) HandleRequest(ctx context.Context, method string, params json.
 		}
 		result, err := s.workspaceInventory(ctx, value)
 		return rpcResult(result, err)
+	case protocol.MethodWorkspacePanelTemplates:
+		value, rpcErr := decodeParams[runnerpayload.WorkspacePanelTemplatesParams](params)
+		if rpcErr != nil {
+			return nil, rpcErr
+		}
+		result, err := s.workspacePanelTemplates(ctx, value)
+		return rpcResult(result, err)
 	case protocol.MethodWorkspaceCWDHints:
 		value, rpcErr := decodeParams[protocol.WorkspaceCWDHintsParams](params)
 		if rpcErr != nil {
@@ -1122,7 +1129,7 @@ func (s *Service) initializeRunEnvironment(ctx context.Context, run *activeRun, 
 		InvokedBy:      run.invokedBy,
 	}
 	if params.Project != nil {
-		spec.Tools = tools.ProjectTools(*params.Project, s.browserManager, runtime.Panels())
+		spec.Tools = tools.ProjectTools(*params.Project, s.browserManager, runtime.PanelTemplates())
 	}
 	localManifest, err := environment.Open(ctx, spec)
 	if err != nil {

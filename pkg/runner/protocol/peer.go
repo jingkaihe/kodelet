@@ -794,7 +794,7 @@ func startRPCTrace(ctx context.Context, method string, kind trace.SpanKind) (con
 		MethodRunOpen, MethodRunCheckpoint, MethodRunClose, MethodRunCancel, MethodRunEnvironmentError,
 		MethodCommandExecute, MethodShortcutExecute, MethodLifecycleDispatch, MethodToolExecute, MethodToolUpdate, MethodToolWakeClock,
 		MethodConversationFork, MethodWorkspaceGitDiff, MethodWorkspaceGitPrepare, MethodWorkspaceGitCommit,
-		MethodWorkspaceDiscover, MethodWorkspaceInspect, MethodWorkspaceMessageHistory, MethodWorkspaceCWDHints, MethodWorkspaceInventory,
+		MethodWorkspaceDiscover, MethodWorkspaceInspect, MethodWorkspaceMessageHistory, MethodWorkspaceCWDHints, MethodWorkspaceInventory, MethodWorkspacePanelTemplates,
 		MethodWorkspaceTerminalOpen, MethodWorkspaceTerminalClose, MethodWorkspaceTerminalRead, MethodWorkspaceTerminalInput, MethodWorkspaceTerminalResize,
 		MethodWorkspaceBrowserOpen, MethodWorkspaceBrowserConnect, MethodWorkspaceBrowserStop, MethodWorkspaceBrowserAsset,
 		MethodUIInput, MethodUIConfirm, MethodUISelect, MethodUINotify, MethodUIWidgetSet, MethodUIWidgetFrame,

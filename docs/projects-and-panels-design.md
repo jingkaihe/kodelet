@@ -394,7 +394,7 @@ panel_get({
 }) => {
   panels?: { name, title, version }[],
   guide?: string,
-  ready_made?: { id, title, description, sites, collections }[],
+  templates?: { id, title, description, icon, sites, collections }[],
   panel?: { name, title, icon, version, sites, approved_sites },
   errors?: { message, count, last_seen }[],
 }
@@ -402,9 +402,9 @@ panel_get({
 panel_apply({
   name: string,
   path?: string,             // either this,
-  ready_made?: string,       // or the ID of an extension's panel
+  template?: string,         // or the ID of an extension's template
   version?: number,          // omit only for a new panel
-  title?: string,            // required for a new panel, unless it is ready-made
+  title?: string,            // required for a new panel, unless a template has one
   icon?: string,             // from a fixed list
   sites?: string[],          // omit to keep the current list
   note?: string,             // what changed
@@ -507,18 +507,19 @@ Each can ship alone, and is done only when it works in a running daemon and brow
 
 **Done when** a user asks for a board and gets one, the user and an agent see each other's changes without reloading, a second panel shows the same tasks, and both open with the runner stopped.
 
-### 4. Ready-made panels
+### 4. Panel templates
 
-**Implemented.** An extension [registers panels](extension-design.md#ready-made-panels) with their HTML, sites and collections. `panel_get` lists them, and `panel_apply` publishes one when a user asks.
+**Implemented.** An extension [registers templates](extension-design.md#panel-templates) with their HTML, sites and collections. A user picks one in the **Add a panel** dialog, or an agent finds it with `panel_get` and publishes it with `panel_apply`.
 
 - **The project gets its own copy,** which survives removing the extension but does not receive later improvements until someone asks for them.
 - **Missing collections are created in the same transaction.** Ones that exist keep what they mean, and one that a user deleted is refused.
 - **Nothing else is different.** The panel runs in the same sandbox, and a user still approves its sites.
 - **The list is a tool's answer,** never part of its description, so installing an extension does not change the tools of a conversation.
+- **The dialog asks a runner,** in the chat's folder or else the project's default one. While it is offline, only a file can be added.
 
 Copying a panel between projects and publishing example panels were considered and dropped.
 
-**Done when** an agent publishes an extension's panel on request, and it still works after the extension is removed.
+**Done when** an agent asked for a board finds and publishes an extension's template without being told of it, a user adds one by hand, and it still works after the extension is removed.
 
 ## Testing
 

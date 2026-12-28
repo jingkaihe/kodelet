@@ -62,7 +62,7 @@ func (f *conversationMoveFixture) register(t *testing.T, name, state string) (pr
 		ProtocolVersions: []int{protocol.Version}, DisplayName: name,
 		Host:         protocol.Host{InstanceID: name, Hostname: name, OS: "linux", Arch: "amd64"},
 		Workspace:    protocol.Workspace{Path: "/runner/" + name, Name: name},
-		Capabilities: protocol.RunnerCapabilities{WorkspaceDiscovery: true, WorkspaceCWD: true},
+		Capabilities: protocol.RunnerCapabilities{WorkspaceDiscovery: true, WorkspaceCWD: true, Projects: true},
 	}, link)
 	require.NoError(t, err)
 	switch state {

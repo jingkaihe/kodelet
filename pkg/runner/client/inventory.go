@@ -185,16 +185,16 @@ func inventoryExtension(status extensions.ExtensionStatus, extensionOwners map[s
 		path = ext.Dir
 	}
 	item := protocol.InventoryExtension{
-		ID:        ext.ID,
-		Name:      ext.Name,
-		Version:   status.Version,
-		Scope:     extensionScope(ext.Kind, cwd, homeDir),
-		Path:      path,
-		Status:    protocol.InventoryStatusReady,
-		Tools:     []protocol.InventoryTool{},
-		Shortcuts: status.Shortcuts,
-		Hooks:     status.Hooks,
-		Panels:    status.Panels,
+		ID:             ext.ID,
+		Name:           ext.Name,
+		Version:        status.Version,
+		Scope:          extensionScope(ext.Kind, cwd, homeDir),
+		Path:           path,
+		Status:         protocol.InventoryStatusReady,
+		Tools:          []protocol.InventoryTool{},
+		Shortcuts:      status.Shortcuts,
+		Hooks:          status.Hooks,
+		PanelTemplates: status.PanelTemplates,
 	}
 	if status.Err != nil {
 		item.Status = protocol.InventoryStatusFailed

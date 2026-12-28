@@ -50,11 +50,11 @@ func TestBuildWorkspaceInventoryGroupsPluginsAndStandaloneItems(t *testing.T) {
 				RootDir: filepath.Join(pluginDir, "extensions"), Dir: filepath.Join(pluginDir, "extensions", "finder"),
 				ExecPath: filepath.Join(pluginDir, "extensions", "finder", "kodelet-extension-finder"),
 			},
-			Version:  "1.2.0",
-			Tools:    []extensions.ExtensionTool{{Name: "search_code", Description: "Search code by concept.", Enabled: true}, {Name: "hidden", Description: "Turned off."}},
-			Commands: []string{"find"},
-			Hooks:    []string{"turn.end"},
-			Panels:   []string{"Task board"},
+			Version:        "1.2.0",
+			Tools:          []extensions.ExtensionTool{{Name: "search_code", Description: "Search code by concept.", Enabled: true}, {Name: "hidden", Description: "Turned off."}},
+			Commands:       []string{"find"},
+			Hooks:          []string{"turn.end"},
+			PanelTemplates: []string{"Task board"},
 		},
 		{
 			Extension: extensions.Extension{
@@ -99,9 +99,9 @@ func TestBuildWorkspaceInventoryGroupsPluginsAndStandaloneItems(t *testing.T) {
 			{Name: "hidden", Description: "Turned off."},
 			{Name: "search_code", Description: "Search code by concept.", Enabled: true},
 		},
-		Commands: []string{"/find"},
-		Hooks:    []string{"turn.end"},
-		Panels:   []string{"Task board"},
+		Commands:       []string{"/find"},
+		Hooks:          []string{"turn.end"},
+		PanelTemplates: []string{"Task board"},
 	}, plugin.Extensions[0])
 	assert.Equal(t, []protocol.InventorySkill{
 		{Name: "helper", Description: "Help with kits.", Scope: protocol.InventoryScopeGlobal, Path: pluginSkill.Directory, Enabled: true},

@@ -185,14 +185,14 @@ type initializeExtensionInfo struct {
 
 // InitializeResult is returned by extension.initialize.
 type InitializeResult struct {
-	Name          string                 `json:"name"`
-	Version       string                 `json:"version,omitempty"`
-	Profiles      []ProfileRegistration  `json:"profiles,omitempty"`
-	Tools         []ToolRegistration     `json:"tools,omitempty"`
-	Commands      []CommandRegistration  `json:"commands,omitempty"`
-	Shortcuts     []ShortcutRegistration `json:"shortcuts,omitempty"`
-	Subscriptions []Subscription         `json:"subscriptions,omitempty"`
-	Panels        []panels.ReadyMade     `json:"panels,omitempty"`
+	Name           string                 `json:"name"`
+	Version        string                 `json:"version,omitempty"`
+	Profiles       []ProfileRegistration  `json:"profiles,omitempty"`
+	Tools          []ToolRegistration     `json:"tools,omitempty"`
+	Commands       []CommandRegistration  `json:"commands,omitempty"`
+	Shortcuts      []ShortcutRegistration `json:"shortcuts,omitempty"`
+	Subscriptions  []Subscription         `json:"subscriptions,omitempty"`
+	PanelTemplates []panels.Template      `json:"panelTemplates,omitempty"`
 }
 
 type executeToolParams struct {

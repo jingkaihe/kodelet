@@ -28,15 +28,15 @@ type Metadata struct {
 // Extension from multiple runtimes, for example across inline SDK sessions;
 // state captured by handlers is shared by all of them.
 type Extension struct {
-	mu        sync.RWMutex
-	metadata  Metadata
-	profiles  []ProfileDeclaration
-	panels    []Panel
-	tools     []*registeredTool
-	commands  []*registeredCommand
-	shortcuts []*registeredShortcut
-	handlers  []*registeredHandler
-	names     map[string]struct{}
+	mu             sync.RWMutex
+	metadata       Metadata
+	profiles       []ProfileDeclaration
+	panelTemplates []PanelTemplate
+	tools          []*registeredTool
+	commands       []*registeredCommand
+	shortcuts      []*registeredShortcut
+	handlers       []*registeredHandler
+	names          map[string]struct{}
 
 	initHooks []func(context.Context, InitializeParams) error
 	initOnce  sync.Once
@@ -342,30 +342,30 @@ func profileOptions(profile ProfileRegistration) (map[string]any, error) {
 
 var panelNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 
-// RegisterPanel offers a panel to projects. It panics if the registration is
-// invalid or duplicated.
-func (e *Extension) RegisterPanel(panel Panel) {
+// RegisterPanelTemplate offers a panel for projects to copy. It panics if the
+// template is invalid or duplicated.
+func (e *Extension) RegisterPanelTemplate(template PanelTemplate) {
 	switch {
-	case !panelNamePattern.MatchString(panel.Name):
-		panic(fmt.Sprintf("extension: panel name %q must have up to 63 lowercase letters, numbers and dashes", panel.Name))
-	case strings.TrimSpace(panel.Title) == "" || strings.TrimSpace(panel.HTML) == "":
-		panic(fmt.Sprintf("extension: panel %q needs a Title and HTML", panel.Name))
+	case !panelNamePattern.MatchString(template.Name):
+		panic(fmt.Sprintf("extension: panel template name %q must have up to 63 lowercase letters, numbers and dashes", template.Name))
+	case strings.TrimSpace(template.Title) == "" || strings.TrimSpace(template.HTML) == "":
+		panic(fmt.Sprintf("extension: panel template %q needs a Title and HTML", template.Name))
 	}
-	for _, collection := range panel.Collections {
+	for _, collection := range template.Collections {
 		if collection.Name == "" || collection.Description == "" || len(collection.Schema) == 0 {
-			panic(fmt.Sprintf("extension: panel %q collections need a Name, Description and Schema", panel.Name))
+			panic(fmt.Sprintf("extension: panel template %q collections need a Name, Description and Schema", template.Name))
 		}
 	}
-	copied, err := cloneJSON(panel)
+	copied, err := cloneJSON(template)
 	if err != nil {
-		panic(fmt.Sprintf("extension: panel %q collections must be JSON: %v", panel.Name, err))
+		panic(fmt.Sprintf("extension: panel template %q collections must be JSON: %v", template.Name, err))
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if slices.ContainsFunc(e.panels, func(existing Panel) bool { return existing.Name == panel.Name }) {
-		panic("extension: duplicate panel registration: " + panel.Name)
+	if slices.ContainsFunc(e.panelTemplates, func(existing PanelTemplate) bool { return existing.Name == template.Name }) {
+		panic("extension: duplicate panel template: " + template.Name)
 	}
-	e.panels = append(e.panels, copied)
+	e.panelTemplates = append(e.panelTemplates, copied)
 }
 
 // OnInitialize runs fn once, at the first initialization and before
@@ -414,13 +414,13 @@ func (e *Extension) initialize(ctx context.Context, params InitializeParams) (In
 		name = params.Extension.ID
 	}
 	result := InitializeResult{
-		Name:          name,
-		Version:       e.metadata.Version,
-		Tools:         make([]ToolDeclaration, 0, len(e.tools)),
-		Commands:      make([]CommandDeclaration, 0, len(e.commands)),
-		Shortcuts:     make([]ShortcutDeclaration, 0, len(e.shortcuts)),
-		Subscriptions: e.subscriptions(),
-		Panels:        slices.Clone(e.panels),
+		Name:           name,
+		Version:        e.metadata.Version,
+		Tools:          make([]ToolDeclaration, 0, len(e.tools)),
+		Commands:       make([]CommandDeclaration, 0, len(e.commands)),
+		Shortcuts:      make([]ShortcutDeclaration, 0, len(e.shortcuts)),
+		Subscriptions:  e.subscriptions(),
+		PanelTemplates: slices.Clone(e.panelTemplates),
 	}
 	for _, profile := range e.profiles {
 		profile.Options = mustCloneMap(profile.Options)

@@ -180,6 +180,7 @@ type agentFixture struct {
 	*scriptedAgent
 	server  *Server
 	client  *chat.Client
+	url     string
 	project string
 }
 
@@ -204,7 +205,7 @@ func newAgentFixture(t *testing.T, settings map[string]any) agentFixture {
 	require.NoError(t, err)
 	project, err := client.CreateProject(t.Context(), projects.CreateRequest{Settings: projects.Settings{Name: "Webshop"}})
 	require.NoError(t, err)
-	return agentFixture{T: t, scriptedAgent: agent, server: server, client: client, project: project.ID}
+	return agentFixture{T: t, scriptedAgent: agent, server: server, client: client, url: endpoint, project: project.ID}
 }
 
 // run makes the model's calls in one turn and returns the answers to them.

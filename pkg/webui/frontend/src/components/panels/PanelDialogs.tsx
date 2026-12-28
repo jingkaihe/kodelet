@@ -1,11 +1,22 @@
 import React from 'react';
 import { useLoaded } from '../../features/panels/useLoaded';
 import apiService from '../../services/api';
-import type { Project, ProjectPanel, ProjectPanelVersion } from '../../types';
-import { formatCompactRelativeTime } from '../../utils';
+import type {
+  PanelTemplate,
+  Project,
+  ProjectPanel,
+  ProjectPanelVersion,
+  ToolInventoryTarget,
+} from '../../types';
+import { formatCompactRelativeTime, showToast } from '../../utils';
 import { ActionDialog, useAction } from '../chat/ActionDialog';
 import { Actor, Muted, Row, Section, SmallButton } from '../chat/projectParts';
-import { SettingsSelect, SettingsTextField } from '../chat/SettingsDialog';
+import {
+  ErrorText,
+  SettingsDialog,
+  SettingsSelect,
+  SettingsTextField,
+} from '../chat/SettingsDialog';
 import { PANEL_ICONS } from './panelIcons';
 
 interface PanelSettingsDialogProps {
@@ -175,67 +186,134 @@ const nameFrom = (title: string) =>
     .replace(/^-+|-+$/g, '')
     .slice(0, 63);
 
-interface UploadPanelDialogProps {
+interface AddPanelDialogProps {
   project: Pick<Project, 'id' | 'name'>;
+  /** The chat whose extensions to ask. Without one, the project's defaults apply. */
+  target?: ToolInventoryTarget;
   onClose: () => void;
+  /** Opens the new panel if it can, and says whether it did. */
+  onAdded?: (panel: ProjectPanel) => boolean;
 }
 
-/** Saves an HTML file as a panel. An agent usually does this when asked for one. */
-export const UploadPanelDialog = ({ project, onClose }: UploadPanelDialogProps) => {
+/** Adds a panel from a template that an extension offers, or from an HTML file. */
+export const AddPanelDialog = ({ project, target, onClose, onAdded }: AddPanelDialogProps) => {
   const [title, setTitle] = React.useState('');
   const [sites, setSites] = React.useState('');
   const [file, setFile] = React.useState<File | null>(null);
+  const { busy, error, run } = useAction();
+  const offer = useLoaded<{ templates: PanelTemplate[]; problem?: string } | null>(
+    `panel templates for ${project.id}`,
+    null,
+    () =>
+      apiService.getPanelTemplates(project.id, target).then(
+        (templates) => ({ templates }),
+        (failure: Error) => ({ templates: [], problem: failure.message })
+      )
+  );
 
-  const upload = async () => {
-    if (!file) return;
-    await apiService.uploadProjectPanel(project.id, {
-      name: nameFrom(title) || 'panel',
-      title: title.trim(),
-      sites: sites.split(/[\s,]+/).filter(Boolean),
-      html: file,
-    });
+  const add = async (save: () => Promise<ProjectPanel>) => {
+    const saveAndShow = async () => {
+      const panel = await save();
+      if (!onAdded?.(panel)) {
+        showToast(`Panel added beside every chat in ${project.name}`, 'success');
+      }
+    };
+    if (await run(saveAndShow)) onClose();
   };
 
   return (
-    <ActionDialog
-      disabled={!file || !title.trim()}
-      initialFocus="#panel-title"
+    <SettingsDialog
+      error={error}
+      initialFocus=".new-chat-secondary-button"
       onClose={onClose}
-      onSubmit={upload}
-      submitLabel="Add panel"
-      success="Panel added"
+      returnFocusSelector="[data-testid='sidebar-new-project']"
+      testId="project-dialog"
       title={`Add a panel to ${project.name}`}
     >
-      <p className="m-0 mb-4 text-[0.8rem] leading-6">
+      <p className="m-0 text-[0.8rem] leading-6">
         A panel is a web page that shows and changes this project's data. You can also ask an agent
         in the project to make one.
       </p>
-      <div className="new-chat-dialog-grid">
-        <SettingsTextField
-          id="panel-title"
-          label="Title"
-          onChange={setTitle}
-          testId="panel-title-input"
-          value={title}
-        />
-        <label className="new-chat-field new-chat-field-wide">
-          <span className="new-chat-field-label">HTML file</span>
-          <input
-            accept=".html,.htm,text/html"
-            className="new-chat-field-control py-2"
-            onChange={(event) => setFile(event.target.files?.[0] ?? null)}
-            type="file"
+      <Section title="Templates">
+        {offer?.problem ? (
+          <ErrorText>{`Could not load the templates: ${offer.problem}`}</ErrorText>
+        ) : null}
+        {offer && !offer.problem && offer.templates.length === 0 ? (
+          <Muted>None. Templates come with extensions, and none here offers one.</Muted>
+        ) : null}
+        {offer ? null : <Muted>Loading…</Muted>}
+        {offer?.templates.map((template) => (
+          <Row key={template.id}>
+            <span className="min-w-0 leading-5">
+              {template.title}{' '}
+              <Muted>from {template.id.slice(0, template.id.lastIndexOf('/'))}</Muted>
+              {template.description ? (
+                <Muted className="block">{template.description}</Muted>
+              ) : null}
+            </span>
+            {template.added ? (
+              <Muted className="shrink-0">Added</Muted>
+            ) : (
+              <SmallButton
+                aria-label={`Add ${template.title}`}
+                disabled={busy}
+                onClick={() =>
+                  void add(() => apiService.addPanelFromTemplate(project.id, template.id, target))
+                }
+                primary
+              >
+                Add
+              </SmallButton>
+            )}
+          </Row>
+        ))}
+      </Section>
+      <Section title="From a file">
+        <div className="new-chat-dialog-grid">
+          <SettingsTextField
+            label="Title"
+            onChange={setTitle}
+            testId="panel-title-input"
+            value={title}
           />
-        </label>
-        <SettingsTextField
-          label="External sites to use"
-          note="Optional. Sites the panel loads libraries or data from, separated by commas. You are asked to allow them when you open the panel."
-          onChange={setSites}
-          placeholder="cdn.jsdelivr.net,unpkg.com"
-          testId="panel-sites-input"
-          value={sites}
-        />
-      </div>
-    </ActionDialog>
+          <label className="new-chat-field new-chat-field-wide">
+            <span className="new-chat-field-label">HTML file</span>
+            <input
+              accept=".html,.htm,text/html"
+              className="new-chat-field-control py-2"
+              onChange={(event) => setFile(event.target.files?.[0] ?? null)}
+              type="file"
+            />
+          </label>
+          <SettingsTextField
+            label="External sites to use"
+            note="Optional. Sites the panel loads libraries or data from, separated by commas. You are asked to allow them when you open the panel."
+            onChange={setSites}
+            placeholder="cdn.jsdelivr.net,unpkg.com"
+            testId="panel-sites-input"
+            value={sites}
+          />
+        </div>
+        <Row>
+          <span />
+          <SmallButton
+            disabled={busy || !file || !title.trim()}
+            onClick={() =>
+              void add(() =>
+                apiService.uploadProjectPanel(project.id, {
+                  name: nameFrom(title) || 'panel',
+                  title: title.trim(),
+                  sites: sites.split(/[\s,]+/).filter(Boolean),
+                  html: file as File,
+                })
+              )
+            }
+            primary
+          >
+            Add file
+          </SmallButton>
+        </Row>
+      </Section>
+    </SettingsDialog>
   );
 };

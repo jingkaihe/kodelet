@@ -4,6 +4,7 @@ import type {
   Conversation,
   CWDHint,
   GitDiffResponse,
+  PanelTemplate,
   PendingImageAttachment,
   Project,
   ProjectChange,
@@ -305,6 +306,22 @@ export const sampleProjectChanges: ProjectChange[] = [
       action: 'created',
       title,
     })),
+  },
+];
+
+export const samplePanelTemplates: PanelTemplate[] = [
+  {
+    id: 'acme@panels/work/board',
+    title: 'Task board',
+    description: 'Tasks in columns by status. Drag them, or let an agent move them.',
+    added: true,
+  },
+  {
+    id: 'mermaid/diagram',
+    title: 'Diagram',
+    description: 'Draws a Mermaid diagram that agents keep up to date.',
+    sites: ['cdn.jsdelivr.net'],
+    added: false,
   },
 ];
 

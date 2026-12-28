@@ -1212,7 +1212,17 @@ const ChatPage: React.FC = () => {
     workspaceTerminalAvailable ||
     workspaceGitDiffAvailable ||
     workspaceBrowserAvailable ||
-    panels.length > 0;
+    Boolean(currentProject);
+
+  const toolInventoryTarget = isRemoteConversation
+    ? {
+        runnerId: currentRunnerID,
+        conversationId: remoteWorkspaceConversationID,
+        cwd: remoteWorkspaceConversationID ? undefined : currentCWDLabel || undefined,
+        environmentProfile: currentEnvironmentProfile,
+        profile: discoveryProfile,
+      }
+    : undefined;
 
   // Drafts address their selected directory directly until saved affinity is available.
   const draftWorkspaceCWD =
@@ -1693,6 +1703,20 @@ const ChatPage: React.FC = () => {
     onWorkspaceTargetChange();
   }, [workspaceTargetKey]);
 
+  const handleSelectPanel = (id: string) => {
+    if (workspaceOverlayLayout) setSidebarVisible(false);
+    setWorkspacePanelView(`panel:${id}`);
+  };
+
+  const handleAddPanel = () => {
+    if (!currentProject) return;
+    setProjectDialog({
+      kind: 'add-panel',
+      project: currentProject,
+      target: toolInventoryTarget,
+    });
+  };
+
   const handleToggleWorkspacePanel = () => {
     if (workspacePanelView === null) {
       if (workspaceOverlayLayout) {
@@ -1707,6 +1731,8 @@ const ChatPage: React.FC = () => {
         setWorkspacePanelView('browser');
       } else if (panels.length > 0) {
         setWorkspacePanelView(`panel:${panels[0].id}`);
+      } else {
+        handleAddPanel();
       }
       return;
     }
@@ -1888,17 +1914,7 @@ const ChatPage: React.FC = () => {
           onClose={() => setInfoDialog(null)}
           runner={runners.find((runner) => runner.id === currentRunnerID)}
           terminalAuthorized={terminalAuthorized}
-          toolInventoryTarget={
-            isRemoteConversation && runnerWorkspaceAvailable
-              ? {
-                  runnerId: currentRunnerID,
-                  conversationId: remoteWorkspaceConversationID,
-                  cwd: remoteWorkspaceConversationID ? undefined : currentCWDLabel || undefined,
-                  environmentProfile: currentEnvironmentProfile,
-                  profile: discoveryProfile,
-                }
-              : undefined
-          }
+          toolInventoryTarget={runnerWorkspaceAvailable ? toolInventoryTarget : undefined}
           usage={conversation?.id === selectedConversationId ? conversation?.usage : undefined}
         />
       ) : null}
@@ -1931,6 +1947,11 @@ const ChatPage: React.FC = () => {
         <ProjectDialogs
           defaultRunnerId={chatSettings.defaultRunnerId}
           onClose={() => setProjectDialog(null)}
+          onPanelAdded={(panel) => {
+            const shown = panel.project_id === currentProject?.id;
+            if (shown) handleSelectPanel(panel.id);
+            return shown;
+          }}
           onSaved={refreshConversations}
           profiles={chatSettings.profiles || []}
           panels={panels}
@@ -2162,10 +2183,8 @@ const ChatPage: React.FC = () => {
             onSelectBrowser={() => setWorkspacePanelView('browser')}
             panels={panels}
             project={currentProject}
-            onSelectPanel={(id) => {
-              if (workspaceOverlayLayout) setSidebarVisible(false);
-              setWorkspacePanelView(`panel:${id}`);
-            }}
+            onSelectPanel={handleSelectPanel}
+            onAddPanel={handleAddPanel}
             onPanelSettings={(panelId) => setProjectDialog({ kind: 'panel', panelId })}
             onRefreshGitDiff={() => {
               void fetchGitDiff();

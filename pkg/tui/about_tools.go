@@ -156,7 +156,7 @@ func inventoryExtensionNode(parentID string, ext protocol.InventoryExtension, sh
 			countIf(len(ext.Tools), "tool"),
 			countIf(len(ext.Commands), "command"),
 			countIf(len(ext.Hooks), "hook"),
-			countIf(len(ext.Panels), "panel"),
+			countIf(len(ext.PanelTemplates), "panel template"),
 		)
 		if node.meta == "" {
 			node.meta = "No tools"
@@ -171,7 +171,7 @@ func inventoryExtensionNode(parentID string, ext protocol.InventoryExtension, sh
 	detail("commands", "Commands", strings.Join(ext.Commands, ", "), false)
 	detail("shortcuts", "Shortcuts", strings.Join(ext.Shortcuts, ", "), false)
 	detail("hooks", "Hooks", strings.Join(ext.Hooks, ", "), false)
-	detail("panels", "Panels", strings.Join(ext.Panels, ", "), false)
+	detail("panel-templates", "Panel templates", strings.Join(ext.PanelTemplates, ", "), false)
 	for _, tool := range ext.Tools {
 		node.children = append(node.children, inventoryToolNode(id, ext.Path, tool))
 	}

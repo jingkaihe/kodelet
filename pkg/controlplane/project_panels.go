@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"path"
 	"slices"
 	"strings"
 	"sync"
@@ -13,6 +14,10 @@ import (
 	"github.com/gorilla/mux"
 	"github.com/jingkaihe/kodelet/pkg/panels"
 	"github.com/jingkaihe/kodelet/pkg/projects"
+	"github.com/jingkaihe/kodelet/pkg/runner/protocol"
+	runnerpayload "github.com/jingkaihe/kodelet/pkg/runner/protocol/payload"
+	runnerregistry "github.com/jingkaihe/kodelet/pkg/runner/registry"
+	"github.com/jingkaihe/kodelet/pkg/tools"
 	"github.com/pkg/errors"
 )
 
@@ -24,6 +29,8 @@ const (
 func (s *Server) setupProjectPanelRoutes(api *mux.Router) {
 	api.HandleFunc("/projects/{id}/panels", s.projectHandler(s.listPanels)).Methods("GET")
 	api.HandleFunc("/projects/{id}/panels/{name}", s.projectHandler(s.uploadPanel)).Methods("PUT")
+	api.HandleFunc("/projects/{id}/panel-templates", s.projectHandler(s.listPanelTemplates)).Methods("GET")
+	api.HandleFunc("/projects/{id}/panel-templates", s.projectHandler(s.addPanelFromTemplate)).Methods("POST")
 	api.HandleFunc("/project-panels/{id}", s.projectHandler(s.updatePanel)).Methods("PATCH")
 	api.HandleFunc("/project-panels/{id}", s.projectHandler(s.deletePanel)).Methods("DELETE")
 	api.HandleFunc("/project-panels/{id}/versions", s.projectHandler(s.listPanelVersions)).Methods("GET")
@@ -93,10 +100,110 @@ func (s *Server) uploadPanel(w http.ResponseWriter, r *http.Request) (any, error
 		return nil, projects.Invalidf("%v", err)
 	}
 	title := r.URL.Query().Get("title")
-	panel, _, err := s.projects.SavePanel(r.Context(), mux.Vars(r)["id"], projectActor(r), projects.PanelApplyRequest{
+	panel, _, err := s.savePanel(r.Context(), mux.Vars(r)["id"], projectActor(r), projects.PanelApplyRequest{
 		Name: mux.Vars(r)["name"], Title: &title, Sites: r.URL.Query()["site"], HTML: compressed,
 	})
-	return s.changedPanel(r.Context(), panel, err)
+	if err != nil {
+		return nil, err
+	}
+	return s.showPanel(r.Context(), panel)
+}
+
+// savePanel publishes a panel and tells open pages.
+func (s *Server) savePanel(ctx context.Context, projectID, actor string, request projects.PanelApplyRequest) (panel projects.Panel, created []string, err error) {
+	panel, created, err = s.projects.SavePanel(ctx, projectID, actor, request)
+	if err != nil {
+		return panel, nil, err
+	}
+	s.projectWatchers.publishPanels(projectID)
+	for _, collection := range created {
+		s.projectWatchers.publish(projectID, collection)
+	}
+	return panel, created, nil
+}
+
+type offeredTemplate struct {
+	tools.PanelTemplate
+	Added bool `json:"added"`
+}
+
+func (s *Server) listPanelTemplates(_ http.ResponseWriter, r *http.Request) (any, error) {
+	offered, err := s.panelTemplates(r, "")
+	if err != nil {
+		return nil, err
+	}
+	existing, err := s.projects.ListPanels(r.Context(), mux.Vars(r)["id"])
+	templates := make([]offeredTemplate, len(offered.Templates))
+	for i, template := range offered.Templates {
+		templates[i] = offeredTemplate{template, slices.ContainsFunc(existing, func(panel projects.Panel) bool {
+			return panel.Name == path.Base(template.ID)
+		})}
+	}
+	return map[string]any{"templates": templates}, err
+}
+
+func (s *Server) addPanelFromTemplate(w http.ResponseWriter, r *http.Request) (any, error) {
+	var request struct {
+		ID string `json:"id"`
+	}
+	if err := decodeProjectRequest(w, r, &request); err != nil {
+		return nil, err
+	}
+	if request.ID == "" {
+		return nil, projects.Invalidf("id is required")
+	}
+	offered, err := s.panelTemplates(r, request.ID)
+	if err != nil {
+		return nil, err
+	}
+	copied := *offered.Panel
+	copied.Name = path.Base(request.ID)
+	panel, _, err := s.savePanel(r.Context(), mux.Vars(r)["id"], projectActor(r), copied)
+	var conflict *projects.ConflictError
+	if errors.As(err, &conflict) {
+		return nil, projects.Invalidf("this project already has the panel %s; ask an agent to update it, or to add this one under another name", copied.Name)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return s.showPanel(r.Context(), panel)
+}
+
+// panelTemplates asks the runner and folder in the request, or else the
+// project's own, what extensions offer.
+func (s *Server) panelTemplates(r *http.Request, id string) (result runnerpayload.WorkspacePanelTemplatesResult, err error) {
+	project, err := s.projects.Get(r.Context(), mux.Vars(r)["id"])
+	if err != nil {
+		return result, err
+	}
+	query := r.URL.Query()
+	if !query.Has("conversationId") && !query.Has("runnerId") {
+		query = url.Values{"runnerId": {project.RunnerID}, "cwd": {project.CWD}, "profile": {project.Profile}, "environmentProfile": {project.EnvironmentProfile}}
+	}
+	selection := r.Clone(r.Context())
+	selection.URL = &url.URL{RawQuery: query.Encode()}
+	target, targetErr := s.resolveRunnerDiscoveryTarget(selection, true)
+	if targetErr != nil {
+		return result, projects.Invalidf("%s", targetErr.message)
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	params := runnerpayload.WorkspacePanelTemplatesParams{ID: id, WorkspaceInventoryParams: protocol.WorkspaceInventoryParams{
+		CWD: target.CWD, Profile: target.Profile, EnvironmentProfile: target.EnvironmentProfile,
+	}}
+	err = s.runnerRegistry.CallRunner(ctx, target.Runner.ID, target.Runner.Generation, protocol.MethodWorkspacePanelTemplates, params, &result)
+	var refused *protocol.RPCError
+	switch {
+	case errors.Is(err, runnerregistry.ErrRunnerCapabilityUnsupported), errors.As(err, &refused) && refused.Code == protocol.ErrorCodeMethodNotFound:
+		return result, projects.Invalidf("this runner is too old for panel templates; upgrade and restart it")
+	case refused != nil:
+		return result, projects.Invalidf("%s", refused.Message)
+	case err != nil:
+		return result, projects.Invalidf("the runner did not answer: %v", err)
+	case id != "" && result.Panel == nil:
+		return result, projects.Invalidf("the runner did not return the template")
+	}
+	return result, nil
 }
 
 // changedPanel tells open pages about a saved change, and answers with the panel.
@@ -272,13 +379,9 @@ func (s *Server) getPanelForAgent(ctx context.Context, projectID, _ string, requ
 }
 
 func (s *Server) applyPanelForAgent(ctx context.Context, projectID, actor string, request projects.PanelApplyRequest) (projects.PanelApplyResult, error) {
-	panel, created, err := s.projects.SavePanel(ctx, projectID, actor, request)
+	panel, created, err := s.savePanel(ctx, projectID, actor, request)
 	if err != nil {
 		return projects.PanelApplyResult{}, err
-	}
-	s.projectWatchers.publishPanels(projectID)
-	for _, collection := range created {
-		s.projectWatchers.publish(projectID, collection)
 	}
 	base := ""
 	if s.config != nil {

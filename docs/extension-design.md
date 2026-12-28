@@ -571,11 +571,11 @@ Invalid configuration disables only the affected profile, with a diagnostic in s
 
 Daemon `profile:` and `profiles:` are optional, and the configured default may name an extension-only profile. New conversations prefer an explicit request selection, then the configured default, then the first visible, valid configured or registered profile alphabetically after target workspace extension discovery. Hidden profiles require explicit/default selection; an invalid selected/default name fails without fallback. No eligible profiles is a request error, not a startup requirement. Saved snapshots retain the resolved selection; adding or renaming profiles affects only automatic selection for new conversations.
 
-### Ready-made panels
+### Panel templates
 
-TypeScript `ext.registerPanel(...)` and Go `ext.RegisterPanel(...)` offer a [panel](projects-and-panels-design.md#3-panels) to projects. `extension.initialize` returns them as `panels`: a `name`, `title` and `html`, with an optional `description`, `icon`, `sites` and `collections` (each a `name`, a `description` and a JSON `schema`, so that agents know the exact fields). The host checks them as it checks any panel, and skips an invalid one with a warning.
+TypeScript `ext.registerPanelTemplate(...)` and Go `ext.RegisterPanelTemplate(...)` offer a [panel](projects-and-panels-design.md#3-panels) to projects. `extension.initialize` returns them as `panelTemplates`: a `name`, `title` and `html`, with an optional `description`, `icon`, `sites` and `collections` (each a `name`, a `description` and a JSON `schema`, so that agents know the exact fields). The host checks them as it checks any panel, and skips an invalid one with a warning.
 
-An agent sees them as `<extension-id>/<name>` and publishes one when a user asks. The project keeps its own copy, so changing or removing the extension does not affect it. Panels are not trusted more because an extension offers them: they run in the same sandbox, and a user approves their sites.
+They are listed as `<extension-id>/<name>`. A user adds one in the Web UI, or an agent does when asked. The project keeps its own copy, so changing or removing the extension does not affect it. Panels are not trusted more because they come from an extension: they run in the same sandbox, and a user approves their sites.
 
 ### Live conversation forks
 

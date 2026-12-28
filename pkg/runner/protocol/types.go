@@ -59,6 +59,7 @@ const (
 	MethodWorkspaceMessageHistory    = "workspace.messageHistory"
 	MethodWorkspaceCWDHints          = "workspace.cwdHints"
 	MethodWorkspaceInventory         = "workspace.inventory"
+	MethodWorkspacePanelTemplates    = "workspace.panelTemplates"
 	MethodWorkspaceTerminalOpen      = "workspace.terminal.open"
 	MethodWorkspaceTerminalClose     = "workspace.terminal.close"
 	MethodWorkspaceTerminalRead      = "workspace.terminal.read"

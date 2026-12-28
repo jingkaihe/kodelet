@@ -888,8 +888,8 @@ const ChatSidebar: React.FC<ChatSidebarProps> = ({
           onSelect: () => onProjectDialog({ kind: 'data', project }),
         },
         {
-          label: 'Add panel from file',
-          onSelect: () => onProjectDialog({ kind: 'upload-panel', project }),
+          label: 'Add a panel',
+          onSelect: () => onProjectDialog({ kind: 'add-panel', project }),
         },
         {
           label: 'Project settings',

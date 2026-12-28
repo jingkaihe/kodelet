@@ -572,7 +572,7 @@ export type ExtensionProfileRegistration = ExtensionProfileOptions & {
   hidden?: boolean;
 };
 
-/** Items that a panel needs. A project that has the collection keeps its own definition. */
+/** Items that a template needs. A project that has the collection keeps its own definition. */
 export interface PanelCollection {
   name: string;
   description: string;
@@ -580,7 +580,7 @@ export interface PanelCollection {
 }
 
 /** A web page over a project's data, for projects to copy. */
-export interface PanelRegistration {
+export interface PanelTemplate {
   /** Lowercase letters, numbers and dashes. */
   name: string;
   title: string;
@@ -599,7 +599,7 @@ export interface InitializeContext {
   signal: AbortSignal;
 }
 
-/** Registers tools, profiles, panels, commands, shortcuts, or event handlers from initialize parameters such as `params.extension.config`. */
+/** Registers tools, profiles, panel templates, commands, shortcuts, or event handlers from initialize parameters such as `params.extension.config`. */
 export type InitializeHandler = (params: InitializeParams, ctx: InitializeContext) => Awaitable<void>;
 
 export interface ExtensionAPI {
@@ -612,8 +612,8 @@ export interface ExtensionAPI {
   onInitialize(handler: InitializeHandler): void;
   /** Declare a self-contained profile with native snake_case configuration and return its name unchanged. */
   registerProfile(registration: ExtensionProfileRegistration): string;
-  /** Offer a panel to projects. */
-  registerPanel(registration: PanelRegistration): void;
+  /** Offer a panel for projects to copy. */
+  registerPanelTemplate(template: PanelTemplate): void;
   registerTool<Schema extends ToolInputSchema>(registration: ToolRegistration<Schema>): void;
   registerCommand<Schema extends AnyZodSchema | undefined = undefined>(
     registration: CommandRegistration<Schema>,
@@ -646,7 +646,7 @@ export interface InitializeResult {
     options: ExtensionProfileOptions;
     hidden: boolean;
   }>;
-  panels?: PanelRegistration[];
+  panelTemplates?: PanelTemplate[];
   tools: Array<{
     name: string;
     description: string;

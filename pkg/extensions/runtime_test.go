@@ -1123,9 +1123,9 @@ func TestRuntimeProfilesBindSourceSortAndClone(t *testing.T) {
 	}
 }
 
-func TestRuntimePanelsBindSourceAndSkipInvalidOnes(t *testing.T) {
+func TestRuntimePanelTemplatesBindSourceAndSkipInvalidOnes(t *testing.T) {
 	var nilRuntime *Runtime
-	assert.Empty(t, nilRuntime.Panels())
+	assert.Empty(t, nilRuntime.PanelTemplates())
 	runtime := EmptyRuntime()
 	t.Cleanup(func() { require.NoError(t, runtime.Close()) })
 	sink := newRecordingDiagnosticSink()
@@ -1136,27 +1136,27 @@ func TestRuntimePanelsBindSourceAndSkipInvalidOnes(t *testing.T) {
 		return runtime.register(ctx, &Process{Extension: Extension{ID: extensionID}}, &result)
 	}
 	// The SDKs' tests expect the same JSON.
-	require.NoError(t, register("org@plugin/work", `{"name":"work","panels":[{
+	require.NoError(t, register("org@plugin/work", `{"name":"work","panelTemplates":[{
 		"name":"board","title":"Task board","description":"Tasks by status.","icon":"board","sites":["unpkg.com"],"html":"<p>Board</p>",
 		"collections":[{"name":"tasks","description":"Work to do.","schema":{"type":"object"}}]
 	},{"name":"a","title":"A","html":"<p>A</p>"}]}`))
-	require.NoError(t, register("also", `{"panels":[{"name":"board","title":"Another","html":"<p>B</p>"}]}`), "extensions can use the same name")
-	require.NoError(t, register("typo", `{"panels":[
+	require.NoError(t, register("also", `{"panelTemplates":[{"name":"board","title":"Another","html":"<p>B</p>"}]}`), "extensions can use the same name")
+	require.NoError(t, register("typo", `{"panelTemplates":[
 		{"name":"untitled","html":"<p>B</p>"},{"name":"b","title":"B","html":"<p>B</p>"},{"name":"b","title":"Again","html":"<p>B</p>"}
-	]}`), "a bad panel must not stop its extension, or the runner")
-	assert.Equal(t, `skipped panel "untitled": a panel needs a title`, receiveDiagnostic(t, sink.ch).Message)
-	assert.Equal(t, `skipped panel "b": another panel has this name`, receiveDiagnostic(t, sink.ch).Message)
+	]}`), "a bad template must not stop its extension, or the runner")
+	assert.Equal(t, `skipped panel template "untitled": a panel needs a title`, receiveDiagnostic(t, sink.ch).Message)
+	assert.Equal(t, `skipped panel template "b": another template has this name`, receiveDiagnostic(t, sink.ch).Message)
 
-	offered := runtime.Panels()
+	offered := runtime.PanelTemplates()
 	require.Len(t, offered, 4)
 	assert.Equal(t, []string{"also/board", "org@plugin/work/a", "org@plugin/work/board", "typo/b"}, []string{offered[0].ID, offered[1].ID, offered[2].ID, offered[3].ID})
 	board := offered[2]
 	board.ID = ""
-	assert.Equal(t, panels.ReadyMade{
+	assert.Equal(t, panels.Template{
 		Name: "board", Title: "Task board", Description: "Tasks by status.", Icon: "board", Sites: []string{"unpkg.com"}, HTML: "<p>Board</p>",
 		Collections: []panels.Collection{{Name: "tasks", Description: "Work to do.", Schema: map[string]any{"type": "object"}}},
 	}, board)
-	assert.Equal(t, []string{"Task board", "A"}, runtime.ExtensionStatuses()[0].Panels)
+	assert.Equal(t, []string{"Task board", "A"}, runtime.ExtensionStatuses()[0].PanelTemplates)
 }
 
 func TestRuntimeRejectsProfileCollisionsWithoutPublishingPartialProfiles(t *testing.T) {

@@ -40,18 +40,18 @@ type InventoryTool struct {
 
 // InventoryExtension is a discovered extension and what it registered.
 type InventoryExtension struct {
-	ID        string          `json:"id"`
-	Name      string          `json:"name"`
-	Version   string          `json:"version,omitempty"`
-	Scope     string          `json:"scope"`
-	Path      string          `json:"path"`
-	Status    string          `json:"status"`
-	Error     string          `json:"error,omitempty"`
-	Tools     []InventoryTool `json:"tools"`
-	Commands  []string        `json:"commands,omitempty"`
-	Shortcuts []string        `json:"shortcuts,omitempty"`
-	Hooks     []string        `json:"hooks,omitempty"`
-	Panels    []string        `json:"panels,omitempty"`
+	ID             string          `json:"id"`
+	Name           string          `json:"name"`
+	Version        string          `json:"version,omitempty"`
+	Scope          string          `json:"scope"`
+	Path           string          `json:"path"`
+	Status         string          `json:"status"`
+	Error          string          `json:"error,omitempty"`
+	Tools          []InventoryTool `json:"tools"`
+	Commands       []string        `json:"commands,omitempty"`
+	Shortcuts      []string        `json:"shortcuts,omitempty"`
+	Hooks          []string        `json:"hooks,omitempty"`
+	PanelTemplates []string        `json:"panelTemplates,omitempty"`
 }
 
 // InventorySkill is a discovered skill. Enabled is false when configuration excludes it.

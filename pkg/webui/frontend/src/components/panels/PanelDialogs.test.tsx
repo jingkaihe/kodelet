@@ -1,12 +1,14 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { sampleProjectPanels, sampleProjects } from '../../stories/fixtures';
-import { PanelSettingsDialog, UploadPanelDialog } from './PanelDialogs';
+import { samplePanelTemplates, sampleProjectPanels, sampleProjects } from '../../stories/fixtures';
+import { AddPanelDialog, PanelSettingsDialog } from './PanelDialogs';
 
 const api = vi.hoisted(() => ({
+  addPanelFromTemplate: vi.fn(),
   approvePanelSites: vi.fn(),
   deleteProjectPanel: vi.fn(),
+  getPanelTemplates: vi.fn(),
   getProjectPanelVersions: vi.fn(),
   restoreProjectPanel: vi.fn(),
   updateProjectPanel: vi.fn(),
@@ -91,10 +93,60 @@ describe('panel dialogs', () => {
     expect(api.deleteProjectPanel).toHaveBeenCalledWith(board.id);
   });
 
+  it('adds a panel from a template that the chat has', async () => {
+    api.getPanelTemplates.mockResolvedValue(samplePanelTemplates);
+    api.addPanelFromTemplate.mockRejectedValueOnce(new Error('runner is offline'));
+    api.addPanelFromTemplate.mockResolvedValue(timeline);
+    const [onClose, onAdded] = [vi.fn(), vi.fn()];
+    const target = { conversationId: 'chat' };
+    render(
+      <AddPanelDialog
+        onAdded={onAdded}
+        onClose={onClose}
+        project={sampleProjects[0]}
+        target={target}
+      />
+    );
+    const add = await screen.findByRole('button', { name: 'Add Diagram' });
+    expect(api.getPanelTemplates).toHaveBeenCalledWith(sampleProjects[0].id, target);
+    expect(screen.getByText('from mermaid')).toBeVisible();
+    expect(screen.getByText('from acme@panels/work')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Add Task board' })).not.toBeInTheDocument();
+    expect(screen.getByText('Added')).toBeVisible();
+
+    fireEvent.click(add);
+    expect(await screen.findByRole('alert')).toHaveTextContent('runner is offline');
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.click(add);
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(api.addPanelFromTemplate).toHaveBeenLastCalledWith(
+      sampleProjects[0].id,
+      'mermaid/diagram',
+      target
+    );
+    expect(onAdded).toHaveBeenCalledWith(timeline);
+  });
+
+  it('tells no templates from templates that did not load', async () => {
+    api.getPanelTemplates.mockResolvedValueOnce([]);
+    const { unmount } = render(<AddPanelDialog onClose={vi.fn()} project={sampleProjects[0]} />);
+    expect(await screen.findByText(/^None\./)).toBeVisible();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    unmount();
+
+    api.getPanelTemplates.mockRejectedValue(new Error('runner is offline'));
+    render(<AddPanelDialog onClose={vi.fn()} project={sampleProjects[0]} />);
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Could not load the templates: runner is offline'
+    );
+    expect(screen.queryByText(/^None\./)).not.toBeInTheDocument();
+  });
+
   it('adds a panel from a file, and stays open when it is refused', async () => {
+    api.getPanelTemplates.mockResolvedValue([]);
     const onClose = vi.fn();
-    render(<UploadPanelDialog onClose={onClose} project={sampleProjects[0]} />);
-    const add = screen.getByRole('button', { name: 'Add panel' });
+    render(<AddPanelDialog onClose={onClose} project={sampleProjects[0]} />);
+    const add = screen.getByRole('button', { name: 'Add file' });
     expect(add).toBeDisabled();
     const html = new File(['<p>Board</p>'], 'board.html', { type: 'text/html' });
     fireEvent.change(screen.getByRole('textbox', { name: 'Title' }), {

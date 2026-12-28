@@ -1,4 +1,11 @@
-import { GitCompareArrows, Globe, type LucideIcon, PanelRight, SquareTerminal } from 'lucide-react';
+import {
+  GitCompareArrows,
+  Globe,
+  type LucideIcon,
+  PanelRight,
+  Plus,
+  SquareTerminal,
+} from 'lucide-react';
 import { type CSSProperties, lazy, Suspense } from 'react';
 import type { useChatLayout, WorkspacePanelView } from '../../features/chat/useChatLayout';
 import type { useWorkspaceResize } from '../../features/chat/useWorkspaceResize';
@@ -54,6 +61,7 @@ interface ChatWorkspacePanelProps {
   onToggle: () => void;
   onSelectPanel: (id: string) => void;
   onPanelSettings: (id: string) => void;
+  onAddPanel: () => void;
   onSelectTerminal: () => void;
   onSelectGitDiff: () => void;
   onSelectBrowser: () => void;
@@ -92,6 +100,7 @@ const ChatWorkspacePanel = ({
   onToggle,
   onSelectPanel,
   onPanelSettings,
+  onAddPanel,
   onSelectTerminal,
   onSelectGitDiff,
   onSelectBrowser,
@@ -243,10 +252,21 @@ const ChatWorkspacePanel = ({
         {workspacePanelOpen || !workspaceOverlayLayout ? (
           <>
             {toolViews.filter(({ available }) => available).map(viewButton)}
-            {panelViews.length > 0 ? (
-              <hr className="my-1 w-5 shrink-0 border-0 border-t border-[var(--sidebar-stroke-strong)]" />
+            {project ? (
+              <>
+                <hr className="my-1 w-5 shrink-0 border-0 border-t border-[var(--sidebar-stroke-strong)]" />
+                {panelViews.map(viewButton)}
+                <button
+                  aria-label="Add a panel"
+                  className="sidebar-toggle-button"
+                  onClick={onAddPanel}
+                  title="Add a panel"
+                  type="button"
+                >
+                  <Plus aria-hidden="true" className="h-4 w-4" strokeWidth={1.9} />
+                </button>
+              </>
             ) : null}
-            {panelViews.map(viewButton)}
           </>
         ) : null}
       </div>

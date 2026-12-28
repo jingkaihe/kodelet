@@ -249,12 +249,12 @@ Profiles use ordinary snake_case configuration and built-in defaults, not daemon
 
 Set `tool_mode: "full"` or `"patch"` to select the profile's file tools; omit it to inherit the runner's mode. Runner permission restrictions still apply.
 
-### Ready-made panels
+### Panel templates
 
-Offer a web page over a project's data. Agents list it with `panel_get` and publish it with `panel_apply` when a user asks, and the project gets its own copy:
+Offer a web page over a project's data. Users add it with **Add a panel** in the Web UI, agents with `panel_get` and `panel_apply`, and the project gets its own copy:
 
 ```typescript
-ext.registerPanel({
+ext.registerPanelTemplate({
   name: "board",
   title: "Task board",
   description: "Tasks in columns by status.",
@@ -272,7 +272,7 @@ ext.registerPanel({
 });
 ```
 
-The page is one HTML document that uses the global `kodelet`; ask an agent in a project for the panel guide, or call `panel_get`. List every HTTPS host it loads from in `sites`. Collections that a project lacks are created with the panel, and ones it has keep their meaning.
+The page is one HTML document that uses the global `kodelet`; ask an agent in a project for the panel guide, or call `panel_get`. A new panel usually starts without data, so make the page say what to do next. List every HTTPS host it loads from in `sites`. Collections that a project lacks are created with the panel, and ones it has keep their meaning, so show items that differ from your schema instead of hiding them.
 
 ### Background extension work
 

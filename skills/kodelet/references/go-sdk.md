@@ -55,7 +55,7 @@ ext.RegisterShortcut("ctrl+g", extension.Shortcut{Description: "Greet", Handler:
 	return extension.Submit("hello"), nil
 }})
 profile := ext.RegisterProfile(extension.ProfileRegistration{Name: "code-search", Provider: "openai", Model: "gpt-5", Hidden: true, Settings: map[string]any{"max_tokens": 512}})
-ext.RegisterPanel(extension.Panel{ // agents publish it in a project when a user asks
+ext.RegisterPanelTemplate(extension.PanelTemplate{ // users and agents add it to projects
 	Name: "board", Title: "Task board", Description: "Tasks in columns by status.", Icon: "board",
 	HTML: boardHTML, // a string, for example from a file with go:embed
 	Collections: []extension.PanelCollection{{Name: "tasks", Description: "One item is one piece of work.", Schema: map[string]any{
