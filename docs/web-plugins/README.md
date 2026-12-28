@@ -1,12 +1,12 @@
 # Trusted web plugins
 
-A plugin runs as **each signed-in user** on the daemon's chat page. Read [installation and recovery](../MANUAL.md#trusted-web-plugins) first. Start with the [five-minute plugin recipe](../../skills/kodelet/references/web-plugins.md), a [footer wrapper](token-budget/index.js) or a [sidebar replacement](focus-sidebar/index.js). The right workspace rail uses [project panels](../MANUAL.md#panels), not plugins.
+A plugin runs as **each signed-in user** on the daemon's chat page. Read [installation and recovery](../MANUAL.md#trusted-web-plugins) first. Start with the [five-minute plugin recipe](../../skills/kodelet/references/web-plugins.md), then see [Orbit](#try-orbit-a-complete-chat-example) or [Jeeves](#try-jeeves-an-assistant-beside-your-chats) for complete examples. The right workspace rail uses [project panels](../MANUAL.md#panels), not plugins.
 
 ## Build a plugin directory
 
 | File | Contract |
 | --- | --- |
-| `plugin.json` | Up to 16 KiB. Example: `{"name":"token-budget","apiVersion":1}`. Names match `[a-z][a-z0-9-]{0,63}`. |
+| `plugin.json` | Up to 16 KiB. Example: `{"name":"draft-meter","apiVersion":1}`. Names match `[a-z][a-z0-9-]{0,63}`. |
 | `index.js` | One self-contained UTF-8 ES module up to 4 MiB. Default export: `function activate({ React, replace, theme, client, defineExtension, z, service })`. |
 | `server.mjs` | Optional, for a [local process](#local-process) only. Never served to the browser. |
 

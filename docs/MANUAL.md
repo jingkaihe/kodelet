@@ -294,13 +294,13 @@ Use **Choose theme** in the sidebar. The browser remembers your choice, and the 
 
 Use a [web plugin](web-plugins/README.md) to wrap or replace chat controls for **everyone on the daemon**. Its JavaScript can read chats and act as each signed-in user. For a single project, use a [panel](#panels). For tool cards or command buttons, use a [runner extension](extension-design.md#tool-cards-and-composer-buttons).
 
-As an administrator, review the [token budget example](web-plugins/token-budget/index.js) and try it on a test daemon from the repository root:
+As an administrator, create the two-file [draft meter example](../skills/kodelet/references/web-plugins.md#wrap-the-composer-without-a-build-step) and try it on a test daemon:
 
 ```bash
-kodelet web-plugin install --trust ./docs/web-plugins/token-budget
+kodelet web-plugin install --trust ./draft-meter
 kodelet web-plugin list
 # Reload a chat and type to see the character count.
-kodelet web-plugin disable token-budget
+kodelet web-plugin disable draft-meter
 ```
 
 Use `--server` to target another daemon. Reinstall the same name to update or re-enable it. Reload after changes: disabling doesn't unload JavaScript in open tabs. If the UI breaks, open `/?safe-mode=1` to skip plugins on that page. Saved chat instructions and permissions still apply.
