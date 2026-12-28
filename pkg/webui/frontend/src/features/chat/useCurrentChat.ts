@@ -282,32 +282,37 @@ export function useCurrentChat(
     }
     runStreams.viewed = null;
 
+    setConversationLoading(Boolean(conversationId));
+    setConversationError(null);
     if (!conversationId) {
       setConversation(null);
       setMessages([]);
-      setConversationError(null);
       return;
     }
 
-    setConversationLoading(true);
-    setConversationError(null);
-
+    let active = true;
     const captionSeq = realtimeCaptionSeq.current;
     void apiService
       .getConversation(conversationId)
       .then((data) => {
+        if (!active) return;
         const normalizedConversation = normalizeConversation(data);
         setActiveConversationId(normalizedConversation.id);
         setConversation(normalizedConversation);
         setMessages(projectConversation(normalizedConversation, captionSeq));
       })
       .catch((error: unknown) => {
-        const message = error instanceof Error ? error.message : 'Failed to load conversation';
-        setConversationError(message);
+        if (active)
+          setConversationError(
+            error instanceof Error ? error.message : 'Failed to load conversation'
+          );
       })
       .finally(() => {
-        setConversationLoading(false);
+        if (active) setConversationLoading(false);
       });
+    return () => {
+      active = false;
+    };
   }, [
     conversationId,
     resetExtensionWidgets,

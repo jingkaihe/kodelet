@@ -4,7 +4,9 @@ import type { CompactionMarker, Conversation } from '../types';
 import {
   ChatPage,
   captureConversationStreams,
+  createDeferred,
   flushAsyncUpdates,
+  makeConversation,
   mockGetConversation,
   mockStreamConversation,
   setRouteParams,
@@ -13,6 +15,25 @@ import {
 
 describe('ChatPage transcript statistics and scrolling', () => {
   setupChatPageTests();
+
+  it('keeps the selected transcript and session when another tab finishes loading late', async () => {
+    const slow = createDeferred<Conversation>();
+    const chat = (id: string) =>
+      makeConversation(id, {
+        runnerId: 'runner-1',
+        messages: [{ role: 'user', content: `Message for ${id}` }],
+        session: { metadata: { 'composer.placeholder': `Ask ${id}` } },
+      });
+    mockGetConversation.mockResolvedValue(chat('next')).mockReturnValueOnce(slow.promise);
+    setRouteParams({ id: 'first' });
+    const { rerender } = render(<ChatPage />);
+    setRouteParams({ id: 'next' });
+    rerender(<ChatPage />);
+    await screen.findByText('Message for next');
+    await act(async () => slow.resolve(chat('first')));
+    expect(screen.getByText('Message for next')).toBeVisible();
+    expect(screen.getByTestId('composer-textarea')).toHaveAttribute('placeholder', 'Ask next');
+  });
 
   it('preserves extension attribution on load, live updates, and completion reload', async () => {
     setRouteParams({ id: 'conv-123' });
