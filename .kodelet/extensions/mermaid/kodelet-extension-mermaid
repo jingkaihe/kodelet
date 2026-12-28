@@ -1,0 +1,38 @@
+#!/usr/bin/env node
+// Offers projects a panel that draws and edits Mermaid diagrams.
+//
+// It uses the SDK built in this repository, because no published version has
+// registerPanelTemplate yet. If dist is missing, run "npm run build" in sdk/typescript.
+import { readFile } from "node:fs/promises";
+import { defineExtension } from "../../../sdk/typescript/dist/index.js";
+import { runExtension } from "../../../sdk/typescript/dist/runtime.js";
+
+const html = await readFile(new URL("./panel.html", import.meta.url), "utf8");
+
+await runExtension(
+  defineExtension((ext) => {
+    ext.setMetadata({ name: "mermaid", version: "0.1.0" });
+    ext.registerPanelTemplate({
+      name: "diagrams",
+      title: "Mermaid diagrams",
+      description: "Draws the project's Mermaid diagrams, with zoom and an editor with a live preview. Add or change a diagram through the diagrams collection.",
+      icon: "diagram",
+      sites: ["cdn.jsdelivr.net"],
+      html,
+      collections: [
+        {
+          name: "diagrams",
+          description: "Mermaid diagrams, drawn by the Mermaid diagrams panel. One item is one diagram.",
+          schema: {
+            type: "object",
+            required: ["title", "source"],
+            properties: {
+              title: { type: "string", minLength: 1, description: "A short name that users pick the diagram by." },
+              source: { type: "string", description: "The complete Mermaid 13 text, without a Markdown code fence." },
+            },
+          },
+        },
+      ],
+    });
+  })
+);
