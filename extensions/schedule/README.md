@@ -11,7 +11,7 @@ Either one starts runs through `kodelet acp`. The tools call it the task schedul
 
 ## Where it runs
 
-It runs in the Kodelet server, which needs no setup: schedules fire while the server is running. The server starts it unless you remove `schedule` from [`serve.extensions`](../../docs/MANUAL.md#extensions-in-the-server).
+It runs in the Kodelet server, which needs no setup: schedules fire while the server is running. See [extensions in the server](../../docs/MANUAL.md#extensions-in-the-server).
 
 It runs on runners instead, and needs the separate service, if:
 

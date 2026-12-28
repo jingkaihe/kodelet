@@ -1573,15 +1573,11 @@ The standalone installer and Linux RPM and deb packages include three extensions
 
 An extension normally runs beside a workspace, on the runner. One that needs only Kodelet's own data can run in the server instead: once, for every conversation. [Memory](../extensions/memory/README.md#where-it-runs) and [schedules](../extensions/schedule/README.md#where-it-runs) do so by default.
 
-```yaml
-serve:
-  extensions: [memory, schedule]   # The default; [] runs none.
-```
+Install such an extension like any other. The server looks in `~/.kodelet/extensions`, installed plugins and `PATH`, but not in a repository. Restart it after installing or changing one; `/reload` affects only runners.
 
-- **List** a name, or the absolute path of a `kodelet-extension-*` executable. Names are looked up beside `kodelet`, then on the server's `PATH`. Restart the server after a change; `/reload` affects only runners.
-- **The extension must support it.** Others are refused, with the reason in the server log. About Kodelet → Tools marks those that run with `server`.
-- **`extensions.config`, `extensions.tools` and `extensions.deny`** in the server's configuration apply to them too.
-- **List only what you trust.** These extensions run as the server's user, which can read its credentials and every conversation. A repository cannot add to this list.
+- **About Kodelet → Tools** marks those that run there with `server`.
+- **The `extensions` settings** in the server's configuration apply to them too. For example, `deny` turns one off.
+- **Install only what you trust.** These extensions run as the server's user, which can read its credentials and every conversation.
 - **With separate runners,** install these extensions where the server runs. A runner that sets `host: runner` for one keeps its own copy.
 
 ### TypeScript Agent SDK

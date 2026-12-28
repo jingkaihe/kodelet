@@ -100,22 +100,20 @@ func echoQuery(_ context.Context, request convtypes.EventQueryRequest) (convtype
 	return convtypes.EventQueryResponse{Columns: []string{"sql"}, Rows: [][]any{{request.SQL}}}, nil
 }
 
+// startDaemonRuntime installs extensions and waits until each has answered.
 func startDaemonRuntime(t *testing.T, settings map[string]map[string]any, names ...string) *Runtime {
 	t.Helper()
 	t.Setenv("KODELET_BASE_PATH", t.TempDir())
-	dir := t.TempDir()
-	var chosen []Extension
-	for _, name := range names {
-		installDaemonExtension(t, dir, name)
-		ext, err := ResolveDaemonExtension(name, []string{dir})
-		require.NoError(t, err)
-		chosen = append(chosen, ext)
-	}
+	t.Setenv("HOME", t.TempDir())
 	config := DefaultConfig()
-	config.Config = settings
-	runtime, err := NewDaemonRuntime(t.Context(), config, echoQuery, chosen)
+	config.DiscoverPath, config.GlobalDir, config.Config = false, t.TempDir(), settings
+	for _, name := range names {
+		installDaemonExtension(t, config.GlobalDir, name)
+	}
+	runtime, err := NewDaemonRuntime(t.Context(), config, echoQuery)
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, runtime.Close()) })
+	require.Eventually(t, func() bool { return len(runtime.ExtensionStatuses()) == len(names) }, 10*time.Second, 5*time.Millisecond)
 	return runtime
 }
 
@@ -157,13 +155,13 @@ func TestDaemonRuntimeHostsDaemonExtensions(t *testing.T) {
 
 func TestDaemonRuntimeRefusesWhatItCannotHost(t *testing.T) {
 	runtime := startDaemonRuntime(t, map[string]map[string]any{
-		"good":     {"host": "daemon"},
 		"hooks":    {"host": "daemon", "hook": true, "prefix": "h_"},
-		"same":     {"host": "daemon"},
+		"first":    {"host": "daemon"},
+		"second":   {"host": "daemon"},
 		"unknown":  {"host": "cloud", "prefix": "u_"},
 		"unstated": {"prefix": "r_"},
 		"stated":   {"host": "runner", "prefix": "s_"},
-	}, "good", "hooks", "same", "unknown", "unstated", "stated")
+	}, "first", "second", "hooks", "unknown", "unstated", "stated")
 	found := map[string]string{}
 	for _, status := range runtime.ExtensionStatuses() {
 		found[status.Extension.ID] = string(status.Host)
@@ -171,9 +169,8 @@ func TestDaemonRuntimeRefusesWhatItCannotHost(t *testing.T) {
 			found[status.Extension.ID] = status.Err.Error()
 		}
 	}
-	assert.Equal(t, "daemon", found["good"])
 	assert.Contains(t, found["hooks"], "can register only tools")
-	assert.Contains(t, found["same"], "already provided by daemon extension good")
+	assert.Contains(t, found["first"]+found["second"], "duplicate extension tool registration", "the first to answer keeps the name")
 	assert.Contains(t, found["unknown"], `unknown extension host "cloud"`)
 	assert.Equal(t, "runner", found["unstated"])
 	assert.Equal(t, "runner", found["stated"])
@@ -219,39 +216,58 @@ func TestDaemonRuntimeRestartsAnExtensionThatExits(t *testing.T) {
 	assert.Contains(t, callDaemonTool(t, runtime, "query", `{"sql":"again"}`), "again")
 }
 
-func TestDaemonRuntimeFollowsExtensionSettings(t *testing.T) {
-	dir := t.TempDir()
-	path := installDaemonExtension(t, dir, "central")
-	ext, err := ResolveDaemonExtension("central", []string{dir})
-	require.NoError(t, err)
-	for _, config := range []Config{{Enabled: false}, {Enabled: true, Deny: []string{path}}} {
-		runtime, err := NewDaemonRuntime(t.Context(), config, nil, []Extension{ext})
-		require.NoError(t, err)
-		assert.Empty(t, runtime.ExtensionStatuses())
-		require.NoError(t, runtime.Close())
+func TestDaemonRuntimeFindsInstalledExtensions(t *testing.T) {
+	t.Setenv("KODELET_BASE_PATH", t.TempDir())
+	home, onPath, workspace := t.TempDir(), t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", onPath)
+	t.Chdir(workspace)
+	settings := map[string]map[string]any{}
+	install := func(dir, name, id string) string {
+		require.NoError(t, os.MkdirAll(dir, 0o755))
+		settings[id] = map[string]any{"host": "daemon", "prefix": name + "_"}
+		return installDaemonExtension(t, dir, name)
 	}
+	install(filepath.Join(home, ".kodelet", "extensions"), "global", "global")
+	install(filepath.Join(home, ".kodelet", "plugins", "org@repo", "extensions"), "plugin", "org@repo/plugin")
+	install(onPath, "path", "path")
+	denied := install(onPath, "denied", "denied")
+	install(filepath.Join(workspace, ".kodelet", "extensions"), "repository", "repository")
+	install(filepath.Join(workspace, ".kodelet", "plugins", "org@local", "extensions"), "local", "org@local/local")
+	config := DefaultConfig()
+	config.Config, config.Deny = settings, []string{denied}
+	runtime, err := NewDaemonRuntime(t.Context(), config, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, runtime.Close()) })
+	require.Eventually(t, func() bool { return len(runtime.ExtensionStatuses()) >= 3 }, 10*time.Second, 5*time.Millisecond)
+	var found []string
+	for _, status := range runtime.ExtensionStatuses() {
+		require.NoError(t, status.Err)
+		found = append(found, status.Extension.ID)
+	}
+	assert.ElementsMatch(t, []string{"global", "org@repo/plugin", "path"}, found, "a workspace cannot add an extension to every conversation")
+
+	config.Enabled = false
+	disabled, err := NewDaemonRuntime(t.Context(), config, nil)
+	require.NoError(t, err)
+	assert.Empty(t, disabled.ExtensionStatuses())
+	require.NoError(t, disabled.Close())
 }
 
-func TestResolveDaemonExtension(t *testing.T) {
-	dir, other := t.TempDir(), t.TempDir()
-	path := installDaemonExtension(t, dir, "memory")
-	installDaemonExtension(t, other, "memory")
-	for _, entry := range []string{"memory", path} {
-		ext, err := ResolveDaemonExtension(entry, []string{".", dir, other})
-		require.NoError(t, err, entry)
-		assert.Equal(t, "memory", ext.ID)
-		assert.Equal(t, filepath.Base(path), filepath.Base(ext.ExecPath))
-		assert.Equal(t, SourceKindPath, ext.Kind)
+func TestDaemonRuntimeDoesNotWaitForSlowExtensions(t *testing.T) {
+	t.Setenv("KODELET_BASE_PATH", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	config := DefaultConfig()
+	config.DiscoverPath, config.GlobalDir = false, t.TempDir()
+	config.Config = map[string]map[string]any{"quick": {"host": "daemon"}}
+	installDaemonExtension(t, config.GlobalDir, "quick")
+	for i := range maxConcurrentExtensionInitializations {
+		writeExecutable(t, filepath.Join(config.GlobalDir, fmt.Sprintf("kodelet-extension-a-slow-%d", i)), "#!/bin/sh\nexec sleep 60\n")
 	}
-	for entry, message := range map[string]string{
-		"":                          "a name or an absolute path",
-		"./memory":                  "a name or an absolute path",
-		"missing":                   "does not exist",
-		"/bin/sh":                   "must start with",
-		dir + "/kodelet-extension-": "must start with",
-	} {
-		_, err := ResolveDaemonExtension(entry, []string{dir})
-		require.ErrorContains(t, err, message, entry)
-	}
-	assert.NotEmpty(t, DaemonExtensionDirs())
+	runtime, err := NewDaemonRuntime(t.Context(), config, nil)
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return len(runtime.Tools()) == 4 }, 10*time.Second, 5*time.Millisecond)
+	stopping := time.Now()
+	require.NoError(t, runtime.Close())
+	assert.Less(t, time.Since(stopping), 10*time.Second, "closing does not wait for them either")
 }

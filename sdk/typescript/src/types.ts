@@ -16,7 +16,7 @@ export interface ExtensionMetadata {
   version?: string;
   /**
    * Where Kodelet runs the extension; "runner" when omitted. A "daemon" extension runs once in the
-   * Kodelet server, for every conversation, when its operator lists it in `serve.extensions`. It can
+   * Kodelet server, for every conversation, if it is installed there. It can
    * register only tools, and cannot assume that a conversation's files are on the same machine.
    */
   host?: ExtensionHostKind;

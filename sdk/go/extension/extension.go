@@ -33,7 +33,7 @@ const (
 	// HostRunner extensions run beside a workspace and may register anything.
 	HostRunner Host = "runner"
 	// HostDaemon extensions run once in the Kodelet server, for every
-	// conversation, when its operator lists them in serve.extensions. They can
+	// conversation, if they are installed there. They can
 	// register only tools, and cannot assume that a conversation's files are on
 	// the same machine.
 	HostDaemon Host = "daemon"

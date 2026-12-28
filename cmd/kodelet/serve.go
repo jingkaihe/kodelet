@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -22,6 +21,7 @@ import (
 	"github.com/jingkaihe/kodelet/pkg/controlplane"
 	"github.com/jingkaihe/kodelet/pkg/db"
 	"github.com/jingkaihe/kodelet/pkg/db/migrations"
+	"github.com/jingkaihe/kodelet/pkg/extensions"
 	"github.com/jingkaihe/kodelet/pkg/llm"
 	"github.com/jingkaihe/kodelet/pkg/logger"
 	"github.com/jingkaihe/kodelet/pkg/presenter"
@@ -64,7 +64,6 @@ type ServeConfig struct {
 	TerminalMaxSessions  int
 	RunnerWorkspace      string
 	RunnerSettings       map[string]any
-	Extensions           []string
 	CORSOrigins          []string
 	Debug                debugConfig
 	ConfigError          error
@@ -84,7 +83,6 @@ type trustedServeConfig struct {
 	BrowserEnabled  *bool                   `mapstructure:"browser_enabled"`
 	RunnerWorkspace *string                 `mapstructure:"runner_workspace"`
 	RunnerSettings  map[string]any          `mapstructure:"runner_settings"`
-	Extensions      *[]string               `mapstructure:"extensions"`
 	CORSOrigins     []string                `mapstructure:"cors_origins"`
 	OIDC            *trustedServeOIDCConfig `mapstructure:"oidc"`
 }
@@ -112,7 +110,6 @@ func NewServeConfig() *ServeConfig {
 		CWD:            "",
 		CompactRatio:   llmtypes.DefaultCompactRatio,
 		EmbeddedRunner: true,
-		Extensions:     slices.Clone(controlplane.DefaultExtensions),
 		OIDC: controlplane.OIDCConfig{
 			Scopes:             append([]string(nil), defaultOIDCScopes...),
 			SessionDuration:    defaultOIDCSessionDuration,
@@ -363,9 +360,6 @@ func applyTrustedServeConfig(config *ServeConfig) error {
 		config.RunnerWorkspace = strings.TrimSpace(*trusted.RunnerWorkspace)
 	}
 	config.RunnerSettings = trusted.RunnerSettings
-	if trusted.Extensions != nil {
-		config.Extensions = *trusted.Extensions
-	}
 	if trusted.CORSOrigins != nil {
 		config.CORSOrigins = trusted.CORSOrigins
 	}
@@ -626,6 +620,7 @@ func buildControlPlaneServerConfig(config *ServeConfig) (*controlplane.ServerCon
 		}
 	}
 
+	extensionConfig := extensions.LoadConfigFromViper()
 	serverConfig := &controlplane.ServerConfig{
 		Host:            config.Host,
 		Port:            config.Port,
@@ -639,7 +634,7 @@ func buildControlPlaneServerConfig(config *ServeConfig) (*controlplane.ServerCon
 		BrowserEnabled:  config.BrowserEnabled,
 		OIDC:            oidcConfig,
 		CORSOrigins:     config.CORSOrigins,
-		Extensions:      config.Extensions,
+		Extensions:      &extensionConfig,
 	}
 	if webAuthMode == controlplane.WebAuthModeOIDC && localServerHost(config.Host) != "" {
 		// Same-host clients manage the daemon without an OIDC browser login.

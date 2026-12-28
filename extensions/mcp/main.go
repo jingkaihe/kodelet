@@ -39,7 +39,15 @@ func run(ctx context.Context) error {
 		return err
 	}
 	ext := extension.New(extension.Metadata{Name: "kodelet-mcp", Version: version})
-	closeServers := registerMCP(ctx, ext, config, cwd, serverStartupTimeout)
-	defer closeServers()
+	closeServers := func() {}
+	defer func() { closeServers() }()
+	ext.OnInitialize(func(_ context.Context, params extension.InitializeParams) error {
+		// The Kodelet server asks only where this extension runs, so do not start
+		// MCP servers to answer it.
+		if params.Extension.Host != extension.HostDaemon {
+			closeServers = registerMCP(ctx, ext, config, cwd, serverStartupTimeout)
+		}
+		return nil
+	})
 	return ext.Run(ctx)
 }

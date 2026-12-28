@@ -3,14 +3,11 @@ package extensions
 import (
 	"context"
 	"encoding/json"
-	"os"
-	"path/filepath"
+	"maps"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/jingkaihe/kodelet/pkg/logger"
-	"github.com/jingkaihe/kodelet/pkg/osutil"
 	convtypes "github.com/jingkaihe/kodelet/pkg/types/conversations"
 	"github.com/pkg/errors"
 )
@@ -44,65 +41,54 @@ func (r *Runtime) checkHost(result *InitializeResult) error {
 	return nil
 }
 
-// checkToolConflicts keeps one daemon extension from stopping the others.
-func (r *Runtime) checkToolConflicts(result *InitializeResult) error {
-	for _, tool := range result.Tools {
-		if other := r.tools[tool.Name]; other != nil && r.host == HostDaemon {
-			return errors.Errorf("tool %s is already provided by daemon extension %s", tool.Name, other.extensionID)
-		}
+// NewDaemonRuntime runs installed extensions that belong to the daemon. Unlike a
+// runner's, they serve every conversation and are kept running. Only starting an
+// extension tells where it belongs, so each becomes available as soon as it
+// answers and a slow one delays no other.
+func NewDaemonRuntime(ctx context.Context, config Config, query ConversationQuerier) (*Runtime, error) {
+	discovery, err := NewDiscovery(WithConfig(config), installedOnly)
+	if err != nil {
+		return nil, err
 	}
-	return nil
-}
-
-// DaemonExtensionDirs are where a named daemon extension is looked up: beside
-// the Kodelet executable, then on the daemon's own PATH.
-func DaemonExtensionDirs() []string {
-	var dirs []string
-	if executable, err := os.Executable(); err == nil {
-		dirs = append(dirs, filepath.Dir(executable), filepath.Dir(osutil.CanonicalizePath(executable)))
+	found, err := discovery.Discover()
+	if err != nil {
+		return nil, err
 	}
-	return append(dirs, filepath.SplitList(os.Getenv("PATH"))...)
-}
-
-// ResolveDaemonExtension finds an operator's choice of extension: an absolute
-// path, or a name that is looked up in dirs. It never searches a workspace.
-func ResolveDaemonExtension(entry string, dirs []string) (Extension, error) {
-	path := entry
-	if !filepath.IsAbs(entry) {
-		if entry == "" || entry != filepath.Base(entry) {
-			return Extension{}, errors.Errorf("extension %q must be a name or an absolute path", entry)
-		}
-		file := extensionExecutablePrefix + entry
-		i := slices.IndexFunc(dirs, func(dir string) bool { return filepath.IsAbs(dir) && isExecutable(filepath.Join(dir, file)) })
-		if i < 0 {
-			return Extension{}, errors.Wrapf(os.ErrNotExist, "extension %q", entry)
-		}
-		path = filepath.Join(dirs[i], file)
-	}
-	dir, file := filepath.Split(path)
-	name, ok := strings.CutPrefix(file, extensionExecutablePrefix)
-	if !ok || name == "" {
-		return Extension{}, errors.Errorf("extension file name must start with %s", extensionExecutablePrefix)
-	}
-	if !isExecutable(path) {
-		return Extension{}, errors.Wrapf(os.ErrNotExist, "extension %q", entry)
-	}
-	return buildExtension(Root{Kind: SourceKindPath}, dir, dir, path, name), nil
-}
-
-// NewDaemonRuntime starts the extensions an operator chose for the daemon.
-// Unlike a runner's, they serve every conversation and are kept running.
-func NewDaemonRuntime(ctx context.Context, config Config, query ConversationQuerier, chosen []Extension) (*Runtime, error) {
 	r := emptyRuntimeWithContext(ctx)
 	r.config, r.host, r.queryConversations = config, HostDaemon, query
-	deny := newMatcher(config.Deny, "")
-	chosen = slices.DeleteFunc(slices.Clone(chosen), func(ext Extension) bool { return !config.Enabled || deny.matches(ext) })
-	if err := r.initializeExtensions(ctx, chosen); err != nil {
-		_ = r.Close()
-		return nil, err
+	ctx, r.cancelStarting = context.WithCancel(ctx)
+	for _, ext := range found {
+		r.starting.Go(func() { r.adopt(ctx, ext) })
 	}
 	go r.keepRunning(daemonRestartInterval)
 	return r, nil
+}
+
+// adopt starts one extension and keeps it if it belongs here. A failure affects
+// no other extension.
+func (r *Runtime) adopt(ctx context.Context, ext Extension) {
+	started, err := r.startExtension(ctx, ext)
+	if err != nil {
+		_ = started.process.Close()
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if started.process == nil {
+		r.statuses = append(r.statuses, started.status)
+		return
+	}
+	log := logger.G(ctx).WithField("extension", ext.ID).WithField("path", ext.ExecPath)
+	if err := r.register(ctx, started.process, started.result); err != nil {
+		log.WithError(err).Warn("failed to register daemon extension")
+		_ = started.process.Close()
+		maps.DeleteFunc(r.tools, func(_ string, tool *Tool) bool { return tool.process == started.process })
+		started.status.Err = err
+		r.statuses = append(r.statuses, started.status)
+		return
+	}
+	r.processes = append(r.processes, started.process)
+	log.WithField("tools", len(started.result.Tools)).Info("started daemon extension")
 }
 
 // keepRunning restarts extensions that exit, since a daemon extension may have

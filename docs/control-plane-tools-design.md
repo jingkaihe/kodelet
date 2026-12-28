@@ -53,8 +53,8 @@ A daemon extension is an ordinary extension executable, with the same SDK and pr
 ```
 
 - **`host` is `runner` or `daemon`,** and `runner` if left out. The other side stops the extension and says nothing. Something needed on both sides ships as two extensions.
-- **Declaring `daemon` grants nothing.** The daemon starts only what its operator lists in `serve.extensions`, and never searches a repository or plugin folder.
-- **The request says `host: daemon` too.** A runner must start an extension to read its answer, so extensions begin lasting work, such as a scheduler, only when they see it.
+- **The daemon finds installed extensions as a runner does,** in the user's extension and plugin folders and on `PATH`, and `extensions.allow` and `deny` apply. It skips a repository's own, because cloning one must not add an extension to every conversation.
+- **The request says `host: daemon` too.** Each side must start an extension to read its answer. So extensions begin lasting work, such as a scheduler, only when they see it, and the MCP extension then starts no servers. Each daemon extension becomes available as soon as it answers, so a slow one delays no other.
 - **Users can choose the host** if the extension reads a setting and answers accordingly, as memory and schedules do. Both prefer the daemon, and fall back to the runner when their settings need it. A lock on the schedule database lets only one scheduler run, so moving it never runs a schedule twice.
 
 | | Runner extension | Daemon extension |
@@ -66,7 +66,7 @@ A daemon extension is an ordinary extension executable, with the same SDK and pr
 
 **The API has one request,** `kodelet.conversations.query`, a read-only query on the conversation event log. It works only during a tool call. Schedules still start each run through `kodelet acp`: starting work that no user is asking for needs its own authorization, which belongs with the next step.
 
-**A daemon extension is as trusted as the daemon.** It runs as the same user, so it could read credentials and every conversation. The operator's list is the control, not the API.
+**A daemon extension is as trusted as the daemon.** It runs as the same user, so it could read credentials and every conversation. That is no more than the built-in runner already gives installed extensions, so installing one is enough.
 
 ## Compatibility
 

@@ -18,7 +18,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
@@ -87,8 +86,7 @@ type Server struct {
 	searchIndexDone       chan struct{}
 	eventDatabase         *db.DB // conversation event log; Close closes it after database users stop
 	eventIndexer          *eventlog.Indexer
-	daemonExtensions      atomic.Pointer[extensions.Runtime]
-	daemonExtensionsDone  chan struct{} // Closed once they have started or failed to.
+	daemonExtensions      *extensions.Runtime
 	eventIndexDone        chan struct{}
 	chatRunner            chat.ChatRunner
 	transcription         llmtypes.Transcriber
@@ -227,7 +225,7 @@ type ServerConfig struct {
 	OIDC            OIDCConfig
 	CORSOrigins     []string
 	EmbeddedRunner  *EmbeddedRunnerConfig
-	Extensions      []string           // Names or absolute paths of extensions the operator lets the daemon run.
+	Extensions      *extensions.Config // Settings for the daemon's own extensions; nil runs none.
 	InstanceID      string             // Identity of this process for local discovery.
 	LocalShutdown   context.CancelFunc // Set only by managed server hosts, including wildcard listeners.
 }
@@ -2742,10 +2740,10 @@ func (s *Server) Serve(ctx context.Context, listener net.Listener) error {
 	s.server = &http.Server{Addr: listener.Addr().String(), Handler: s.router}
 	s.startSearchIndexer()
 	s.startEventIndexer()
+	s.startDaemonExtensions()
 	serveDone := make(chan error, 1)
 	go func() { serveDone <- s.server.Serve(listener) }()
 	s.startArtifactSweep()
-	s.startDaemonExtensions()
 	runnerCtx, stopRunner := context.WithCancel(context.WithoutCancel(ctx))
 	defer stopRunner()
 	runnerDone := make(chan struct{})
@@ -2949,7 +2947,7 @@ func (s *Server) Close() error {
 			return firstErr
 		}
 	}
-	s.stopDaemonExtensions()
+	_ = s.daemonExtensions.Close()
 	s.waitForSearchIndexer()
 	s.waitForEventIndexer()
 	// Stop cancels the sweep; it must release every database handle before

@@ -172,7 +172,7 @@ An extension runs in one place, which it declares in its metadata as `host`:
 - `runner`, the default: beside a workspace, with everything on this page.
 - `daemon`: once in the Kodelet server, for every conversation. It can register only tools.
 
-A daemon extension runs only if the server's operator lists it in `serve.extensions` ([manual](../../../docs/MANUAL.md#extensions-in-the-server)); declaring `daemon` grants nothing. Runners that find it start it only to read its declaration, then stop it.
+Both sides find installed extensions [the same way](#discovery), except that the server skips a repository's own. Only starting an extension tells where it belongs, so each side briefly starts them all and stops those that belong to the other. In the initialize hook, `params.extension.host` is `daemon` in the server: skip slow setup there if your extension runs on runners.
 
 When writing a daemon extension:
 

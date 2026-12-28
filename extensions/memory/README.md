@@ -60,7 +60,7 @@ Disable any tool with `extensions.tools`, for example `memory_query: {enabled: f
 
 ### Where it runs
 
-Memory runs in the Kodelet server, beside the event log it reads, so it works in every conversation and needs installing only there. The server starts it unless you remove `memory` from [`serve.extensions`](../../docs/MANUAL.md#extensions-in-the-server).
+Memory runs in the Kodelet server, beside the event log it reads, so it works in every conversation and needs installing only there. See [extensions in the server](../../docs/MANUAL.md#extensions-in-the-server).
 
 To run it on a runner instead, for example with a server you do not manage, set this in the runner's configuration:
 

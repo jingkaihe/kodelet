@@ -579,7 +579,7 @@ They are listed as `<extension-id>/<name>`. A user adds one in the Web UI, or an
 
 ### Extensions in the daemon
 
-`InitializeResult.host` is `runner` (the default) or `daemon`. A runtime stops an extension that declares the other side. Daemon runtimes ([daemon.go](../pkg/extensions/daemon.go)) start only the operator's `serve.extensions`, accept only tools, and send `extension.host: "daemon"` with reduced capabilities. Their tool calls add `context.runnerId`, and may request `kodelet.conversations.query` with `{ sql, maxRows?, maxCellChars? }` under the call's `parentId`. See [control-plane tools](control-plane-tools-design.md#daemon-extensions).
+`InitializeResult.host` is `runner` (the default) or `daemon`. A runtime stops an extension that declares the other side. Daemon runtimes ([daemon.go](../pkg/extensions/daemon.go)) find installed extensions as a runner does, except a workspace's own, accept only tools, and send `extension.host: "daemon"` with reduced capabilities. Their tool calls add `context.runnerId`, and may request `kodelet.conversations.query` with `{ sql, maxRows?, maxCellChars? }` under the call's `parentId`. See [control-plane tools](control-plane-tools-design.md#daemon-extensions).
 
 ### Live conversation forks
 

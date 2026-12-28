@@ -16,7 +16,7 @@ The optional [clipboard helper](clipboard/README.md) is a separate Go module exc
 
 Opt-in code mode uses a QuickJS/WASM runtime and tool catalog in `pkg/codemode/`. Scripts run in the daemon (`pkg/agentenv/script_host.go`) and call runner tools through `tool.execute`. The embedded runtime's pins and licenses are in `pkg/codemode/runtime_wasm_provenance.md`. `mise run code-generation` installs its locked npm dependency and generates the gitignored WASM alongside the frontend; `mise run codemode-generation` generates only the runtime. No external JavaScript runtime is required by the compiled binary. See [the code-mode design](docs/codemode-design.md) for lifecycle and authorization boundaries.
 
-Tools that belong to central state run in the daemon through `ControlPlaneEnvironment` (`pkg/agentenv/control_plane.go`), which wraps the runner's environment, routes calls by placement and applies the runner's tool hooks. Extensions that declare `host: daemon` run there too (`pkg/extensions/daemon.go`), only from the operator's `serve.extensions`; never discover them from a workspace. See the [control-plane tools design](docs/control-plane-tools-design.md).
+Tools that belong to central state run in the daemon through `ControlPlaneEnvironment` (`pkg/agentenv/control_plane.go`), which wraps the runner's environment, routes calls by placement and applies the runner's tool hooks. Extensions that declare `host: daemon` run there too (`pkg/extensions/daemon.go`); it finds installed ones like a runner, but never a workspace's own. See the [control-plane tools design](docs/control-plane-tools-design.md).
 
 ## Conventions
 
