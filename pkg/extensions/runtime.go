@@ -48,6 +48,8 @@ type Runtime struct {
 	sessionExtensions   bool
 	initializationError error
 	statuses            []ExtensionStatus
+	host                Host
+	services            DaemonServices
 }
 
 // ExtensionTool is a tool an extension registered. Enabled is false when
@@ -68,7 +70,10 @@ type ExtensionStatus struct {
 	Shortcuts      []string
 	Hooks          []string
 	PanelTemplates []string
-	Err            error
+	// Host is where the extension runs. When that is not this runtime's host,
+	// the extension was stopped and registered nothing.
+	Host Host
+	Err  error
 }
 
 // Command is an extension command registration bound to its process.
@@ -105,6 +110,7 @@ func emptyRuntimeWithContext(ctx context.Context) *Runtime {
 	runtimeCtx, cancelRuntime := context.WithCancel(context.WithoutCancel(ctx))
 	return &Runtime{
 		config:              DefaultConfig(),
+		host:                HostRunner,
 		runtimeCtx:          runtimeCtx,
 		cancelRuntime:       cancelRuntime,
 		tools:               map[string]*Tool{},
@@ -155,11 +161,16 @@ func (r *Runtime) initialize(ctx context.Context, discovery *Discovery) error {
 	if err != nil {
 		return err
 	}
+	return r.initializeExtensions(ctx, extensions)
+}
+
+func (r *Runtime) initializeExtensions(ctx context.Context, extensions []Extension) error {
 	initialized := make([]struct {
-		process *Process
-		result  *InitializeResult
-		err     error
-		cause   error
+		process   *Process
+		result    *InitializeResult
+		elsewhere *ExtensionStatus
+		err       error
+		cause     error
 	}, len(extensions))
 	var group errgroup.Group
 	group.SetLimit(maxConcurrentExtensionInitializations)
@@ -168,7 +179,7 @@ func (r *Runtime) initialize(ctx context.Context, discovery *Discovery) error {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			proc, err := StartProcess(r.runtimeCtx, ext, r.config, r.workingDir)
+			proc, err := startProcess(r.runtimeCtx, ext, r.config, r.workingDir, r.host, r.services)
 			if err != nil {
 				if ctxErr := ctx.Err(); ctxErr != nil {
 					return ctxErr
@@ -181,6 +192,15 @@ func (r *Runtime) initialize(ctx context.Context, discovery *Discovery) error {
 			initCtx, cancel := context.WithTimeout(ctx, extensionInitializeTimeout)
 			result, err := proc.Initialize(initCtx, r.workingDir)
 			cancel()
+			if err == nil && result.Host != "" && result.Host != r.host && result.Host.valid() {
+				_ = proc.Close()
+				logger.G(ctx).WithField("extension", ext.ID).WithField("host", result.Host).Debug("extension runs elsewhere")
+				initialized[i].elsewhere = &ExtensionStatus{Extension: ext, Version: result.Version, Host: result.Host}
+				return ctx.Err()
+			}
+			if err == nil {
+				err = r.checkHost(result)
+			}
 			if err != nil {
 				_ = proc.Close()
 				if ctxErr := ctx.Err(); ctxErr != nil {
@@ -200,7 +220,7 @@ func (r *Runtime) initialize(ctx context.Context, discovery *Discovery) error {
 			return ctx.Err()
 		})
 	}
-	err = group.Wait()
+	err := group.Wait()
 	// Own every initialized process before registration, so Close also cleans up
 	// later results if cancellation or a registration conflict aborts startup.
 	for _, init := range initialized {
@@ -217,11 +237,21 @@ func (r *Runtime) initialize(ctx context.Context, discovery *Discovery) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		if init.elsewhere != nil {
+			r.statuses = append(r.statuses, *init.elsewhere)
+			continue
+		}
 		if init.cause != nil {
 			r.statuses = append(r.statuses, ExtensionStatus{Extension: extensions[i], Err: init.cause})
 			continue
 		}
 		if init.process != nil {
+			if err := r.checkToolConflicts(init.result); err != nil {
+				_ = init.process.Close()
+				r.processes = slices.DeleteFunc(r.processes, func(process *Process) bool { return process == init.process })
+				r.statuses = append(r.statuses, ExtensionStatus{Extension: extensions[i], Err: err})
+				continue
+			}
 			if err := r.register(ctx, init.process, init.result); err != nil {
 				return err
 			}
@@ -265,6 +295,9 @@ func (r *Runtime) attach(ctx context.Context, attachments []Attachment) error {
 		initCtx, cancel := context.WithTimeout(ctx, extensionInitializeTimeout)
 		result, err := proc.Initialize(initCtx, r.workingDir)
 		cancel()
+		if err == nil {
+			err = r.checkHost(result)
+		}
 		if err != nil {
 			return errors.Wrapf(err, "failed to initialize session extension %s", ext.ID)
 		}
@@ -356,7 +389,7 @@ func (r *Runtime) register(ctx context.Context, proc *Process, result *Initializ
 		}
 		profiles[profile.Name] = profile
 	}
-	status := ExtensionStatus{Extension: proc.Extension, Version: result.Version}
+	status := ExtensionStatus{Extension: proc.Extension, Version: result.Version, Host: r.host}
 	templates := make([]panels.Template, 0, len(result.PanelTemplates))
 	for _, template := range result.PanelTemplates {
 		template.ID = proc.Extension.ID + "/" + template.Name

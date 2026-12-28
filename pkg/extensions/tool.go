@@ -145,6 +145,9 @@ func (t *Tool) execute(ctx context.Context, parameters string, onUpdate tooltype
 		RecipeName:     toolCtx.RecipeName,
 		InvokedBy:      "main",
 	}
+	if t.process != nil && t.process.host == HostDaemon {
+		callCtx.RunnerID, _ = ctx.Value(runnerIDContextKey{}).(string)
+	}
 
 	execCtx, cancel := contextWithOptionalDuration(ctx, t.timeout)
 	defer cancel()

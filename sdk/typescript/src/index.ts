@@ -104,6 +104,7 @@ export type {
   ExtensionAPI,
   ExtensionEntrypoint,
   ExtensionEvent,
+  ExtensionHostKind,
   ExtensionMetadata,
   ExtensionProfileRegistration,
   ExtensionToolData,

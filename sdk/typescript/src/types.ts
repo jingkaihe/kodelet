@@ -1,3 +1,4 @@
+import type { ConversationQueryResult, QueryConversationsOptions } from "./agent.js";
 import type { z } from "zod";
 import type { ExtensionProfileOptions } from "./execution.js";
 
@@ -7,9 +8,18 @@ export type JSONSchema = Record<string, unknown>;
 export type ToolInputSchema = AnyZodSchema | JSONSchema;
 export type InferInput<Schema> = Schema extends z.ZodTypeAny ? z.infer<Schema> : Record<string, unknown>;
 
+/** The side of Kodelet that runs an extension. */
+export type ExtensionHostKind = "runner" | "daemon";
+
 export interface ExtensionMetadata {
   name?: string;
   version?: string;
+  /**
+   * Where Kodelet runs the extension; "runner" when omitted. A "daemon" extension runs once in the
+   * Kodelet server, for every conversation, when its operator lists it in `serve.extensions`. It can
+   * register only tools, and cannot assume that a conversation's files are on the same machine.
+   */
+  host?: ExtensionHostKind;
 }
 
 export interface ToolPresentation {
@@ -350,6 +360,11 @@ export interface SharedContext extends Required<Pick<BaseCallContext, "cwd">>, O
 }
 
 export interface ToolContext extends SharedContext {
+  /**
+   * Run one read-only SQL statement on the event log of saved conversations. Only available to
+   * daemon extensions, during a tool call.
+   */
+  queryConversations(sql: string, options?: QueryConversationsOptions): Promise<ConversationQueryResult>;
   browser: {
     /** Acquire the shared browser for this tool invocation; remote inline extensions are unsupported. */
     acquire(): Promise<BrowserConnection>;
@@ -631,6 +646,8 @@ export interface InitializeParams {
   extension: {
     id: string;
     runnerId?: string;
+    /** "daemon" in the Kodelet server; otherwise omitted. */
+    host?: ExtensionHostKind;
     config?: Record<string, unknown>;
     cwd?: string;
     dataDir?: string;
@@ -641,6 +658,7 @@ export interface InitializeParams {
 export interface InitializeResult {
   name: string;
   version?: string;
+  host?: ExtensionHostKind;
   profiles?: Array<{
     name: string;
     options: ExtensionProfileOptions;

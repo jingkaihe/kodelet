@@ -46,6 +46,8 @@ type Process struct {
 	failures     int
 	uiHost       ExtensionUIHost
 	uiSource     *processExtensionUISource
+	host         Host
+	services     DaemonServices
 	stderr       *extensionStderrWriter
 }
 
@@ -110,10 +112,16 @@ const (
 
 // StartProcess starts an extension subprocess and initializes its JSON-RPC client.
 func StartProcess(ctx context.Context, ext Extension, config Config, workspaceCWD string) (*Process, error) {
+	return startProcess(ctx, ext, config, workspaceCWD, HostRunner, nil)
+}
+
+func startProcess(ctx context.Context, ext Extension, config Config, workspaceCWD string, host Host, services DaemonServices) (*Process, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	p := &Process{
+		host:         host,
+		services:     services,
 		Extension:    ext,
 		config:       config,
 		workspaceCWD: workspaceCWD,
@@ -422,7 +430,10 @@ func (p *Process) initialize(ctx context.Context, cwd string, client *rpcClient,
 		},
 	}
 
-	if runtimeCapabilities.Browser {
+	if p.host == HostDaemon {
+		params.Extension.Host = HostDaemon
+		params.Capabilities = daemonCapabilities()
+	} else if runtimeCapabilities.Browser {
 		params.Capabilities["browser"] = map[string]any{"version": 1}
 	}
 	var result InitializeResult
@@ -533,6 +544,9 @@ type toolExecutionHostHandler struct {
 }
 
 func (h toolExecutionHostHandler) HandleRPCRequest(ctx context.Context, method string, params json.RawMessage) (any, *rpcError) {
+	if h.source != nil && h.source.process.host == HostDaemon && method != "kodelet.tool.update" {
+		return h.source.process.handleDaemonRequest(ctx, method, params)
+	}
 	if method == BrowserAcquireMethod || method == BrowserReleaseMethod {
 		return h.browser.request(method, params)
 	}
@@ -711,6 +725,9 @@ func (p *Process) HandleRPCRequest(ctx context.Context, method string, params js
 }
 
 func (p *Process) handleRPCRequest(ctx context.Context, source UIExtensionSource, method string, params json.RawMessage) (any, *rpcError) {
+	if p.host == HostDaemon {
+		return nil, &rpcError{Code: -32601, Message: "daemon extensions may make requests only during a tool call"}
+	}
 	if p.transport != nil {
 		capabilities := RuntimeCapabilitiesFromContext(ctx)
 		capabilities.BackgroundTasks = false

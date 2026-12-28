@@ -6,6 +6,7 @@ import path from "node:path";
 import nodeProcess from "node:process";
 import { promisify } from "node:util";
 
+import type { ConversationQueryResult, QueryConversationsOptions } from "./agent.js";
 import type {
   BaseCallContext,
   BackgroundTaskLease,
@@ -143,6 +144,17 @@ export function createToolContext(
         payload.data = data;
       }
       await client.request("kodelet.tool.update", payload);
+    },
+    async queryConversations(sql: string, options: QueryConversationsOptions = {}) {
+      const conversations = init?.capabilities?.conversations;
+      if (!client || !isRecord(conversations) || conversations.query !== true) {
+        throw new Error("Conversation queries are available only to daemon extensions");
+      }
+      const response = await client.request("kodelet.conversations.query", { ...options, sql: sql.trim() });
+      if (!isRecord(response) || !Array.isArray(response.columns) || !Array.isArray(response.rows)) {
+        throw new Error("Invalid conversation query response from Kodelet host");
+      }
+      return response as unknown as ConversationQueryResult;
     },
     async forkConversation(options: ConversationForkOptions = {}) {
       if (!conversationForkSupported(init)) {
@@ -299,7 +311,7 @@ function createSharedContext(
     signal,
     config: extensionConfig(init),
     sessionId: context.sessionId,
-    runnerId: init?.extension.runnerId,
+    runnerId: context.runnerId ?? init?.extension.runnerId,
     conversationId: context.conversationId,
     uiScopeId: uiScopeId || undefined,
     cwd,

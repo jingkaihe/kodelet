@@ -187,6 +187,7 @@ export class ExtensionHost implements ExtensionAPI {
     return {
       name: this.metadata.name ?? params.extension.id,
       version: this.metadata.version,
+      ...(this.metadata.host ? { host: this.metadata.host } : {}),
       ...(this.profiles.size ? { profiles: structuredClone([...this.profiles.values()]) } : {}),
       ...(this.panelTemplates.size ? { panelTemplates: structuredClone([...this.panelTemplates.values()]) } : {}),
       tools: [...this.tools.values()].map(({ registration, inputSchema, outputSchema }) => ({

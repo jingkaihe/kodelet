@@ -820,6 +820,34 @@ test("tool context runner identity comes from initialize metadata", () => {
   }).runnerId, "selected-runner");
 });
 
+test("a daemon extension declares its host and queries conversations", async () => {
+  const requests: unknown[] = [];
+  const extension = defineExtension((ext) => {
+    ext.setMetadata({ name: "central", host: "daemon" });
+    ext.registerTool({
+      name: "ask",
+      description: "Query saved conversations",
+      inputSchema: z.object({}),
+      async execute(_input, ctx) {
+        const { rows } = await ctx.queryConversations(" SELECT 7 AS n ", { maxRows: 1 });
+        return `${rows[0]?.[0]} for ${ctx.runnerId}`;
+      },
+    });
+  });
+  const harness = await createTestHarness(extension, {
+    async request(method, params) {
+      requests.push([method, params]);
+      return { columns: ["n"], rows: [[7]], truncated: false, truncatedCells: 0, indexPending: 0, elapsedMs: 1 };
+    },
+  });
+  const init = await harness.initialize({ capabilities: { conversations: { query: true } } });
+  assert.equal(init.host, "daemon");
+  const result = await harness.executeTool({ name: "ask", input: {}, context: { runnerId: "runner-7" } });
+  assert.equal(result.content, "7 for runner-7");
+  assert.deepEqual(requests, [["kodelet.conversations.query", { maxRows: 1, sql: "SELECT 7 AS n" }]]);
+  await assert.rejects(createToolContext(undefined).queryConversations("SELECT 1"), /only to daemon extensions/);
+});
+
 test("agent.init can patch the system prompt and tool list", async () => {
   const extension = defineExtension((ext) => {
     ext.on("agent.init", (event, ctx) => {

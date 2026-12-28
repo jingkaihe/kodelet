@@ -47,6 +47,9 @@ func (e *callEnv) callContext(wire callContextWire) CallContext {
 		dataDir = e.init.Extension.DataDir
 		runnerID = e.init.Extension.RunnerID
 	}
+	if wire.RunnerID != "" {
+		runnerID = wire.RunnerID
+	}
 	if dataDir == "" {
 		home, _ := os.UserHomeDir()
 		id := extensionID

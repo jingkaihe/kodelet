@@ -28,17 +28,20 @@ type InitializeParams struct {
 
 // ExtensionInfo identifies the extension process to itself.
 type ExtensionInfo struct {
-	ID       string         `json:"id"`
-	RunnerID string         `json:"runnerId,omitempty"`
-	Config   map[string]any `json:"config,omitempty"`
-	CWD      string         `json:"cwd,omitempty"`
-	DataDir  string         `json:"dataDir,omitempty"`
+	ID       string `json:"id"`
+	RunnerID string `json:"runnerId,omitempty"`
+	// Host is HostDaemon in the Kodelet server and otherwise empty.
+	Host    Host           `json:"host,omitempty"`
+	Config  map[string]any `json:"config,omitempty"`
+	CWD     string         `json:"cwd,omitempty"`
+	DataDir string         `json:"dataDir,omitempty"`
 }
 
 // InitializeResult declares an extension's registrations.
 type InitializeResult struct {
 	Name           string                    `json:"name"`
 	Version        string                    `json:"version,omitempty"`
+	Host           Host                      `json:"host,omitempty"`
 	Profiles       []ProfileDeclaration      `json:"profiles,omitempty"`
 	PanelTemplates []PanelTemplate           `json:"panelTemplates,omitempty"`
 	Tools          []ToolDeclaration         `json:"tools"`
@@ -125,6 +128,7 @@ type CallInfo struct {
 type callContextWire struct {
 	SessionID      string `json:"sessionId,omitempty"`
 	ConversationID string `json:"conversationId,omitempty"`
+	RunnerID       string `json:"runnerId,omitempty"`
 	UIScopeID      string `json:"uiScopeId,omitempty"`
 	CWD            string `json:"cwd,omitempty"`
 	Provider       string `json:"provider,omitempty"`

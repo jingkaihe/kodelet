@@ -186,6 +186,7 @@ func WithCall(info extension.CallInfo) CallOption {
 		}
 		set("sessionId", info.SessionID)
 		set("conversationId", info.ConversationID)
+		set("runnerId", info.RunnerID)
 		set("uiScopeId", info.UIScopeID)
 		set("cwd", info.CWD)
 		set("provider", info.Provider)

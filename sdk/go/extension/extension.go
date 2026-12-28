@@ -22,7 +22,22 @@ import (
 type Metadata struct {
 	Name    string
 	Version string
+	// Host is where Kodelet runs the extension; empty means HostRunner.
+	Host Host
 }
+
+// Host is the side of Kodelet that runs an extension.
+type Host string
+
+const (
+	// HostRunner extensions run beside a workspace and may register anything.
+	HostRunner Host = "runner"
+	// HostDaemon extensions run once in the Kodelet server, for every
+	// conversation, when its operator lists them in serve.extensions. They can
+	// register only tools, and cannot assume that a conversation's files are on
+	// the same machine.
+	HostDaemon Host = "daemon"
+)
 
 // Extension holds an extension's registrations. It is safe to serve one
 // Extension from multiple runtimes, for example across inline SDK sessions;
@@ -82,6 +97,9 @@ func (e *Extension) SetMetadata(metadata Metadata) {
 	}
 	if metadata.Version != "" {
 		e.metadata.Version = metadata.Version
+	}
+	if metadata.Host != "" {
+		e.metadata.Host = metadata.Host
 	}
 }
 
@@ -416,6 +434,7 @@ func (e *Extension) initialize(ctx context.Context, params InitializeParams) (In
 	result := InitializeResult{
 		Name:           name,
 		Version:        e.metadata.Version,
+		Host:           e.metadata.Host,
 		Tools:          make([]ToolDeclaration, 0, len(e.tools)),
 		Commands:       make([]CommandDeclaration, 0, len(e.commands)),
 		Shortcuts:      make([]ShortcutDeclaration, 0, len(e.shortcuts)),

@@ -176,17 +176,30 @@ type initializeParams struct {
 }
 
 type initializeExtensionInfo struct {
-	ID       string         `json:"id"`
-	RunnerID string         `json:"runnerId,omitempty"`
-	Config   map[string]any `json:"config"`
-	CWD      string         `json:"cwd"`
-	DataDir  string         `json:"dataDir"`
+	ID       string `json:"id"`
+	RunnerID string `json:"runnerId,omitempty"`
+	// Host is set only in the daemon, so extensions start lasting work only there.
+	Host    Host           `json:"host,omitempty"`
+	Config  map[string]any `json:"config"`
+	CWD     string         `json:"cwd"`
+	DataDir string         `json:"dataDir"`
 }
+
+// Host is the side of Kodelet that runs an extension.
+type Host string
+
+const (
+	// HostRunner extensions run beside a workspace. It is the default.
+	HostRunner Host = "runner"
+	// HostDaemon extensions run once, beside central conversation state.
+	HostDaemon Host = "daemon"
+)
 
 // InitializeResult is returned by extension.initialize.
 type InitializeResult struct {
 	Name           string                 `json:"name"`
 	Version        string                 `json:"version,omitempty"`
+	Host           Host                   `json:"host,omitempty"`
 	Profiles       []ProfileRegistration  `json:"profiles,omitempty"`
 	Tools          []ToolRegistration     `json:"tools,omitempty"`
 	Commands       []CommandRegistration  `json:"commands,omitempty"`
@@ -224,13 +237,15 @@ type eventParams struct {
 type ExtensionCallContext struct {
 	SessionID      string `json:"sessionId,omitempty"`
 	ConversationID string `json:"conversationId,omitempty"`
-	UIScopeID      string `json:"uiScopeId,omitempty"`
-	CWD            string `json:"cwd,omitempty"`
-	Provider       string `json:"provider,omitempty"`
-	Model          string `json:"model,omitempty"`
-	Profile        string `json:"profile,omitempty"`
-	RecipeName     string `json:"recipeName,omitempty"`
-	InvokedBy      string `json:"invokedBy,omitempty"`
+	// RunnerID names the conversation's runner to a daemon extension.
+	RunnerID   string `json:"runnerId,omitempty"`
+	UIScopeID  string `json:"uiScopeId,omitempty"`
+	CWD        string `json:"cwd,omitempty"`
+	Provider   string `json:"provider,omitempty"`
+	Model      string `json:"model,omitempty"`
+	Profile    string `json:"profile,omitempty"`
+	RecipeName string `json:"recipeName,omitempty"`
+	InvokedBy  string `json:"invokedBy,omitempty"`
 }
 
 // ToolExecutionResult is returned by extension.tool.execute.
