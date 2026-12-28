@@ -108,6 +108,21 @@ Bot templates and saved replies live per identity across projects in `web-plugin
 
 [Flight plan](orbit/flight-plan.html) works independently of Orbit. Ask an agent in the target project to create a `flight-plan` collection with `project_data_apply` (string `title`, boolean `done`, optional string `notes`) and publish the HTML with `panel_apply` as `flight-plan`, title “Flight plan”, icon `checklist`. Add a task, reload and check it in the right rail.
 
+## Try Jeeves, an assistant beside your chats
+
+[Jeeves](jeeves/index.jsx) starts and follows agents, manages projects, organizes chats and searches past ones. It can't use the shell, files or web itself: each chat's saved `allowedTools` list has only its own tools and a few [read-only ones](jeeves/core.js). The agents it starts have your usual tools.
+
+```bash
+(cd sdk/typescript && npm ci)
+(cd pkg/webui/frontend && npm ci)
+mise run jeeves-test
+kodelet web-plugin install --trust ./docs/web-plugins/jeeves/dist
+```
+
+Reload and press `Cmd+J` (`Ctrl+J` elsewhere). The runner must allow extensions.
+
+Jeeves asks before deleting anything or stopping a chat it didn't start. Agents keep running if you close the browser; it reports back when you return in the same one. Continue its chats in the panel, since they [need its live tools](#use-the-browser-sdk-in-a-plugin). It wraps `conversation.tabs` and uses some host methods and CSS classes outside the v1 contract.
+
 ## Theme options
 
 Register one or more themes without replacing any slots. Installing the plugin adds choices to the sidebar; each browser remembers its own selection.

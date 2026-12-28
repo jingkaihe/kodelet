@@ -256,6 +256,21 @@ run = [
   "cd pkg/webui/frontend && npm run test:coverage",
 ]
 
+[tasks.jeeves-build]
+description = "Bundle the Jeeves assistant panel"
+run = '''
+set -eu
+jeeves="$PWD/docs/web-plugins/jeeves"
+export NODE_PATH="$PWD/pkg/webui/frontend/node_modules"
+sdk/typescript/node_modules/.bin/esbuild "$jeeves/index.jsx" --bundle --format=esm --jsx=transform --loader:.webp=dataurl --loader:.css=text --outfile="$jeeves/dist/index.js"
+cp "$jeeves/plugin.json" "$jeeves/dist/"
+'''
+
+[tasks.jeeves-test]
+description = "Test how Jeeves reads chats, agent updates and links"
+depends = ["jeeves-build"]
+run = "node --test docs/web-plugins/jeeves/core.test.mjs"
+
 [tasks.orbit-build]
 description = "Bundle the Orbit example with the local TypeScript service SDK"
 run = '''
