@@ -1,14 +1,20 @@
 import {
   ArrowUp,
   AudioLines,
+  Check,
   ChevronDown,
   Mic,
   MicOff,
   Paperclip,
   PhoneOff,
+  Play,
   RotateCw,
+  Search,
   Settings,
+  Sparkles,
   Square,
+  SquareTerminal,
+  WandSparkles,
   X,
 } from 'lucide-react';
 import React from 'react';
@@ -48,10 +54,20 @@ const composerSelectClassNames = {
   option: 'new-chat-select-option composer-select-option',
 };
 
+const commandIcons = new Map([
+  ['check', Check],
+  ['play', Play],
+  ['search', Search],
+  ['sparkles', Sparkles],
+  ['terminal', SquareTerminal],
+  ['wand', WandSparkles],
+]);
+
 interface ChatComposerProps {
   addImageDisabled: boolean;
   attachments: PendingImageAttachment[];
   canStop: boolean;
+  commandButtons?: Array<{ name: string } & NonNullable<SlashCommandOption['button']>>;
   contextDisabled: boolean;
   contextIsStatic: boolean;
   contextText: string;
@@ -83,6 +99,7 @@ interface ChatComposerProps {
   onDraftKeyDown: (event: React.KeyboardEvent<HTMLTextAreaElement>) => void;
   onPaste: (event: React.ClipboardEvent<HTMLTextAreaElement>) => void;
   onReload?: () => void;
+  onRunCommand?: (command: string) => void;
   onRemoveAttachment: (attachmentId: string) => void;
   onSelectSlashCommand: (commandName: string) => void;
   onStop: () => void;
@@ -93,6 +110,7 @@ const ChatComposer: React.FC<ChatComposerProps> = ({
   addImageDisabled,
   attachments,
   canStop,
+  commandButtons,
   contextDisabled,
   contextIsStatic,
   contextText,
@@ -124,6 +142,7 @@ const ChatComposer: React.FC<ChatComposerProps> = ({
   onDraftKeyDown,
   onPaste,
   onReload,
+  onRunCommand,
   onRemoveAttachment,
   onSelectSlashCommand,
   onStop,
@@ -349,6 +368,30 @@ const ChatComposer: React.FC<ChatComposerProps> = ({
               </button>
             ) : null}
           </div>
+        ) : null}
+
+        {commandButtons?.length && onRunCommand ? (
+          <fieldset
+            className="mb-1.5 flex min-w-0 items-center gap-1.5 overflow-x-auto"
+            aria-label="Extension commands"
+          >
+            {commandButtons.map(({ name, title, icon }) => {
+              const Icon = commandIcons.get(icon ?? '') ?? SquareTerminal;
+              return (
+                <button
+                  key={name}
+                  type="button"
+                  title={`/${name}`}
+                  disabled={textareaDisabled || dictation?.busy || realtime?.busy}
+                  className="inline-flex max-w-56 shrink-0 items-center gap-1.5 rounded-md border border-[var(--sidebar-stroke-strong)] bg-[var(--kodelet-surface)] px-2.5 py-1.5 font-heading text-xs text-[var(--kodelet-dark)] hover:text-[var(--kodelet-link)] disabled:opacity-50"
+                  onClick={() => onRunCommand(name)}
+                >
+                  <Icon aria-hidden="true" size={14} strokeWidth={1.8} />
+                  <span className="truncate">{title}</span>
+                </button>
+              );
+            })}
+          </fieldset>
         ) : null}
 
         {/* biome-ignore lint/a11y/noStaticElementInteractions: Drag and drop supplements the keyboard-accessible Add image button and file input. */}

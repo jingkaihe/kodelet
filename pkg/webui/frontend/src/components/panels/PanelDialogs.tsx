@@ -250,6 +250,9 @@ export const AddPanelDialog = ({ project, target, onClose, onAdded }: AddPanelDi
               {template.description ? (
                 <Muted className="block">{template.description}</Muted>
               ) : null}
+              {template.sidebar ? (
+                <Muted className="block">Adds “{template.sidebar.title}” to the sidebar</Muted>
+              ) : null}
             </span>
             {template.added ? (
               <Muted className="shrink-0">Added</Muted>

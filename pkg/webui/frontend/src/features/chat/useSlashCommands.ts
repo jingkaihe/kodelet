@@ -3,6 +3,7 @@ import {
   type KeyboardEvent,
   type SetStateAction,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useState,
 } from 'react';
@@ -96,9 +97,10 @@ export const useSlashCommands = ({
   const [index, setIndex] = useState(-1);
   const [dismissedDraft, setDismissedDraft] = useState<string | null>(null);
 
+  // Never leave the previous runner's actions clickable for a paint.
   // biome-ignore lint/correctness/useExhaustiveDependencies(generation): Reconnected runners must rediscover commands even when their workspace is unchanged.
   // biome-ignore lint/correctness/useExhaustiveDependencies(refreshVersion): Reloaded resources must replace command discovery even when the target is unchanged.
-  useEffect(() => {
+  useLayoutEffect(() => {
     setCommands([]);
     if (!discoveryAvailable) return;
     let cancelled = false;
@@ -132,6 +134,22 @@ export const useSlashCommands = ({
   const suggestions = useMemo(
     () => filterCommands(disabled ? localCommands : commands, draft),
     [commands, draft, disabled, localCommands]
+  );
+  // Treat runner metadata as data, not instructions. A click can only send
+  // the command that carries the label, without arguments or a local action.
+  const buttons = useMemo(
+    () =>
+      commands.flatMap(({ name, button }) => {
+        if (
+          !button?.title?.trim() ||
+          !name ||
+          /[\s/]/.test(name) ||
+          ['about', 'reload', 'rename', 'talk', 'voice'].includes(name)
+        )
+          return [];
+        return [{ name, title: button.title, icon: button.icon }];
+      }),
+    [commands]
   );
   const open = dismissedDraft !== draft && suggestions.length > 0;
   const trimmedDraft = draft.trimStart();
@@ -198,6 +216,7 @@ export const useSlashCommands = ({
     commands,
     placeholder,
     composerProps: {
+      commandButtons: discoveryAvailable ? buttons : [],
       slashCommandIndex: index,
       slashCommandSuggestions: suggestions,
       slashCommandSuggestionsOpen: open,

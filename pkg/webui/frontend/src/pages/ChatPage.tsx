@@ -178,6 +178,7 @@ const ChatPage: React.FC = () => {
   const [gitDiff, setGitDiff] = useState<GitDiffResponse | null>(null);
   const [providerSettingsOpen, setProviderSettingsOpen] = useState(false);
   const [projectDialog, setProjectDialog] = useState<ProjectDialogRequest | null>(null);
+  const [panelItem, setPanelItem] = useState<{ panelId: string; item: string }>();
   const [infoDialog, setInfoDialog] = useState<'about' | 'shortcuts' | null>(null);
   const [composerFocusRequested, setComposerFocusRequested] = useState(false);
   const loadedConversationId = conversation?.id ?? null;
@@ -937,8 +938,8 @@ const ChatPage: React.FC = () => {
 
   const handleUIInputRequest = uiRequest.handleEvent;
 
-  const handleSubmit = async () => {
-    const prompt = draft.trim();
+  const handleSubmit = async (command?: string) => {
+    const prompt = command ? `/${command}` : draft.trim();
     if (slashCommandName(prompt) === 'about') {
       setDraft('');
       setInfoDialog('about');
@@ -960,7 +961,13 @@ const ChatPage: React.FC = () => {
     }
     // Dictation is a client-local input action, never a queued command or turn.
     if (dictation.handleCommand(prompt) || dictation.isBusy()) return;
-    const attachmentsForSend = attachments;
+    // A runner button sends only its slash command, never the user's draft.
+    const attachmentsForSend = command ? [] : attachments;
+    const clearSentDraft = () => {
+      if (command) return;
+      setDraft('');
+      setAttachments([]);
+    };
     if (!prompt && attachments.length === 0) {
       return;
     }
@@ -995,8 +1002,7 @@ const ChatPage: React.FC = () => {
           { prompt, attachments: attachmentsForSend },
         ]);
         dictation.dismissError();
-        setDraft('');
-        setAttachments([]);
+        clearSentDraft();
         setStreamError(null);
         showToast('Command queued until the current run finishes successfully', 'success');
         return;
@@ -1036,8 +1042,7 @@ const ChatPage: React.FC = () => {
     }
 
     dictation.dismissError();
-    setDraft('');
-    setAttachments([]);
+    clearSentDraft();
     await sendMessage(prompt, attachmentsForSend);
   };
 
@@ -1703,8 +1708,9 @@ const ChatPage: React.FC = () => {
     onWorkspaceTargetChange();
   }, [workspaceTargetKey]);
 
-  const handleSelectPanel = (id: string) => {
+  const handleSelectPanel = (id: string, item?: string) => {
     if (workspaceOverlayLayout) setSidebarVisible(false);
+    setPanelItem(item ? { panelId: id, item } : undefined);
     setWorkspacePanelView(`panel:${id}`);
   };
 
@@ -2023,6 +2029,11 @@ const ChatPage: React.FC = () => {
               onOpenShortcuts={() => setInfoDialog('shortcuts')}
               onOpenProviderSettings={() => setProviderSettingsOpen(true)}
               onProjectDialog={setProjectDialog}
+              onSelectPanel={(id, item) => {
+                if (!panels.some((panel) => panel.id === id)) return false;
+                handleSelectPanel(id, item);
+                return true;
+              }}
               onSearch={handleOpenSidebarSearch}
               onSelectConversation={handleOpenConversation}
               projects={projects}
@@ -2152,6 +2163,7 @@ const ChatPage: React.FC = () => {
             textareaDisabled={steering || !isRemoteConversation}
             onContextOpen={openChatContext}
             onDraftChange={setDraft}
+            onRunCommand={(name) => void handleSubmit(name)}
             onReload={
               streamError && streamError.errorCode !== 'persistent_deadline'
                 ? () => window.location.reload()
@@ -2183,6 +2195,7 @@ const ChatPage: React.FC = () => {
             onSelectBrowser={() => setWorkspacePanelView('browser')}
             panels={panels}
             project={currentProject}
+            panelItem={panelItem}
             onSelectPanel={handleSelectPanel}
             onAddPanel={handleAddPanel}
             onPanelSettings={(panelId) => setProjectDialog({ kind: 'panel', panelId })}

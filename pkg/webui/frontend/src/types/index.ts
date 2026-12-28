@@ -267,6 +267,14 @@ export interface ProjectNotice {
   panels?: boolean;
 }
 
+export interface ProjectSidebarSection {
+  panelId: string;
+  panelName: string;
+  title: string;
+  collection: string;
+  rows: Array<{ id: string; label: string }>;
+}
+
 /** A web page that an agent or a user saved to a project. */
 export interface ProjectPanel {
   id: string;
@@ -519,6 +527,7 @@ export interface SlashCommandOption {
   description: string;
   hint?: string;
   placeholder?: string;
+  button?: { title: string; icon?: 'check' | 'play' | 'sparkles' | 'search' | 'terminal' | 'wand' };
 }
 
 export interface SlashCommandsResponse {
@@ -543,6 +552,7 @@ export interface PanelTemplate {
   id: string;
   title: string;
   description?: string;
+  sidebar?: { title: string; collection: string; label: string; where?: Record<string, unknown> };
   sites?: string[];
   /** Whether the project already has a panel by this name. */
   added: boolean;
@@ -1134,6 +1144,8 @@ export interface CodeExecutionMetadata {
 }
 
 export interface ExtensionToolMetadata {
+  /** Snapshot shipped by the runner. Only render as an opaque, sandboxed document. */
+  cardHtml?: string;
   extensionID?: string;
   extensionId?: string;
   toolName?: string;

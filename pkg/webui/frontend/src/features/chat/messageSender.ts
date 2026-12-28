@@ -506,7 +506,7 @@ export const createMessageSender = ({
         failedOnStartedConversation
       ) {
         conversationPathOverrideRef.current = null;
-        if (!queuedConversationId) setAttachments(attachmentsForSend);
+        if (!queuedConversationId && attachmentsForSend.length) setAttachments(attachmentsForSend);
         setStreamError({ message });
         showToast(message, 'error');
       }

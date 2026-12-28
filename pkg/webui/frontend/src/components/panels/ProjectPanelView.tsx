@@ -4,8 +4,9 @@ import {
   type DeletedPanelItem,
   PanelHost,
   type PanelQuestion,
-  type PanelTheme,
 } from '../../features/panels/panelHost';
+import { readPanelTheme } from '../../features/panels/panelTheme';
+import { panelURL } from '../../features/panels/panelURL';
 import { useProjectWatch } from '../../features/panels/useProjectWatch';
 import apiService from '../../services/api';
 import { subscribeTheme } from '../../theme';
@@ -16,23 +17,6 @@ import { SmallButton } from '../chat/projectParts';
 import { ErrorText } from '../chat/SettingsDialog';
 
 const UNDO_MS = 10_000;
-
-const readPanelTheme = (): PanelTheme => {
-  const style = getComputedStyle(document.documentElement);
-  const read = (name: string) => style.getPropertyValue(name).trim();
-  const ink = read('--kodelet-dark-rgb');
-  return {
-    scheme: style.colorScheme,
-    background: read('--kodelet-light') || read('--kodelet-surface'),
-    surface: read('--kodelet-surface'),
-    text: `rgb(${ink})`,
-    muted: read('--kodelet-muted'),
-    accent: read('--kodelet-link'),
-    line: `rgb(${ink} / 0.14)`,
-    // A panel cannot load Kodelet's own font, so name ones that systems have.
-    font: `${read('--font-mono').split(',')[0]}, ui-monospace, Menlo, Consolas, monospace`,
-  };
-};
 
 const describeQuestion = (question: PanelQuestion) => {
   switch (question.kind) {
@@ -243,7 +227,7 @@ const ProjectPanelView = ({
           <a
             aria-label={`Open ${panel.title} on its own page`}
             className="sidebar-toggle-button"
-            href={`/projects/${encodeURIComponent(project.id)}/panels/${panel.name}`}
+            href={panelURL(project.id, panel.name, item)}
             rel="noopener"
             target="_blank"
             title="Open on its own page"
@@ -300,7 +284,7 @@ const ProjectPanelView = ({
           ) : null}
           <PanelFrame
             item={item}
-            key={`${shown.document}:${reloads}`}
+            key={`${shown.document}:${reloads}:${item ?? ''}`}
             onReload={() => reload(panel)}
             panel={shown}
             projectId={project.id}

@@ -85,6 +85,7 @@ const apiMocks = vi.hoisted(() => ({
   addPanelFromTemplate: vi.fn(),
   getPanelTemplates: vi.fn(),
   getProjectPanels: vi.fn(),
+  getProjectSidebar: vi.fn(),
   getProjectPanelVersions: vi.fn(),
   watchProject: vi.fn(),
   createProject: vi.fn(),
@@ -134,6 +135,7 @@ export const {
   addPanelFromTemplate: mockAddPanelFromTemplate,
   getPanelTemplates: mockGetPanelTemplates,
   getProjectPanels: mockGetProjectPanels,
+  getProjectSidebar: mockGetProjectSidebar,
   getProjectPanelVersions: mockGetProjectPanelVersions,
   watchProject: mockWatchProject,
   createProject: mockCreateProject,
@@ -426,6 +428,7 @@ export const setupChatPageTests = () => {
     mockCancelAnthropicOAuthLogin.mockResolvedValue(undefined);
     mockGetProjects.mockResolvedValue([]);
     mockGetProjectPanels.mockResolvedValue([]);
+    mockGetProjectSidebar.mockResolvedValue([]);
     mockGetProjectPanelVersions.mockResolvedValue([]);
     mockWatchProject.mockReturnValue(new Promise(() => {}));
     mockGetRunners.mockResolvedValue({

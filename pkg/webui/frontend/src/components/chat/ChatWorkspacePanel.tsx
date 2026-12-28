@@ -57,6 +57,7 @@ interface ChatWorkspacePanelProps {
   gitDiffLoading: boolean;
   /** The panels of the chat's project, which work without its runner. */
   panels: ProjectPanel[];
+  panelItem?: { panelId: string; item: string };
   project?: Project;
   onToggle: () => void;
   onSelectPanel: (id: string) => void;
@@ -96,6 +97,7 @@ const ChatWorkspacePanel = ({
   gitDiffError,
   gitDiffLoading,
   panels,
+  panelItem,
   project,
   onToggle,
   onSelectPanel,
@@ -215,6 +217,7 @@ const ChatWorkspacePanel = ({
             >
               {panel && project ? (
                 <ProjectPanelView
+                  item={panelItem?.panelId === panel.id ? panelItem.item : undefined}
                   key={panel.id}
                   onSettings={() => onPanelSettings(panel.id)}
                   panel={panel}

@@ -26,6 +26,7 @@ import KodeletBrand from '../KodeletBrand';
 import Spinner from '../Spinner';
 import ThemePicker from '../ThemePicker';
 import type { ProjectDialogRequest } from './ProjectDialogs';
+import { type ProjectSectionsProps, ProjectSidebarSections } from './ProjectSidebarSections';
 
 const DEFAULT_VISIBLE_CONVERSATIONS_PER_GROUP = 10;
 const VISIBLE_CONVERSATIONS_STEP = 10;
@@ -55,6 +56,7 @@ interface ChatSidebarProps {
   /** Starts a new chat in a project or folder. */
   onNewChatWith: (seed: ChatContextSeed) => void;
   onProjectDialog: (request: ProjectDialogRequest) => void;
+  onSelectPanel?: ProjectSectionsProps['onSelectPanel'];
   /** Present while there are older chats outside the sidebar's current window. */
   onLoadOlderChats?: () => void;
   /** Lists a project's chats that are too old for the recent list. */
@@ -677,6 +679,7 @@ const ChatSidebar: React.FC<ChatSidebarProps> = ({
   onDeleteConversation,
   onNewChatWith,
   onProjectDialog,
+  onSelectPanel,
   onLoadOlderChats,
   onLoadOlderProjectChats,
   searchActive = false,
@@ -1071,6 +1074,9 @@ const ChatSidebar: React.FC<ChatSidebarProps> = ({
 
         {isExpanded ? (
           <div className="conversation-group-list">
+            {group.project && onSelectPanel ? (
+              <ProjectSidebarSections projectId={group.project.id} onSelectPanel={onSelectPanel} />
+            ) : null}
             {group.project && total === 0 ? (
               <p className="conversation-group-empty">No chats yet.</p>
             ) : null}

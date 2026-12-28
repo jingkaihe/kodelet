@@ -797,6 +797,10 @@ A panel is a web page that shows and changes the project's data, such as a board
 
 Panels appear as icons beside every chat in the project, and each can open on a page of its own. A panel's settings rename, reorder or delete it, or bring back an earlier version.
 
+Some templates also add a list, such as **Open tasks**, under the project in the sidebar. Click an item to open that panel. The list and the panel keep working with the runner offline.
+
+Runner extensions can add [tool cards and composer buttons](extension-design.md#tool-cards-and-composer-buttons). Expand a completed tool call to see its saved card, or choose **Tool output** beneath it for the ordinary result. A button above the composer runs a slash command on the current runner, without sending your draft or attachments. Hover for the command name. These buttons are unavailable when the runner is offline.
+
 Panels run in a sandbox, without access to your account, chats or files. If one needs a website, for example to load a chart library, Kodelet asks you first: allow a site only if you would let it see the project's data. The sandbox cannot guarantee that a hostile panel never sends project data out, so do not keep passwords or other secrets there.
 
 ### Database Management

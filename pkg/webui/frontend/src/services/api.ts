@@ -31,6 +31,7 @@ import type {
   ProjectPanel,
   ProjectPanelVersion,
   ProjectSettings,
+  ProjectSidebarSection,
   ProjectUndoResult,
   RealtimeCapabilities,
   RealtimeEvent,
@@ -399,6 +400,13 @@ class ApiService {
       this.url('projects', projectId, 'panels')
     );
     return response.panels;
+  }
+
+  async getProjectSidebar(projectId: string): Promise<ProjectSidebarSection[]> {
+    const response = await this.request<{ sections: ProjectSidebarSection[] }>(
+      this.url('projects', projectId, 'sidebar')
+    );
+    return response.sections;
   }
 
   /** Publishes an HTML file as a new panel. */

@@ -1,5 +1,6 @@
 import type React from 'react';
 import type { ExtensionToolMetadata, ToolRenderProps } from '../../types';
+import ExtensionToolCard from './ExtensionToolCard';
 import {
   formatReferenceDuration,
   getExtensionToolPresentation,
@@ -14,7 +15,33 @@ import TaskRunRenderer, { getTaskRunSnapshot } from './TaskRunRenderer';
 const getDisplayName = (toolName: string, meta: ExtensionToolMetadata): string =>
   meta.toolName || toolName;
 
-const ExtensionToolRenderer: React.FC<ToolRenderProps> = ({ toolResult, toolInput, isPartial }) => {
+const ExtensionToolRenderer: React.FC<ToolRenderProps> = (props) => {
+  const { toolResult, isPartial } = props;
+  const meta = toolResult.metadata as ExtensionToolMetadata | undefined;
+  const html = meta?.cardHtml;
+  if (
+    isPartial ||
+    typeof html !== 'string' ||
+    !html.trim() ||
+    new TextEncoder().encode(html).length > 64 * 1024
+  ) {
+    return <ExtensionOutput {...props} />;
+  }
+  return (
+    <div className="quiet-tool-detail">
+      {!toolResult.success && toolResult.error ? (
+        <ReferenceToolNote text={toolResult.error} />
+      ) : null}
+      <ExtensionToolCard html={html} result={toolResult} />
+      <details className="mt-1 text-xs">
+        <summary className="cursor-pointer text-[var(--kodelet-muted)]">Tool output</summary>
+        <ExtensionOutput {...props} />
+      </details>
+    </div>
+  );
+};
+
+const ExtensionOutput: React.FC<ToolRenderProps> = ({ toolResult, toolInput, isPartial }) => {
   const meta = toolResult.metadata as ExtensionToolMetadata;
   if (!meta) return null;
 

@@ -17,6 +17,7 @@ import {
   mockGetConversations,
   mockGetPanelTemplates,
   mockGetProjectPanels,
+  mockGetProjectSidebar,
   mockGetProjects,
   mockGetRunners,
   mockSetConversationProject,
@@ -108,6 +109,37 @@ describe('ChatPage projects', () => {
     expect(screen.queryByTestId('workspace-tools-terminal-tab')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Settings for Task board' }));
     expect(screen.getByRole('dialog', { name: 'Panel settings' })).toBeVisible();
+  });
+
+  it('opens the selected sidebar item in the matching project even without the runner', async () => {
+    const [panel] = sampleProjectPanels;
+    mockGetProjectPanels.mockResolvedValue([panel]);
+    mockGetProjectSidebar.mockImplementation(async (id) =>
+      id === 'webshop'
+        ? [
+            {
+              panelId: panel.id,
+              panelName: panel.name,
+              title: 'Open tasks',
+              collection: 'tasks',
+              rows: [
+                { id: 'one/a&b', label: 'Review the order' },
+                { id: 'two', label: 'Ship the order' },
+              ],
+            },
+          ]
+        : []
+    );
+    await openSavedChat();
+    const link = await screen.findByRole('link', { name: 'Review the order' });
+    expect(link).toHaveAttribute('href', `/projects/webshop/panels/${panel.name}?item=one%2Fa%26b`);
+    fireEvent.click(link);
+    const panelLink = await screen.findByRole('link', { name: 'Open Task board on its own page' });
+    expect(panelLink.getAttribute('href')).toBe(link.getAttribute('href'));
+    const previous = document.querySelector('iframe');
+    fireEvent.click(screen.getByRole('link', { name: 'Ship the order' }));
+    expect(document.querySelector('iframe')).not.toBe(previous);
+    expect(panelLink).toHaveAttribute('href', `/projects/webshop/panels/${panel.name}?item=two`);
   });
 
   it('adds a panel from the chat and opens it', async () => {

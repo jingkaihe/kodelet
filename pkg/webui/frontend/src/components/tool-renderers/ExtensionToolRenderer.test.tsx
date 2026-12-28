@@ -9,6 +9,61 @@ const renderExtension = (metadata: ExtensionToolMetadata, error?: string) => {
 };
 
 describe('ExtensionToolRenderer', () => {
+  it('isolates a card, passes result data literally, and keeps the ordinary output accessible', () => {
+    const attack = '</script><img src=x onerror=alert(1)>';
+    const { container } = renderExtension({
+      toolName: 'weather',
+      output: 'Sunny',
+      data: { city: attack },
+      cardHtml: '<p>Forecast</p>',
+    });
+    const frame = screen.getByTitle('extension_tool result') as HTMLIFrameElement;
+    expect(frame.getAttribute('sandbox')).toBe('allow-scripts');
+    expect(frame.getAttribute('referrerpolicy')).toBe('no-referrer');
+    expect(frame.srcdoc).toContain("default-src 'none'");
+    expect(frame.srcdoc).toContain("form-action 'none'");
+    expect(frame.srcdoc).not.toContain(attack);
+    const doc = new DOMParser().parseFromString(frame.srcdoc, 'text/html');
+    expect(JSON.parse(doc.getElementById('card-data')?.textContent ?? '').result).toEqual({
+      tool: 'weather',
+      success: true,
+      output: 'Sunny',
+      data: { city: attack },
+    });
+    expect(container.querySelector('details')).toHaveTextContent('Sunny');
+    expect(container.querySelector('img')).toBeNull();
+    const data = { kodelet: 'card-size', height: 100000 };
+    act(() => window.dispatchEvent(new MessageEvent('message', { source: window, data })));
+    expect(frame.height).toBe('160');
+    act(() =>
+      window.dispatchEvent(new MessageEvent('message', { source: frame.contentWindow, data }))
+    );
+    expect(frame.height).toBe('480');
+    fireEvent.load(frame);
+    fireEvent.load(frame);
+    expect(screen.getByRole('alert')).toHaveTextContent('another page');
+    expect(container.querySelector('iframe')).toBeNull();
+  });
+
+  it('stays on the normal renderer for incomplete and oversized cards', () => {
+    const toolResult = {
+      toolName: 'weather',
+      success: true,
+      metadata: { output: 'Pending', cardHtml: '<p>Card</p>' },
+    };
+    const { container, rerender } = render(
+      <ExtensionToolRenderer toolResult={toolResult} isPartial />
+    );
+    expect(container.querySelector('iframe')).toBeNull();
+    rerender(
+      <ExtensionToolRenderer
+        toolResult={{ ...toolResult, metadata: { output: 'Done', cardHtml: '🌳'.repeat(16385) } }}
+      />
+    );
+    expect(container.querySelector('iframe')).toBeNull();
+    expect(container).toHaveTextContent('Done');
+  });
+
   it('renders markdown without exposing the summary, internal IDs or raw output', () => {
     const { container } = renderExtension({
       toolName: 'send_instruction',

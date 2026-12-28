@@ -780,6 +780,38 @@ describe('ChatPage composer, attachments, and slash commands', () => {
     if (state === 'running') await waitFor(() => expect(textarea).toHaveFocus());
   });
 
+  it('sends a discovered button as its own command, never the draft or images', async () => {
+    mockGetSlashCommands.mockResolvedValue({
+      commands: [
+        {
+          name: 'review',
+          description: 'Check the diff',
+          button: { title: 'Review', icon: 'check' },
+        },
+        { name: 'about', description: 'Local', button: { title: 'Local action' } },
+        { name: 'review --all', description: 'Arguments', button: { title: 'With arguments' } },
+      ],
+    });
+    captureSubmittedStreams();
+    stubImageFileReader('data:image/png;base64,aGVsbG8=');
+    await renderChatWithRunner();
+    const editor = screen.getByTestId('composer-textarea');
+    fireEvent.change(editor, { target: { value: 'An unsent draft' } });
+    fireEvent.change(screen.getByTestId('composer-image-input'), {
+      target: { files: [new File(['image'], 'diagram.png', { type: 'image/png' })] },
+    });
+    await screen.findByRole('button', { name: 'Remove diagram.png' });
+    expect(screen.queryByText('Local action')).toBeNull();
+    expect(screen.queryByText('With arguments')).toBeNull();
+    fireEvent.click(await screen.findByRole('button', { name: 'Review' }));
+    await waitFor(() => expect(mockStreamChat).toHaveBeenCalledTimes(1));
+    const request = mockStreamChat.mock.calls[0][0];
+    expect(request.message).toBe('/review');
+    expect(JSON.stringify(request)).not.toContain('image');
+    expect(editor).toHaveValue('An unsent draft');
+    expect(screen.getByRole('button', { name: 'Remove diagram.png' })).toBeVisible();
+  });
+
   it('suggests and inserts slash commands in the composer', async () => {
     await renderChatWithRunner();
 
