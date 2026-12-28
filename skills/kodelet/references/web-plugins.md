@@ -155,6 +155,5 @@ kodelet web-plugin list --server "$KODELET_SERVER"
 ## Read the code on GitHub
 
 - [TypeScript SDK source](https://github.com/jingkaihe/kodelet/tree/main/sdk/typescript/src) — start with the [browser client and sessions](https://github.com/jingkaihe/kodelet/blob/main/sdk/typescript/src/web/client.ts) or the [Node service API](https://github.com/jingkaihe/kodelet/blob/main/sdk/typescript/src/service.ts).
-- [Token budget](https://github.com/jingkaihe/kodelet/blob/main/docs/web-plugins/token-budget/index.js) — a single-file composer footer that keeps the native controls.
 - [Orbit](https://github.com/jingkaihe/kodelet/tree/main/docs/web-plugins/orbit) — follow a bot edit from the [chat UI](https://github.com/jingkaihe/kodelet/blob/main/docs/web-plugins/orbit/index.jsx) to the [SQLite service](https://github.com/jingkaihe/kodelet/blob/main/docs/web-plugins/orbit/server.ts).
 - [Plugin API](https://github.com/jingkaihe/kodelet/blob/main/pkg/webui/frontend/src/plugins/api.ts) — check the slot and theme types alongside the [Forest example](#make-a-selectable-theme).
