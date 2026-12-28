@@ -264,4 +264,4 @@ code_mode: on # off (default), on, or only
 - Scripts can call only tools the agent is already allowed to use, and hooks still apply. A run whose tool allowlist leaves out `code_execute` runs with code mode off and uses its allowed tools directly.
 - `only` disables provider-native web search. If an extension's `agent.init` tool list removes `code_execute` for a turn, `only` still hides script-callable tools and warns if no tools remain visible.
 - Override the mode for one run with `kodelet run --code-mode off|on|only` (also `kodelet acp`), the SDK `codeMode` session option, or `code_mode` in an extension-registered profile.
-- Both the daemon and the runner must support code mode. Limits and behavior are described in the manual's "Tool calls as code" section.
+- Upgrade the daemon and runners together: with mismatched versions, code mode is off and the agent calls its tools directly. Limits and behavior are described in the manual's "Tool calls as code" section.

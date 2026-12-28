@@ -2038,7 +2038,7 @@ code_mode: on
 | `on` | Adds the `code_execute` tool alongside ordinary tools. |
 | `only` | Uses scripts for all tools except those the model must call directly, such as `skill` and `clock_sleep`. |
 
-Scripts run in a sandbox and can use only the tools the agent is already allowed to use; existing permissions and hooks still apply. A session whose tool allowlist leaves out `code_execute`, such as a narrowly scoped subagent profile, runs with code mode off and uses its allowed tools directly. In `only` mode, provider-native web search is unavailable; use `on` if you need it. Both the daemon and the runner must support code mode.
+Scripts run in a sandbox and can use only the tools the agent is already allowed to use; existing permissions and hooks still apply. A session whose tool allowlist leaves out `code_execute`, such as a narrowly scoped subagent profile, runs with code mode off and uses its allowed tools directly. In `only` mode, provider-native web search is unavailable; use `on` if you need it. Upgrade the daemon and runners together: with mismatched versions, code mode is off and the agent calls its tools directly.
 
 To choose a mode for a single run, pass `--code-mode off|on|only` to `kodelet run` or `kodelet acp`, set `codeMode` in SDK session options, or set `code_mode` in an extension-registered profile.
 
