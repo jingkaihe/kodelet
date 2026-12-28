@@ -183,7 +183,7 @@ func TestRemoteEnvironmentDeferredReload(t *testing.T) {
 				Capabilities: runnerpayload.EnvironmentCapabilities{EnvironmentReload: true},
 				Tools:        []runnerpayload.ToolDefinition{{Name: "old_tool"}},
 			}}}
-			environment := NewControlPlaneEnvironment(NewRemoteEnvironment(controller, "runner", WithRemoteRunIDGenerator(func() (string, error) { return "run", nil })))
+			environment := NewControlPlaneEnvironment(NewRemoteEnvironment(controller, "runner", WithRemoteRunIDGenerator(func() (string, error) { return "run", nil })), ControlPlaneOptions{})
 			manifest, err := environment.Open(t.Context(), RunSpec{ConversationID: "conversation"})
 			require.NoError(t, err)
 			require.True(t, controller.openParams.EnvironmentReload)
@@ -283,60 +283,20 @@ func TestRemoteEnvironmentDeferredReload(t *testing.T) {
 	}
 }
 
-func TestRemoteCodeExecutionCapabilityAndHostAuthorization(t *testing.T) {
-	for _, supported := range []bool{false, true} {
-		t.Run(map[bool]string{false: "old runner", true: "supported"}[supported], func(t *testing.T) {
-			controller := &fakeRemoteController{manifest: runnerpayload.Manifest{
-				ProtocolVersion: protocol.Version, RunnerID: "runner", RunID: "run", Digest: "manifest-digest",
-				Generation: 1, WorkingDirectory: "/runner/workspace",
-				Capabilities: runnerpayload.EnvironmentCapabilities{CodeExecution: supported},
-				Config:       runnerpayload.EnvironmentConfig{CodeMode: "only"},
-				Tools: []runnerpayload.ToolDefinition{
-					{Name: "code_execute", Placement: "environment"},
-					{Name: "lookup", Placement: "environment", Group: "mcp/test", OutputSchema: map[string]any{"type": "object"}},
-					{Name: "skill", Placement: "environment", ModelOnly: true},
-					{Name: "summarized", Placement: "environment", Short: "Do one thing."},
-				},
-			}}
-			environment := NewRemoteEnvironment(controller, "runner", WithRemoteRunIDGenerator(func() (string, error) { return "run", nil }))
-			manifest, err := environment.Open(t.Context(), RunSpec{ConversationID: "conversation"})
-			if !supported {
-				require.ErrorContains(t, err, "code_mode only requires a runner with code execution support")
-				assert.False(t, environment.IsOpen())
-				assert.Equal(t, protocol.RunStatusFailed, controller.closedStatus)
-				return
-			}
-			require.NoError(t, err)
-			t.Cleanup(func() { require.NoError(t, environment.Close(t.Context())) })
-			assert.True(t, controller.openParams.CodeExecution, "daemon must negotiate support")
-			_, found := manifest.ToolDefinition("code_execute")
-			assert.Equal(t, supported, found)
-			lookup, found := manifest.ToolDefinition("lookup")
-			require.True(t, found)
-			assert.Equal(t, "mcp/test", lookup.Group)
-			assert.Equal(t, "mcp/test", lookup.Tool.(tooltypes.ToolGroupProvider).ToolGroup())
-			assert.Equal(t, map[string]any{"type": "object"}, tooltypes.OutputSchemaForTool(lookup.Tool))
-			assert.False(t, lookup.ModelOnly)
-			skill, found := manifest.ToolDefinition("skill")
-			require.True(t, found)
-			assert.True(t, skill.ModelOnly)
-			assert.True(t, tooltypes.IsModelOnly(skill.Tool), "the proxy keeps the model-only trait")
-			summarized, found := manifest.ToolDefinition("summarized")
-			require.True(t, found)
-			assert.Equal(t, "Do one thing.", summarized.Short)
-			assert.Equal(t, "Do one thing.", tooltypes.ShortForTool(summarized.Tool))
-			assert.Equal(t, "only", manifest.Config.CodeMode)
-			request := ToolRequest{Name: "code_execute", Input: `{"code":"return 1"}`, ToolCallID: "parent"}
-			_, err = environment.ExecuteTool(t.Context(), request, nil)
-			require.Error(t, err, "missing host authorization must fail closed")
-			request.CallableTools = new([]string{})
-			_, err = environment.ExecuteTool(t.Context(), request, nil)
-			require.NoError(t, err)
-			require.NotNil(t, controller.toolParams.CallableTools)
-			assert.Empty(t, *controller.toolParams.CallableTools)
-			assert.Equal(t, "manifest-digest", controller.toolParams.ManifestDigest)
-		})
-	}
+func TestRemoteEnvironmentKeepsToolTraits(t *testing.T) {
+	controller := &fakeRemoteController{manifest: runnerpayload.Manifest{RunID: "run", Tools: []runnerpayload.ToolDefinition{
+		{Name: "lookup", Group: "mcp/test", Short: "Do one thing.", OutputSchema: map[string]any{"type": "object"}},
+		{Name: "skill", ModelOnly: true},
+	}}}
+	manifest, err := NewRemoteEnvironment(controller, "runner").Open(t.Context(), RunSpec{ConversationID: "conversation"})
+	require.NoError(t, err)
+	lookup, _ := manifest.ToolDefinition("lookup")
+	assert.Equal(t, "mcp/test", lookup.Tool.(tooltypes.ToolGroupProvider).ToolGroup())
+	assert.Equal(t, "Do one thing.", tooltypes.ShortForTool(lookup.Tool))
+	assert.Equal(t, map[string]any{"type": "object"}, tooltypes.OutputSchemaForTool(lookup.Tool))
+	assert.False(t, lookup.ModelOnly)
+	skill, _ := manifest.ToolDefinition("skill")
+	assert.True(t, tooltypes.IsModelOnly(skill.Tool), "the proxy keeps the model-only trait")
 }
 
 func TestRemoteEnvironmentSendsResolvedProfile(t *testing.T) {
@@ -432,7 +392,7 @@ func TestRemoteEnvironmentAgentInitTurnPermissions(t *testing.T) {
 		Capabilities: runnerpayload.EnvironmentCapabilities{CodeExecution: true, EnvironmentReload: true},
 		Tools:        []runnerpayload.ToolDefinition{{Name: "clock_now"}, {Name: "code_execute"}},
 	}}
-	environment := NewControlPlaneEnvironment(NewRemoteEnvironment(controller, "runner"))
+	environment := NewControlPlaneEnvironment(NewRemoteEnvironment(controller, "runner"), ControlPlaneOptions{})
 	manifest, err := environment.Open(t.Context(), RunSpec{
 		ConversationID: "saved",
 		Config: llmtypes.Config{ExecutionOptions: &llmtypes.ExecutionOptions{
@@ -464,16 +424,10 @@ func TestRemoteEnvironmentAgentInitTurnPermissions(t *testing.T) {
 		assert.Empty(t, controller.toolParams.Name)
 		assert.False(t, environment.HasPendingReload())
 	}
-	initTurn(runnerpayload.LifecycleDispatchResult{ToolsModified: true, AllowedTools: []string{"code_execute"}})
-	request := ToolRequest{Name: "code_execute", Input: `{}`, CallableTools: new([]string{"clock_now"})}
-	_, err = environment.ExecuteTool(t.Context(), request, nil)
-	require.NoError(t, err)
-	assert.Equal(t, new([]string{}), controller.toolParams.CallableTools)
-
 	initTurn(runnerpayload.LifecycleDispatchResult{})
-	_, err = environment.ExecuteTool(t.Context(), request, nil)
+	_, err = environment.ExecuteTool(t.Context(), ToolRequest{Name: "clock_now", Input: "{}"}, nil)
 	require.NoError(t, err)
-	assert.Equal(t, new([]string{"clock_now"}), controller.toolParams.CallableTools)
+	assert.Equal(t, "clock_now", controller.toolParams.Name)
 }
 
 func TestRemoteEnvironmentProxiesPinnedRunnerContract(t *testing.T) {
@@ -527,7 +481,7 @@ func TestRemoteEnvironmentProxiesPinnedRunnerContract(t *testing.T) {
 		WithRemoteRunIDGenerator(func() (string, error) {
 			return "run-1", nil
 		}),
-	))
+	), ControlPlaneOptions{})
 	manifest, err := environment.Open(t.Context(), RunSpec{
 		ConversationID:           "conversation-1",
 		Reload:                   true,
@@ -709,7 +663,7 @@ func TestRemoteEnvironmentRefreshesTurnEndSubscriptionOnReload(t *testing.T) {
 		RunID: "run", WorkingDirectory: "/workspace", EnvironmentRevision: 1,
 		TurnEndSubscribed: new(false), Capabilities: runnerpayload.EnvironmentCapabilities{EnvironmentReload: true},
 	}}}
-	environment := NewControlPlaneEnvironment(NewRemoteEnvironment(controller, "runner", WithRemoteRunIDGenerator(func() (string, error) { return "run", nil })))
+	environment := NewControlPlaneEnvironment(NewRemoteEnvironment(controller, "runner", WithRemoteRunIDGenerator(func() (string, error) { return "run", nil })), ControlPlaneOptions{})
 	_, err := environment.Open(t.Context(), RunSpec{ConversationID: "conversation"})
 	require.NoError(t, err)
 	for _, subscribed := range []bool{true, false} {

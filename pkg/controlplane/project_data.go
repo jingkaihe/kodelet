@@ -12,7 +12,6 @@ import (
 	"sync"
 
 	"github.com/gorilla/mux"
-	"github.com/jingkaihe/kodelet/pkg/agentenv"
 	"github.com/jingkaihe/kodelet/pkg/logger"
 	"github.com/jingkaihe/kodelet/pkg/projects"
 	"github.com/jingkaihe/kodelet/pkg/runner/protocol"
@@ -176,18 +175,16 @@ func (s *Server) answerProjectTool(ctx context.Context, tool runnerregistry.Acti
 	return tooltypes.ProjectReply{Result: payload}, nil
 }
 
-// projectToolServices lets the data tools of one conversation run in the
-// daemon. As for a runner, the call decides the tool, project and author.
-func (s *Server) projectToolServices(conversationID string, grant *protocol.ProjectGrant) agentenv.ToolServices {
-	return func(ctx context.Context, toolName string) context.Context {
-		if grant == nil || s.projects == nil {
-			return tooltypes.ContextWithProjectCaller(ctx, nil)
-		}
-		tool := runnerregistry.ActiveTool{Name: toolName, ConversationID: conversationID, Project: grant}
-		return tooltypes.ContextWithProjectCaller(ctx, func(ctx context.Context, input json.RawMessage) (tooltypes.ProjectReply, error) {
-			return s.answerProjectTool(ctx, tool, input)
-		})
+// contextWithProjectTool lets a data tool run in the daemon. As for a runner, the
+// call decides the tool, project and author.
+func (s *Server) contextWithProjectTool(ctx context.Context, toolName, conversationID string, grant *protocol.ProjectGrant) context.Context {
+	if grant == nil || s.projects == nil {
+		return tooltypes.ContextWithProjectCaller(ctx, nil)
 	}
+	tool := runnerregistry.ActiveTool{Name: toolName, ConversationID: conversationID, Project: grant}
+	return tooltypes.ContextWithProjectCaller(ctx, func(ctx context.Context, input json.RawMessage) (tooltypes.ProjectReply, error) {
+		return s.answerProjectTool(ctx, tool, input)
+	})
 }
 
 func (s *Server) callProjectTool(ctx context.Context, tool runnerregistry.ActiveTool, input json.RawMessage) (any, error) {

@@ -69,55 +69,21 @@ func TestServiceToolExecutionMetrics(t *testing.T) {
 	} {
 		t.Run(test.outcome, func(t *testing.T) {
 			collect := telemetrytest.NewMetricsRecorder(t)
-			environment := &codeTestEnvironment{execute: func(
-				ctx context.Context,
-				request agentenv.ToolRequest,
-				_ agentenv.ToolUpdateSink,
-			) (agentenv.ToolExecution, error) {
+			service, _, params := newToolService(t, func(ctx context.Context, request agentenv.ToolRequest, _ agentenv.ToolUpdateSink) (agentenv.ToolExecution, error) {
 				assert.False(t, trace.SpanFromContext(ctx).IsRecording())
-				result := tooltypes.BaseToolResult{
-					Result: "private result",
-					Error:  test.toolError,
-				}
+				result := tooltypes.BaseToolResult{Result: "private result", Error: test.toolError}
 				structured := result.StructuredData()
 				structured.ToolName = request.Name
 				return agentenv.ToolExecution{
-					Input:            request.Input,
-					Result:           result,
-					StructuredResult: structured,
-					FailureKind:      test.failureKind,
+					Input: request.Input, Result: result, StructuredResult: structured, FailureKind: test.failureKind,
 				}, test.err
-			}}
-			service, run, peer, params := newCodeService(t, environment)
-			var metrics *runnerpayload.ToolExecutionMetrics
-			if test.nested {
-				authority, err := service.codeExecutionContext(t.Context(), run, params)
-				require.NoError(t, err)
-				_, err = authority.Call(
-					t.Context(), "test_tool", `{"private":"input"}`, "private-child-id", nil,
-				)
-				assert.Equal(t, test.outcome != "success", err != nil)
-				require.Equal(t, []string{
-					protocol.MethodToolChildBegin,
-					protocol.MethodToolChildEnd,
-				}, peer.calls)
-				assert.NotContains(t, string(mustJSON(t, peer.callParams[0])), `"metrics"`)
-				var completion runnerpayload.ToolChildParams
-				require.NoError(t, json.Unmarshal(mustJSON(t, peer.callParams[1]), &completion))
-				metrics = completion.Metrics
-			} else {
-				result, err := service.executeTool(t.Context(), runnerpayload.ToolExecuteParams{
-					RunID:      run.id,
-					Name:       "test_tool",
-					ToolCallID: "private-tool-id",
-					Input:      json.RawMessage(`{"private":"input"}`),
-				})
-				assert.Equal(t, test.err, err)
-				var completion runnerpayload.ToolExecuteResult
-				require.NoError(t, json.Unmarshal(mustJSON(t, result), &completion))
-				metrics = completion.Metrics
-			}
-
+			})
+			params.Script = test.nested
+			result, err := service.executeTool(t.Context(), params)
+			assert.Equal(t, test.err, err)
+			var completion runnerpayload.ToolExecuteResult
+			require.NoError(t, json.Unmarshal(mustJSON(t, result), &completion))
+			metrics := completion.Metrics
 			require.NotNil(t, metrics)
 			assert.Equal(t, test.outcome, metrics.Outcome)
 			assert.Positive(t, metrics.DurationNS)
@@ -127,18 +93,9 @@ func TestServiceToolExecutionMetrics(t *testing.T) {
 }
 
 func TestToolExecutionRPCErrorCarriesMetrics(t *testing.T) {
-	environment := &codeTestEnvironment{execute: func(
-		context.Context, agentenv.ToolRequest, agentenv.ToolUpdateSink,
-	) (agentenv.ToolExecution, error) {
+	service, _, params := newToolService(t, func(context.Context, agentenv.ToolRequest, agentenv.ToolUpdateSink) (agentenv.ToolExecution, error) {
 		return agentenv.ToolExecution{}, context.DeadlineExceeded
-	}}
-	service, run, _, _ := newCodeService(t, environment)
-	params := runnerpayload.ToolExecuteParams{
-		RunID:      run.id,
-		Name:       "test_tool",
-		ToolCallID: "tool-call",
-		Input:      json.RawMessage(`{"private":"input"}`),
-	}
+	})
 	result, rpcErr := service.HandleRequest(t.Context(), protocol.MethodToolExecute, mustJSON(t, params))
 	assert.Nil(t, result)
 	require.NotNil(t, rpcErr)
@@ -615,7 +572,7 @@ func TestServiceReloadRunKeepsIdentityAndRefreshesOnlyItsEnvironment(t *testing.
 	assert.Same(t, provider.instances[0], run.instance)
 	assert.False(t, provider.instances[0].closed)
 	for _, revision := range []int64{0, 1} {
-		_, _, _, err := service.beginRunOperation(t.Context(), "one", revision, false)
+		_, _, _, err := service.beginRunOperation(t.Context(), "one", revision)
 		require.ErrorContains(t, err, "revision is stale")
 	}
 	_, err := service.executeShortcut(t.Context(), runnerpayload.ShortcutExecuteParams{RunID: "one", EnvironmentRevision: 1})
@@ -664,14 +621,14 @@ func TestServiceReloadRunRefusalsPreserveEnvironment(t *testing.T) {
 			assert.True(t, previous.IsOpen())
 			assert.Equal(t, int64(1), run.manifest.EnvironmentRevision)
 			assert.NoError(t, run.ctx.Err())
-			_, _, finish, err := service.beginRunOperation(t.Context(), "run", 1, false)
+			_, _, finish, err := service.beginRunOperation(t.Context(), "run", 1)
 			require.NoError(t, err)
 			finish()
 		})
 	}
 }
 
-func TestServiceReloadRunDrainsChildrenAndCancellationWins(t *testing.T) {
+func TestServiceReloadRunDrainsAndCancellationWins(t *testing.T) {
 	for _, cancel := range []bool{false, true} {
 		t.Run(strconv.FormatBool(cancel), func(t *testing.T) {
 			blocked := &blockingOpenEnvironment{started: make(chan struct{})}
@@ -688,7 +645,7 @@ func TestServiceReloadRunDrainsChildrenAndCancellationWins(t *testing.T) {
 			if cancel {
 				service.environmentFactory = func(string, *extensions.Runtime) agentenv.Environment { return blocked }
 			}
-			_, _, finishParent, err := service.beginRunOperation(t.Context(), "run", 1, false)
+			_, _, finish, err := service.beginRunOperation(t.Context(), "run", 1)
 			require.NoError(t, err)
 			done := make(chan error, 1)
 			go func() {
@@ -700,13 +657,10 @@ func TestServiceReloadRunDrainsChildrenAndCancellationWins(t *testing.T) {
 				defer service.mu.Unlock()
 				return run.reloading
 			}, time.Second, time.Millisecond)
-			_, _, _, err = service.beginRunOperation(t.Context(), "run", 1, false)
+			_, _, _, err = service.beginRunOperation(t.Context(), "run", 1)
 			require.ErrorContains(t, err, "reloading")
-			_, _, finishChild, err := service.beginRunOperation(t.Context(), "run", 1, true)
-			require.NoError(t, err)
-			finishParent()
-			assert.True(t, old.IsOpen(), "the admitted child still owns the old environment")
-			finishChild()
+			assert.True(t, old.IsOpen(), "the admitted call still owns the old environment")
+			finish()
 			if cancel {
 				select {
 				case <-blocked.started:

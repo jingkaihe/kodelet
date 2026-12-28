@@ -205,7 +205,7 @@ func TestBashTool_Execute_CodeMode(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
-			ctx := ContextWithCodeExecution(t.Context(), CodeExecutionContext{})
+			ctx := ContextWithScriptCall(t.Context())
 			cwd := t.TempDir()
 			switch test.name {
 			case "start failure":
@@ -245,7 +245,7 @@ func TestBashTool_Execute_CodeMode(t *testing.T) {
 
 func TestBashTool_CodeModeTimeoutNoticeSurvivesTruncation(t *testing.T) {
 	t.Parallel()
-	ctx := ContextWithCodeExecution(t.Context(), CodeExecutionContext{})
+	ctx := ContextWithScriptCall(t.Context())
 	params, err := json.Marshal(BashInput{
 		Command:     "printf '%080000d' 0; sleep 5",
 		Description: "Preserve timeout notice after large output",

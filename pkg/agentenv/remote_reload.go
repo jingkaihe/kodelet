@@ -34,32 +34,20 @@ Call it once after editing these resources, rebuilding compiled extensions first
 
 Your next turn starts with a message reporting the outcome. If reload is refused, the existing resources stay active. If an extension fails to start, fix the reported error and reload again.`
 
-// reloadResourcesTool queues a reload that the provider loop performs between turns.
-type reloadResourcesTool struct {
-	*remoteToolProxy
-	environment *RemoteEnvironment
+// reloadResourcesTool only validates the request. The environment queues it, and
+// the provider loop performs it between turns.
+type reloadResourcesTool struct{ *remoteToolProxy }
+
+func newReloadResourcesTool() reloadResourcesTool {
+	return reloadResourcesTool{newRemoteToolProxy(runnerpayload.ToolDefinition{
+		Name:        ReloadResourcesToolName,
+		Description: reloadResourcesDescription,
+		InputSchema: map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false},
+		ModelOnly:   true,
+	})}
 }
 
-func newReloadResourcesTool(environment *RemoteEnvironment) *reloadResourcesTool {
-	return &reloadResourcesTool{
-		environment: environment,
-		remoteToolProxy: newRemoteToolProxy(runnerpayload.ToolDefinition{
-			Name:        ReloadResourcesToolName,
-			Description: reloadResourcesDescription,
-			InputSchema: map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false},
-			ModelOnly:   true,
-		}),
-	}
-}
-
-// Available reports whether the runner can replace its resources during a run.
-func (t *reloadResourcesTool) Available() bool {
-	t.environment.mu.RLock()
-	defer t.environment.mu.RUnlock()
-	return t.environment.wireManifest.Capabilities.EnvironmentReload
-}
-
-func (*reloadResourcesTool) ValidateInput(_ tooltypes.State, parameters string) error {
+func (reloadResourcesTool) ValidateInput(_ tooltypes.State, parameters string) error {
 	var input map[string]json.RawMessage
 	if json.Unmarshal([]byte(parameters), &input) != nil || input == nil || len(input) != 0 {
 		return errors.New("reload_resources expects an empty object")
@@ -67,16 +55,15 @@ func (*reloadResourcesTool) ValidateInput(_ tooltypes.State, parameters string) 
 	return nil
 }
 
-func (*reloadResourcesTool) Execute(context.Context, tooltypes.State, string) tooltypes.ToolResult {
+func (reloadResourcesTool) Execute(context.Context, tooltypes.State, string) tooltypes.ToolResult {
 	return tooltypes.BaseToolResult{
 		Result: "Reload requested. The current tool batch will finish before resources are replaced; the next message will report the outcome.",
 	}
 }
 
-// Commit queues the reload once the old environment's hooks have accepted the
-// call. It must never wait for the reload from inside a tool batch.
-func (t *reloadResourcesTool) Commit(ctx context.Context) error {
-	e := t.environment
+// queueReload runs once the old environment's hooks have accepted the call. It
+// must never wait for the reload from inside a tool batch.
+func (e *RemoteEnvironment) queueReload(ctx context.Context) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if err := ctx.Err(); err != nil {

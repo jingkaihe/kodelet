@@ -63,8 +63,8 @@ type EnvironmentConfig struct {
 // EnvironmentCapabilities advertises optional runner behavior.
 type EnvironmentCapabilities struct {
 	EnvironmentReload  bool `json:"environmentReload,omitempty"`
-	CodeExecution      bool `json:"codeExecution,omitempty"`
-	ScriptToolCalls    bool `json:"scriptToolCalls,omitempty"`
+	CodeExecution      bool `json:"codeExecution,omitempty"`   // Older runners ran scripts themselves.
+	ScriptToolCalls    bool `json:"scriptToolCalls,omitempty"` // Code mode is on, and this runner answers scripts.
 	ToolUpdates        bool `json:"toolUpdates"`
 	InteractiveUI      bool `json:"interactiveUI"`
 	PersistentWidgets  bool `json:"persistentWidgets"`
@@ -128,7 +128,6 @@ func ComputeManifestDigest(manifest Manifest) (string, error) {
 	// Reload is negotiated per run, so it must not split the digest of
 	// identical resources between idle probes and reload-capable runs.
 	manifest.Capabilities.EnvironmentReload = false
-	manifest.Capabilities.ScriptToolCalls = false
 	manifest.Digest = ""
 	manifest.ExtensionGeneration = 0
 	// Display-only metadata must not change execution or discovery identity.
@@ -256,21 +255,9 @@ type ToolExecuteParams struct {
 	Name                string          `json:"name"`
 	Input               json.RawMessage `json:"input"`
 	WantUpdates         bool            `json:"wantUpdates,omitempty"`
-	// CallableTools and ManifestDigest are host-owned, not model input.
-	CallableTools  *[]string `json:"callableTools,omitempty"`
-	ManifestDigest string    `json:"manifestDigest,omitempty"`
-	// Script marks a call from a script in the daemon. The result has a Script reply.
+	// Script marks a call from a script. The result keeps machine data and
+	// leaves out what only the model or a transcript needs.
 	Script bool `json:"script,omitempty"`
-}
-
-// ToolChildParams establishes or releases a runner-local child invocation.
-// It carries ownership and optional completion metrics, never tool arguments or result bodies.
-type ToolChildParams struct {
-	RunID            string                `json:"runId"`
-	ParentToolCallID string                `json:"parentToolCallId"`
-	ToolCallID       string                `json:"toolCallId"`
-	Name             string                `json:"name,omitempty"`
-	Metrics          *ToolExecutionMetrics `json:"metrics,omitempty"`
 }
 
 // ToolResult is the serializable authoritative or transient result sent over the runner link.
@@ -295,27 +282,9 @@ type ToolExecuteResult struct {
 	Result   ToolResult            `json:"result"`
 	Modified bool                  `json:"modified,omitempty"`
 	Metrics  *ToolExecutionMetrics `json:"metrics,omitempty"`
-	// Script answers a script's call. Result then has only what the UI shows.
-	Script *ScriptReply `json:"script,omitempty"`
-	// Runner-local failure provenance is host-owned, never inferred from hooks.
-	FailureKind    string `json:"-"`
-	FailureOutcome string `json:"-"`
-}
-
-// ScriptReply is what a script receives from a runner tool, after hooks. The
-// failure fields are the runner's own record and never come from a hook.
-type ScriptReply struct {
-	Data json.RawMessage `json:"data,omitempty"`
-	Text string          `json:"text,omitempty"`
-	// TextInDetails means Text was left out because the display details have it.
-	TextInDetails  bool                       `json:"textInDetails,omitempty"`
-	Truncated      bool                       `json:"truncated,omitempty"`
-	Attachments    []tooltypes.ToolAttachment `json:"attachments,omitempty"`
-	FailureKind    string                     `json:"failureKind,omitempty"`
-	FailureOutcome string                     `json:"failureOutcome,omitempty"`
-	FailureMessage string                     `json:"failureMessage,omitempty"`
-	// DetailsOmitted means the result was too large to send for display as well.
-	DetailsOmitted bool `json:"detailsOmitted,omitempty"`
+	// The runner's own record of a failure, never inferred from hooks.
+	FailureKind    string `json:"failureKind,omitempty"`
+	FailureOutcome string `json:"failureOutcome,omitempty"`
 }
 
 // ConversationForkParams identifies the active runner tool requesting a live fork.
@@ -339,7 +308,7 @@ type ToolUpdateParams struct {
 	Sequence   uint64     `json:"sequence"`
 	Result     ToolResult `json:"result"`
 	Modified   bool       `json:"modified,omitempty"`
-	// Input is the effective input of a script's call, omitted after a hook changed the output.
+	// Input is the effective input of a script's call, empty after a hook changed the output.
 	Input json.RawMessage `json:"input,omitempty"`
 }
 

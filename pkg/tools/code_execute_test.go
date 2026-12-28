@@ -154,7 +154,7 @@ func TestCodeExecutionStoresChildCancellationWithoutExposingInputs(t *testing.T)
 func TestCodeExecuteToolRequiresHostAuthority(t *testing.T) {
 	result := (&CodeExecuteTool{}).Execute(t.Context(), nil, `{"code":"return 1"}`)
 	assert.True(t, result.IsError())
-	assert.Contains(t, result.GetError(), "authorized runner")
+	assert.Contains(t, result.GetError(), "authorized invocation")
 }
 
 func TestCodeExecuteToolDescriptionMatchesLimits(t *testing.T) {

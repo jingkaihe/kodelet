@@ -33,15 +33,18 @@ type CodeExecutionContext struct {
 	ValidateImage func(detail string) error
 }
 
-// MaxCodeDetailBytes bounds the child details one script keeps for display.
-const MaxCodeDetailBytes = 512 << 10
+type (
+	codeExecutionContextKey struct{}
+	scriptCallKey           struct{}
+)
 
-// CodeReplyLimitMessage tells a script that a tool ran but its reply could not be used.
-const CodeReplyLimitMessage = "child reply is not valid JSON or exceeds the 2 MiB limit; the tool will not be retried"
+// ContextWithScriptCall marks a tool call that a script made, for which some
+// tools report failures as ordinary results.
+func ContextWithScriptCall(ctx context.Context) context.Context {
+	return context.WithValue(ctx, scriptCallKey{}, true)
+}
 
-type codeExecutionContextKey struct{}
-
-// ContextWithCodeExecution installs the authorized runner-local child dispatcher.
+// ContextWithCodeExecution installs the authorized child dispatcher.
 func ContextWithCodeExecution(ctx context.Context, execution CodeExecutionContext) context.Context {
 	return context.WithValue(ctx, codeExecutionContextKey{}, execution)
 }
@@ -55,8 +58,6 @@ type CodeToolReply struct {
 	// Host-only, effective display details; never exposed to JavaScript.
 	Input  json.RawMessage                 `json:"-"`
 	Result *tooltypes.StructuredToolResult `json:"-"`
-	// DetailsOmitted means a runner already dropped the details as too large.
-	DetailsOmitted bool `json:"-"`
 }
 
 // CodeToolError preserves known execution outcomes without implying rollback.
@@ -88,7 +89,7 @@ func (e *encodedCodeToolError) Error() string { return e.message }
 
 func (e *encodedCodeToolError) MarshalJSON() ([]byte, error) { return e.encoded, nil }
 
-// CodeExecuteTool runs an async JavaScript function body inside the runner.
+// CodeExecuteTool runs an async JavaScript function body in the daemon.
 type CodeExecuteTool struct{}
 
 type codeExecuteInput struct {
@@ -166,7 +167,7 @@ func (t *CodeExecuteTool) ExecuteStreaming(ctx context.Context, state tooltypes.
 	}
 	authority, ok := ctx.Value(codeExecutionContextKey{}).(CodeExecutionContext)
 	if !ok || authority.Call == nil {
-		return finish(errors.New("code execution requires an authorized runner invocation"))
+		return finish(errors.New("code execution requires an authorized invocation"))
 	}
 	var input codeExecuteInput
 	_ = json.Unmarshal([]byte(parameters), &input)
@@ -204,7 +205,7 @@ func (t *CodeExecuteTool) ExecuteStreaming(ctx context.Context, state tooltypes.
 		display.Data, display.Attachments = nil, nil
 		body, err := json.Marshal(display)
 		size := len(body) + len(reply.Input)
-		if err != nil || reply.DetailsOmitted || detailBytes+size > MaxCodeDetailBytes {
+		if err != nil || detailBytes+size > 512*1024 {
 			entry.DetailsOmitted = true
 			entry.DisplayOutcome = display.EffectiveOutcome()
 			return
@@ -359,7 +360,7 @@ func (t *CodeExecuteTool) ExecuteStreaming(ctx context.Context, state tooltypes.
 		references := reply.Attachments
 		var outputErr error
 		if encodeErr != nil || len(encoded) > codemode.MaxHostResponseBytes {
-			outputErr = errors.New(CodeReplyLimitMessage)
+			outputErr = errors.New("child reply is not valid JSON or exceeds the 2 MiB limit; the tool will not be retried")
 		} else if callErr == nil && len(outputSchemas[request.Name]) > 0 {
 			// Validate only successful replies, from the serialized snapshot rather
 			// than raw reply data. A failure's partial result (ToolError.result, typed

@@ -133,14 +133,9 @@ func (t indexedCodeExecuteTool) RawInputSchema() map[string]any {
 func codeCallableDefinitions(thread llmtypes.Thread, manifest agentenv.Manifest) []agentenv.ToolDefinition {
 	config, allowed := thread.GetConfig(), currentAllowedTools(thread)
 	var callable []agentenv.ToolDefinition
-	// A script on the runner cannot call control-plane tools, and the runner
-	// rejects a set that names them.
-	parent, _ := manifest.ToolDefinition("code_execute")
-	central := parent.Placement == agentenv.ToolPlacementControlPlane
 	for _, definition := range manifest.Tools {
 		// Model-only tools are declared directly and never callable from scripts.
-		if definition.Name != "code_execute" && !definition.ModelOnly &&
-			(central || definition.Placement != agentenv.ToolPlacementControlPlane) && allowed.ToolAllowed(config, definition.Name) {
+		if definition.Name != "code_execute" && !definition.ModelOnly && allowed.ToolAllowed(config, definition.Name) {
 			callable = append(callable, definition)
 		}
 	}

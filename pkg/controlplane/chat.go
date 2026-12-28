@@ -22,7 +22,6 @@ import (
 	runnerpayload "github.com/jingkaihe/kodelet/pkg/runner/protocol/payload"
 	runnerregistry "github.com/jingkaihe/kodelet/pkg/runner/registry"
 	"github.com/jingkaihe/kodelet/pkg/telemetry"
-	"github.com/jingkaihe/kodelet/pkg/tools"
 	convtypes "github.com/jingkaihe/kodelet/pkg/types/conversations"
 	llmtypes "github.com/jingkaihe/kodelet/pkg/types/llm"
 	"github.com/pkg/errors"
@@ -195,7 +194,7 @@ func (r *serverChatRunner) ResolveEnvironment(ctx context.Context, req chat.Chat
 		allowed: r.server.config != nil && r.server.config.BrowserEnabled &&
 			authenticated && principal.HasRole(RoleTerminal) && runner.WorkspaceBrowser,
 	}
-	return agentenv.NewControlPlaneEnvironment(agentenv.NewRemoteEnvironment(
+	remote := agentenv.NewRemoteEnvironment(
 		controller,
 		runnerID,
 		profileOption,
@@ -208,15 +207,15 @@ func (r *serverChatRunner) ResolveEnvironment(ctx context.Context, req chat.Chat
 			}
 			return convtypes.GenerateID(), nil
 		}),
-	),
-		agentenv.WithToolResultFinisher(artifacts.finishResult),
-		agentenv.WithControlPlaneReplacements(tools.ProjectDataTools()...),
-		agentenv.WithDaemonExtensionTools(r.server.daemonExtensionTools(ctx)...),
-		agentenv.WithControlPlaneServices(func(ctx context.Context, toolName string) context.Context {
+	)
+	return agentenv.NewControlPlaneEnvironment(remote, agentenv.ControlPlaneOptions{
+		Extensions:   r.server.daemonExtensionTools(ctx),
+		FinishResult: artifacts.finishResult,
+		Services: func(ctx context.Context, toolName string) context.Context {
 			ctx = extensions.ContextWithRunnerID(ctx, runnerID)
-			return r.server.projectToolServices(conversationID, project)(ctx, toolName)
-		}),
-	), nil
+			return r.server.contextWithProjectTool(ctx, toolName, conversationID, project)
+		},
+	}), nil
 }
 
 // Browser policy is resolved by the server, not by the runner's advertised

@@ -30,10 +30,13 @@ func TestLifecycleFollowUpFieldsAreOptionalAndCompatible(t *testing.T) {
 	assert.Equal(t, result, restored)
 }
 
-func TestTurnEndSubscriptionHintIsOptionalAndDigestNeutral(t *testing.T) {
+func TestSubscriptionHintsAreOptionalAndDigestNeutral(t *testing.T) {
 	legacy := Manifest{}
 	digest, err := ComputeManifestDigest(legacy)
 	require.NoError(t, err)
+	withToolHooks, err := ComputeManifestDigest(Manifest{ToolHooks: &ToolHooks{Subscribed: true}})
+	require.NoError(t, err)
+	assert.Equal(t, digest, withToolHooks)
 	for _, subscribed := range []*bool{nil, new(false), new(true)} {
 		manifest := legacy
 		manifest.TurnEndSubscribed = subscribed
@@ -50,16 +53,6 @@ func TestTurnEndSubscriptionHintIsOptionalAndDigestNeutral(t *testing.T) {
 		assert.Equal(t, digest, actual, "old decoders dropping this hint must still verify the digest")
 		assert.Equal(t, subscribed, restored.TurnEndSubscribed, "hashing must not mutate the manifest")
 	}
-}
-
-func TestScriptSupportIsDigestNeutral(t *testing.T) {
-	digest, err := ComputeManifestDigest(Manifest{})
-	require.NoError(t, err)
-	manifest := Manifest{ToolHooks: &ToolHooks{Subscribed: true}, Capabilities: EnvironmentCapabilities{ScriptToolCalls: true}}
-	actual, err := ComputeManifestDigest(manifest)
-	require.NoError(t, err)
-	assert.Equal(t, digest, actual, "older daemons drop these fields and must still verify the digest")
-	assert.NotNil(t, manifest.ToolHooks, "hashing must not mutate the manifest")
 }
 
 func TestManifestProfilesWireCompatibilityAndDigest(t *testing.T) {

@@ -14,99 +14,35 @@ import (
 	"github.com/pkg/errors"
 )
 
-// conditionalTool is offered only to runs that can support it.
-type conditionalTool interface {
-	Available() bool
-}
-
-// committingTool defers its effect until the call and its hooks have succeeded.
-type committingTool interface {
-	Commit(ctx context.Context) error
-}
-
 // ControlPlaneEnvironment adds tools that run beside central conversation state
-// to a runner's environment. The model sees one list of tools, and ExecuteTool
-// sends each call to the side that owns the tool.
+// to a runner's environment. The model and its scripts see one list of tools,
+// and ExecuteTool sends each call to the side that owns the tool.
 //
-// Scripts run here too when the runner can answer their calls, and otherwise on
-// the runner. Control-plane tools execute without workspace state, so their
-// ValidateInput and Execute methods receive a nil State.
+// Control-plane tools have no workspace, so their ValidateInput and Execute
+// methods receive a nil State.
 type ControlPlaneEnvironment struct {
 	*RemoteEnvironment
-	tools        []tooltypes.Tool
-	replacements []tooltypes.Tool
-	extensions   []tooltypes.Tool
-	finishResult ToolResultFinisher
-	services     ToolServices
+	options ControlPlaneOptions
 
 	pinnedMu sync.RWMutex
 	pinned   Manifest
 }
 
-// ToolResultFinisher completes a script's result with central services, such as
-// loading selected images for the model.
-type ToolResultFinisher func(context.Context, runnerpayload.ToolExecuteResult) runnerpayload.ToolExecuteResult
-
-// ToolServices adds the central services that one control-plane call may use.
-type ToolServices func(ctx context.Context, toolName string) context.Context
-
-// ControlPlaneOption configures a control-plane environment.
-type ControlPlaneOption func(*ControlPlaneEnvironment)
-
-// WithControlPlaneTools adds tools. Their names are reserved, so a runner tool
-// with the same name fails visibly.
-func WithControlPlaneTools(tools ...tooltypes.Tool) ControlPlaneOption {
-	return func(environment *ControlPlaneEnvironment) {
-		environment.tools = append(environment.tools, tools...)
-	}
-}
-
-// WithControlPlaneReplacements runs tools here that the runner also offers. A
-// runner that cannot answer scripts keeps its own, so scripts never lose them.
-func WithControlPlaneReplacements(tools ...tooltypes.Tool) ControlPlaneOption {
-	return func(environment *ControlPlaneEnvironment) {
-		environment.replacements = append(environment.replacements, tools...)
-	}
-}
-
-// WithDaemonExtensionTools adds tools of the daemon's own extensions. They take
-// over the same tool of a runner extension, but never a built-in tool.
-func WithDaemonExtensionTools(tools ...tooltypes.Tool) ControlPlaneOption {
-	return func(environment *ControlPlaneEnvironment) {
-		environment.extensions = append(environment.extensions, tools...)
-	}
-}
-
-// WithToolResultFinisher completes script results before they reach the model.
-func WithToolResultFinisher(finish ToolResultFinisher) ControlPlaneOption {
-	return func(environment *ControlPlaneEnvironment) {
-		environment.finishResult = finish
-	}
-}
-
-// WithControlPlaneServices provides services to each control-plane tool call.
-func WithControlPlaneServices(services ToolServices) ControlPlaneOption {
-	return func(environment *ControlPlaneEnvironment) {
-		environment.services = services
-	}
+// ControlPlaneOptions connects an environment to central services.
+type ControlPlaneOptions struct {
+	// Extensions are the tools of the daemon's own extensions. They take over
+	// the same tool of a runner extension, but never a built-in tool.
+	Extensions []tooltypes.Tool
+	// Services adds the central services that one control-plane call may use.
+	Services func(ctx context.Context, toolName string) context.Context
+	// FinishResult completes a script's result, such as by loading the images
+	// it selected for the model.
+	FinishResult func(context.Context, runnerpayload.ToolExecuteResult) runnerpayload.ToolExecuteResult
 }
 
 // NewControlPlaneEnvironment wraps an unopened runner environment.
-func NewControlPlaneEnvironment(runner *RemoteEnvironment, options ...ControlPlaneOption) *ControlPlaneEnvironment {
-	environment := &ControlPlaneEnvironment{
-		RemoteEnvironment: runner,
-		tools:             []tooltypes.Tool{newReloadResourcesTool(runner)},
-		replacements:      []tooltypes.Tool{&tools.CodeExecuteTool{}},
-	}
-	for _, option := range options {
-		option(environment)
-	}
-	runner.scriptToolCalls = true
-	runner.reservedToolNames = make([]string, 0, len(environment.tools))
-	for _, tool := range environment.tools {
-		runner.reservedToolNames = append(runner.reservedToolNames, tool.Name())
-	}
-	return environment
+func NewControlPlaneEnvironment(runner *RemoteEnvironment, options ControlPlaneOptions) *ControlPlaneEnvironment {
+	return &ControlPlaneEnvironment{RemoteEnvironment: runner, options: options}
 }
 
 // Open opens the runner's environment and pins the combined manifest.
@@ -147,12 +83,55 @@ func (e *ControlPlaneEnvironment) ReloadPendingResources(ctx context.Context) (R
 	return outcome, err
 }
 
+// pin adds the control-plane tools this run permits to the runner's. Built-in
+// ones other than reload_resources are only taken over, so the runner's settings
+// still decide whether to offer them. Sorting keeps provider prompt caches stable.
+func (e *ControlPlaneEnvironment) pin(manifest Manifest) Manifest {
+	wire, config := e.runnerManifest()
+	define := func(tool tooltypes.Tool) ToolDefinition {
+		definition := newToolDefinition(tool, ToolPlacementControlPlane)
+		if notes := tooltypes.CodeModeDescriptionForTool(tool); notes != "" && manifest.Config.CodeMode != "" {
+			definition.Description += "\n\n" + notes
+		}
+		return definition
+	}
+	add := func(tool tooltypes.Tool) {
+		if config.EnvironmentOptions().ToolAllowed(tool.Name()) && wire.Config.Options.ToolAllowed(tool.Name()) {
+			manifest.Tools = append(manifest.Tools, define(tool))
+		}
+	}
+	index := func(name string) int {
+		return slices.IndexFunc(manifest.Tools, func(definition ToolDefinition) bool { return definition.Name == name })
+	}
+	for _, tool := range append(tools.ProjectDataTools(), &tools.CodeExecuteTool{}) {
+		if i := index(tool.Name()); i >= 0 {
+			manifest.Tools[i] = define(tool)
+		}
+	}
+	for _, tool := range e.options.Extensions {
+		fromExtension := slices.ContainsFunc(wire.Tools, func(definition runnerpayload.ToolDefinition) bool {
+			return definition.Name == tool.Name() && definition.ExtensionID != ""
+		})
+		if i := index(tool.Name()); i < 0 {
+			add(tool)
+		} else if fromExtension {
+			manifest.Tools[i] = define(tool)
+		}
+	}
+	if wire.Capabilities.EnvironmentReload {
+		add(newReloadResourcesTool())
+	}
+	slices.SortStableFunc(manifest.Tools, func(a, b ToolDefinition) int { return strings.Compare(a.Name, b.Name) })
+	e.pinnedMu.Lock()
+	defer e.pinnedMu.Unlock()
+	e.pinned = manifest
+	return manifest.Clone()
+}
+
 // ExecuteTool runs a control-plane tool here or proxies any other to the runner.
 func (e *ControlPlaneEnvironment) ExecuteTool(ctx context.Context, request ToolRequest, updates ToolUpdateSink) (ToolExecution, error) {
 	definition, offered := e.Manifest().ToolDefinition(request.Name)
-	central := offered && definition.Placement == ToolPlacementControlPlane
-	registered := slices.ContainsFunc(e.tools, func(tool tooltypes.Tool) bool { return tool.Name() == request.Name })
-	if !central && !registered {
+	if !offered || definition.Placement != ToolPlacementControlPlane {
 		return e.RemoteEnvironment.ExecuteTool(ctx, request, updates)
 	}
 	if _, _, err := e.activeRunSnapshot(); err != nil {
@@ -161,15 +140,14 @@ func (e *ControlPlaneEnvironment) ExecuteTool(ctx context.Context, request ToolR
 	if denial := e.toolDenial(request.Name); denial != "" {
 		return BlockedTurnTool(request.Name, request.Input, denial), nil
 	}
-	if !central {
-		return BlockedTurnTool(request.Name, request.Input, tooltypes.OutcomeBlocked), nil
-	}
 	if request.Name == codeExecuteToolName {
 		return e.executeScript(ctx, definition.Tool, request, updates)
 	}
 	execution, err := e.executeControlPlaneTool(ctx, definition.Tool, request, updates)
-	// Only scripts read machine data. It must not enter history.
-	execution.StructuredResult.Data = nil
+	if !request.Script {
+		// Only scripts read machine data. It must not enter history.
+		execution.StructuredResult.Data = nil
+	}
 	return execution, err
 }
 
@@ -178,17 +156,21 @@ func (e *ControlPlaneEnvironment) ExecuteTool(ctx context.Context, request ToolR
 func (e *ControlPlaneEnvironment) executeControlPlaneTool(ctx context.Context, tool tooltypes.Tool, request ToolRequest, updates ToolUpdateSink) (execution ToolExecution, err error) {
 	started := time.Now()
 	defer func() {
-		telemetry.RecordToolExecution(ctx, request.Name, isScriptChild(ctx), time.Since(started), toolOutcome(ctx, execution, err))
+		telemetry.RecordToolExecution(ctx, request.Name, request.Script, time.Since(started),
+			ToolOutcome(ctx, err, execution.FailureKind, execution.StructuredResult.Success))
 	}()
-	if e.services != nil {
-		ctx = e.services(ctx, request.Name)
+	if e.options.Services != nil {
+		ctx = e.options.Services(ctx, request.Name)
 	}
 	input, err := rawToolInput(request.Input)
 	if err != nil {
 		return ToolExecution{}, err
 	}
 	request.Input = string(input)
-	hooks := e.toolHooks()
+	hooks := runnerpayload.ToolHooks{Subscribed: true} // Unknown: ask, and show no partial output.
+	if wire, _ := e.runnerManifest(); wire.ToolHooks != nil {
+		hooks = *wire.ToolHooks
+	}
 	decision := ToolCallDecision{Input: request.Input}
 	if hooks.Subscribed {
 		if decision, err = e.DispatchToolCall(ctx, request); err != nil {
@@ -224,10 +206,8 @@ func (e *ControlPlaneEnvironment) executeControlPlaneTool(ctx context.Context, t
 			execution.StructuredResult.Data = nil
 		}
 	}
-	if committer, ok := tool.(committingTool); ok && !execution.Result.IsError() {
-		if err := committer.Commit(ctx); err != nil {
-			return ToolExecution{}, err
-		}
+	if request.Name == ReloadResourcesToolName && !execution.Result.IsError() {
+		return execution, e.queueReload(ctx)
 	}
 	return execution, nil
 }
@@ -261,7 +241,7 @@ func toolOutputRequest(request ToolRequest, structured tooltypes.StructuredToolR
 		Input:            request.Input,
 		ToolCallID:       request.ToolCallID,
 		StructuredResult: structured,
-		Strict:           request.Strict,
+		Script:           request.Script,
 	}
 }
 
@@ -273,65 +253,17 @@ func namedStructuredResult(result tooltypes.ToolResult, name string) tooltypes.S
 	return structured
 }
 
-func toolOutcome(ctx context.Context, execution ToolExecution, err error) string {
+// ToolOutcome classifies a finished call for metrics, wherever it ran.
+func ToolOutcome(ctx context.Context, err error, failureKind string, success bool) string {
 	switch {
-	case errors.Is(err, context.DeadlineExceeded), errors.Is(ctx.Err(), context.DeadlineExceeded), execution.FailureKind == "timeout":
+	case errors.Is(err, context.DeadlineExceeded), errors.Is(ctx.Err(), context.DeadlineExceeded), failureKind == "timeout":
 		return "timeout"
-	case errors.Is(err, context.Canceled), errors.Is(ctx.Err(), context.Canceled), execution.FailureKind == "cancelled":
+	case errors.Is(err, context.Canceled), errors.Is(ctx.Err(), context.Canceled), failureKind == "cancelled":
 		return "cancelled"
-	case execution.FailureKind == "blocked":
+	case failureKind == "blocked":
 		return "blocked"
-	case err != nil, execution.FailureKind != "", !execution.StructuredResult.Success:
+	case err != nil, failureKind != "", !success:
 		return "error"
 	}
 	return "success"
-}
-
-// pin adds the control-plane tools this run permits, and takes over those the
-// runner offered for the daemon to run. Sorting keeps the list
-// stable for provider prompt caches.
-func (e *ControlPlaneEnvironment) pin(manifest Manifest) Manifest {
-	if e.answersScripts() {
-		for i, definition := range manifest.Tools {
-			for _, tool := range e.replacements {
-				if tool.Name() == definition.Name {
-					manifest.Tools[i] = replacementDefinition(tool, manifest.Config)
-				}
-			}
-		}
-	}
-	for _, tool := range e.tools {
-		if conditional, ok := tool.(conditionalTool); ok && !conditional.Available() {
-			continue
-		}
-		if e.offersTool(tool.Name()) {
-			manifest.Tools = append(manifest.Tools, newToolDefinition(tool, ToolPlacementControlPlane))
-		}
-	}
-	for _, tool := range e.extensions {
-		index := slices.IndexFunc(manifest.Tools, func(definition ToolDefinition) bool { return definition.Name == tool.Name() })
-		switch {
-		case !e.offersTool(tool.Name()):
-		case index < 0:
-			manifest.Tools = append(manifest.Tools, replacementDefinition(tool, manifest.Config))
-		case e.takesOver(tool.Name()):
-			manifest.Tools[index] = replacementDefinition(tool, manifest.Config)
-		}
-	}
-	slices.SortStableFunc(manifest.Tools, func(a, b ToolDefinition) int { return strings.Compare(a.Name, b.Name) })
-	e.pinnedMu.Lock()
-	defer e.pinnedMu.Unlock()
-	e.pinned = manifest
-	return manifest.Clone()
-}
-
-// replacementDefinition describes a tool as the runner would have.
-func replacementDefinition(tool tooltypes.Tool, config *EnvironmentConfig) ToolDefinition {
-	definition := newToolDefinition(tool, ToolPlacementControlPlane)
-	if config != nil && config.CodeMode != "" {
-		if notes := tooltypes.CodeModeDescriptionForTool(tool); notes != "" {
-			definition.Description += "\n\n" + notes
-		}
-	}
-	return definition
 }

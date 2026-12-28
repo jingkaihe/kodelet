@@ -388,7 +388,7 @@ func (b *BashTool) executeForeground(
 	timedOut := commandCtx.Err() == context.DeadlineExceeded
 	executionTime := time.Since(startTime)
 	completedExecutionTime.Store(int64(executionTime))
-	codeMode := isScriptCall(ctx)
+	codeMode, _ := ctx.Value(scriptCallKey{}).(bool)
 	if err != nil && timedOut && codeMode && ctx.Err() == nil {
 		// Include the notice in bounded snapshots and saved output so text-only
 		// code-mode replies still communicate the timeout.

@@ -1,15 +1,15 @@
 package agentenv
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"slices"
+	"strings"
 
 	"github.com/jingkaihe/kodelet/pkg/codemode"
-	"github.com/jingkaihe/kodelet/pkg/runner/protocol"
 	runnerpayload "github.com/jingkaihe/kodelet/pkg/runner/protocol/payload"
 	"github.com/jingkaihe/kodelet/pkg/tools"
+	"github.com/jingkaihe/kodelet/pkg/tools/renderers"
 	tooltypes "github.com/jingkaihe/kodelet/pkg/types/tools"
 	"github.com/jingkaihe/kodelet/pkg/vision"
 	"github.com/pkg/errors"
@@ -17,21 +17,13 @@ import (
 
 const codeExecuteToolName = "code_execute"
 
-type scriptChildKey struct{}
-
-func isScriptChild(ctx context.Context) bool {
-	child, _ := ctx.Value(scriptChildKey{}).(bool)
-	return child
-}
-
-// executeScript runs code_execute here. The script's calls go through the same
-// two paths as the model's own: control-plane tools here, others to the runner.
+// executeScript runs code_execute here. The script's calls go through
+// ExecuteTool like the model's own, so both follow the same rules.
 func (e *ControlPlaneEnvironment) executeScript(ctx context.Context, tool tooltypes.Tool, request ToolRequest, updates ToolUpdateSink) (ToolExecution, error) {
 	authority, err := e.scriptAuthority(request)
 	if err != nil {
 		return ToolExecution{}, err
 	}
-	request.Strict = true
 	execution, err := e.executeControlPlaneTool(tools.ContextWithCodeExecution(ctx, authority), tool, request, updates)
 	if err != nil {
 		return ToolExecution{}, err
@@ -46,14 +38,14 @@ func (e *ControlPlaneEnvironment) scriptAuthority(request ToolRequest) (tools.Co
 		return tools.CodeExecutionContext{}, errors.New("code execution requires a host-owned set of callable tools")
 	}
 	manifest := e.Manifest()
-	callable := make(map[string]ToolDefinition, len(*request.CallableTools))
+	callable := map[string]bool{}
 	var definitions []codemode.Definition
 	for _, definition := range manifest.Tools {
 		if definition.Name == codeExecuteToolName || definition.ModelOnly ||
 			!slices.Contains(*request.CallableTools, definition.Name) || e.toolDenial(definition.Name) != "" {
 			continue
 		}
-		callable[definition.Name] = definition
+		callable[definition.Name] = true
 		definitions = append(definitions, codemode.Definition{
 			Name:         definition.Name,
 			Description:  definition.Description,
@@ -72,151 +64,116 @@ func (e *ControlPlaneEnvironment) scriptAuthority(request ToolRequest) (tools.Co
 			return e.toolDenial(name)
 		},
 		ValidateImage: func(detail string) error {
-			if _, allowed := callable["view_image"]; !allowed {
+			if !callable["view_image"] {
 				return errors.New("image emission requires view_image permission")
 			}
-			_, err := vision.NormalizeViewImageDetail(detail, e.modelName())
+			_, config := e.runnerManifest()
+			_, err := vision.NormalizeViewImageDetail(detail, config.Model)
 			return err
 		},
 		Call: func(ctx context.Context, name, input, callID string, updates func(tools.CodeToolReply)) (tools.CodeToolReply, error) {
-			definition, allowed := callable[name]
-			if !allowed {
-				return scriptCallError(name, callID, "blocked", "not_started", "tool is not in the authorized catalog")
+			fail := func(kind, outcome, message string) (tools.CodeToolReply, error) {
+				return tools.CodeToolReply{}, &tools.CodeToolError{Kind: kind, Tool: name, CallID: callID, Outcome: outcome, Message: message}
 			}
-			if _, _, err := e.activeRunSnapshot(); err != nil {
-				return scriptCallError(name, callID, "cancelled", "not_started", err.Error())
+			if !callable[name] {
+				return fail("blocked", "not_started", "tool is not in the authorized catalog")
 			}
-			ctx = context.WithValue(ctx, scriptChildKey{}, true)
-			request := ToolRequest{Name: name, Input: input, ToolCallID: callID, Strict: true}
-			if definition.Placement == ToolPlacementControlPlane {
-				return e.callControlPlaneTool(ctx, definition.Tool, request, updates)
+			var sink ToolUpdateSink
+			if updates != nil {
+				sink = func(update ToolUpdate) {
+					structured := update.StructuredResult
+					structured.Data, structured.Attachments = nil, nil
+					updates(tools.CodeToolReply{Input: json.RawMessage(update.Input), Result: &structured})
+				}
 			}
-			return e.callRunnerTool(ctx, request, updates)
+			execution, err := e.ExecuteTool(ctx, ToolRequest{Name: name, Input: input, ToolCallID: callID, Script: true}, sink)
+			if err != nil {
+				// The call may have begun, but its result was not received.
+				if ctx.Err() != nil {
+					return fail("cancelled", "unknown", err.Error())
+				}
+				return fail("transport", "unknown", err.Error())
+			}
+			reply := scriptReply(execution)
+			if execution.FailureKind == "" && execution.StructuredResult.Success {
+				return reply, nil
+			}
+			failure := &tools.CodeToolError{
+				Kind: execution.FailureKind, Tool: name, CallID: callID, Outcome: execution.FailureOutcome,
+				Message: execution.StructuredResult.Error, Result: &reply,
+			}
+			if failure.Kind == "" {
+				failure.Kind = "tool_error"
+			}
+			if failure.Outcome == "" {
+				failure.Outcome = "completed"
+			}
+			return reply, failure
 		},
 	}, nil
 }
 
-func scriptCallError(name, callID, kind, outcome, message string) (tools.CodeToolReply, error) {
-	return tools.CodeToolReply{}, &tools.CodeToolError{Kind: kind, Tool: name, CallID: callID, Outcome: outcome, Message: message}
-}
-
-// interruptedCall reports a call that began but whose result was not received.
-func interruptedCall(ctx context.Context, request ToolRequest, err error) (tools.CodeToolReply, error) {
-	kind := "transport"
-	if ctx.Err() != nil {
-		kind = "cancelled"
-	}
-	return scriptCallError(request.Name, request.ToolCallID, kind, "unknown", err.Error())
-}
-
-func (e *ControlPlaneEnvironment) callControlPlaneTool(ctx context.Context, tool tooltypes.Tool, request ToolRequest, updates func(tools.CodeToolReply)) (tools.CodeToolReply, error) {
-	var sink ToolUpdateSink
-	if updates != nil {
-		sink = func(update ToolUpdate) {
-			updates(liveScriptReply(json.RawMessage(update.Input), update.StructuredResult))
-		}
-	}
-	execution, err := e.executeControlPlaneTool(ctx, tool, request, sink)
-	if err != nil {
-		return interruptedCall(ctx, request, err)
-	}
-	reply := tools.NewCodeToolReply(execution.StructuredResult, execution.Modified, json.RawMessage(execution.Input), execution.Result.GetResult())
-	return reply, tools.CodeToolFailure(request.Name, request.ToolCallID, execution.FailureKind, execution.FailureOutcome, reply)
-}
-
-func (e *ControlPlaneEnvironment) callRunnerTool(ctx context.Context, request ToolRequest, updates func(tools.CodeToolReply)) (tools.CodeToolReply, error) {
-	runID, revision, err := e.activeRunSnapshot()
-	if err != nil {
-		return scriptCallError(request.Name, request.ToolCallID, "cancelled", "not_started", err.Error())
-	}
-	input, err := rawToolInput(request.Input)
-	if err != nil {
-		return scriptCallError(request.Name, request.ToolCallID, "invalid_input", "not_started", err.Error())
-	}
-	var onUpdate func(runnerpayload.ToolUpdateParams)
-	if updates != nil {
-		onUpdate = func(update runnerpayload.ToolUpdateParams) {
-			updates(liveScriptReply(update.Input, update.Result.Structured))
-		}
-	}
-	result, err := e.controller.ExecuteTool(ctx, runnerpayload.ToolExecuteParams{
-		EnvironmentRevision: revision,
-		RunID:               runID,
-		ToolCallID:          request.ToolCallID,
-		Name:                request.Name,
-		Input:               input,
-		Script:              true,
-	}, onUpdate)
-	if err != nil {
-		var rpcErr *protocol.RPCError
-		if errors.As(err, &rpcErr) && rpcErr.Reason() == protocol.ErrorReasonResultTooLarge {
-			return scriptCallError(request.Name, request.ToolCallID, "invalid_output", "completed", rpcErr.Message)
-		}
-		return interruptedCall(ctx, request, err)
-	}
-	if result.Script == nil {
-		return interruptedCall(ctx, request, errors.New("the runner did not return a script reply"))
-	}
-	return runnerScriptReply(request, result)
-}
-
-func runnerScriptReply(request ToolRequest, result runnerpayload.ToolExecuteResult) (tools.CodeToolReply, error) {
-	structured := result.Result.Structured
+// scriptReply builds the uniform reply that scripts receive for every tool.
+func scriptReply(execution ToolExecution) tools.CodeToolReply {
+	structured := execution.StructuredResult
 	reply := tools.CodeToolReply{
-		Text:           result.Script.Text,
-		Truncated:      result.Script.Truncated,
-		Attachments:    append([]tooltypes.ToolAttachment{}, result.Script.Attachments...),
-		Input:          presentJSON(result.Input),
-		Result:         &structured,
-		DetailsOmitted: result.Script.DetailsOmitted,
+		Data:        structured.Data,
+		Attachments: append([]tooltypes.ToolAttachment{}, structured.Attachments...),
+		Input:       json.RawMessage(execution.Input),
+		Result:      &structured,
 	}
-	if result.Script.TextInDetails {
-		var found bool
-		if reply.Text, found = tools.CodeDetailText(structured); !found {
-			return scriptCallError(request.Name, request.ToolCallID, "invalid_output", "completed", "the runner's reply has no text")
+	if execution.Modified {
+		// Result hooks may redact display output without knowing machine data, or
+		// remove arguments from metadata. Restore neither.
+		reply.Data, reply.Input = nil, nil
+	}
+	for i := range reply.Attachments {
+		// A failed upload must not expose a runner-local path as a usable artifact.
+		reply.Attachments[i].Path = ""
+	}
+	var bash tooltypes.BashMetadata
+	var file tooltypes.FileReadMetadata
+	var extension tooltypes.ExtensionToolMetadata
+	var web tooltypes.WebFetchMetadata
+	var grep tooltypes.GrepMetadata
+	var glob tooltypes.GlobMetadata
+	switch {
+	case tooltypes.ExtractMetadata(structured.Metadata, &bash):
+		reply.Text = bash.Output
+		reply.Truncated = bash.Truncation != nil && bash.Truncation.Truncated
+	case tooltypes.ExtractMetadata(structured.Metadata, &file):
+		// The canonical lines already carry file content. Retain effective text
+		// only when machine data is unavailable, including hook redaction.
+		if reply.Data == nil {
+			reply.Text = strings.Join(file.Lines, "\n")
+		}
+		reply.Truncated = file.Truncated
+	case tooltypes.ExtractMetadata(structured.Metadata, &extension):
+		reply.Text = extension.Output
+		reply.Truncated = extension.Truncated
+	case tooltypes.ExtractMetadata(structured.Metadata, &web):
+		reply.Text = web.Content
+	default:
+		if execution.Modified || structured.Metadata != nil {
+			reply.Text = renderers.NewRendererRegistry().Render(structured)
+		} else if execution.Result != nil {
+			reply.Text = execution.Result.GetResult()
+		}
+		if tooltypes.ExtractMetadata(structured.Metadata, &grep) {
+			reply.Truncated = grep.Truncated
+		} else if tooltypes.ExtractMetadata(structured.Metadata, &glob) {
+			reply.Truncated = glob.Truncated
 		}
 	}
-	// Keep the runner's bytes, because decoding would round large numbers.
-	if data := presentJSON(result.Script.Data); data != nil {
-		reply.Data = data
-	}
-	if result.Script.FailureKind == "" {
-		return reply, nil
-	}
-	return reply, &tools.CodeToolError{
-		Kind:    result.Script.FailureKind,
-		Tool:    request.Name,
-		CallID:  request.ToolCallID,
-		Outcome: result.Script.FailureOutcome,
-		Message: result.Script.FailureMessage,
-		Result:  &reply,
-	}
-}
-
-func presentJSON(value json.RawMessage) json.RawMessage {
-	if trimmed := bytes.TrimSpace(value); len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
-		return nil
-	}
-	return value
-}
-
-// liveScriptReply carries only display details, which scripts never see.
-func liveScriptReply(input json.RawMessage, structured tooltypes.StructuredToolResult) tools.CodeToolReply {
-	structured.Data, structured.Attachments = nil, nil
-	return tools.CodeToolReply{Input: presentJSON(input), Result: &structured}
+	return reply
 }
 
 // finishScript rebuilds the model's view from the result that hooks accepted,
 // and lets central services load any images the script selected.
 func (e *ControlPlaneEnvironment) finishScript(ctx context.Context, execution ToolExecution) ToolExecution {
-	original := execution.Result.StructuredData()
 	structured := execution.StructuredResult
-	if execution.Modified {
-		structured = tools.PruneCodeExecutionAttachments(structured, original)
-	}
 	var metadata tooltypes.CodeExecutionMetadata
 	if !tooltypes.ExtractMetadata(structured.Metadata, &metadata) {
-		execution.StructuredResult = structured
 		return execution // Blocked, or replaced by a hook.
 	}
 	code := tools.CodeExecuteResult{Metadata: metadata, Error: structured.Error, Attachments: structured.Attachments}
@@ -227,8 +184,8 @@ func (e *ControlPlaneEnvironment) finishScript(ctx context.Context, execution To
 		Structured:      structured,
 		ContentParts:    code.ContentParts(),
 	}}
-	if e.finishResult != nil {
-		result = e.finishResult(ctx, result)
+	if e.options.FinishResult != nil {
+		result = e.options.FinishResult(ctx, result)
 	}
 	execution.Result = newRemoteToolResult(result.Result)
 	execution.StructuredResult = result.Result.Structured

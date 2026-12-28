@@ -14,27 +14,27 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// centralTool records its calls. Commit is separate so tests can check ordering.
+var (
+	_ Environment   = (*ControlPlaneEnvironment)(nil)
+	_ OutcomeCloser = (*ControlPlaneEnvironment)(nil)
+)
+
+// centralTool is a control-plane tool that records its calls.
 type centralTool struct {
 	*remoteToolProxy
-	events    *[]string
-	inputs    []string
-	result    tooltypes.ToolResult
-	commitErr error
+	events *[]string
+	inputs []string
+	result tooltypes.ToolResult
 }
 
-func newCentralTool(events *[]string) *centralTool {
+func newCentralTool(name string, events *[]string) *centralTool {
 	return &centralTool{
 		remoteToolProxy: newRemoteToolProxy(runnerpayload.ToolDefinition{
-			Name:         "memory_lookup",
-			Description:  "Look something up",
-			InputSchema:  map[string]any{"type": "object"},
-			OutputSchema: map[string]any{"type": "object"},
-			Group:        "memory",
-			Short:        "Look up.",
+			Name: name, Description: "Look something up", Group: "memory", Short: "Look up.",
+			InputSchema: map[string]any{"type": "object"}, OutputSchema: map[string]any{"type": "object"},
 		}),
 		events: events,
-		result: tooltypes.BaseToolResult{Result: "secret answer"},
+		result: tooltypes.BaseToolResult{Result: "from the daemon"},
 	}
 }
 
@@ -51,19 +51,16 @@ func (t *centralTool) Execute(_ context.Context, _ tooltypes.State, input string
 	return t.result
 }
 
-func (t *centralTool) Commit(context.Context) error {
-	*t.events = append(*t.events, "commit")
-	return t.commitErr
-}
-
-// hookController records hook dispatches and lets a test answer them.
-type hookController struct {
+// centralController is a runner that records hooks and calls. A test can answer both.
+type centralController struct {
 	fakeRemoteController
-	events *[]string
-	hook   func(runnerpayload.LifecycleDispatchParams) (runnerpayload.LifecycleDispatchResult, error)
+	events   *[]string
+	hook     func(runnerpayload.LifecycleDispatchParams) (runnerpayload.LifecycleDispatchResult, error)
+	answer   func(runnerpayload.ToolExecuteParams) (runnerpayload.ToolExecuteResult, error)
+	executed []runnerpayload.ToolExecuteParams
 }
 
-func (c *hookController) CallRun(ctx context.Context, runID, method string, params any, result any) error {
+func (c *centralController) CallRun(ctx context.Context, runID, method string, params any, result any) error {
 	value, ok := params.(runnerpayload.LifecycleDispatchParams)
 	if !ok || (value.Event != runnerpayload.LifecycleToolCall && value.Event != runnerpayload.LifecycleToolResult) {
 		return c.fakeRemoteController.CallRun(ctx, runID, method, params, result)
@@ -79,88 +76,123 @@ func (c *hookController) CallRun(ctx context.Context, runID, method string, para
 	return assignRemoteResult(result, reply)
 }
 
-func openCentralEnvironment(t *testing.T, config llmtypes.Config, options *llmtypes.ExecutionOptions) (*ControlPlaneEnvironment, *hookController, *centralTool, *[]string) {
+func (c *centralController) ExecuteTool(_ context.Context, params runnerpayload.ToolExecuteParams, updates func(runnerpayload.ToolUpdateParams)) (runnerpayload.ToolExecuteResult, error) {
+	c.executed = append(c.executed, params)
+	structured := tooltypes.StructuredToolResult{ToolName: params.Name, Success: true}
+	if updates != nil {
+		updates(runnerpayload.ToolUpdateParams{Input: params.Input, Result: runnerpayload.ToolResult{Structured: structured}})
+	}
+	if c.answer != nil {
+		return c.answer(params)
+	}
+	structured.Data = json.RawMessage(`{"id":9007199254740993}`)
+	return runnerpayload.ToolExecuteResult{Result: runnerpayload.ToolResult{Structured: structured, DisplayOutput: "from the runner"}}, nil
+}
+
+type centralFixture struct {
+	*ControlPlaneEnvironment
+	controller *centralController
+	tool       *centralTool
+	events     *[]string
+}
+
+func centralManifest() runnerpayload.Manifest {
+	return runnerpayload.Manifest{
+		RunID: "run", WorkingDirectory: "/workspace",
+		Capabilities: runnerpayload.EnvironmentCapabilities{EnvironmentReload: true, ScriptToolCalls: true, ToolUpdates: true},
+		Config:       runnerpayload.EnvironmentConfig{CodeMode: "only"},
+		Tools:        []runnerpayload.ToolDefinition{{Name: "bash"}, {Name: "code_execute"}, {Name: "skill", ModelOnly: true}, {Name: "view_image"}},
+	}
+}
+
+// openCentral opens a run whose daemon adds the tool memory_lookup.
+func openCentral(t *testing.T, manifest runnerpayload.Manifest, config llmtypes.Config, options ControlPlaneOptions) *centralFixture {
 	t.Helper()
 	events := &[]string{}
-	controller := &hookController{events: events, fakeRemoteController: fakeRemoteController{manifest: runnerpayload.Manifest{
-		RunID: "run", WorkingDirectory: "/workspace",
-		Capabilities: runnerpayload.EnvironmentCapabilities{EnvironmentReload: true},
-		Config:       runnerpayload.EnvironmentConfig{Options: options},
-		Tools:        []runnerpayload.ToolDefinition{{Name: "bash"}, {Name: "view_image"}},
-	}}}
-	tool := newCentralTool(events)
-	environment := NewControlPlaneEnvironment(NewRemoteEnvironment(controller, "runner"), WithControlPlaneTools(tool))
-	_, err := environment.Open(t.Context(), RunSpec{ConversationID: "conversation", Config: config})
+	fixture := &centralFixture{
+		controller: &centralController{events: events, fakeRemoteController: fakeRemoteController{manifest: manifest}},
+		tool:       newCentralTool("memory_lookup", events),
+		events:     events,
+	}
+	options.Extensions = append(options.Extensions, fixture.tool)
+	fixture.ControlPlaneEnvironment = NewControlPlaneEnvironment(NewRemoteEnvironment(fixture.controller, "runner"), options)
+	_, err := fixture.Open(t.Context(), RunSpec{ConversationID: "conversation", Config: config})
 	require.NoError(t, err)
-	t.Cleanup(func() { assert.NoError(t, environment.Close(context.Background())) })
-	return environment, controller, tool, events
+	t.Cleanup(func() { assert.NoError(t, fixture.Close(context.Background())) })
+	return fixture
+}
+
+func (f *centralFixture) placement(name string) ToolPlacement {
+	definition, _ := f.Manifest().ToolDefinition(name)
+	return definition.Placement
 }
 
 func TestControlPlaneEnvironmentCombinesTools(t *testing.T) {
-	environment, controller, _, _ := openCentralEnvironment(t, llmtypes.Config{}, nil)
-	manifest := environment.Manifest()
-
-	assert.Equal(t, []string{ReloadResourcesToolName, "memory_lookup"}, controller.openParams.ReservedToolNames)
-	assert.Equal(t, []string{"bash", "memory_lookup", ReloadResourcesToolName, "view_image"}, manifest.ToolNames())
-	for name, placement := range map[string]ToolPlacement{
-		"bash":                  ToolPlacementEnvironment,
-		"memory_lookup":         ToolPlacementControlPlane,
-		ReloadResourcesToolName: ToolPlacementControlPlane,
-	} {
-		definition, ok := manifest.ToolDefinition(name)
-		require.True(t, ok, name)
-		assert.Equal(t, placement, definition.Placement, name)
+	fixture := openCentral(t, centralManifest(), llmtypes.Config{}, ControlPlaneOptions{})
+	manifest := fixture.Manifest()
+	assert.Equal(t, []string{ReloadResourcesToolName}, fixture.controller.openParams.ReservedToolNames, "another clash must not fail the run")
+	assert.Equal(t, []string{"bash", "code_execute", "memory_lookup", ReloadResourcesToolName, "skill", "view_image"}, manifest.ToolNames())
+	assert.Equal(t, ToolPlacementEnvironment, fixture.placement("bash"))
+	for _, name := range []string{"code_execute", "memory_lookup", ReloadResourcesToolName} {
+		assert.Equal(t, ToolPlacementControlPlane, fixture.placement(name), name)
 	}
 	definition, _ := manifest.ToolDefinition("memory_lookup")
 	assert.Equal(t, "memory", definition.Group)
 	assert.Equal(t, "Look up.", definition.Short)
 	assert.Equal(t, map[string]any{"type": "object"}, definition.OutputSchema)
+	reload, _ := manifest.ToolDefinition(ReloadResourcesToolName)
+	assert.Equal(t, reloadResourcesDescription, reload.Description)
+	assert.Equal(t, map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false}, reload.InputSchema)
+	assert.True(t, reload.ModelOnly)
 
 	manifest.Tools[0].Name = "changed"
-	assert.Equal(t, "bash", environment.Manifest().Tools[0].Name, "callers must not change the pinned manifest")
-	require.NoError(t, environment.Close(t.Context()))
-	assert.Empty(t, environment.Manifest())
+	assert.Equal(t, "bash", fixture.Manifest().Tools[0].Name, "callers must not change the pinned manifest")
+	require.NoError(t, fixture.Close(t.Context()))
+	assert.Empty(t, fixture.Manifest())
 }
 
-func TestControlPlaneEnvironmentKeepsReloadDefinition(t *testing.T) {
-	environment, _, _, _ := openCentralEnvironment(t, llmtypes.Config{}, nil)
-	definition, ok := environment.Manifest().ToolDefinition(ReloadResourcesToolName)
-	require.True(t, ok)
-	assert.Equal(t, reloadResourcesDescription, definition.Description)
-	assert.Equal(t, map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false}, definition.InputSchema)
-	assert.Empty(t, definition.OutputSchema)
-	assert.True(t, definition.ModelOnly)
+func TestControlPlaneEnvironmentTakesOverTools(t *testing.T) {
+	manifest := centralManifest()
+	manifest.Tools = append(manifest.Tools, runnerpayload.ToolDefinition{Name: "memory_lookup", ExtensionID: "memory"}, runnerpayload.ToolDefinition{Name: "project_data_get"})
+	fixture := openCentral(t, manifest, llmtypes.Config{}, ControlPlaneOptions{Extensions: []tooltypes.Tool{newCentralTool("bash", &[]string{})}})
+	assert.Equal(t, ToolPlacementControlPlane, fixture.placement("memory_lookup"), "the daemon's extension wins over a runner's")
+	assert.Equal(t, ToolPlacementEnvironment, fixture.placement("bash"), "an extension never replaces a built-in tool")
+	assert.Equal(t, ToolPlacementControlPlane, fixture.placement("project_data_get"))
+	assert.Empty(t, fixture.placement("project_data_apply"), "a tool the runner did not offer stays absent")
 }
 
-func TestControlPlaneEnvironmentOffersReloadOnlyWhenSupported(t *testing.T) {
-	controller := &fakeRemoteController{manifest: runnerpayload.Manifest{RunID: "run"}}
-	environment := NewControlPlaneEnvironment(NewRemoteEnvironment(controller, "runner"))
-	manifest, err := environment.Open(t.Context(), RunSpec{ConversationID: "conversation"})
-	require.NoError(t, err)
-	assert.Empty(t, manifest.Tools)
-	execution, err := environment.ExecuteTool(t.Context(), ToolRequest{Name: ReloadResourcesToolName, Input: "{}"}, nil)
-	require.NoError(t, err)
-	assert.Equal(t, "blocked", execution.FailureKind)
-	assert.False(t, environment.HasPendingReload())
-	assert.Empty(t, controller.toolParams.Name, "an unavailable control-plane tool must not reach the runner")
+func TestOlderRunnerOffersItsToolsDirectly(t *testing.T) {
+	manifest := centralManifest()
+	manifest.Capabilities = runnerpayload.EnvironmentCapabilities{CodeExecution: true}
+	fixture := openCentral(t, manifest, llmtypes.Config{}, ControlPlaneOptions{})
+	assert.True(t, fixture.controller.openParams.CodeExecution, "it refuses code_mode only without this")
+	assert.Empty(t, fixture.Manifest().Config.CodeMode)
+	assert.Equal(t, []string{"bash", "memory_lookup", "skill", "view_image"}, fixture.Manifest().ToolNames())
 }
 
 func TestControlPlaneEnvironmentRoutesByPlacement(t *testing.T) {
-	environment, controller, tool, events := openCentralEnvironment(t, llmtypes.Config{}, nil)
-
-	execution, err := environment.ExecuteTool(t.Context(), ToolRequest{Name: "memory_lookup", Input: "", ToolCallID: "call"}, nil)
+	var served []string
+	fixture := openCentral(t, centralManifest(), llmtypes.Config{}, ControlPlaneOptions{
+		Services: func(ctx context.Context, name string) context.Context {
+			served = append(served, name)
+			return ctx
+		},
+	})
+	fixture.tool.result = structuredCentralResult{BaseToolResult: tooltypes.BaseToolResult{Result: "answer"}, data: "machine data"}
+	execution, err := fixture.ExecuteTool(t.Context(), ToolRequest{Name: "memory_lookup", ToolCallID: "call"}, nil)
 	require.NoError(t, err)
-	assert.Equal(t, "secret answer", execution.Result.GetResult())
-	assert.Equal(t, "memory_lookup", execution.StructuredResult.ToolName)
+	assert.Equal(t, "answer", execution.Result.GetResult())
 	assert.True(t, execution.StructuredResult.Success)
-	assert.Equal(t, []string{"{}"}, tool.inputs)
-	assert.Equal(t, []string{"tool.call", "execute", "tool.result", "commit"}, *events)
-	assert.Empty(t, controller.toolParams.Name)
+	assert.Nil(t, execution.StructuredResult.Data, "machine data is only for scripts")
+	assert.Equal(t, []string{"{}"}, fixture.tool.inputs)
+	assert.Equal(t, []string{"tool.call", "execute", "tool.result"}, *fixture.events)
+	assert.Equal(t, []string{"memory_lookup"}, served)
+	assert.Empty(t, fixture.controller.executed)
 
-	_, err = environment.ExecuteTool(t.Context(), ToolRequest{Name: "bash", Input: "{}"}, nil)
+	_, err = fixture.ExecuteTool(t.Context(), ToolRequest{Name: "bash", Input: "{}"}, nil)
 	require.NoError(t, err)
-	assert.Equal(t, "bash", controller.toolParams.Name)
-	assert.Len(t, tool.inputs, 1)
+	require.Len(t, fixture.controller.executed, 1)
+	assert.Len(t, fixture.tool.inputs, 1)
 }
 
 func TestControlPlaneEnvironmentAppliesRestrictions(t *testing.T) {
@@ -170,152 +202,122 @@ func TestControlPlaneEnvironmentAppliesRestrictions(t *testing.T) {
 		config  llmtypes.Config
 		runner  *llmtypes.ExecutionOptions
 		turn    []string
-		offered bool
 		outcome tooltypes.ToolOutcome
 	}{
 		{name: "request options", config: llmtypes.Config{ExecutionOptions: limited}, outcome: tooltypes.OutcomeBlocked},
-		{name: "runner options", runner: limited, outcome: tooltypes.OutcomeBlocked},
-		{
-			name:    "recipe",
-			config:  llmtypes.Config{AllowedTools: []string{"bash"}, RecipeToolRestriction: true},
-			outcome: tooltypes.OutcomeBlockedByRecipe,
-		},
-		{name: "agent.init", turn: []string{"bash"}, offered: true, outcome: tooltypes.OutcomeBlockedByExtension},
+		{name: "runner options", runner: limited},
+		{name: "recipe", config: llmtypes.Config{AllowedTools: []string{"bash"}, RecipeToolRestriction: true}, outcome: tooltypes.OutcomeBlockedByRecipe},
+		{name: "agent.init", turn: []string{"bash"}, outcome: tooltypes.OutcomeBlockedByExtension},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			environment, controller, tool, events := openCentralEnvironment(t, test.config, test.runner)
+			manifest := centralManifest()
+			manifest.Config.Options = test.runner
+			fixture := openCentral(t, manifest, test.config, ControlPlaneOptions{})
 			if test.turn != nil {
-				controller.lifecycleReply = runnerpayload.LifecycleDispatchResult{ToolsModified: true, AllowedTools: test.turn}
-				_, err := environment.ProcessAgentInit(t.Context(), "", environment.Manifest().ToolNames())
+				fixture.controller.lifecycleReply = runnerpayload.LifecycleDispatchResult{ToolsModified: true, AllowedTools: test.turn}
+				_, err := fixture.ProcessAgentInit(t.Context(), "", fixture.Manifest().ToolNames())
 				require.NoError(t, err)
 			}
-			_, offered := environment.Manifest().ToolDefinition("memory_lookup")
-			assert.Equal(t, test.offered, offered)
-			execution, err := environment.ExecuteTool(t.Context(), ToolRequest{Name: "memory_lookup", Input: "{}"}, nil)
+			assert.Equal(t, test.turn != nil, fixture.placement("memory_lookup") != "", "only a turn's restriction leaves it listed")
+			execution, err := fixture.ExecuteTool(t.Context(), ToolRequest{Name: "memory_lookup", Input: "{}"}, nil)
 			require.NoError(t, err)
-			assert.Equal(t, test.outcome, execution.StructuredResult.Outcome)
-			assert.Equal(t, "blocked", execution.FailureKind)
-			assert.Equal(t, "not_started", execution.FailureOutcome)
-			assert.Empty(t, tool.inputs)
-			assert.Empty(t, *events, "a denied call must not reach hooks")
-			assert.Empty(t, controller.toolParams.Name)
+			assert.Empty(t, fixture.tool.inputs)
+			assert.Empty(t, *fixture.events, "a denied call must not reach hooks")
+			if test.outcome != "" {
+				assert.Equal(t, test.outcome, execution.StructuredResult.Outcome)
+				assert.Equal(t, "blocked", execution.FailureKind)
+				assert.Equal(t, "not_started", execution.FailureOutcome)
+			}
 		})
 	}
 }
 
 func TestControlPlaneEnvironmentAppliesHooks(t *testing.T) {
 	request := ToolRequest{Name: "memory_lookup", Input: `{"query":"original"}`, ToolCallID: "call"}
-
+	run := func(t *testing.T, hook func(runnerpayload.LifecycleDispatchParams) (runnerpayload.LifecycleDispatchResult, error)) (*centralFixture, ToolExecution, error) {
+		t.Helper()
+		fixture := openCentral(t, centralManifest(), llmtypes.Config{}, ControlPlaneOptions{})
+		fixture.controller.hook = hook
+		execution, err := fixture.ExecuteTool(t.Context(), request, nil)
+		return fixture, execution, err
+	}
 	t.Run("changed input", func(t *testing.T) {
-		environment, controller, tool, _ := openCentralEnvironment(t, llmtypes.Config{}, nil)
-		controller.hook = func(params runnerpayload.LifecycleDispatchParams) (runnerpayload.LifecycleDispatchResult, error) {
+		fixture, execution, err := run(t, func(params runnerpayload.LifecycleDispatchParams) (runnerpayload.LifecycleDispatchResult, error) {
 			assert.Equal(t, "call", params.ToolCallID)
+			assert.False(t, params.Strict)
 			if params.Event == runnerpayload.LifecycleToolResult {
 				assert.JSONEq(t, `{"query":"changed"}`, string(params.ToolInput))
 			}
-			return runnerpayload.LifecycleDispatchResult{
-				ToolInput: json.RawMessage(`{"query":"changed"}`), StructuredResult: params.StructuredResult, Accepted: true,
-			}, nil
-		}
-		execution, err := environment.ExecuteTool(t.Context(), request, nil)
+			return runnerpayload.LifecycleDispatchResult{ToolInput: json.RawMessage(`{"query":"changed"}`), StructuredResult: params.StructuredResult}, nil
+		})
 		require.NoError(t, err)
-		assert.Equal(t, []string{`{"query":"changed"}`}, tool.inputs)
+		assert.Equal(t, []string{`{"query":"changed"}`}, fixture.tool.inputs)
 		assert.JSONEq(t, `{"query":"changed"}`, execution.Input)
 	})
-
 	t.Run("blocked", func(t *testing.T) {
-		environment, controller, tool, events := openCentralEnvironment(t, llmtypes.Config{}, nil)
-		controller.hook = func(params runnerpayload.LifecycleDispatchParams) (runnerpayload.LifecycleDispatchResult, error) {
+		fixture, execution, err := run(t, func(params runnerpayload.LifecycleDispatchParams) (runnerpayload.LifecycleDispatchResult, error) {
 			return runnerpayload.LifecycleDispatchResult{Blocked: true, Reason: "private", StructuredResult: params.StructuredResult}, nil
-		}
-		execution, err := environment.ExecuteTool(t.Context(), request, nil)
+		})
 		require.NoError(t, err)
 		assert.Contains(t, execution.Result.AssistantFacing(), "private")
 		assert.Equal(t, tooltypes.OutcomeBlockedByExtension, execution.StructuredResult.Outcome)
 		assert.Equal(t, "not_started", execution.FailureOutcome)
-		assert.Empty(t, tool.inputs)
-		assert.Equal(t, []string{"tool.call", "tool.result"}, *events)
+		assert.Equal(t, []string{"tool.call", "tool.result"}, *fixture.events)
 	})
-
 	t.Run("redacted output", func(t *testing.T) {
-		environment, controller, _, _ := openCentralEnvironment(t, llmtypes.Config{}, nil)
-		controller.hook = func(params runnerpayload.LifecycleDispatchParams) (runnerpayload.LifecycleDispatchResult, error) {
-			if params.Event == runnerpayload.LifecycleToolCall {
-				return runnerpayload.LifecycleDispatchResult{}, nil
-			}
+		_, execution, err := run(t, func(runnerpayload.LifecycleDispatchParams) (runnerpayload.LifecycleDispatchResult, error) {
 			return runnerpayload.LifecycleDispatchResult{
-				StructuredResult: &tooltypes.StructuredToolResult{ToolName: "memory_lookup", Error: "withheld"},
-				Modified:         true,
+				StructuredResult: &tooltypes.StructuredToolResult{ToolName: "memory_lookup", Error: "withheld"}, Modified: true,
 			}, nil
-		}
-		execution, err := environment.ExecuteTool(t.Context(), request, nil)
+		})
 		require.NoError(t, err)
 		assert.True(t, execution.Modified, "callers must use the changed result")
 		assert.Equal(t, "withheld", execution.StructuredResult.Error)
 	})
-
-	for _, event := range []runnerpayload.LifecycleEvent{runnerpayload.LifecycleToolCall, runnerpayload.LifecycleToolResult} {
-		t.Run("lost connection during "+string(event), func(t *testing.T) {
-			environment, controller, _, events := openCentralEnvironment(t, llmtypes.Config{}, nil)
-			controller.hook = func(params runnerpayload.LifecycleDispatchParams) (runnerpayload.LifecycleDispatchResult, error) {
-				if params.Event == event {
-					return runnerpayload.LifecycleDispatchResult{}, errors.New("connection lost")
-				}
-				return runnerpayload.LifecycleDispatchResult{StructuredResult: params.StructuredResult}, nil
-			}
-			_, err := environment.ExecuteTool(t.Context(), request, nil)
-			require.ErrorContains(t, err, "connection lost")
-			assert.NotContains(t, *events, "commit", "a deferred effect must wait for the hooks")
+	t.Run("lost connection", func(t *testing.T) {
+		_, _, err := run(t, func(runnerpayload.LifecycleDispatchParams) (runnerpayload.LifecycleDispatchResult, error) {
+			return runnerpayload.LifecycleDispatchResult{}, errors.New("connection lost")
 		})
-	}
+		require.ErrorContains(t, err, "connection lost")
+	})
 }
 
 func TestControlPlaneEnvironmentReportsToolFailures(t *testing.T) {
-	environment, _, tool, events := openCentralEnvironment(t, llmtypes.Config{}, nil)
-
-	_, err := environment.ExecuteTool(t.Context(), ToolRequest{Name: "memory_lookup", Input: "{"}, nil)
+	fixture := openCentral(t, centralManifest(), llmtypes.Config{}, ControlPlaneOptions{})
+	_, err := fixture.ExecuteTool(t.Context(), ToolRequest{Name: "memory_lookup", Input: "{"}, nil)
 	require.ErrorContains(t, err, "not valid JSON")
-	assert.Empty(t, *events)
-
-	execution, err := environment.ExecuteTool(t.Context(), ToolRequest{Name: "memory_lookup", Input: `{"invalid":true}`}, nil)
+	execution, err := fixture.ExecuteTool(t.Context(), ToolRequest{Name: "memory_lookup", Input: `{"invalid":true}`}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, "query is required", execution.StructuredResult.Error)
 	assert.Equal(t, "invalid_input", execution.FailureKind)
-	assert.Empty(t, tool.inputs)
-
+	assert.Empty(t, fixture.tool.inputs)
 	for _, result := range []tooltypes.ToolResult{nil, tooltypes.BaseToolResult{Error: "database is busy"}} {
-		*events = nil
-		tool.result = result
-		execution, err = environment.ExecuteTool(t.Context(), ToolRequest{Name: "memory_lookup", Input: "{}"}, nil)
+		fixture.tool.result = result
+		execution, err = fixture.ExecuteTool(t.Context(), ToolRequest{Name: "memory_lookup", Input: "{}"}, nil)
 		require.NoError(t, err)
 		assert.True(t, execution.Result.IsError())
 		assert.False(t, execution.StructuredResult.Success)
-		assert.NotContains(t, *events, "commit")
 	}
-
-	tool.result, tool.commitErr = tooltypes.BaseToolResult{Result: "ok"}, errors.New("could not save")
-	_, err = environment.ExecuteTool(t.Context(), ToolRequest{Name: "memory_lookup", Input: "{}"}, nil)
-	require.ErrorContains(t, err, "could not save")
-
-	require.NoError(t, environment.Close(t.Context()))
-	_, err = environment.ExecuteTool(t.Context(), ToolRequest{Name: "memory_lookup", Input: "{}"}, nil)
+	require.NoError(t, fixture.Close(t.Context()))
+	_, err = fixture.ExecuteTool(t.Context(), ToolRequest{Name: "memory_lookup", Input: "{}"}, nil)
 	require.ErrorContains(t, err, "not open")
 }
 
 func TestControlPlaneEnvironmentCommandOpensCombinedTools(t *testing.T) {
-	controller := &fakeRemoteController{manifest: runnerpayload.Manifest{RunID: "run", Tools: []runnerpayload.ToolDefinition{{Name: "bash"}}}}
-	environment := NewControlPlaneEnvironment(NewRemoteEnvironment(controller, "runner"), WithControlPlaneTools(newCentralTool(&[]string{})))
-	_, err := environment.ExecuteCommand(t.Context(), CommandRequest{Message: "/review", RunSpec: RunSpec{ConversationID: "conversation"}})
+	controller := &fakeRemoteController{manifest: centralManifest()}
+	options := ControlPlaneOptions{Extensions: []tooltypes.Tool{newCentralTool("memory_lookup", &[]string{})}}
+	request := CommandRequest{Message: "/review", RunSpec: RunSpec{ConversationID: "conversation"}}
+	environment := NewControlPlaneEnvironment(NewRemoteEnvironment(controller, "runner"), options)
+	_, err := environment.ExecuteCommand(t.Context(), request)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"bash", "memory_lookup"}, environment.Manifest().ToolNames())
-
+	assert.Contains(t, environment.Manifest().ToolNames(), "memory_lookup")
 	execution, err := environment.ExecuteTool(t.Context(), ToolRequest{Name: "memory_lookup", Input: "{}"}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, tooltypes.OutcomeBlockedByRecipe, execution.StructuredResult.Outcome, "the command's tool list applies here too")
 
 	controller.openErr = errors.New("runner is offline")
-	closed := NewControlPlaneEnvironment(NewRemoteEnvironment(controller, "runner"))
-	_, err = closed.ExecuteCommand(t.Context(), CommandRequest{Message: "/review", RunSpec: RunSpec{ConversationID: "conversation"}})
+	closed := NewControlPlaneEnvironment(NewRemoteEnvironment(controller, "runner"), options)
+	_, err = closed.ExecuteCommand(t.Context(), request)
 	require.ErrorContains(t, err, "runner is offline")
 	assert.Empty(t, closed.Manifest())
 }
@@ -331,7 +333,9 @@ func TestControlPlaneEnvironmentKeepsToolsAfterReload(t *testing.T) {
 		fresh.Tools = []runnerpayload.ToolDefinition{{Name: "new_tool"}}
 		return runnerpayload.RunReloadResult{Manifest: fresh}, nil
 	}
-	environment := NewControlPlaneEnvironment(NewRemoteEnvironment(controller, "runner"), WithControlPlaneTools(newCentralTool(&[]string{})))
+	environment := NewControlPlaneEnvironment(NewRemoteEnvironment(controller, "runner"), ControlPlaneOptions{
+		Extensions: []tooltypes.Tool{newCentralTool("memory_lookup", &[]string{})},
+	})
 	_, err := environment.Open(t.Context(), RunSpec{ConversationID: "conversation"})
 	require.NoError(t, err)
 	_, err = environment.ExecuteTool(t.Context(), ToolRequest{Name: ReloadResourcesToolName, Input: "{}"}, nil)
@@ -341,8 +345,3 @@ func TestControlPlaneEnvironmentKeepsToolsAfterReload(t *testing.T) {
 	require.True(t, outcome.Reloaded)
 	assert.Equal(t, []string{"memory_lookup", "new_tool", ReloadResourcesToolName}, environment.Manifest().ToolNames())
 }
-
-var (
-	_ Environment   = (*ControlPlaneEnvironment)(nil)
-	_ OutcomeCloser = (*ControlPlaneEnvironment)(nil)
-)

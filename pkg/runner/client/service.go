@@ -127,7 +127,7 @@ type Service struct {
 	generation            int64
 	remoteProfiles        bool
 	conversationHierarchy bool
-	codeExecution         bool
+	scriptToolCalls       bool
 	runs                  map[string]*activeRun
 	backgrounds           map[string]*runnerBackgroundResources
 	backgroundRunIDs      map[string]*runnerBackgroundResources
@@ -162,7 +162,6 @@ type activeRun struct {
 	conversationID       string
 	invokedBy            string
 	clientCaps           protocol.ClientCapabilities
-	codeExecution        bool
 	turnTools            agentenv.TurnTools
 	browserEnabled       bool
 	withheldBrowser      bool // The manifest omits the browser tool that idle probes list; protected by Service.mu.
@@ -302,7 +301,7 @@ func (s *Service) SetRegistration(result protocol.RegisterResult) error {
 	s.generation = result.Generation
 	s.remoteProfiles = result.RemoteProfiles
 	s.conversationHierarchy = result.ConversationHierarchy
-	s.codeExecution = result.CodeExecution
+	s.scriptToolCalls = result.ScriptToolCalls
 	s.lastManifestDigest = ""
 	return nil
 }
@@ -668,7 +667,6 @@ func (s *Service) openRun(ctx context.Context, params protocol.RunOpenParams) (r
 		conversationID: params.ConversationID,
 		invokedBy:      firstNonEmpty(params.Agent.InvokedBy, "main"),
 		clientCaps:     params.ClientCapabilities,
-		codeExecution:  params.CodeExecution,
 		browserEnabled: params.BrowserEnabled,
 		resources:      resources,
 		ctx:            runCtx,
@@ -1036,13 +1034,7 @@ func (s *Service) loadRunConfig(workingDirectory string, params protocol.RunOpen
 	config.Model = params.Agent.Model
 	config.Profile = params.Agent.Profile
 	config.RecipeName = params.Agent.RecipeName
-	settleCodeMode(&config)
-	if !params.CodeExecution {
-		if config.CodeMode == "only" {
-			return config, extensions.Config{}, errors.New("code_mode only requires code execution support from the daemon; upgrade the daemon or use code_mode on/off")
-		}
-		config.CodeMode = ""
-	}
+	settleCodeMode(&config, params.ScriptToolCalls)
 	extensionConfig, err := extensions.LoadConfigFromSettings(config.ExtensionSettings)
 	if err != nil {
 		return config, extensionConfig, errors.Wrap(err, "failed to load runner extension configuration")
@@ -1158,7 +1150,6 @@ func (s *Service) initializeRunEnvironment(ctx context.Context, run *activeRun, 
 		manifest.Capabilities.EnvironmentReload = true
 		manifest.EnvironmentRevision = 1
 	}
-	manifest.Capabilities.ScriptToolCalls = params.ScriptToolCalls
 	manifest.Digest, err = runnerpayload.ComputeManifestDigest(manifest)
 	return manifest, err
 }
@@ -1441,7 +1432,7 @@ func (s *Service) probeEnvironmentLocked(ctx context.Context, cwd, modelProfile,
 	}
 	runnerID := s.runnerID
 	generation := s.generation
-	codeExecution := s.codeExecution
+	scriptToolCalls := s.scriptToolCalls
 	s.mu.Unlock()
 	resolvedCWD, err := s.instanceProvider.ResolveWorkingDirectory(ctx, cwd)
 	if err != nil {
@@ -1480,13 +1471,7 @@ func (s *Service) probeEnvironmentLocked(ctx context.Context, cwd, modelProfile,
 		return s.closeProbeResources(ctx, nil, instance, errors.Wrap(err, "failed to apply runner discovery options"))
 	}
 	config.WorkingDirectory = workingDirectory
-	settleCodeMode(&config)
-	if !codeExecution {
-		if config.CodeMode == "only" {
-			return s.closeProbeResources(ctx, nil, instance, errors.New("code_mode only requires code execution support from the daemon; upgrade the daemon or use code_mode on/off"))
-		}
-		config.CodeMode = ""
-	}
+	settleCodeMode(&config, scriptToolCalls)
 	extensionConfig, err := extensions.LoadConfigFromSettings(config.ExtensionSettings)
 	if err != nil {
 		return s.closeProbeResources(ctx, nil, instance, errors.Wrap(err, "failed to load runner extension configuration"))
@@ -1564,7 +1549,7 @@ func activeRunIDs(runs map[string]*activeRun) []string {
 }
 
 func (s *Service) executeCommand(ctx context.Context, params runnerpayload.CommandExecuteParams) (runnerpayload.CommandExecuteResult, error) {
-	run, operationCtx, finish, err := s.beginRunOperation(ctx, params.RunID, params.EnvironmentRevision, false)
+	run, operationCtx, finish, err := s.beginRunOperation(ctx, params.RunID, params.EnvironmentRevision)
 	if err != nil {
 		return runnerpayload.CommandExecuteResult{}, err
 	}
@@ -1604,7 +1589,7 @@ func (s *Service) executeCommand(ctx context.Context, params runnerpayload.Comma
 }
 
 func (s *Service) dispatchLifecycle(ctx context.Context, params runnerpayload.LifecycleDispatchParams) (runnerpayload.LifecycleDispatchResult, error) {
-	run, operationCtx, finish, err := s.beginRunOperation(ctx, params.RunID, params.EnvironmentRevision, false)
+	run, operationCtx, finish, err := s.beginRunOperation(ctx, params.RunID, params.EnvironmentRevision)
 	if err != nil {
 		return runnerpayload.LifecycleDispatchResult{}, err
 	}
@@ -1698,19 +1683,12 @@ func (s *Service) executeTool(ctx context.Context, params runnerpayload.ToolExec
 	if strings.TrimSpace(params.ToolCallID) == "" || strings.TrimSpace(params.Name) == "" {
 		return runnerpayload.ToolExecuteResult{}, errors.New("toolCallId and name are required")
 	}
-	run, operationCtx, finish, err := s.beginRunOperation(ctx, params.RunID, params.EnvironmentRevision, false)
+	run, operationCtx, finish, err := s.beginRunOperation(ctx, params.RunID, params.EnvironmentRevision)
 	if err != nil {
 		return runnerpayload.ToolExecuteResult{}, err
 	}
 	defer finish()
-	if params.Script {
-		return s.executeScriptTool(operationCtx, run, params)
-	}
-	return s.executeRunTool(operationCtx, run, params, false, nil)
-}
-
-func (s *Service) runToolAllowed(run *activeRun, name string) bool {
-	return s.runToolDenial(run, name) == ""
+	return s.executeRunTool(operationCtx, run, params)
 }
 
 func (s *Service) runToolDenial(run *activeRun, name string) tooltypes.ToolOutcome {
@@ -1719,36 +1697,16 @@ func (s *Service) runToolDenial(run *activeRun, name string) tooltypes.ToolOutco
 	return run.turnTools.Denial(run.config, name)
 }
 
-// executeRunTool is shared by top-level RPCs and runner-local children.
-// Callers own run-operation accounting and the invocation's cancellation context.
 func (s *Service) executeRunTool(
 	operationCtx context.Context,
 	run *activeRun,
 	params runnerpayload.ToolExecuteParams,
-	nested bool,
-	childUpdates agentenv.ToolUpdateSink,
 ) (result runnerpayload.ToolExecuteResult, err error) {
 	started := time.Now()
 	defer func() {
-		outcome := "success"
-		switch {
-		case errors.Is(err, context.DeadlineExceeded),
-			errors.Is(operationCtx.Err(), context.DeadlineExceeded),
-			result.FailureKind == "timeout":
-			outcome = "timeout"
-		case errors.Is(err, context.Canceled),
-			errors.Is(operationCtx.Err(), context.Canceled),
-			result.FailureKind == "cancelled":
-			outcome = "cancelled"
-		case result.FailureKind == "blocked":
-			outcome = "blocked"
-		case err != nil, result.FailureKind != "",
-			!result.Result.Structured.Success, result.Result.Error != "":
-			outcome = "error"
-		}
 		result.Metrics = &runnerpayload.ToolExecutionMetrics{
 			DurationNS: time.Since(started).Nanoseconds(),
-			Outcome:    outcome,
+			Outcome:    agentenv.ToolOutcome(operationCtx, err, result.FailureKind, result.Result.Structured.Success && result.Result.Error == ""),
 		}
 	}()
 
@@ -1762,15 +1720,8 @@ func (s *Service) executeRunTool(
 		}, nil
 	}
 	peer := s.currentPeer()
-	if nested || params.Name == "code_execute" {
-		operationCtx = extensions.ContextWithStrictToolPolicy(operationCtx)
-	}
-	if params.Name == "code_execute" {
-		authority, err := s.codeExecutionContext(operationCtx, run, params)
-		if err != nil {
-			return runnerpayload.ToolExecuteResult{}, err
-		}
-		operationCtx = tools.ContextWithCodeExecution(operationCtx, authority)
+	if params.Script {
+		operationCtx = extensions.ContextWithStrictToolPolicy(tools.ContextWithScriptCall(operationCtx))
 	}
 	operationCtx = contextWithRunnerModelHelper(operationCtx, peer, run.id, params.ToolCallID)
 	operationCtx = contextWithRunnerArtifactResolver(operationCtx, peer, run.id, params.ToolCallID)
@@ -1791,11 +1742,36 @@ func (s *Service) executeRunTool(
 			})
 		})
 	}
-	updateSink := childUpdates
-	if !nested && params.WantUpdates {
-		updateSink, err = toolUpdateSink(operationCtx, peer, run, params)
-		if err != nil {
-			return runnerpayload.ToolExecuteResult{}, err
+	var updateSink agentenv.ToolUpdateSink
+	if params.WantUpdates {
+		requestID := protocol.RequestIDFromContext(operationCtx)
+		if requestID == "" {
+			return runnerpayload.ToolExecuteResult{}, errors.New("tool.execute request id is unavailable")
+		}
+		updateSink = func(update agentenv.ToolUpdate) {
+			if peer == nil || update.Result == nil {
+				return
+			}
+			wire := serializeRunToolResult(params.Script, update.Result, update.StructuredResult, update.Modified)
+			wire.Structured.Data = nil
+			// Inline attachments are final-result ingress only. Updates have no
+			// upload lifecycle and must not carry image bytes over the RPC link.
+			wire.Structured.Attachments = slices.DeleteFunc(slices.Clone(wire.Structured.Attachments), func(attachment tooltypes.ToolAttachment) bool {
+				return attachment.Data != ""
+			})
+			var input json.RawMessage
+			if params.Script { // A direct call's input is already known.
+				input = json.RawMessage(update.Input)
+			}
+			_ = peer.NotifyUpdate(protocol.MethodToolUpdate, runnerpayload.ToolUpdateParams{
+				RunID:      run.id,
+				RequestID:  requestID,
+				ToolCallID: params.ToolCallID,
+				Sequence:   run.updates.Add(1),
+				Result:     wire,
+				Modified:   update.Modified,
+				Input:      input,
+			})
 		}
 	}
 	execution, err := run.environment.ExecuteTool(operationCtx, agentenv.ToolRequest{
@@ -1810,18 +1786,8 @@ func (s *Service) executeRunTool(
 	if err != nil {
 		return runnerpayload.ToolExecuteResult{}, err
 	}
-	var wire runnerpayload.ToolResult
-	if nested {
-		// Local children do not need provider/display formatting or transport truncation.
-		// Never consult the original result after a policy hook replaced it.
-		wire.Structured = execution.StructuredResult
-		if !execution.Modified && wire.Structured.Metadata == nil && execution.Result != nil {
-			wire.DisplayOutput = execution.Result.GetResult()
-		}
-	} else {
-		wire = serializeToolResult(execution.Result, execution.StructuredResult, execution.Modified)
-	}
-	s.ingestAttachments(operationCtx, peer, run, params.ToolCallID, &wire, nested)
+	wire := serializeRunToolResult(params.Script, execution.Result, execution.StructuredResult, execution.Modified)
+	s.ingestAttachments(operationCtx, peer, run, params.ToolCallID, &wire, params.Script)
 	return runnerpayload.ToolExecuteResult{
 		Input:          input,
 		Result:         wire,
@@ -1831,42 +1797,18 @@ func (s *Service) executeRunTool(
 	}, nil
 }
 
-// toolUpdateSink sends transient output to the daemon under its own request.
-func toolUpdateSink(ctx context.Context, peer Peer, run *activeRun, params runnerpayload.ToolExecuteParams) (agentenv.ToolUpdateSink, error) {
-	requestID := protocol.RequestIDFromContext(ctx)
-	if requestID == "" {
-		return nil, errors.New("tool.execute request id is unavailable")
+// serializeRunToolResult gives a script machine data and structured details, from
+// which the daemon builds its reply. Never consult the original result after a
+// policy hook replaced it.
+func serializeRunToolResult(script bool, result tooltypes.ToolResult, structured tooltypes.StructuredToolResult, modified bool) runnerpayload.ToolResult {
+	if !script {
+		return serializeToolResult(result, structured, modified)
 	}
-	return func(update agentenv.ToolUpdate) {
-		if peer == nil || update.Result == nil {
-			return
-		}
-		var wire runnerpayload.ToolResult
-		if params.Script {
-			// The daemon shows a script's calls from the structured result alone.
-			wire.Structured = update.StructuredResult
-			wire.Structured.Data = nil
-		} else {
-			wire = serializeToolResult(update.Result, update.StructuredResult, update.Modified)
-		}
-		// Inline attachments are final-result ingress only. Updates have no
-		// upload lifecycle and must not carry image bytes over the RPC link.
-		wire.Structured.Attachments = slices.DeleteFunc(slices.Clone(wire.Structured.Attachments), func(attachment tooltypes.ToolAttachment) bool {
-			return attachment.Data != ""
-		})
-		message := runnerpayload.ToolUpdateParams{
-			RunID:      run.id,
-			RequestID:  requestID,
-			ToolCallID: params.ToolCallID,
-			Sequence:   run.updates.Add(1),
-			Result:     wire,
-			Modified:   update.Modified,
-		}
-		if params.Script && json.Valid([]byte(update.Input)) {
-			message.Input = json.RawMessage(update.Input)
-		}
-		_ = peer.NotifyUpdate(protocol.MethodToolUpdate, message)
-	}, nil
+	wire := runnerpayload.ToolResult{Structured: structured, Error: structured.Error}
+	if !modified && structured.Metadata == nil && result != nil {
+		wire.DisplayOutput = result.GetResult()
+	}
+	return wire
 }
 
 type controlPlaneConversationForker struct {
@@ -1912,30 +1854,22 @@ func (f *controlPlaneConversationForker) ForkConversation(ctx context.Context) (
 // settleCodeMode resolves a run's code mode once, before its manifest is built:
 // an explicit codeMode option or an allowlist that excludes code_execute applies
 // here. The settled mode travels in the manifest config, so the consumed option is
-// cleared to keep a single source of truth on both sides of the runner link.
-func settleCodeMode(config *llmtypes.Config) {
+// cleared to keep a single source of truth on both sides of the runner link. A
+// daemon too old to run scripts gets the tools directly.
+func settleCodeMode(config *llmtypes.Config, supported bool) {
 	config.CodeMode = config.EffectiveCodeMode()
+	if !supported {
+		config.CodeMode = ""
+	}
 	if config.ExecutionOptions != nil {
 		config.ExecutionOptions.CodeMode = nil
 	}
 }
 
 func serializeToolResult(result tooltypes.ToolResult, structured tooltypes.StructuredToolResult, modified bool) runnerpayload.ToolResult {
-	// Machine data is runner-local input for code-mode children, which never use
-	// this function. Nothing beyond the runner reads it, so never send it over
-	// the link, where it could exceed the frame limit or enter history.
+	// Only scripts read machine data. Never send it for the model's own calls,
+	// where it could exceed the frame limit or enter history.
 	structured.Data = nil
-	// Rebuild code-mode output from the effective, media-pruned snapshot, never
-	// the pre-hook ToolResult. This preserves images a hook chose to keep.
-	var code tooltypes.CodeExecutionMetadata
-	if structured.ToolName == "code_execute" && tooltypes.ExtractMetadata(structured.Metadata, &code) {
-		result = tools.CodeExecuteResult{
-			Metadata:    code,
-			Error:       structured.Error,
-			Attachments: structured.Attachments,
-		}
-		modified = false
-	}
 	if modified {
 		// Result hooks can redact a parent or a streamed snapshot, too. Never
 		// serialize the pre-hook body alongside the effective structured result.
@@ -1987,7 +1921,7 @@ func serializeToolDisplayOutput(result tooltypes.ToolResult, toolName string) st
 	return output[:limit] + toolDisplayOutputTruncationMarker
 }
 
-func (s *Service) beginRunOperation(ctx context.Context, runID string, revision int64, nested bool) (*activeRun, context.Context, func(), error) {
+func (s *Service) beginRunOperation(ctx context.Context, runID string, revision int64) (*activeRun, context.Context, func(), error) {
 	if ctx != nil && ctx.Err() != nil {
 		return nil, nil, nil, ctx.Err()
 	}
@@ -2005,9 +1939,7 @@ func (s *Service) beginRunOperation(ctx context.Context, runID string, revision 
 		s.mu.Unlock()
 		return nil, nil, nil, errors.New("runner environment revision is stale")
 	}
-	// Already-admitted code parents own their children until they settle. Blocking
-	// those children behind a reload would deadlock the drain.
-	if run.reloading && !nested {
+	if run.reloading {
 		s.mu.Unlock()
 		return nil, nil, nil, errors.New("runner environment is reloading")
 	}
