@@ -2,6 +2,8 @@
 
 ## Status and decision
 
+**Changed December 28, 2026:** scripts now run in the daemon, which calls the runner's tools for them, as [control-plane tools and code mode](control-plane-tools-design.md) describes. The runner-side execution and child ownership below apply only with a runner that does not support `scriptToolCalls`. The language, catalog, limits and results are unchanged.
+
 Implemented as an opt-in feature: runner-side QuickJS/WASM execution, async catalog discovery, shared direct/nested tool execution, machine results, parent-only renderers, explicit image/artifact emission, and `off`/`on`/`only` advertisement. Saved scripts and non-image artifacts remain deferred. This design combines short JavaScript orchestration snippets with an in-memory tool catalog exposed through `catalog.list`, `catalog.search`, and `catalog.describe`. It does not introduce a second implementation of any tool or a generated filesystem catalog.
 
 Add an opt-in `code_execute` tool. Run a fresh JavaScript VM on the runner for each invocation. Execute every child through shared runner execution machinery, on the same pinned run as a direct tool call. Intermediate results are processed runner-locally; selected output, bounded progress, and final UI-only child details return to the control plane. In `on` mode keep ordinary tools directly available alongside code execution; in `only` mode advertise just `code_execute` and model-only tools such as `skill`, with core, extension, and MCP tools discovered through the authorized catalog.

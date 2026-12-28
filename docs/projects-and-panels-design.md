@@ -443,10 +443,10 @@ To stop an agent creating `todos` beside `tasks`, the tool description says to l
 
 ### Where they run
 
-The tools run on the runner and call the daemon, as `web_fetch` already does. The runner keeps no project data.
+The panel tools run on the runner and call the daemon, as `web_fetch` already does. The runner keeps no project data.
 
 - Panel tools need the workspace's files and Chrome.
-- Data tools could run in the daemon, but would then be missing from code mode scripts and bypass extensions' tool hooks.
+- Data tools run in the daemon, where scripts now run too, and still pass through the runner's tool hooks. An older runner keeps running its own. See [control-plane tools](control-plane-tools-design.md).
 - They are not a bundled extension like memory, which reaches the daemon with the runner's own access. The daemon ties a built-in tool's request to one active tool call, and so to one conversation and project.
 
 Outside a project the tools are not offered, and the daemon refuses the calls.

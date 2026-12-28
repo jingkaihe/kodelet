@@ -2,9 +2,9 @@
 
 ## Status
 
-Proposed, December 28, 2026. The [tool boundary](#1-tool-boundary) is implemented; the rest is not.
+Proposed, December 28, 2026. The [tool boundary](#1-tool-boundary), [code mode in the daemon](#2-code-mode-in-the-daemon) and [project data tools](#3-project-data-tools) are implemented. Daemon extensions, schedules and conversations without a runner are not.
 
-This builds on the [daemon-first](daemon-first-design.md), [runner](runner-design.md) and [code mode](codemode-design.md) designs. If accepted, it replaces two earlier decisions: that scripts run on the runner ([code mode, section 4](codemode-design.md#4-execution-ownership)), and that project data tools run on the runner so that scripts can call them ([projects, "Where they run"](projects-and-panels-design.md#where-they-run)).
+This builds on the [daemon-first](daemon-first-design.md), [runner](runner-design.md) and [code mode](codemode-design.md) designs. It replaces two earlier decisions: that scripts run on the runner ([code mode, section 4](codemode-design.md#4-execution-ownership)), and that project data tools run on the runner so that scripts can call them ([projects, "Where they run"](projects-and-panels-design.md#where-they-run)).
 
 "Daemon" and "control plane" both mean \`kodelet serve\`.
 
@@ -107,7 +107,7 @@ Runner extensions can inspect, change or block tool calls. **Moving a tool to th
 With a runner attached, the router sends \`tool.call\` and \`tool.result\` to the runner around each daemon tool, using the existing \`lifecycle.dispatch\`. \`reload_resources\` [already works this way](../pkg/agentenv/remote_reload.go).
 
 - Scripts keep today's strict rule: if a hook fails, the call is blocked or its output withheld. \`lifecycle.dispatch\` needs a field to ask for this.
-- This costs two round trips, so the runner's manifest should say whether any extension handles tool events. If none does, the daemon skips them.
+- This costs two round trips, so the runner's manifest says whether any extension handles tool events. If none does, the daemon skips them. It also says whether partial output is safe to show, because an extension may change only final results.
 - Hooks see daemon results, such as memory matches. That matches today, when those tools run on the runner.
 
 Without a runner there are no hooks, so only the daemon's own rules apply.
@@ -145,13 +145,24 @@ These figures have limits:
 - 26 calls in 21 scripts exceeded the 512 KiB display limit and are not counted, so the largest scripts are understated.
 - One user's work may not represent others'.
 
-A slow link with large MCP results is the case to watch, so workstream 2 measures real transfer before the old path is removed.
+The same script was then run against both kinds of runner: 40 calls in sequence, 40 in parallel, and 20 that each print 40 KB. Each figure is one run on one machine.
+
+| | Script on the runner | Script in the daemon |
+| --- | --- | --- |
+| 40 calls in sequence, local | 77 ms | 68 ms |
+| 40 calls in sequence, 25 ms each way | 4,165 ms | 2,122 ms |
+| 20 large results, local | 511 ms | 554 ms |
+| 20 large results, 25 ms each way | 2,550 ms | 1,596 ms |
+| Sent in total, local | 3.5 MB | 4.9 MB |
+| Sent in total, 25 ms each way | 13.4 MB | 4.9 MB |
+
+The first version sent 29 MB, because every command streamed partial output and repeated its text. Partial output is now sent at most every 100 ms, so quick calls send none, and text that the display details already contain is not sent again.
 
 ### Changes to the runner protocol
 
 \`tool.execute\` drops what only scripts need, so a new negotiated capability, \`scriptToolCalls\`, adds:
 
-- A request flag, set by the daemon, saying the call comes from a script. The runner then applies strict hooks.
+- A request flag, set by the daemon, saying the call comes from a script. The runner then applies strict hooks, and `bash` reports exit codes and timeouts as results.
 - The structured \`data\` in the result, under the same rules as today: at most 1 MiB, and cleared if a hook changed the result.
 - The failure kind and outcome, which currently never leave the runner. Without them a script cannot tell "blocked" from "failed".
 
@@ -161,15 +172,21 @@ A reply stays within 2 MiB, which fits the link's 4 MiB message limit. Display d
 
 | Situation | Result |
 | --- | --- |
-| Too many scripts at once | New ones wait. Add a configurable daemon-wide limit, because each VM may use up to 256 MiB |
+| Too many scripts at once | No limit; see below |
 | Runner disconnects during a call | That call fails with an unknown outcome, and the run ends as it does today |
 | Daemon extension crashes during a call | The call fails with an unknown outcome and is not retried |
 | Daemon restarts | The script is lost, as today. Completed changes stay |
 | User stops the run | The VM stops and every active call is cancelled |
 
+**No limit on scripts.** An earlier version of this design made scripts wait for a free slot. That can deadlock: a script that starts an agent and waits for it holds a slot, while the agent's own scripts need one. Memory does not require a limit either. 256 MiB is a ceiling, not a reservation: 64 waiting scripts used about 160 MB in total, and about 1.3 GB when each held 10 MB of text. If a limit is ever needed, it must not count scripts that are waiting for a tool.
+
 **Security.** The VM has no file, network, process or environment access, and gains none here. With an embedded runner it already runs inside the daemon process. With separate runners, model-written code newly runs, sandboxed, in the process that holds credentials. If that proves too great a risk, the same host interface allows moving the VM to a child process.
 
 **Configuration.** \`code_mode\` keeps its meaning and stays a runner setting, so a workspace can still turn it off. Conversations without a runner use the daemon's setting.
+
+### Taking over a runner's tool
+
+The daemon runs `code_execute` and the project data tools itself when the runner offers them and supports `scriptToolCalls`. The runner still decides whether to offer them, so its policy applies, and an older runner simply keeps its own.
 
 ## Daemon extensions
 
@@ -260,7 +277,7 @@ The order matters: moving a tool before scripts can reach it would hide it from 
 
 ### 1. Tool boundary
 
-**Implemented** in [control_plane.go](../pkg/agentenv/control_plane.go). The runner is still required, and scripts cannot call daemon tools until workstream 2. The composite environment, the router, combined tool lists, one permission check, and hooks around daemon tools. \`reload_resources\` moves onto it as the only daemon tool.
+**Implemented** in [control_plane.go](../pkg/agentenv/control_plane.go). The runner is still required. The composite environment, the router, combined tool lists, one permission check, and hooks around daemon tools. \`reload_resources\` moves onto it as the only daemon tool.
 
 **Done when** direct calls behave exactly as before, \`reload_resources\` has no special case in \`RemoteEnvironment.ExecuteTool\`, and a test daemon tool obeys every restriction and hook a runner tool does.
 
@@ -301,12 +318,11 @@ Workstreams 1 to 3 are useful on their own. Stop there if daemon extensions are 
 - **Hooks:** changed input, blocked calls, removed output and a failing hook around a daemon tool, including that removed structured data never reaches the script.
 - **Size:** replies at the 1 MiB, 2 MiB and 4 MiB limits, including text that grows when encoded as JSON.
 - **Interruptions:** a runner lost, an extension killed and the daemon stopped in the middle of a call.
-- **Load:** more scripts than the limit, checking daemon memory and that other conversations stay responsive.
+- **Load:** many waiting scripts, checking daemon memory and that other conversations stay responsive.
 - **Extension context:** simultaneous calls from two conversations never see each other's identity, and authority ends with the call.
 
 ## Open questions
 
 1. **Should runner hooks see daemon tool calls?** Recommendation: yes, as described, so that moving a tool never weakens a policy. The cost is extra round trips for runners with tool hooks.
-2. **How many scripts may run at once?** Recommendation: decide from the load test in workstream 2, not now.
-3. **Should agent tools move too?** Recommendation: yes, but review the subagent extension first. It keeps its state on the runner, and its source was not read for this design.
-4. **Should the daemon-hosted memory extension be on by default?** It is available by default today wherever it is installed. Recommendation: yes for the copy Kodelet ships, with a setting to turn it off. This would be the one exception to the configured list.
+2. **Should agent tools move too?** Recommendation: yes, but review the subagent extension first. It keeps its state on the runner, and its source was not read for this design.
+3. **Should the daemon-hosted memory extension be on by default?** It is available by default today wherever it is installed. Recommendation: yes for the copy Kodelet ships, with a setting to turn it off. This would be the one exception to the configured list.
