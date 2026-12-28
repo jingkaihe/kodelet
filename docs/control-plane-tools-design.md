@@ -190,7 +190,7 @@ control_plane:
 | Found in | Repository, user and plugin folders, and \`PATH\` | Only the daemon's configured list |
 | Lifetime | Tied to a workspace and its runs | One process, shared by all conversations |
 | Working directory | The workspace | Its own data folder |
-| Can provide | Tools, hooks, commands, UI | Tools only, at first |
+| Can provide | Tools, hooks, commands, UI, panel templates | Tools only, at first |
 | Background work | Through leases | Allowed |
 
 One process serves many conversations, so every call carries its own context, and extensions must not keep per-conversation state in globals. A crashed process restarts with a delay between attempts. If it cannot start, its tools are missing and the daemon reports why, but conversations still work.
