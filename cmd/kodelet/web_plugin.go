@@ -25,15 +25,19 @@ func newWebPluginCommand() *cobra.Command {
 	}
 	addRemoteAdministrationFlags(cmd)
 	install := &cobra.Command{
-		Use:   "install --trust <dir>",
+		Use:   "install --trust [--trust-service] <dir>",
 		Short: "Install, update or re-enable a trusted Web UI plugin for all users",
-		Long: `Upload plugin.json (for example, {"name":"budget","apiVersion":1}) and a prebuilt index.js (up to 4 MiB) from a local directory. Requires admin access. The server never builds or runs this code.
+		Long: `Upload plugin.json (for example, {"name":"budget","apiVersion":1}) and a prebuilt index.js (up to 4 MiB) from a local directory. Requires admin access. The server never builds or runs index.js.
 
-Review the bundle before passing --trust. It runs unsandboxed on every user's page and can read data and act with that user's signed-in privileges, including an admin's. Installing the same name replaces and enables it.`,
+Review the bundle before passing --trust. It runs unsandboxed on every user's page and can read data and act with that user's signed-in privileges, including an admin's. Installing the same name replaces and enables it.
+
+If plugin.json declares a service, review it separately and also pass --trust-service. A stdio command runs unsandboxed as the daemon user. An exact server.mjs argument uploads that self-contained script (up to 4 MiB). HTTP service endpoints and tokens are configured only on the daemon.
+Service installs require an admin bearer token, authenticated web mode and KODELET_ALLOW_WEB_PLUGIN_SERVICES=1 on the daemon.`,
 		Args: cobra.ExactArgs(1),
 		RunE: runWebPluginInstall,
 	}
 	install.Flags().Bool("trust", false, "Trust this JavaScript to run with every signed-in user's privileges (required)")
+	install.Flags().Bool("trust-service", false, "Approve the reviewed service to run as the daemon user or receive HTTP calls (requires --trust)")
 	list := &cobra.Command{
 		Use:   "list",
 		Short: "List installed Web UI plugins, including disabled ones",
@@ -42,7 +46,7 @@ Review the bundle before passing --trust. It runs unsandboxed on every user's pa
 	}
 	disable := &cobra.Command{
 		Use:   "disable <name>",
-		Short: "Stop serving a Web UI plugin (already open pages must reload)",
+		Short: "Disable a Web UI plugin and its service (already open pages must reload)",
 		Args:  cobra.ExactArgs(1),
 		RunE:  runWebPluginDisable,
 	}
@@ -52,7 +56,8 @@ Review the bundle before passing --trust. It runs unsandboxed on every user's pa
 
 func runWebPluginInstall(cmd *cobra.Command, args []string) error {
 	trust, _ := cmd.Flags().GetBool("trust")
-	request, err := webplugins.ReadDirectory(args[0], trust)
+	trustService, _ := cmd.Flags().GetBool("trust-service")
+	request, err := webplugins.ReadDirectoryWithService(args[0], trust, trustService)
 	if err != nil {
 		return err
 	}
@@ -86,13 +91,17 @@ func runWebPluginList(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	output := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
-	fmt.Fprintln(output, "Name\tAPI version\tStatus\tSHA-256")
+	fmt.Fprintln(output, "Name\tAPI version\tStatus\tService\tSHA-256")
 	for _, p := range plugins {
 		status := "disabled"
 		if p.Enabled {
 			status = "enabled"
 		}
-		fmt.Fprintf(output, "%s\t%d\t%s\t%s\n", p.Name, p.APIVersion, status, p.Digest)
+		service := "-"
+		if p.Service != nil {
+			service = p.Service.Transport
+		}
+		fmt.Fprintf(output, "%s\t%d\t%s\t%s\t%s\n", p.Name, p.APIVersion, status, service, p.Digest)
 	}
 	return output.Flush()
 }

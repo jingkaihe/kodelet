@@ -21,7 +21,29 @@ func openAt(dir *os.File, name string, flags int) (*os.File, error) {
 	if err != nil {
 		return nil, &os.PathError{Op: "open", Path: name, Err: err}
 	}
-	return os.NewFile(uintptr(fd), name), nil
+	return os.NewFile(uintptr(fd), filepath.Join(dir.Name(), name)), nil
+}
+
+// Open each data directory relative to its pinned parent. Never follow a
+// preexisting link or entrust state to a shared or foreign-owned directory.
+func privateDirectoryAt(parent *os.File, name string) (*os.File, error) {
+	if err := unix.Mkdirat(int(parent.Fd()), name, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+		return nil, err
+	}
+	dir, err := openAt(parent, name, os.O_RDONLY|unix.O_DIRECTORY)
+	if err != nil {
+		return nil, err
+	}
+	var stat unix.Stat_t
+	if err := unix.Fstat(int(dir.Fd()), &stat); err != nil {
+		dir.Close()
+		return nil, err
+	}
+	if int(stat.Uid) != os.Geteuid() || stat.Mode&0o777 != 0o700 {
+		dir.Close()
+		return nil, errors.New("web plugin data directory must be private (0700) and owned by the daemon user")
+	}
+	return dir, nil
 }
 
 func readFile(dir *os.File, name string, limit int64) ([]byte, error) {

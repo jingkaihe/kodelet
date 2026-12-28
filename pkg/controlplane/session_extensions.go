@@ -60,10 +60,14 @@ func sessionExtensionClientID(r *http.Request) string {
 // Callback authority is same-origin only, even for CORS-allowed sites and
 // other loopback ports. Only native header clients may omit Origin.
 func sessionExtensionOriginAllowed(r *http.Request) bool {
-	origins := r.Header.Values("Origin")
-	if len(origins) == 0 {
+	if len(r.Header.Values("Origin")) == 0 {
 		return r.Header.Get(chat.ClientIDHeader) != ""
 	}
+	return requestOriginMatches(r)
+}
+
+func requestOriginMatches(r *http.Request) bool {
+	origins := r.Header.Values("Origin")
 	scheme, defaultPort := "http://", ":80"
 	if isHTTPSRequest(r) {
 		scheme, defaultPort = "https://", ":443"

@@ -3,6 +3,7 @@ package webplugins
 import (
 	"encoding/json/v2"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -25,7 +26,7 @@ var (
 
 // Store serializes registry changes on the daemon. Its zero value is ready to use.
 type Store struct {
-	mu sync.Mutex
+	mu sync.RWMutex
 }
 
 // Only the registry grants access to a bundle. Never discover plugins by
@@ -41,6 +42,10 @@ type registryData struct {
 
 func openRegistry(create bool) (*registry, error) {
 	path, err := convtypes.GetDefaultBasePath()
+	if err != nil {
+		return nil, err
+	}
+	path, err = filepath.Abs(path)
 	if err != nil {
 		return nil, err
 	}
@@ -75,7 +80,7 @@ func (r *registry) load() error {
 	if err != nil {
 		return err
 	}
-	if err := json.Unmarshal(data, &r.registryData, json.RejectUnknownMembers(true)); err != nil {
+	if err := json.Unmarshal(data, &r.registryData, json.RejectUnknownMembers(true), rejectNull); err != nil {
 		return err
 	}
 	if r.Plugins == nil {
@@ -111,6 +116,19 @@ func (p Installation) filename() string {
 	return p.Name + "." + p.Digest + ".js"
 }
 
+func (p Installation) serverFilename() string {
+	return p.Name + "." + p.Digest + ".mjs"
+}
+
+// Only remove versioned code, never the plugin's persistent data directory.
+func (r *registry) removeFiles(p Installation) {
+	fd := int(r.dir.Fd())
+	_ = unix.Unlinkat(fd, p.filename(), 0)
+	if p.hasServerScript() {
+		_ = unix.Unlinkat(fd, p.serverFilename(), 0)
+	}
+}
+
 func (s *Store) List() ([]Installation, error) {
 	r, err := openRegistry(false)
 	if errors.Is(err, os.ErrNotExist) {
@@ -127,8 +145,12 @@ func (s *Store) Install(request InstallRequest) (Installation, error) {
 	if err := request.validate(); err != nil {
 		return Installation{}, err
 	}
+	version, err := request.Manifest.versionDigest(request.Bundle, request.Server)
+	if err != nil {
+		return Installation{}, err
+	}
 	p := Installation{
-		Plugin:  Plugin{Manifest: request.Manifest, Digest: digest(request.Bundle)},
+		Plugin:  Plugin{Manifest: request.Manifest, Digest: version},
 		Enabled: true,
 	}
 	s.mu.Lock()
@@ -138,11 +160,6 @@ func (s *Store) Install(request InstallRequest) (Installation, error) {
 		return Installation{}, err
 	}
 	defer r.dir.Close()
-	// Publish the bytes first. The registry rename is the commit point, so
-	// failure cannot replace the code served under the previous digest.
-	if err := replaceFile(r.dir, p.filename(), request.Bundle); err != nil {
-		return Installation{}, err
-	}
 	var old Installation
 	if i, found := r.lookup(p.Name); found {
 		old = r.Plugins[i]
@@ -150,14 +167,27 @@ func (s *Store) Install(request InstallRequest) (Installation, error) {
 	} else {
 		r.Plugins = slices.Insert(r.Plugins, i, p)
 	}
+	// Publish both files before committing the registry rename. A same-version
+	// reinstall shares the old filenames, so never unlink those on rollback.
+	if err := replaceFile(r.dir, p.filename(), request.Bundle); err != nil {
+		return Installation{}, err
+	}
+	if p.hasServerScript() {
+		if err := replaceFile(r.dir, p.serverFilename(), request.Server); err != nil {
+			if old.Digest != p.Digest {
+				_ = unix.Unlinkat(int(r.dir.Fd()), p.filename(), 0)
+			}
+			return Installation{}, err
+		}
+	}
 	if err := r.save(); err != nil {
 		if old.Digest != p.Digest {
-			_ = unix.Unlinkat(int(r.dir.Fd()), p.filename(), 0)
+			r.removeFiles(p)
 		}
 		return Installation{}, err
 	}
 	if old.Digest != "" && old.Digest != p.Digest {
-		_ = unix.Unlinkat(int(r.dir.Fd()), old.filename(), 0)
+		r.removeFiles(old)
 	}
 	return p, nil
 }
@@ -182,22 +212,88 @@ func (s *Store) Disable(name string) (Installation, error) {
 }
 
 func (s *Store) Bundle(name, wantDigest string) ([]byte, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	r, err := openRegistry(false)
 	if err != nil {
 		return nil, err
 	}
 	defer r.dir.Close()
-	i, found := r.lookup(name)
-	if !found || !r.Plugins[i].Enabled || r.Plugins[i].Digest != wantDigest {
+	p, ok := r.active(name, wantDigest)
+	if !ok {
 		return nil, ErrNotFound
 	}
-	// Use only validated registry fields for file access, never URL parts.
-	data, err := readFile(r.dir, r.Plugins[i].filename(), MaxBundleBytes)
+	return r.verifiedBundle(p)
+}
+
+func (r *registry) active(name, wantDigest string) (Installation, bool) {
+	i, found := r.lookup(name)
+	if !found || !r.Plugins[i].Enabled || r.Plugins[i].Digest != wantDigest {
+		return Installation{}, false
+	}
+	return r.Plugins[i], true
+}
+
+// Both entry points verify the entire approved version, using only validated
+// registry fields (never URL parts) for file access.
+func (r *registry) verifiedBundle(p Installation) ([]byte, error) {
+	bundle, err := readFile(r.dir, p.filename(), MaxBundleBytes)
 	if err != nil {
 		return nil, err
 	}
-	if digest(data) != wantDigest {
+	var server []byte
+	if p.hasServerScript() {
+		server, err = readFile(r.dir, p.serverFilename(), MaxServerBytes)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if err := p.validateFiles(bundle, server); err != nil {
+		return nil, errors.New("invalid installed web plugin files")
+	}
+	version, err := p.versionDigest(bundle, server)
+	if err != nil {
+		return nil, err
+	}
+	if version != p.Digest {
 		return nil, errors.New("web plugin digest mismatch")
 	}
-	return data, nil
+	return bundle, nil
+}
+
+// ResolveService returns the approved config, optional absolute script path,
+// and private data directory. The caller coordinates use with updates/disable.
+func (s *Store) ResolveService(name, wantDigest string) (ServiceConfig, string, string, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	r, err := openRegistry(false)
+	if errors.Is(err, os.ErrNotExist) {
+		return ServiceConfig{}, "", "", ErrNotFound
+	}
+	if err != nil {
+		return ServiceConfig{}, "", "", err
+	}
+	defer r.dir.Close()
+	p, ok := r.active(name, wantDigest)
+	if !ok || p.Service == nil {
+		return ServiceConfig{}, "", "", ErrNotFound
+	}
+	if _, err := r.verifiedBundle(p); err != nil {
+		return ServiceConfig{}, "", "", err
+	}
+	data, err := privateDirectoryAt(r.dir, "data")
+	if err != nil {
+		return ServiceConfig{}, "", "", err
+	}
+	defer data.Close()
+	dir, err := privateDirectoryAt(data, p.Name)
+	if err != nil {
+		return ServiceConfig{}, "", "", err
+	}
+	defer dir.Close()
+	var script string
+	if p.hasServerScript() {
+		script = filepath.Join(r.dir.Name(), p.serverFilename())
+	}
+	return *p.Service, script, dir.Name(), nil
 }

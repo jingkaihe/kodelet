@@ -102,3 +102,59 @@ func TestWebPluginCommand(t *testing.T) {
 		"POST " + api, "GET " + api, "POST " + api + "/budget/disable", "POST " + api + "/denied/disable",
 	}, requests)
 }
+
+func TestWebPluginCommandService(t *testing.T) {
+	dir := t.TempDir()
+	const manifest = `{"name":"budget","apiVersion":1,"service":{"transport":"stdio","command":"node","args":["server.mjs"]}}`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "plugin.json"), []byte(manifest), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "index.js"), []byte("// UI"), 0o600))
+	const script = "// reviewed service £\r\n"
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "server.mjs"), []byte(script), 0o600))
+	transport := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = transport })
+	var requests []string
+	http.DefaultTransport = controlPlaneAuthRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+		assert.Equal(t, "Bearer admin-token", r.Header.Get("Authorization"))
+		assert.Equal(t, "/api/admin/web-plugins", r.URL.Path)
+		requests = append(requests, r.Method)
+		w := httptest.NewRecorder()
+		plugin := fmt.Sprintf(`{"name":"budget","apiVersion":1,"service":{"transport":"stdio","command":"private-command"},"enabled":true,"digest":%q}`, strings.Repeat("a", 64))
+		if r.Method == http.MethodPost {
+			defer r.Body.Close()
+			body, err := io.ReadAll(r.Body)
+			require.NoError(t, err)
+			assert.JSONEq(t, fmt.Sprintf(`{"manifest":%s,"trust":true,"trustService":true,"bundle":%q,"server":%q}`,
+				manifest, base64.StdEncoding.EncodeToString([]byte("// UI")), base64.StdEncoding.EncodeToString([]byte(script))), string(body))
+			w.WriteString(plugin)
+		} else {
+			fmt.Fprintf(w, `{"plugins":[%s]}`, plugin)
+		}
+		return w.Result(), nil
+	})
+	run := func(args ...string) (string, error) {
+		cmd := newWebPluginCommand()
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetErr(io.Discard)
+		cmd.SetArgs(append(args, "--server", "https://example.test", "--auth-token", "admin-token"))
+		err := cmd.ExecuteContext(t.Context())
+		return out.String(), err
+	}
+	help, err := run("install", "--help")
+	require.NoError(t, err)
+	for _, warning := range []string{"--trust-service", "KODELET_ALLOW_WEB_PLUGIN_SERVICES=1", "admin bearer token", "authenticated web mode"} {
+		assert.Contains(t, help, warning)
+	}
+	_, err = run("install", "--trust-service", dir)
+	require.ErrorContains(t, err, "--trust:")
+	_, err = run("install", "--trust", "--trust-service=false", dir)
+	require.ErrorContains(t, err, "--trust-service")
+	assert.Empty(t, requests)
+	_, err = run("install", "--trust", "--trust-service", dir)
+	require.NoError(t, err)
+	out, err := run("list")
+	require.NoError(t, err)
+	assert.Contains(t, out, "stdio")
+	assert.NotContains(t, out, "private-command")
+	assert.Equal(t, []string{http.MethodPost, http.MethodGet}, requests)
+}

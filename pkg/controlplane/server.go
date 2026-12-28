@@ -113,6 +113,7 @@ type Server struct {
 	turns                 *turnStore
 	projects              *projects.Store
 	webPlugins            webplugins.Store
+	webPluginServices     webplugins.Services
 	artifacts             *artifacts.Store
 	artifactSweepDone     chan struct{}
 	artifactUploads       artifactUploadManager
@@ -2810,6 +2811,7 @@ func (s *Server) shutdownHTTPServer() error {
 	if s.runCancel != nil {
 		s.runCancel()
 	}
+	s.webPluginServices.Close()
 	if s.server == nil {
 		return nil
 	}

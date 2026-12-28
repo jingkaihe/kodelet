@@ -1,6 +1,8 @@
 package webplugins
 
 import (
+	"encoding/json/v2"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -68,4 +70,86 @@ func TestWebPluginReadDirectory(t *testing.T) {
 	require.NoError(t, unix.Mkfifo(bundle, 0o600))
 	_, err = ReadDirectory(dir, true)
 	assert.ErrorContains(t, err, "regular file")
+}
+
+func TestWebPluginServiceManifest(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "index.js"), []byte("// UI"), 0o600))
+	for _, service := range []string{
+		`null`,
+		`{}`,
+		`{"transport":"tcp"}`,
+		`{"transport":"stdio","transport":"http"}`,
+		`{"transport":"http","url":"https://example.test"}`,
+		`{"transport":"http","token":"secret"}`,
+		`{"transport":"http","command":"node"}`,
+		`{"transport":"http","command":""}`,
+		`{"transport":"http","args":[]}`,
+		`{"transport":"stdio"}`,
+		`{"transport":"stdio","command":"  "}`,
+		`{"transport":"stdio","command":"a\u0000b"}`,
+		`{"transport":"stdio","command":"node","args":["\u0000"]}`,
+		`{"transport":"stdio","command":"node","args":[null]}`,
+		`{"transport":"stdio","command":"node","args":null}`,
+		`{"transport":"stdio","command":"node","args":"server.mjs"}`,
+		`{"transport":"stdio","command":"node","env":{}}`,
+	} {
+		manifest := fmt.Sprintf(`{"name":"budget","apiVersion":1,"service":%s}`, service)
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "plugin.json"), []byte(manifest), 0o600))
+		_, err := ReadDirectoryWithService(dir, true, true)
+		assert.Error(t, err, "local: %s", service)
+
+		body := fmt.Sprintf(`{"manifest":%s,"bundle":"eA==","trust":true,"trustService":true}`, manifest)
+		var request InstallRequest
+		err = json.Unmarshal([]byte(body), &request, json.RejectUnknownMembers(true))
+		if err == nil {
+			err = request.validate()
+		}
+		assert.Error(t, err, "wire: %s", service)
+	}
+}
+
+func TestWebPluginReadServiceDirectory(t *testing.T) {
+	dir := t.TempDir()
+	manifest := filepath.Join(dir, "plugin.json")
+	script := filepath.Join(dir, "server.mjs")
+	writeManifest := func(service string) {
+		t.Helper()
+		data := fmt.Sprintf(`{"name":"budget","apiVersion":1,"service":%s}`, service)
+		require.NoError(t, os.WriteFile(manifest, []byte(data), 0o600))
+	}
+	writeManifest(`{"transport":"stdio","command":"node","args":["--no-warnings","server.mjs"]}`)
+	_, err := ReadDirectory(dir, true)
+	require.ErrorContains(t, err, "--trust-service")
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "index.js"), []byte("// UI"), 0o600))
+	_, err = ReadDirectoryWithService(dir, true, true)
+	require.ErrorContains(t, err, "server.mjs")
+	for _, bad := range [][]byte{nil, {0xff}, make([]byte, MaxServerBytes+1)} {
+		require.NoError(t, os.WriteFile(script, bad, 0o600))
+		_, err = ReadDirectoryWithService(dir, true, true)
+		assert.ErrorContains(t, err, "server.mjs")
+	}
+	content := []byte("// service £\r\n")
+	require.NoError(t, os.WriteFile(script, content, 0o600))
+	upload, err := ReadDirectoryWithService(dir, true, true)
+	require.NoError(t, err)
+	assert.True(t, upload.TrustService)
+	assert.Equal(t, content, upload.Server)
+	require.NoError(t, os.Rename(script, script+".real"))
+	require.NoError(t, os.Symlink(script+".real", script))
+	_, err = ReadDirectoryWithService(dir, true, true)
+	assert.ErrorContains(t, err, "server.mjs")
+
+	// Never open the script for a daemon-provided command or HTTP endpoint.
+	for _, service := range []string{
+		`{"transport":"stdio","command":"helper","args":["--file=server.mjs","$HOME","a b"]}`,
+		`{"transport":"http"}`,
+	} {
+		writeManifest(service)
+		_, err := ReadDirectory(dir, true)
+		require.ErrorContains(t, err, "--trust-service")
+		upload, err := ReadDirectoryWithService(dir, true, true)
+		require.NoError(t, err)
+		assert.Nil(t, upload.Server)
+	}
 }
