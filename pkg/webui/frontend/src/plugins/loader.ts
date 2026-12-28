@@ -11,7 +11,13 @@ export type Replacements = {
   [K in SlotName]?: { plugin: string; component: React.ComponentType<SlotProps<K>> };
 };
 
-const supported: Record<SlotName, true> = { 'composer.footer': true };
+const supported: Record<SlotName, true> = {
+  sidebar: true,
+  'conversation.tabs': true,
+  'message.footer': true,
+  'composer.footer': true,
+  'tool.card': true,
+};
 
 export const pluginRevision = (plugins: WebPluginManifest[]) =>
   JSON.stringify(plugins.map(({ name, apiVersion, digest }) => [name, apiVersion, digest]));
@@ -43,7 +49,8 @@ export async function loadPlugins(plugins: WebPluginManifest[], load = importBun
             throw new Error(`Invalid replacement for ${key}`);
           }
           if (slots[key] || pending[key]) throw new Error(`Slot already replaced: ${key}`);
-          pending[key] = { plugin: name, component };
+          // The generic replace signature ties this component to this one slot.
+          pending[key] = { plugin: name, component } as Replacements[typeof key];
         },
       });
       // A failed activation must not leave a half-installed plugin behind.

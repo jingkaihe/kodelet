@@ -57,6 +57,7 @@ vi.mock('../components/workspace/BrowserPanel', () => ({
 }));
 
 const apiMocks = vi.hoisted(() => ({
+  getWebPlugins: vi.fn(),
   getAuthPrincipal: vi.fn(),
   getServerStatus: vi.fn(),
   getConversations: vi.fn(),

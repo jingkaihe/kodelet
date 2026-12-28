@@ -1,7 +1,89 @@
 import type React from 'react';
 
+export interface SidebarConversation {
+  id: string;
+  title: string;
+  projectId?: string;
+  runnerId?: string;
+  cwd?: string;
+  updatedAt: string;
+  running: boolean;
+}
+
+export interface PluginTab {
+  id: string;
+  title: string;
+  cwd?: string;
+  status: 'idle' | 'running' | 'unread' | 'attention' | 'error';
+  draft: boolean;
+}
+
+export interface PluginToolCall {
+  id: string;
+  name: string;
+  input: string;
+  summary: string;
+  status: string;
+  running: boolean;
+  result?: {
+    success: boolean;
+    error?: string;
+    outcome?: string;
+    data?: unknown;
+    metadataType?: string;
+    metadata?: unknown;
+  };
+}
+
 /** Public v1 contract. Keep this file independent of Kodelet's internal component props. */
 export interface WebPluginSlots {
+  sidebar: {
+    data: {
+      activeId: string | null;
+      loading: boolean;
+      conversations: readonly SidebarConversation[];
+      projects: readonly { id: string; name: string; conversationCount: number }[];
+      runners: readonly { id: string; name: string; connected: boolean }[];
+      hasMore: boolean;
+    };
+    actions: {
+      select: (id: string) => void;
+      newChat: (projectId?: string) => void;
+      newProject: () => void;
+      search: () => void;
+      hide: () => void;
+      loadOlder: (projectId?: string) => void;
+      fork: (id: string) => void;
+    };
+  };
+  'conversation.tabs': {
+    data: { activeId: string; tabs: readonly PluginTab[] };
+    actions: {
+      select: (id: string) => void;
+      close: (id: string) => void;
+      reorder: (ids: string[]) => void;
+      newChat: () => void;
+      newChatFrom: (id: string) => void;
+      configure: (id: string) => void;
+    };
+  };
+  'message.footer': {
+    data: {
+      conversationId: string | null;
+      role: 'user' | 'assistant';
+      text: string;
+      streaming: boolean;
+      extensionId?: string;
+    };
+    actions: { copy: () => Promise<void> };
+  };
+  'tool.card': {
+    data: { calls: readonly PluginToolCall[]; nested: boolean };
+    actions: {
+      copyInput: (index?: number) => Promise<void>;
+      copyResult: (index?: number) => Promise<void>;
+    };
+  };
   'composer.footer': {
     data: {
       conversationId: string | null;
@@ -25,7 +107,9 @@ export interface WebPluginSlots {
 }
 
 export type SlotName = keyof WebPluginSlots;
-export type SlotProps<K extends SlotName> = WebPluginSlots[K] & {
+export type SlotProps<K extends SlotName> = {
+  data: WebPluginSlots[K]['data'];
+  actions: WebPluginSlots[K]['actions'];
   /** Renders this slot's native controls with their current props. */
   BuiltIn: React.ComponentType;
 };

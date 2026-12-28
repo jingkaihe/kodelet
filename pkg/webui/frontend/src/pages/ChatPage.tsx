@@ -4,14 +4,11 @@ import { useEffect, useEffectEvent } from 'react';
 import { useParams } from 'react-router';
 import AboutKodeletDialog from '../components/chat/AboutKodeletDialog';
 import ChatComposer from '../components/chat/ChatComposer';
-import ChatSidebar, {
-  ChatSidebarCollapsedRail,
-  ConversationSearchDialog,
-} from '../components/chat/ChatSidebar';
+import { ChatSidebarCollapsedRail, ConversationSearchDialog } from '../components/chat/ChatSidebar';
 import ChatTranscript from '../components/chat/ChatTranscript';
 import ChatWorkspacePanel from '../components/chat/ChatWorkspacePanel';
 import ConversationStatistics from '../components/chat/ConversationStatistics';
-import ConversationTabs, { adjacentConversationTabId } from '../components/chat/ConversationTabs';
+import { adjacentConversationTabId } from '../components/chat/ConversationTabs';
 import DictationDialog from '../components/chat/DictationDialog';
 import ExtensionWidgets from '../components/chat/ExtensionWidgets';
 import KeyboardShortcutsDialog from '../components/chat/KeyboardShortcutsDialog';
@@ -29,6 +26,7 @@ import { useWorkspacePanels } from '../features/chat/useChatWorkspace';
 import { useComposerDraft, useComposerFocus } from '../features/chat/useComposerDraft';
 import { useCurrentChat } from '../features/chat/useCurrentChat';
 import { useWorkspaceSession } from '../features/chat/useWorkspaceSession';
+import { SidebarSlot, TabsSlot } from '../plugins/NavigationSlots';
 import { cn } from '../utils';
 
 const conversationTabStep = (event: KeyboardEvent): number => {
@@ -416,7 +414,7 @@ const ChatPage: React.FC = () => {
             tabIndex={sidebarOverlayOpen ? -1 : undefined}
             style={{ '--sidebar-width': `${sidebarWidth}px` } as React.CSSProperties}
           >
-            <ChatSidebar
+            <SidebarSlot
               activeConversationId={conversationId}
               authPrincipal={authPrincipal}
               conversations={conversations}
@@ -490,7 +488,7 @@ const ChatPage: React.FC = () => {
           className="chat-main-panel relative flex h-full min-w-0 flex-1 flex-col overflow-hidden"
           inert={workspaceOverlayOpen || sidebarOverlayOpen || undefined}
         >
-          <ConversationTabs
+          <TabsSlot
             activeId={tabKey}
             onClose={handleCloseTab}
             onConfigOpen={handleOpenTabConfig}
@@ -528,7 +526,11 @@ const ChatPage: React.FC = () => {
               </div>
             ) : (
               <>
-                <ChatTranscript isStreaming={currentConversationIsStreaming} messages={messages} />
+                <ChatTranscript
+                  conversationId={conversationId}
+                  isStreaming={currentConversationIsStreaming}
+                  messages={messages}
+                />
                 <ConversationStatistics
                   conversation={conversation}
                   conversationId={conversationId}

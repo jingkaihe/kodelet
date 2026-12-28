@@ -12,8 +12,9 @@ import 'prismjs/components/prism-yaml';
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { lastAgentMessageIndex } from '../../features/chat/state';
+import { useHasWebSlot, WebSlot } from '../../plugins/WebPlugins';
 import type { ChatAssistantBlock, ChatRenderMessage, ContentBlock } from '../../types';
-import { escapeHtml } from '../../utils';
+import { copyToClipboard, escapeHtml } from '../../utils';
 import Spinner from '../Spinner';
 import { renderSafeMarkdown } from '../tool-renderers/reference';
 import { CopyButton } from '../tool-renderers/shared';
@@ -286,20 +287,51 @@ const messageCopyButtonBaseClassName =
 const assistantMessageCopyButtonClassName = `${messageCopyButtonBaseClassName} group-hover/message:pointer-events-auto group-hover/message:opacity-100 group-focus-within/message:pointer-events-auto group-focus-within/message:opacity-100`;
 
 interface ChatTranscriptProps {
+  conversationId?: string | null;
   messages: ChatRenderMessage[];
   isStreaming: boolean;
 }
 
 const TranscriptMessage = React.memo(
   ({
+    conversationId,
     message,
     isStreaming,
     assistantTurnCount,
   }: {
+    conversationId: string | null;
     message: ChatRenderMessage;
     isStreaming: boolean;
     assistantTurnCount: number;
   }) => {
+    const customFooter = useHasWebSlot('message.footer');
+    // One footer per copyable text block. A run may interleave multiple
+    // assistant messages and tools, each with its own native copy target.
+    const footer = (text: string, streaming: boolean) => {
+      if (!text.trim()) return null;
+      const native = (
+        <div className="chat-message-actions">
+          <CopyButton className={assistantMessageCopyButtonClassName} content={text} />
+        </div>
+      );
+      if (!customFooter) return native;
+      return (
+        <WebSlot
+          name="message.footer"
+          data={{
+            conversationId,
+            role: message.role,
+            extensionId: message.extensionId,
+            text,
+            streaming,
+          }}
+          actions={{ copy: () => copyToClipboard(text) }}
+        >
+          {native}
+        </WebSlot>
+      );
+    };
+
     const renderAssistantBlocks = (blocks: ChatAssistantBlock[]): React.ReactNode[] => {
       const renderedBlocks: React.ReactNode[] = [];
       let runCount = 0;
@@ -391,11 +423,7 @@ const TranscriptMessage = React.memo(
               content={block.content}
               isStreaming={isStreaming && Boolean(block.inProgress)}
             />
-            {copyText.trim() ? (
-              <div className="chat-message-actions">
-                <CopyButton className={assistantMessageCopyButtonClassName} content={copyText} />
-              </div>
-            ) : null}
+            {footer(copyText, isStreaming && Boolean(block.inProgress))}
           </div>
         );
       }
@@ -404,6 +432,7 @@ const TranscriptMessage = React.memo(
     };
 
     const isUser = message.role === 'user';
+    const userText = isUser ? getMessageBlockCopyText(message.content) : '';
     const hasVisibleInProgressBlock =
       isStreaming &&
       (message.blocks || []).some(
@@ -415,12 +444,15 @@ const TranscriptMessage = React.memo(
 
     return (
       <ChatMessageFrame
-        copyText={isUser ? getMessageBlockCopyText(message.content) : undefined}
+        copyText={customFooter ? undefined : userText}
         messageRole={message.role}
         extensionId={message.extensionId}
       >
         {isUser ? (
-          <div className="space-y-3">{renderUserContent(message.content)}</div>
+          <div className={customFooter ? 'group/message relative space-y-3' : 'space-y-3'}>
+            {renderUserContent(message.content)}
+            {customFooter ? footer(userText, false) : null}
+          </div>
         ) : (
           <div className="chat-assistant-blocks">
             {renderAssistantBlocks(message.blocks || [])}
@@ -435,7 +467,11 @@ const TranscriptMessage = React.memo(
   }
 );
 
-const ChatTranscript: React.FC<ChatTranscriptProps> = ({ messages, isStreaming }) => {
+const ChatTranscript: React.FC<ChatTranscriptProps> = ({
+  conversationId = null,
+  messages,
+  isStreaming,
+}) => {
   const assistantTurnCount = useMemo(
     () => messages.filter((message) => message.role === 'assistant').length,
     [messages]
@@ -460,6 +496,7 @@ const ChatTranscript: React.FC<ChatTranscriptProps> = ({ messages, isStreaming }
         return (
           <TranscriptMessage
             key={key}
+            conversationId={conversationId}
             message={message}
             isStreaming={active}
             assistantTurnCount={active ? assistantTurnCount : 0}

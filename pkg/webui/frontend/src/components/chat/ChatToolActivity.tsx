@@ -1,7 +1,9 @@
 import { Check, ChevronRight, Minus, X } from 'lucide-react';
 import React from 'react';
+import type { PluginToolCall } from '../../plugins/api';
+import { useHasWebSlot, WebSlot } from '../../plugins/WebPlugins';
 import type { ApplyPatchChange, ChatRenderToolCall, CodeExecutionMetadata } from '../../types';
-import { cn, formatDuration } from '../../utils';
+import { cn, copyToClipboard, formatDuration } from '../../utils';
 import Spinner from '../Spinner';
 import ToolRenderer from '../ToolRenderer';
 import { getFileChangeSummary } from '../tool-renderers/ApplyPatchRenderer';
@@ -669,6 +671,260 @@ export const groupToolCalls = (
   return groups;
 };
 
+interface ToolGroupProps {
+  group: ChatRenderToolCall[];
+  hidden: boolean;
+  nested: boolean;
+}
+
+function NativeToolCard({ group, hidden, nested }: ToolGroupProps) {
+  const toolCall = group[0];
+  const kind = toolGroupKind(toolCall);
+  if (kind === 'file' || kind === 'image') {
+    const ToolCard = kind === 'file' ? FileToolActivity : ImageToolActivity;
+    return <ToolCard hidden={hidden} tool={toolCall} nested={nested} />;
+  }
+  const commands = kind === 'commands';
+  const browser = kind === 'browser';
+  const codeExecution = kind === 'code';
+  const outcome = kind === 'outcome';
+  // An interrupted script can still have child snapshots, including warnings.
+  const script =
+    outcome && normalizeToolName(toolCall.name) === 'code_execute'
+      ? (toolCall.result?.metadata as CodeExecutionMetadata | undefined)
+      : undefined;
+  const codeSummary =
+    codeExecution || script?.calls?.length || script?.items?.length || script?.outputs?.length
+      ? codeExecutionStatus(toolCall)
+      : undefined;
+  const builtin = commands || kind === 'tools';
+  const statuses = group.map(getToolActivityStatus);
+  const running = statuses.includes('running');
+  const failedCount = statuses.filter((status) => status === 'failed').length;
+  const failed = codeExecution ? !running && toolCall.result?.success === false : failedCount > 0;
+  const noun = commands ? 'command' : 'tool';
+  const description = commands && getStringField(parseToolInput(toolCall.input), 'description');
+  const summaryText = codeExecution
+    ? 'Code execution'
+    : nested
+      ? commands && description
+        ? `bash · ${collapseWhitespace(description)}`
+        : getToolSummary(toolCall)
+      : builtin
+        ? `${running ? 'Running' : 'Ran'} ${group.length} ${noun}${group.length === 1 ? '' : 's'}`
+        : getToolSummary(toolCall);
+  const activityStatus = running ? 'running' : failedCount ? 'failed' : statuses[0];
+  const neutral = activityStatus === 'blocked' || activityStatus === 'cancelled';
+  const warning = activityStatus === 'unknown' || codeSummary?.unknown;
+  const Marker = failed ? X : neutral ? Minus : Check;
+
+  return (
+    <>
+      <ActivityDetails
+        hidden={hidden}
+        status={activityStatus}
+        preserveOpen={nested || !!codeSummary}
+        className={cn(
+          'activity-card',
+          commands && 'activity-command-group',
+          kind === 'tools' && 'activity-tool-group',
+          codeSummary && 'activity-code-group',
+          browser && 'activity-browser',
+          outcome && 'activity-outcome',
+          neutral && 'activity-card-neutral',
+          warning && 'activity-card-warning',
+          running && 'activity-card-live',
+          failed && 'activity-card-error'
+        )}
+        open={
+          !nested && !outcome && (running || ((browser || kind === 'skill') && failedCount > 0))
+            ? true
+            : undefined
+        }
+        summary={
+          <summary className="tool-summary activity-summary" title={summaryText}>
+            <span className="activity-marker" aria-hidden="true">
+              {warning ? '!' : running ? <Spinner /> : <Marker size={14} />}
+            </span>
+            <ActivitySummaryText summaryText={summaryText} />
+            <span className="tool-summary-chevron" aria-hidden="true">
+              <ChevronRight size={12} />
+            </span>
+            {codeSummary ? (
+              <span className="tool-summary-status">
+                {codeSummary.duration ? (
+                  <span
+                    className="code-execution-duration"
+                    title="Recorded execution time (excluding model time)"
+                  >
+                    {codeSummary.duration}
+                  </span>
+                ) : null}
+                {codeSummary.details.map((detail, index) => (
+                  <React.Fragment key={detail.text}>
+                    {codeSummary.duration || index > 0 ? ' · ' : null}
+                    <span
+                      className={cn(
+                        detail.status === 'failed' && 'code-execution-failure',
+                        detail.status === 'unknown' && 'code-execution-warning'
+                      )}
+                    >
+                      {detail.text}
+                    </span>
+                  </React.Fragment>
+                ))}
+              </span>
+            ) : outcome ? null : builtin ? (
+              failedCount > 0 ? (
+                <span className="tool-summary-status">{failedCount} failed</span>
+              ) : null
+            ) : (
+              <output
+                className={kind === 'skill' ? 'sr-only' : 'tool-summary-status'}
+                aria-label={`Tool ${activityStatus}`}
+              >
+                {activityStatus}
+              </output>
+            )}
+          </summary>
+        }
+      >
+        {() => (
+          <div className="activity-detail-content space-y-2">
+            {group.map((tool, toolIndex) => {
+              const status = statuses[toolIndex];
+              const input = parseToolInput(tool.input);
+              const commandText =
+                getStringField(input, 'command') ||
+                getStringField(getMetadataRecord(tool.result), 'command');
+              return (
+                <section
+                  className={commands ? 'command-activity' : 'tool-activity'}
+                  key={tool.callId || toolIndex}
+                >
+                  {builtin ? (
+                    <div className="command-activity-header">
+                      {commands ? (
+                        <code className="command-activity-command">
+                          $ {commandText || 'Receiving command…'}
+                        </code>
+                      ) : (
+                        <ActivitySummaryText summaryText={getToolSummary(tool)} />
+                      )}
+                      {!(commands && tool.result?.metadata && status === 'failed') ? (
+                        <output className="tool-summary-status" aria-label={`Tool ${status}`}>
+                          {status}
+                        </output>
+                      ) : null}
+                    </div>
+                  ) : null}
+                  {outcome && !codeSummary ? (
+                    <OutcomeDetails tool={tool} />
+                  ) : normalizeToolName(tool.name) === 'code_execute' && !tool.result ? (
+                    <CodeExecutionRenderer
+                      isPartial
+                      toolInput={tool.input}
+                      toolResult={{ toolName: tool.name, success: true }}
+                    />
+                  ) : browser && !tool.result?.metadata ? (
+                    <BrowserRenderer
+                      isPartial={tool.inProgress}
+                      toolInput={tool.input}
+                      toolResult={tool.result}
+                    />
+                  ) : tool.result ? (
+                    <ToolRenderer
+                      isPartial={tool.inProgress}
+                      showAttachments={browser}
+                      toolInput={tool.input}
+                      toolResult={tool.result}
+                    />
+                  ) : (
+                    <>
+                      <p className="tool-awaiting">
+                        {commands ? 'Waiting for command output…' : 'Awaiting tool result…'}
+                      </p>
+                      {!commands && tool.input ? (
+                        <div className="running-tool-input-preview">
+                          <ReferenceCodeBlock
+                            content={formatToolInputPreview(
+                              normalizeToolName(tool.name) === 'apply_patch'
+                                ? getStringField(input, 'input') || tool.input
+                                : tool.input
+                            )}
+                            language={
+                              normalizeToolName(tool.name) === 'apply_patch' ? 'diff' : 'json'
+                            }
+                          />
+                        </div>
+                      ) : null}
+                    </>
+                  )}
+                </section>
+              );
+            })}
+          </div>
+        )}
+      </ActivityDetails>
+      {group.map((tool, toolIndex) =>
+        !browser && tool.result && !tool.inProgress ? (
+          <ToolImageAttachments key={tool.callId || toolIndex} toolResult={tool.result} />
+        ) : null
+      )}
+    </>
+  );
+}
+
+function describeCall(tool: ChatRenderToolCall): PluginToolCall {
+  const result = tool.result;
+  // The runner's card source belongs to the sandbox, not to this public data projection.
+  const metadata = result?.metadata ? { ...result.metadata } : undefined;
+  if (metadata && 'cardHtml' in metadata) delete metadata.cardHtml;
+  return {
+    id: tool.callId,
+    name: tool.name,
+    input: tool.input,
+    summary: getToolSummary(tool),
+    status: getToolActivityStatus(tool),
+    running: isRunning(tool),
+    result: result && {
+      success: result.success,
+      error: result.error,
+      outcome: result.outcome,
+      data: result.data,
+      metadataType: result.metadataType,
+      metadata,
+    },
+  };
+}
+
+function ToolCardSlot(props: ToolGroupProps) {
+  const native = <NativeToolCard {...props} />;
+  if (!useHasWebSlot('tool.card')) return native;
+  const calls = props.group.map(describeCall);
+  // A run can contain both folded and still-running groups. Keep the plugin's
+  // tree mounted, but hide the folded card just like its built-in counterpart.
+  return (
+    <div hidden={props.hidden} className={props.hidden ? undefined : 'contents'}>
+      <WebSlot
+        name="tool.card"
+        data={{ calls, nested: props.nested }}
+        actions={{
+          async copyInput(index = 0) {
+            if (calls[index]) await copyToClipboard(calls[index].input);
+          },
+          async copyResult(index = 0) {
+            const result = calls[index]?.result;
+            if (result) await copyToClipboard(JSON.stringify(result, null, 2));
+          },
+        }}
+      >
+        {native}
+      </WebSlot>
+    </div>
+  );
+}
+
 const ChatToolActivity: React.FC<ChatToolActivityProps> = ({
   tools,
   nested = false,
@@ -685,207 +941,9 @@ const ChatToolActivity: React.FC<ChatToolActivityProps> = ({
     <div className="activity-stack" hidden={hiddenGroups.every(Boolean)}>
       {groups.map((group, groupIndex) => {
         const hidden = hiddenGroups[groupIndex];
-        const toolCall = group[0];
-        const kind = toolGroupKind(toolCall);
-        const key = toolCall.callId || `${toolCall.name}-${groupIndex}`;
-        if (kind === 'file' || kind === 'image') {
-          const ToolCard = kind === 'file' ? FileToolActivity : ImageToolActivity;
-          return <ToolCard key={key} hidden={hidden} tool={toolCall} nested={nested} />;
-        }
-        const commands = kind === 'commands';
-        const browser = kind === 'browser';
-        const codeExecution = kind === 'code';
-        const outcome = kind === 'outcome';
-        // An interrupted script can still have child snapshots, including warnings.
-        const script =
-          outcome && normalizeToolName(toolCall.name) === 'code_execute'
-            ? (toolCall.result?.metadata as CodeExecutionMetadata | undefined)
-            : undefined;
-        const codeSummary =
-          codeExecution || script?.calls?.length || script?.items?.length || script?.outputs?.length
-            ? codeExecutionStatus(toolCall)
-            : undefined;
-        const builtin = commands || kind === 'tools';
-        const statuses = group.map(getToolActivityStatus);
-        const running = statuses.includes('running');
-        const failedCount = statuses.filter((status) => status === 'failed').length;
-        const failed = codeExecution
-          ? !running && toolCall.result?.success === false
-          : failedCount > 0;
-        const noun = commands ? 'command' : 'tool';
-        const description =
-          commands && getStringField(parseToolInput(toolCall.input), 'description');
-        const summaryText = codeExecution
-          ? 'Code execution'
-          : nested
-            ? commands && description
-              ? `bash · ${collapseWhitespace(description)}`
-              : getToolSummary(toolCall)
-            : builtin
-              ? `${running ? 'Running' : 'Ran'} ${group.length} ${noun}${group.length === 1 ? '' : 's'}`
-              : getToolSummary(toolCall);
-        const activityStatus = running ? 'running' : failedCount ? 'failed' : statuses[0];
-        const neutral = activityStatus === 'blocked' || activityStatus === 'cancelled';
-        const warning = activityStatus === 'unknown' || codeSummary?.unknown;
-        const Marker = failed ? X : neutral ? Minus : Check;
-
-        return (
-          <React.Fragment key={key}>
-            <ActivityDetails
-              hidden={hidden}
-              status={activityStatus}
-              preserveOpen={nested || !!codeSummary}
-              className={cn(
-                'activity-card',
-                commands && 'activity-command-group',
-                kind === 'tools' && 'activity-tool-group',
-                codeSummary && 'activity-code-group',
-                browser && 'activity-browser',
-                outcome && 'activity-outcome',
-                neutral && 'activity-card-neutral',
-                warning && 'activity-card-warning',
-                running && 'activity-card-live',
-                failed && 'activity-card-error'
-              )}
-              open={
-                !nested &&
-                !outcome &&
-                (running || ((browser || kind === 'skill') && failedCount > 0))
-                  ? true
-                  : undefined
-              }
-              summary={
-                <summary className="tool-summary activity-summary" title={summaryText}>
-                  <span className="activity-marker" aria-hidden="true">
-                    {warning ? '!' : running ? <Spinner /> : <Marker size={14} />}
-                  </span>
-                  <ActivitySummaryText summaryText={summaryText} />
-                  <span className="tool-summary-chevron" aria-hidden="true">
-                    <ChevronRight size={12} />
-                  </span>
-                  {codeSummary ? (
-                    <span className="tool-summary-status">
-                      {codeSummary.duration ? (
-                        <span
-                          className="code-execution-duration"
-                          title="Recorded execution time (excluding model time)"
-                        >
-                          {codeSummary.duration}
-                        </span>
-                      ) : null}
-                      {codeSummary.details.map((detail, index) => (
-                        <React.Fragment key={detail.text}>
-                          {codeSummary.duration || index > 0 ? ' · ' : null}
-                          <span
-                            className={cn(
-                              detail.status === 'failed' && 'code-execution-failure',
-                              detail.status === 'unknown' && 'code-execution-warning'
-                            )}
-                          >
-                            {detail.text}
-                          </span>
-                        </React.Fragment>
-                      ))}
-                    </span>
-                  ) : outcome ? null : builtin ? (
-                    failedCount > 0 ? (
-                      <span className="tool-summary-status">{failedCount} failed</span>
-                    ) : null
-                  ) : (
-                    <output
-                      className={kind === 'skill' ? 'sr-only' : 'tool-summary-status'}
-                      aria-label={`Tool ${activityStatus}`}
-                    >
-                      {activityStatus}
-                    </output>
-                  )}
-                </summary>
-              }
-            >
-              {() => (
-                <div className="activity-detail-content space-y-2">
-                  {group.map((tool, toolIndex) => {
-                    const status = statuses[toolIndex];
-                    const input = parseToolInput(tool.input);
-                    const commandText =
-                      getStringField(input, 'command') ||
-                      getStringField(getMetadataRecord(tool.result), 'command');
-                    return (
-                      <section
-                        className={commands ? 'command-activity' : 'tool-activity'}
-                        key={tool.callId || toolIndex}
-                      >
-                        {builtin ? (
-                          <div className="command-activity-header">
-                            {commands ? (
-                              <code className="command-activity-command">
-                                $ {commandText || 'Receiving command…'}
-                              </code>
-                            ) : (
-                              <ActivitySummaryText summaryText={getToolSummary(tool)} />
-                            )}
-                            {!(commands && tool.result?.metadata && status === 'failed') ? (
-                              <output className="tool-summary-status" aria-label={`Tool ${status}`}>
-                                {status}
-                              </output>
-                            ) : null}
-                          </div>
-                        ) : null}
-                        {outcome && !codeSummary ? (
-                          <OutcomeDetails tool={tool} />
-                        ) : normalizeToolName(tool.name) === 'code_execute' && !tool.result ? (
-                          <CodeExecutionRenderer
-                            isPartial
-                            toolInput={tool.input}
-                            toolResult={{ toolName: tool.name, success: true }}
-                          />
-                        ) : browser && !tool.result?.metadata ? (
-                          <BrowserRenderer
-                            isPartial={tool.inProgress}
-                            toolInput={tool.input}
-                            toolResult={tool.result}
-                          />
-                        ) : tool.result ? (
-                          <ToolRenderer
-                            isPartial={tool.inProgress}
-                            showAttachments={browser}
-                            toolInput={tool.input}
-                            toolResult={tool.result}
-                          />
-                        ) : (
-                          <>
-                            <p className="tool-awaiting">
-                              {commands ? 'Waiting for command output…' : 'Awaiting tool result…'}
-                            </p>
-                            {!commands && tool.input ? (
-                              <div className="running-tool-input-preview">
-                                <ReferenceCodeBlock
-                                  content={formatToolInputPreview(
-                                    normalizeToolName(tool.name) === 'apply_patch'
-                                      ? getStringField(input, 'input') || tool.input
-                                      : tool.input
-                                  )}
-                                  language={
-                                    normalizeToolName(tool.name) === 'apply_patch' ? 'diff' : 'json'
-                                  }
-                                />
-                              </div>
-                            ) : null}
-                          </>
-                        )}
-                      </section>
-                    );
-                  })}
-                </div>
-              )}
-            </ActivityDetails>
-            {group.map((tool, toolIndex) =>
-              !browser && tool.result && !tool.inProgress ? (
-                <ToolImageAttachments key={tool.callId || toolIndex} toolResult={tool.result} />
-              ) : null
-            )}
-          </React.Fragment>
-        );
+        const tool = group[0];
+        const key = tool.callId || `${tool.name}-${groupIndex}`;
+        return <ToolCardSlot key={key} group={group} hidden={hidden} nested={nested} />;
       })}
     </div>
   );

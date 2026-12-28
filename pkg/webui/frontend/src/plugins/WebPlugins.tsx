@@ -36,6 +36,10 @@ class PluginBoundary extends React.Component<{
   }
 }
 
+export function useHasWebSlot(name: SlotName) {
+  return Boolean(useContext(Slots)[name]);
+}
+
 export function WebSlot<K extends SlotName>({
   name,
   children,
