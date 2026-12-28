@@ -2,28 +2,29 @@ import flowers from './flowers.webp';
 import css from './hedgerow.css';
 import meadow from './meadow.webp';
 
-const jeeves = {
-  instructions:
-    'Your name is Jeeves. Introduce and refer to yourself as Jeeves, not kodelet. ' +
-    'Kodelet is the software you run on, so keep that name for its CLI, code and docs.',
-};
+const named = (name) =>
+  `Your name is ${name}. Introduce and refer to yourself as ${name}, not kodelet. ` +
+  'Kodelet is the software you run on, so keep that name for its CLI, code and docs.';
+const instructions = named('Wren');
+// Started chats keep their instructions, and this assistant used to be called Jeeves.
+const ours = [instructions, named('Jeeves')];
 
 export default function activate({ React, replace, theme }) {
   replace('composer.footer', ({ data, actions, BuiltIn }) => {
+    const mine = ours.includes(data.session?.instructions);
     // No dependency list: switching themes doesn't render the composer, but typing does.
     React.useEffect(() => {
       if (!actions.setSession) return;
       const selected = document.documentElement.dataset.themePreference === 'hedgerow';
-      if (selected && !data.session) actions.setSession(jeeves);
-      if (!selected && data.session?.instructions === jeeves.instructions) actions.setSession(null);
+      if (selected && !data.session) actions.setSession({ instructions });
+      if (!selected && mine) actions.setSession(null);
     });
-    // Hide only our own text, so a chat's other instructions stay visible.
-    const hide = data.session?.instructions === jeeves.instructions;
     return React.createElement(
       React.Fragment,
       null,
       React.createElement(BuiltIn),
-      hide && React.createElement('style', null, '.composer-instructions { display: none }')
+      // Hide only our own text, so a chat's other instructions stay visible.
+      mine && React.createElement('style', null, '.composer-instructions { display: none }')
     );
   });
 

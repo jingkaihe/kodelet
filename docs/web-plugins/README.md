@@ -133,4 +133,4 @@ mise run hedgerow-build
 kodelet web-plugin install --trust ./docs/web-plugins/hedgerow/dist
 ```
 
-Reload and choose **Hedgerow** in the sidebar. While it is selected, the page shows the name Jeeves from `--assistant`, and new chats save instructions telling the model to use it. Hedgerow hides that text above the composer, but not other conversation instructions. Existing chats keep their settings. Its CSS targets internal classes outside the v1 contract.
+Reload and choose **Hedgerow** in the sidebar. While it is selected, the page shows the name Wren from `--assistant`, and new chats save instructions telling the model to use it. Hedgerow hides that text above the composer, but not other conversation instructions. Existing chats keep their settings. Its CSS targets internal classes outside the v1 contract.
