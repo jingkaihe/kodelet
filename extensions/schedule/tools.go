@@ -519,6 +519,11 @@ func resolveCWD(tc *extension.ToolContext, requested string) (string, error) {
 	if err != nil {
 		return "", errors.Errorf("cwd %q must be inside the current directory %s", requested, tc.CWD)
 	}
+	if _, err := os.Stat(tc.CWD); errors.Is(err, fs.ErrNotExist) {
+		// In the Kodelet server, the conversation's runner can be another
+		// machine. That runner checks the directory when a run starts.
+		return path, nil
+	}
 	resolved, err := filepath.EvalSymlinks(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return "", errors.Errorf("cwd %s does not exist", path)

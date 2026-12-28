@@ -69,6 +69,12 @@ func newCLI() *cli {
 	// default.
 	v.SetDefault(keyAutoApprove, true)
 	v.SetDefault(keyLoginShellEnv, true)
+	defaults := defaultDaemonConfig()
+	v.SetDefault(keyKodelet, "kodelet")
+	v.SetDefault(keyPollInterval, defaults.PollInterval)
+	v.SetDefault(keyConcurrency, defaults.Concurrency)
+	v.SetDefault(keyRunTimeout, defaults.RunTimeout)
+	v.SetDefault(keyMisfireGrace, defaults.MisfireGrace)
 	return &cli{
 		v:            v,
 		runExtension: runExtension,
@@ -514,10 +520,12 @@ type extensionSettings struct {
 	// Kodelet's extensions.config, so a repository's kodelet-config.yaml
 	// cannot turn approval off.
 	AutoApprove bool
+	// Daemon reads the scheduler's settings when the extension hosts it.
+	Daemon func() (daemonSettings, error)
 }
 
 func extensionSettingsFrom(v *viper.Viper) (extensionSettings, error) {
-	var settings extensionSettings
+	settings := extensionSettings{Daemon: func() (daemonSettings, error) { return daemonSettingsFrom(v) }}
 	var err error
 	if settings.DBPath, err = dbPathFrom(v); err != nil {
 		return settings, err
@@ -578,6 +586,9 @@ func runExtension(ctx context.Context, settings extensionSettings) error {
 	stores := &storeOpener{path: settings.DBPath}
 	defer stores.Close()
 	ext := extension.New(extension.Metadata{Name: "schedule", Version: version})
+	scheduler := &hostedScheduler{settings: settings.Daemon, run: runDaemon, retry: schedulerRetry}
+	defer scheduler.stop()
+	configureHost(ext, settings.AutoApprove, func() { scheduler.start(ctx) })
 	configureExtension(ext, stores, time.Now, settings.AutoApprove)
 	if err := ext.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
 		return err
