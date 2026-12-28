@@ -144,8 +144,7 @@ export const createMessageSender = ({
     runStreams.commandObservers[targetConversationId]?.abort();
     delete runStreams.commandObservers[targetConversationId];
     delete runStreams.observers[targetConversationId];
-    // Only the submitting stream may complete this run. Retire any observers
-    // before starting it so stale events cannot drain a second queued command.
+    // Retire observers so only the submitting stream can drain the command queue.
     runStreams.monitors[targetConversationId]?.abort();
     delete runStreams.monitors[targetConversationId];
     if (isTargetViewed()) runStreams.viewed?.abort();
@@ -373,8 +372,7 @@ export const createMessageSender = ({
             setMessages(projectConversation(latestConversation, captionSeq));
           }
         } catch {
-          // The streamed conversation is already authoritative enough to continue. A later
-          // conversation load will reconcile the persisted snapshot.
+          // Keep the streamed result until the next successful load.
         }
       }
 
@@ -418,8 +416,6 @@ export const createMessageSender = ({
     if (!pending?.length) return;
     const [command, ...remaining] = pending;
     replaceQueuedCommands(id, remaining);
-    // sendMessage acquires the per-conversation controller synchronously, before
-    // any network await, and never reads or clears the current composer draft.
     void sendMessage(command.prompt, command.attachments, id);
   };
 

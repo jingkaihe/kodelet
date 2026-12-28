@@ -74,7 +74,6 @@ export function useChatComposer({
     currentCWDLabel,
     currentEnvironmentProfile,
     discoveryProfile,
-    optimisticConversationContextEditable,
   } = workspace;
   const { dictation, restoreDictationFocus } = useComposerDictation(
     composer,
@@ -244,10 +243,14 @@ export function useChatComposer({
   const composerContextText =
     [composerModelLabel, currentReasoningEffortLabel].filter(Boolean).join(' · ') ||
     (conversationId ? 'Saved settings' : 'Model settings');
-  const contextIsStatic = Boolean(conversationId) && !optimisticConversationContextEditable;
+  const editableDraft = () => {
+    const pending = optimisticRemoteConversationRef.current;
+    return pending?.conversationId === conversationId && !pending.confirmed ? pending : undefined;
+  };
+  const contextIsStatic = Boolean(conversationId) && !editableDraft();
   const openChatContext = () => contextSettings.openDialog(currentProfileLabel);
   const patchOptimisticConversationContext = (update: Partial<Conversation>) => {
-    if (!conversationId || !optimisticConversationContextEditable) return;
+    if (!editableDraft()) return;
     setConversation((currentConversation) =>
       currentConversation?.id === conversationId
         ? { ...currentConversation, ...update }
@@ -322,12 +325,8 @@ export function useChatComposer({
   const handleCommitNewChatContext = (voice?: string) => {
     contextSettings.commitDialog((context) => {
       if (voice !== undefined) realtime.setVoice(voice);
-      const optimisticConversation = optimisticRemoteConversationRef.current;
-      if (
-        conversationId &&
-        optimisticConversation?.conversationId === conversationId &&
-        !optimisticConversation.confirmed
-      ) {
+      const optimisticConversation = editableDraft();
+      if (optimisticConversation) {
         const nextRunner = runners.find((runner) => runner.id === context.runnerId);
         const effectiveCWD = context.cwd || nextRunner?.workspace.path || '';
         const contextUpdate = {

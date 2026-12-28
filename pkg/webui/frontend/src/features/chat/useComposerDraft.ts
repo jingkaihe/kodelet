@@ -4,15 +4,13 @@ import { useChatAttachments } from './useChatAttachments';
 import type { ChatConversations } from './useChatConversations';
 import { useDictation } from './useDictation';
 
-/** Own the editor and attachments per tab, including draft-to-saved handoff. */
+type TabDraft = { draft: string; attachments: PendingImageAttachment[] };
+
 export function useComposerDraft({ tabKey, openTabIdsRef, conversationTabs }: ChatConversations) {
   const [draft, setDraft] = useState('');
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const { attachments, setAttachments, composerProps: attachmentProps } = useChatAttachments();
-  // Unsent composer text and images, kept per open tab while another tab is shown.
-  const tabComposerRef = useRef(
-    new Map<string, { draft: string; attachments: PendingImageAttachment[] }>()
-  );
+  const tabComposerRef = useRef(new Map<string, TabDraft>());
   const composerStateRef = useRef({ draft, attachments });
   composerStateRef.current = { draft, attachments };
   const composerTabKeyRef = useRef(tabKey);
@@ -29,7 +27,6 @@ export function useComposerDraft({ tabKey, openTabIdsRef, conversationTabs }: Ch
     const replaced = replacedTabRef.current;
     replacedTabRef.current = null;
     if (replaced?.from === previousKey && replaced.to === tabKey) return;
-    // Closed and started-in-place tabs leave nothing behind.
     if (openTabIdsRef.current.has(previousKey)) {
       tabComposerRef.current.set(previousKey, composerStateRef.current);
     }
@@ -38,15 +35,9 @@ export function useComposerDraft({ tabKey, openTabIdsRef, conversationTabs }: Ch
     setDraft(restored?.draft ?? '');
     setAttachments((current) => restored?.attachments ?? (current.length > 0 ? [] : current));
   }, [tabKey, setAttachments, openTabIdsRef]);
-  /**
-   * Clears a sent draft from its tab, which may no longer be the one shown. A tab
-   * that now holds something else keeps it.
-   */
-  const clearTabComposer = (
-    key: string,
-    sent: { draft: string; attachments: PendingImageAttachment[] }
-  ) => {
-    const holdsSent = (state?: { draft: string; attachments: PendingImageAttachment[] }) =>
+  // A queued send may finish after a tab switch or another edit.
+  const clearTabComposer = (key: string, sent: TabDraft) => {
+    const holdsSent = (state?: TabDraft) =>
       state?.draft === sent.draft &&
       state.attachments.length === sent.attachments.length &&
       state.attachments.every((attachment, index) => attachment.id === sent.attachments[index].id);

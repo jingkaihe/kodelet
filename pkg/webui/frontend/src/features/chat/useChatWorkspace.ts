@@ -46,8 +46,6 @@ export function useChatWorkspace(
   const hasOptimisticRemoteConversation =
     Boolean(conversationId) &&
     optimisticRemoteConversationRef.current?.conversationId === conversationId;
-  const optimisticConversationContextEditable =
-    hasOptimisticRemoteConversation && optimisticRemoteConversationRef.current?.confirmed === false;
   const conversationMatchesRoute = !conversationId || conversation?.id === conversationId;
   const workspaceConversation =
     conversationMatchesRoute || isStartedConversationAwaitingLoad ? conversation : null;
@@ -204,7 +202,6 @@ export function useChatWorkspace(
     currentEnvironmentProfile,
     currentCWDLabel,
     hasOptimisticRemoteConversation,
-    optimisticConversationContextEditable,
     workspaceTerminalAvailable,
     workspaceGitDiffAvailable,
     workspaceBrowserAvailable,
@@ -249,14 +246,12 @@ export function useWorkspacePanels(
   const gitDiffRequestRef = useRef(0);
   const workspaceTargetKeyRef = useRef('');
   workspaceTargetKeyRef.current = workspaceTargetKey;
-  const builtInViews: WorkspacePanelView[] = [];
-  if (workspaceTerminalAvailable) builtInViews.push('terminal');
-  if (workspaceGitDiffAvailable) builtInViews.push('diff');
-  if (workspaceBrowserAvailable) builtInViews.push('browser');
-  const layout = useChatLayout(modalOpen, [
-    ...builtInViews,
-    ...panels.map(({ id }) => `panel:${id}` as const),
-  ]);
+  const views: WorkspacePanelView[] = [];
+  if (workspaceTerminalAvailable) views.push('terminal');
+  if (workspaceGitDiffAvailable) views.push('diff');
+  if (workspaceBrowserAvailable) views.push('browser');
+  for (const panel of panels) views.push(`panel:${panel.id}`);
+  const layout = useChatLayout(modalOpen, views);
 
   const { workspacePanelView, setWorkspacePanelView, workspaceOverlayLayout, setSidebarVisible } =
     layout;
@@ -341,26 +336,12 @@ export function useWorkspacePanels(
   };
 
   const handleToggleWorkspacePanel = () => {
-    if (workspacePanelView === null) {
-      if (workspaceOverlayLayout) {
-        setSidebarVisible(false);
-      }
-      if (workspaceTerminalAvailable) {
-        setWorkspacePanelView('terminal');
-      } else if (workspaceGitDiffAvailable) {
-        setWorkspacePanelView('diff');
-        void fetchGitDiff();
-      } else if (workspaceBrowserAvailable) {
-        setWorkspacePanelView('browser');
-      } else if (panels.length > 0) {
-        setWorkspacePanelView(`panel:${panels[0].id}`);
-      } else {
-        handleAddPanel();
-      }
-      return;
-    }
-
-    setWorkspacePanelView(null);
+    if (workspacePanelView !== null) return setWorkspacePanelView(null);
+    if (workspaceOverlayLayout) setSidebarVisible(false);
+    const first = views[0];
+    if (!first) return handleAddPanel();
+    setWorkspacePanelView(first);
+    if (first === 'diff') void fetchGitDiff();
   };
 
   const handleSelectGitDiffPanel = () => {

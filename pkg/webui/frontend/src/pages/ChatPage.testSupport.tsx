@@ -278,8 +278,8 @@ export const sendChatMessage = (message: string) => {
   fireEvent.click(screen.getByRole('button', { name: 'Send' }));
 };
 
-export const renderChatWithRunner = async () => {
-  const result = render(<ChatPage />);
+export const renderChatWithRunner = async (page = <ChatPage />) => {
+  const result = render(page);
   await flushAsyncUpdates();
   openNewChatSettings();
   selectWorkspaceRunner();

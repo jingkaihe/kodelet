@@ -9,15 +9,13 @@ import apiService from '../services/api';
 import * as utils from '../utils';
 import {
   ChatPage,
-  flushAsyncUpdates,
   makeRunner,
   mockGetConversation,
   mockGetConversations,
   mockGetProjects,
   mockNavigate,
   mockStreamChat,
-  openNewChatSettings,
-  selectWorkspaceRunner,
+  renderChatWithRunner,
   setRouteParams,
   setupChatPageTests,
 } from './ChatPage.testSupport';
@@ -61,17 +59,11 @@ describe('web plugins on the chat page', () => {
         </>
       ));
     });
-    render(
+    await renderChatWithRunner(
       <WebPlugins>
         <ChatPage />
       </WebPlugins>
     );
-    await flushAsyncUpdates();
-    openNewChatSettings();
-    selectWorkspaceRunner();
-    await flushAsyncUpdates();
-    fireEvent.click(screen.getByRole('button', { name: 'Start' }));
-    await flushAsyncUpdates();
     const editor = screen.getByTestId('composer-textarea');
     fireEvent.click(await screen.findByText('Use instructions'));
     expect(editor).toHaveValue('');
