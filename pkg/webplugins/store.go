@@ -83,7 +83,7 @@ func (r *registry) load() error {
 	}
 	// Check filename components and the strictly sorted, unique keys used by lookup.
 	for i, p := range r.Plugins {
-		if p.Manifest.validate() != nil || !validDigest.MatchString(p.Digest) || (i > 0 && r.Plugins[i-1].Name >= p.Name) {
+		if p.validate() != nil || !validDigest.MatchString(p.Digest) || (i > 0 && r.Plugins[i-1].Name >= p.Name) {
 			return errors.New("invalid web plugin registry")
 		}
 	}
