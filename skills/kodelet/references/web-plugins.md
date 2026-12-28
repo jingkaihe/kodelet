@@ -151,3 +151,11 @@ kodelet web-plugin list --server "$KODELET_SERVER"
 2. **Switch:** Try a narrow viewport, keyboard navigation, a long draft and rapid tab changes. For a theme, select it, switch to a built-in, then reload. Check computed colors and the absence of leftover artwork. Change themes with a terminal and project panel already open.
 3. **Persist:** For bots, compare submitted text with the saved session. Edit a template and check both old and new chats. For services, test a second window, a different identity and a restart. To prove a tool ran, ask it to read a fresh fixture value absent from the prompt and inspect the saved tool result.
 4. **Recover:** Open `/?safe-mode=1`: native controls should return without erasing the theme choice or saved session policy. Reinstall the same name to update or re-enable. Run `kodelet web-plugin disable --server "$KODELET_SERVER" draft-meter` and reload all tabs. Disabling stops the service but cannot unload JavaScript already running.
+
+## Read the code on GitHub
+
+- [TypeScript SDK source](https://github.com/jingkaihe/kodelet/tree/17d3d3a16a5c6a3feea02b3b95c617805b2836c4/sdk/typescript/src) — start with the [browser client and sessions](https://github.com/jingkaihe/kodelet/blob/17d3d3a16a5c6a3feea02b3b95c617805b2836c4/sdk/typescript/src/web/client.ts) or the [Node service API](https://github.com/jingkaihe/kodelet/blob/17d3d3a16a5c6a3feea02b3b95c617805b2836c4/sdk/typescript/src/service.ts).
+- [Token budget](https://github.com/jingkaihe/kodelet/blob/17d3d3a16a5c6a3feea02b3b95c617805b2836c4/docs/web-plugins/token-budget/index.js) — a single-file composer footer that keeps the native controls.
+- [Orbit](https://github.com/jingkaihe/kodelet/tree/17d3d3a16a5c6a3feea02b3b95c617805b2836c4/docs/web-plugins/orbit) — follow a bot edit from the [chat UI](https://github.com/jingkaihe/kodelet/blob/17d3d3a16a5c6a3feea02b3b95c617805b2836c4/docs/web-plugins/orbit/index.js) to the [SQLite service](https://github.com/jingkaihe/kodelet/blob/17d3d3a16a5c6a3feea02b3b95c617805b2836c4/docs/web-plugins/orbit/server.ts).
+
+These links pin a working snapshot from before `theme()`. For a selectable theme, use the [Forest example](#make-a-selectable-theme) above.
