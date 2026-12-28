@@ -192,6 +192,49 @@ Extension tools can return image attachments with exactly one source: `{type: "i
 
 An image attachment is user-visible but is not automatically sent as pixels to the model. Direct `view_image` can inspect it; inside code mode, use `emit.image(reply.attachments[0])` for model-visible pixels or `emit.artifact(reply.attachments[0])` to retain it without pixels. Returning an ID alone does not select media. See the [code-mode manual](../../docs/MANUAL.md#tool-calls-as-code) for permission and emission rules.
 
+## Web plugin server (Node.js)
+
+Use `kodelet/service` for a trusted [web plugin](../../docs/web-plugins/README.md) with a stdio backend. Keep this entry point out of the browser bundle. A service runs as the daemon user, **not** in a sandbox. The daemon authenticates each call; authorize it using `ctx.userId`, `ctx.roles` and optional `ctx.projectId`, never identity fields from the browser's input.
+
+For example, save this as `server.ts`. The browser plugin can call `await service?.call<string[]>("bots.list")` or `await service?.call<string[]>("bots.add", { name: "Nova" })` using the optional injected client.
+
+```ts
+import { conflict, defineService, runService, sqlite, z } from "kodelet/service";
+
+const service = defineService();
+const db = await sqlite();
+const names = z.array(z.string());
+
+service.method("bots.list", z.object({}), (_, ctx) => {
+  return db.scope(ctx).user.get("bots", names) ?? [];
+});
+
+service.method("bots.add", z.object({ name: z.string().trim().min(1).max(80) }), ({ name }, ctx) => {
+  const { user } = db.scope(ctx);
+  const bots = user.get("bots", names) ?? [];
+  if (bots.includes(name)) throw conflict("That bot already exists");
+  const updated = [...bots, name];
+  user.set("bots", updated);
+  return updated;
+});
+
+try {
+  await runService(service);
+} finally {
+  db.close();
+}
+```
+
+Bundle the server, including the SDK and Zod, separately from `index.js`. With esbuild installed, run `npx esbuild server.ts --bundle --platform=node --format=esm --outfile=server.mjs`. Add `"service": {"transport":"stdio","command":"node","args":["server.mjs"]}` to `plugin.json`. The exact `server.mjs` argument selects the reviewed, uploaded file; no wrapper, shell expansion or dependency installation is needed on the daemon. Review both bundles before installing with **both** `--trust` and `--trust-service`.
+
+`service.method(name, schema, handler)` parses the input with Zod before invoking the handler, inferring the transformed type. Omitted input defaults to `{}`. Return JSON or a promise of JSON. Use `throw conflict(message)` only for public text (up to 512 UTF-8 bytes) or `throw forbidden()` to deny access. Validation errors and unexpected exceptions don't send private details to the browser.
+
+`runService` handles one newline-delimited JSON-RPC 2.0 call at a time. Each request and response, including its envelope, is limited to 1 MiB of UTF-8. Pass `ctx.signal` to cancellable work; the daemon enforces a 30-second deadline and can kill the process. Reserve stdout exclusively for replies. Use stderr for diagnostics; the SDK also redirects the global console to stderr while serving.
+
+Storage is optional and plugin-owned. `ctx.plugin` and the absolute, persistent `ctx.dataDir` come from `KODELET_PLUGIN_NAME` and `KODELET_PLUGIN_DATA_DIR`. Only `sqlite()` requires Node.js 22.13+; it dynamically loads `node:sqlite` and opens `kv.sqlite` in that directory. Pass the original context to `db.scope(ctx)`. Its `user` store spans that user's projects; `project` isolates the same user by project and throws if no project was selected. Pass `{ projectId }` as the third argument to the browser's `service.call` for project access.
+
+Both stores have synchronous `get(key, schema?)` (returns `undefined` if absent), `set(key, value)` and `delete(key)` (returns whether the key existed). Use a synchronous Zod schema to validate stored JSON on read. Read/check/write within one handler cannot interleave with another call on the same process; this is not a transaction across processes.
+
 ## Development
 
 From the repository root, run `mise run sdk-test` for TypeScript checking, build, SDK tests, and package dry-run. `KODELET_TEST_EXTENSION_SDKS=typescript mise run sdk-acceptance` builds the SDK and runs the real SDK, ACP, daemon, and runner acceptance gates. CI runs both.

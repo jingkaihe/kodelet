@@ -1,7 +1,6 @@
 // API service layer for Kodelet Web UI
 
 import { DaemonAPI, type ProjectWatchOptions } from 'kodelet/web';
-import type { WebPluginManifest } from '../plugins/loader';
 import type { WebTheme } from '../theme';
 import type {
   AnthropicOAuthLogin,
@@ -54,10 +53,6 @@ class ApiService extends DaemonAPI {
 
   async getWebThemes(): Promise<WebTheme[]> {
     return (await this.request<{ themes: WebTheme[] }>('/api/web-themes')).themes;
-  }
-
-  async getWebPlugins(): Promise<WebPluginManifest[]> {
-    return (await this.request<{ plugins: WebPluginManifest[] }>('/api/web-plugins')).plugins;
   }
 
   async getCodexProviderStatus(): Promise<CodexProviderStatus> {

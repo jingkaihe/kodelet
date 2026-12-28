@@ -48,6 +48,24 @@ afterEach(() => {
 });
 
 describe('daemon web plugins', () => {
+  it('exposes a pinned service only to a plugin installed with one', async () => {
+    const withService = { ...manifest, name: 'orbit', service: true };
+    const call = vi.fn().mockResolvedValue([]);
+    const bind = vi.spyOn(apiService, 'pluginService').mockReturnValue({ call });
+    const activated: string[] = [];
+    const result = await realLoader([manifest, withService], async (path) => ({
+      default: definePlugin(async ({ service }) => {
+        if (!service) return;
+        activated.push(path);
+        await service.call('bots.list');
+      }),
+    }));
+    expect(result.failed).toEqual([]);
+    expect(activated).toEqual([`/api/web-plugins/orbit/${manifest.digest}.js`]);
+    expect(bind).toHaveBeenCalledExactlyOnceWith(withService);
+    expect(call).toHaveBeenCalledExactlyOnceWith('bots.list');
+  });
+
   it('loads once, shares React, and lets a wrapper keep native state while reading live props and acting', async () => {
     const activate = vi.fn(
       definePlugin(({ apiVersion, React: shared, replace }) => {

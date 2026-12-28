@@ -1,13 +1,9 @@
-import { Client, defineExtension, z } from 'kodelet/web';
+import { Client, defineExtension, type WebPluginManifest, z } from 'kodelet/web';
 import React from 'react';
 import apiService from '../services/api';
 import type { SlotName, SlotProps, WebPlugin } from './api';
 
-export interface WebPluginManifest {
-  name: string;
-  apiVersion: number;
-  digest: string;
-}
+export type { WebPluginManifest } from 'kodelet/web';
 
 export type Replacements = {
   [K in SlotName]?: { plugin: string; component: React.ComponentType<SlotProps<K>> };
@@ -32,7 +28,8 @@ const importBundle = (url: string): Promise<{ default: WebPlugin }> =>
 export async function loadPlugins(plugins: WebPluginManifest[], load = importBundle) {
   const slots: Replacements = {};
   const failed: string[] = [];
-  for (const { name, apiVersion, digest } of plugins) {
+  for (const plugin of plugins) {
+    const { name, apiVersion, digest } = plugin;
     const client = new Client(apiService);
     try {
       if (
@@ -47,6 +44,7 @@ export async function loadPlugins(plugins: WebPluginManifest[], load = importBun
       await activate({
         apiVersion,
         client,
+        service: plugin.service ? apiService.pluginService(plugin) : undefined,
         defineExtension,
         z,
         React,

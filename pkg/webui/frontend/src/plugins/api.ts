@@ -1,4 +1,4 @@
-import type { Client, defineExtension, SessionSettings, z } from 'kodelet/web';
+import type { Client, defineExtension, PluginService, SessionSettings, z } from 'kodelet/web';
 import type React from 'react';
 
 export interface SidebarConversation {
@@ -124,6 +124,8 @@ export interface WebPluginAPI {
   apiVersion: 1;
   /** Shares the host's authenticated browser transport, not its active conversation. */
   client: Client;
+  /** Available only for a separately approved service. Bound to this installation. */
+  service?: PluginService;
   defineExtension: typeof defineExtension;
   z: typeof z;
   React: typeof React;

@@ -1,0 +1,58 @@
+import { isAbsolute } from "node:path";
+import { z } from "zod";
+
+export function environment() {
+  const plugin = process.env.KODELET_PLUGIN_NAME;
+  const dataDir = process.env.KODELET_PLUGIN_DATA_DIR;
+  if (!plugin || !/^[a-z][a-z0-9-]{0,63}$/.test(plugin)) {
+    throw new Error("Expected a valid KODELET_PLUGIN_NAME");
+  }
+  if (!dataDir || !isAbsolute(dataDir)) {
+    throw new Error("Expected an absolute KODELET_PLUGIN_DATA_DIR");
+  }
+  return { plugin, dataDir };
+}
+
+export class ServiceError extends Error {
+  constructor(readonly code: number, message: string) {
+    super(message);
+  }
+}
+
+/** Only pass text safe for the authenticated caller to read. */
+export function conflict(message: string): Error {
+  const safe = message.replace(/[\p{Cc}\p{Cs}]/gu, " ").trim();
+  return new ServiceError(-32009, safe && Buffer.byteLength(safe) <= 512 ? safe : "Conflict");
+}
+
+export function forbidden(): Error {
+  return new ServiceError(-32003, "Forbidden");
+}
+
+// Don't normalize identities or let malformed UTF-16 collapse to the same SQLite key.
+export const identifier = z.string().min(1).refine((s) => s === s.trim() && !/[\p{Cc}\p{Cs}]/u.test(s));
+const identity = z.object({
+  userId: identifier,
+  roles: z.array(identifier).readonly(),
+  projectId: identifier.optional(),
+  plugin: z.string(),
+});
+
+export type ServiceContext = Readonly<z.output<typeof identity> & {
+  dataDir: string;
+  signal: AbortSignal;
+}>;
+
+const authenticated = new WeakSet<ServiceContext>();
+
+export function contextFor(value: unknown, env: ReturnType<typeof environment>): ServiceContext {
+  const parsed = identity.safeParse(value);
+  if (!parsed.success || parsed.data.plugin !== env.plugin) throw forbidden();
+  const ctx = Object.freeze({ ...parsed.data, dataDir: env.dataDir, signal: AbortSignal.timeout(30_000) });
+  authenticated.add(ctx);
+  return ctx;
+}
+
+export function checkScope(ctx: ServiceContext, env: ReturnType<typeof environment>): void {
+  if (!authenticated.has(ctx) || ctx.plugin !== env.plugin || ctx.dataDir !== env.dataDir) throw forbidden();
+}

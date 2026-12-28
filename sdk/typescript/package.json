@@ -26,6 +26,10 @@
       "types": "./dist/task-progress.d.ts",
       "import": "./dist/task-progress.js"
     },
+    "./service": {
+      "types": "./dist/service.d.ts",
+      "import": "./dist/service.js"
+    },
     "./web": {
       "types": "./dist/web.d.ts",
       "import": "./dist/web.js"

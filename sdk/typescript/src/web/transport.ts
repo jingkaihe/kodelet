@@ -22,6 +22,23 @@ import {
   EVENT_SOCKET_UNAVAILABLE,
 } from './chatEvents.js';
 
+export interface WebPluginManifest {
+  name: string;
+  apiVersion: number;
+  digest: string;
+  service?: boolean;
+}
+
+export interface PluginCallOptions {
+  projectId?: string;
+  signal?: AbortSignal;
+}
+
+/** Calls a single installed service version, never a URL supplied by a plugin. */
+export interface PluginService {
+  call<T = unknown>(method: string, params?: unknown, options?: PluginCallOptions): Promise<T>;
+}
+
 const randomHex = (byteCount: number): string => {
   const bytes = new Uint8Array(byteCount);
   if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
@@ -128,6 +145,28 @@ export class DaemonAPI {
     }
     const token = this.getCSRFCookie();
     return token ? { [this.csrfHeaderName]: token } : {};
+  }
+
+  async getWebPlugins(): Promise<WebPluginManifest[]> {
+    return (await this.request<{ plugins: WebPluginManifest[] }>('/api/web-plugins')).plugins;
+  }
+
+  pluginService({ name, digest, service }: WebPluginManifest): PluginService {
+    if (!service || !/^[a-z][a-z0-9-]{0,63}$/.test(name) || !/^[a-f0-9]{64}$/.test(digest)) {
+      throw new Error('Expected a versioned plugin service');
+    }
+    const endpoint = `/api/web-plugins/${name}/${digest}/rpc`;
+    return {
+      call: async <T>(method: string, params: unknown = {}, options: PluginCallOptions = {}) => {
+        const { projectId, signal } = options;
+        const { result } = await this.request<{ result: T }>(endpoint, {
+          method: 'POST',
+          body: JSON.stringify({ method, params, projectId }),
+          signal,
+        });
+        return result;
+      },
+    };
   }
 
   async getConversations(
