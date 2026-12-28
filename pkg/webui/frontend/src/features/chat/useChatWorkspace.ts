@@ -66,7 +66,15 @@ export function useChatWorkspace(
     () => runners.find((runner) => runner.id === currentRunnerID) || workspaceConversation?.runner,
     [currentRunnerID, runners, workspaceConversation?.runner]
   );
-  const draftTarget = newChatTarget(contextSettings.selected, currentRunner);
+  const draftTarget = {
+    ...newChatTarget(contextSettings.selected, currentRunner),
+    session: session.draftSession,
+  };
+  const currentSession = conversationId
+    ? conversation?.id === conversationId
+      ? conversation.session
+      : undefined
+    : session.draftSession;
   // The list is newer than an open conversation, whose project may have changed since.
   const listedConversation = conversations.find((item) => item.id === conversationId);
   const currentProjectId = conversationId
@@ -189,6 +197,7 @@ export function useChatWorkspace(
 
   return {
     workspaceConversation,
+    currentSession,
     currentProfileLabel,
     currentModelLabel,
     currentReasoningEffortLabel,

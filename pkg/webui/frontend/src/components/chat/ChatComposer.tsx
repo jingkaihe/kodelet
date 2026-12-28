@@ -21,7 +21,12 @@ import React from 'react';
 import type { useDictation } from '../../features/chat/useDictation';
 import type { useRealtime } from '../../features/chat/useRealtime';
 import { WebSlot } from '../../plugins/WebPlugins';
-import type { PendingImageAttachment, SlashCommandOption, Usage } from '../../types';
+import type {
+  PendingImageAttachment,
+  SessionSettings,
+  SlashCommandOption,
+  Usage,
+} from '../../types';
 import { cn } from '../../utils';
 import ListboxSelect, { type ListboxOption } from '../ListboxSelect';
 
@@ -73,6 +78,8 @@ interface ChatComposerProps {
   contextIsStatic: boolean;
   contextText: string;
   conversationId?: string | null;
+  session?: SessionSettings;
+  onSessionChange?: (settings: SessionSettings | null) => void;
   usage?: Usage;
   dragActive: boolean;
   draft: string;
@@ -118,6 +125,8 @@ const ChatComposer: React.FC<ChatComposerProps> = ({
   contextIsStatic,
   contextText,
   conversationId,
+  session,
+  onSessionChange,
   usage,
   dragActive,
   draft,
@@ -416,6 +425,14 @@ const ChatComposer: React.FC<ChatComposerProps> = ({
             type="file"
           />
 
+          {session?.instructions && (
+            <details key={conversationId} className="composer-instructions mb-1 px-2 text-sm">
+              <summary className="cursor-pointer">Conversation instructions</summary>
+              <div className="max-h-36 overflow-y-auto whitespace-pre-wrap break-words py-2">
+                {session.instructions}
+              </div>
+            </details>
+          )}
           {attachments.length > 0 ? (
             <div className="mb-2.5 flex flex-wrap gap-2.5 px-2.5 pt-1.5">
               {attachments.map((attachment) => (
@@ -495,6 +512,7 @@ const ChatComposer: React.FC<ChatComposerProps> = ({
               name="composer.footer"
               data={{
                 conversationId: conversationId ?? null,
+                session,
                 draft,
                 attachments: attachments.length,
                 context: contextText,
@@ -507,6 +525,7 @@ const ChatComposer: React.FC<ChatComposerProps> = ({
               }}
               actions={{
                 setDraft: onDraftChange,
+                setSession: onSessionChange,
                 focus: () => textareaRef.current?.focus(),
                 submit: () => {
                   if (!submitDisabled) void onSubmit();

@@ -13,7 +13,12 @@ import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { lastAgentMessageIndex } from '../../features/chat/state';
 import { useHasWebSlot, WebSlot } from '../../plugins/WebPlugins';
-import type { ChatAssistantBlock, ChatRenderMessage, ContentBlock } from '../../types';
+import type {
+  ChatAssistantBlock,
+  ChatRenderMessage,
+  ContentBlock,
+  SessionSettings,
+} from '../../types';
 import { copyToClipboard, escapeHtml } from '../../utils';
 import Spinner from '../Spinner';
 import { renderSafeMarkdown } from '../tool-renderers/reference';
@@ -288,6 +293,7 @@ const assistantMessageCopyButtonClassName = `${messageCopyButtonBaseClassName} g
 
 interface ChatTranscriptProps {
   conversationId?: string | null;
+  session?: SessionSettings;
   messages: ChatRenderMessage[];
   isStreaming: boolean;
 }
@@ -295,11 +301,13 @@ interface ChatTranscriptProps {
 const TranscriptMessage = React.memo(
   ({
     conversationId,
+    session,
     message,
     isStreaming,
     assistantTurnCount,
   }: {
     conversationId: string | null;
+    session?: SessionSettings;
     message: ChatRenderMessage;
     isStreaming: boolean;
     assistantTurnCount: number;
@@ -320,6 +328,7 @@ const TranscriptMessage = React.memo(
           name="message.footer"
           data={{
             conversationId,
+            session,
             role: message.role,
             extensionId: message.extensionId,
             text,
@@ -469,6 +478,7 @@ const TranscriptMessage = React.memo(
 
 const ChatTranscript: React.FC<ChatTranscriptProps> = ({
   conversationId = null,
+  session,
   messages,
   isStreaming,
 }) => {
@@ -497,6 +507,7 @@ const ChatTranscript: React.FC<ChatTranscriptProps> = ({
           <TranscriptMessage
             key={key}
             conversationId={conversationId}
+            session={session}
             message={message}
             isStreaming={active}
             assistantTurnCount={active ? assistantTurnCount : 0}

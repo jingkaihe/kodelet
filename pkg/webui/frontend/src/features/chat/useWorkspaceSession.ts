@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { discardTerminalPopOuts } from '../../components/workspace/terminalPopOut';
 import apiService from '../../services/api';
-import type { AuthPrincipal, Runner } from '../../types';
+import type { AuthPrincipal, Runner, SessionSettings } from '../../types';
 import { showToast } from '../../utils';
 import { type DraftWorkspace, generateConversationId } from './conversationModel';
 import type { ChatConversations } from './useChatConversations';
@@ -11,6 +11,17 @@ import { NEW_CHAT_TAB_ID } from './useConversationTabs';
 export function useWorkspaceSession({ conversationId, openTabIdsRef }: ChatConversations) {
   const [authPrincipal, setAuthPrincipal] = useState<AuthPrincipal | null>(null);
   const [draftConversationId, setDraftConversationId] = useState(generateConversationId);
+  // Tab switches preserve the unsent draft, but a new or abandoned draft gets a new ID.
+  const [selection, setSelection] = useState<{ id: string; settings: SessionSettings }>();
+  const draftSession = selection?.id === draftConversationId ? selection.settings : undefined;
+  const setDraftSession = useCallback(
+    (settings: SessionSettings | null) => {
+      setSelection(
+        settings ? { id: draftConversationId, settings: structuredClone(settings) } : undefined
+      );
+    },
+    [draftConversationId]
+  );
   const sessionConversationId = conversationId || draftConversationId;
   const draftWorkspaceRef = useRef<DraftWorkspace | null>(null);
   const draftHeartbeatInFlightRef = useRef(false);
@@ -133,6 +144,8 @@ export function useWorkspaceSession({ conversationId, openTabIdsRef }: ChatConve
     authPrincipal,
     runners,
     draftConversationId,
+    draftSession,
+    setDraftSession,
     setDraftConversationId,
     sessionConversationId,
     draftWorkspaceRef,

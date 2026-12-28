@@ -104,6 +104,7 @@ const ChatPage: React.FC = () => {
 
   const {
     currentRunner,
+    currentSession,
     isRemoteConversation,
     currentRunnerID,
     currentEnvironmentProfile,
@@ -528,6 +529,7 @@ const ChatPage: React.FC = () => {
               <>
                 <ChatTranscript
                   conversationId={conversationId}
+                  session={currentSession}
                   isStreaming={currentConversationIsStreaming}
                   messages={messages}
                 />
@@ -554,6 +556,8 @@ const ChatPage: React.FC = () => {
             contextIsStatic={contextIsStatic}
             contextText={composerContextText}
             conversationId={conversationId}
+            session={currentSession}
+            onSessionChange={conversationId ? undefined : session.setDraftSession}
             usage={conversation?.usage}
             dictation={dictation}
             realtime={realtime}

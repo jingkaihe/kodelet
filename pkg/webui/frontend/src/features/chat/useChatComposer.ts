@@ -336,13 +336,15 @@ export function useChatComposer({
     (currentConversationIsStreaming
       ? draft.trim().length > 0
       : draft.trim().length > 0 || attachments.length > 0);
+  const idlePlaceholder =
+    workspace.currentSession?.metadata?.['composer.placeholder'] || 'Ask kodelet...';
   const composerPlaceholder = !isRemoteConversation
     ? conversationId
       ? 'This local conversation is read-only'
       : 'Select a workspace runner to start'
     : currentConversationIsStreaming
-      ? 'Ask kodelet...'
-      : slashCommands.placeholder || 'Ask kodelet...';
+      ? idlePlaceholder
+      : slashCommands.placeholder || idlePlaceholder;
   const workspaceExecutionMessage = !isRemoteConversation
     ? conversationId
       ? 'This conversation uses the disabled control-plane workspace and is read-only.'

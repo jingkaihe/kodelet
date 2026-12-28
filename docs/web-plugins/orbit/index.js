@@ -135,9 +135,7 @@ export default function activate({ React, replace }) {
     page: null,
     clips: [],
     personal: readBots(),
-    voices: new Map(),
     pending: null,
-    seed: null,
     selected: null,
   };
   const subscribe = (notify) => {
@@ -180,8 +178,7 @@ export default function activate({ React, replace }) {
   function Sidebar({ data, actions, BuiltIn }) {
     const [native, setNative] = useState(false);
     const [filter, setFilter] = useState(null);
-    const { clips, personal, voices, selected } = useShelf();
-    const activeBot = data.activeId ? voices.get(data.activeId) : selected;
+    const { clips, personal, selected } = useShelf();
     const closeOnMobile = () => {
       // Close the native sidebar's focus trap before presenting a dialog.
       if (window.matchMedia('(max-width: 1023px)').matches) actions.hide();
@@ -279,9 +276,7 @@ export default function activate({ React, replace }) {
           'Bots',
           button('Create a bot', () => editBot(), icon('plus', 16), { className: 'orbit-icon' })
         ),
-        [...personal, ...presets].map((bot) =>
-          botRow(bot, activeBot?.name === bot.name, start, editBot)
-        ),
+        [...personal, ...presets].map((bot) => botRow(bot, selected === bot.name, start, editBot)),
         h(
           'h2',
           null,
@@ -376,37 +371,21 @@ export default function activate({ React, replace }) {
     );
   }
 
-  // The native preview can end halfway through the introduction. Prefer the
-  // question once we've opened the chat, but respect an explicitly renamed title.
   function historyTitle(chat) {
-    const preview = identify(chat.title, shelf.personal);
-    const bot = shelf.voices.get(chat.id) || preview;
-    if (!bot) return h('span', null, chat.title);
-    const title = preview ? `${bot.name} · ${bot.question || bot.role}` : chat.title;
-    return h(Fragment, null, avatar(bot), h('span', null, title));
+    const bot = identity(chat.sessionMetadata);
+    return h(Fragment, null, bot && avatar(bot), h('span', null, chat.title));
   }
 
   function MessageActions({ data, BuiltIn }) {
-    const { clips, personal, voices } = useShelf();
-    const { conversationId, role, text, extensionId, streaming } = data;
-    useEffect(() => {
-      // Only a visible user introduction can label a chat. Never take a bot
-      // identity from the model, an extension message or a tool result.
-      if (!conversationId || role !== 'user' || extensionId || shelf.voices.has(conversationId))
-        return;
-      const bot = identify(text, personal);
-      if (bot) {
-        const question = text.split('\n\n', 2)[1]?.trim().slice(0, 80);
-        update({ voices: new Map(shelf.voices).set(conversationId, { ...bot, question }) });
-      }
-    }, [conversationId, role, text, extensionId, personal]);
+    const { clips } = useShelf();
+    const { extensionId, streaming } = data;
     if (data.role === 'user') {
       // Only our own bubbles can omit the heading. Keep extension attribution visible.
       return data.extensionId
         ? h(BuiltIn)
         : h('div', { className: 'orbit-own-message' }, h(BuiltIn));
     }
-    const bot = !extensionId && voices.get(conversationId);
+    const bot = !extensionId && identity(data.session?.metadata);
     if (streaming && !bot) return h(BuiltIn);
     const saved = clips.find((c) => c.text === data.text && c.id === data.conversationId);
     return h(
@@ -416,7 +395,9 @@ export default function activate({ React, replace }) {
         h(
           'div',
           { className: 'orbit-byline' },
-          avatar(bot),
+          button(`View ${bot.name}’s instructions`, () => open('profile'), avatar(bot), {
+            className: 'orbit-inspect',
+          }),
           h('span', null, bot.name),
           h('small', null, 'via Kodelet')
         ),
@@ -593,7 +574,7 @@ export default function activate({ React, replace }) {
         h(
           'p',
           null,
-          'Pick a personality for this chat. You can edit the instructions in your first message.'
+          'Choose a bot, then click its portrait to tailor this chat. Instructions stay out of the message.'
         ),
         h(
           'div',
@@ -614,11 +595,35 @@ export default function activate({ React, replace }) {
     );
   }
 
-  function BotEditor({ edit, newChat }) {
+  function Profile({ bot, instructions }) {
+    return h(
+      Drawer,
+      { title: 'Conversation instructions' },
+      h(
+        'div',
+        null,
+        botHeader('Conversation instructions'),
+        h(
+          'div',
+          { className: 'orbit-profile' },
+          avatar(bot),
+          h('div', null, h('strong', null, bot.name), h('small', null, bot.role))
+        ),
+        h(
+          'div',
+          { className: 'orbit-shelf-scroll' },
+          h('article', null, instructions),
+          h('p', null, 'Saved with this conversation. Changes to the bot apply only to new chats.')
+        )
+      )
+    );
+  }
+
+  function BotEditor({ edit, newChat, current }) {
     const [bot, setBot] = useState(edit || { name: '', role: '', instructions: '', face: 'sun' });
     const [error, setError] = useState('');
     const [confirming, confirm] = useState(false);
-    const title = edit ? 'Edit bot' : 'Create a bot';
+    const title = current ? 'Edit for this chat' : edit ? 'Edit bot' : 'Create a bot';
     function change(field, value) {
       setError('');
       confirm(false);
@@ -631,6 +636,8 @@ export default function activate({ React, replace }) {
         role: bot.role.trim(),
         instructions: bot.instructions.trim(),
       };
+      if (!remove && !validBot(next)) return setError('Enter a name, role and instructions.');
+      if (current) return choose(next);
       // Don't silently overwrite a bot edited or deleted in another tab.
       const latest = readBots();
       if (
@@ -648,8 +655,6 @@ export default function activate({ React, replace }) {
       }
       const remaining = latest.filter((item) => item.name !== edit?.name);
       if (!remove) {
-        if (!validBot(next))
-          return setError('Use a name and role without brackets, and fill in the instructions.');
         if (
           [...presets, ...remaining].some(
             (item) => item.name.toLowerCase() === next.name.toLowerCase()
@@ -666,7 +671,7 @@ export default function activate({ React, replace }) {
       }
       update({ personal: remaining, page: null });
       if (newChat && !remove) choose(next);
-      if (newChat && remove && shelf.selected?.name === edit.name) choose(null);
+      if (newChat && remove && shelf.selected === edit.name) choose(null);
     }
     function field(key, label, placeholder, maxLength) {
       return h(
@@ -719,15 +724,18 @@ export default function activate({ React, replace }) {
           h(
             'p',
             null,
-            'Saved in this browser. Instructions are included in your first message when you send it. Avoid secrets.'
+            current
+              ? 'This changes only the next chat, not your saved bot. Instructions are stored with the conversation when you send.'
+              : 'The template stays in this browser. Each new conversation stores its own copy of the instructions. Avoid secrets.'
           ),
           error && h('p', { role: 'alert' }, error),
           h(
             'button',
             { type: 'submit', className: 'orbit-create orbit-save' },
-            newChat ? 'Save and use' : 'Save bot'
+            current ? 'Apply to chat' : newChat ? 'Save and use' : 'Save bot'
           ),
           edit &&
+            !current &&
             button(
               confirming ? 'Confirm removal' : 'Remove bot',
               () => (confirming ? save(true) : confirm(true)),
@@ -740,26 +748,37 @@ export default function activate({ React, replace }) {
   }
 
   function Footer({ BuiltIn, data, actions }) {
-    const { page, clips, personal, pending, seed } = useShelf();
-    const { draft, conversationId } = data;
-    const { setDraft, focus } = actions;
+    const { page, clips, personal, pending } = useShelf();
+    const { draft, conversationId, session } = data;
+    const { setDraft, setSession, focus } = actions;
     const newChat = !conversationId;
-    const bot = newChat && seed && hasIntro(draft, seed) ? seed : null;
+    const bot = identity(session?.metadata);
+    const selected = bot?.name ?? null;
     useEffect(() => {
-      if (newChat && shelf.selected !== bot) update({ selected: bot });
-    }, [bot, newChat]);
-    // The host restores a draft per tab. Wait for that handoff and only ever
-    // replace the exact preface we supplied; keep all other writing intact.
+      if (shelf.selected !== selected) update({ selected });
+    }, [selected]);
+    // Navigation may restore an unsent draft. Never rewrite it to select a bot.
     useEffect(() => {
-      if (!pending || !newChat) return;
-      const frame = requestAnimationFrame(() => {
-        const rest = bot ? draft.slice(introduction(bot).length).replace(/^\n\n/, '') : draft;
-        setDraft(pending.bot ? `${introduction(pending.bot)}\n\n${rest}` : rest);
-        update({ pending: null, seed: pending.bot });
-        focus();
+      if (!pending || !newChat || shelf.pending !== pending) return;
+      if (!setSession) {
+        update({ pending: null, page: 'unsupported' });
+        return;
+      }
+      setSession(botSettings(session, pending.bot));
+      update({ pending: null });
+      focus();
+    }, [pending, newChat, session, setSession, focus]);
+    function editCurrent() {
+      const prefix = introduction(bot);
+      const prompt = session.instructions || '';
+      open({
+        current: true,
+        edit: {
+          ...bot,
+          instructions: prompt.startsWith(prefix) ? prompt.slice(prefix.length) : prompt,
+        },
       });
-      return () => cancelAnimationFrame(frame);
-    }, [pending, newChat, bot, draft, setDraft, focus]);
+    }
     function insert(text) {
       // Never send a prompt or discard the user's existing text on selection.
       setDraft(draft && !draft.endsWith('\n\n') ? `${draft}\n\n${text}` : draft + text);
@@ -780,6 +799,14 @@ export default function activate({ React, replace }) {
           h(Fragment, null, icon('grid', 16), h('span', null, 'Prompts')),
           { 'aria-haspopup': 'dialog' }
         ),
+        !newChat &&
+          bot &&
+          button(
+            `View ${bot.name}’s profile`,
+            () => open('profile'),
+            h(Fragment, null, avatar(bot), h('span', null, bot.name)),
+            { className: 'orbit-bot-toggle', 'aria-haspopup': 'dialog' }
+          ),
         newChat &&
           button(
             'Choose a bot',
@@ -792,11 +819,24 @@ export default function activate({ React, replace }) {
             ),
             { className: 'orbit-bot-toggle', 'aria-haspopup': 'dialog' }
           ),
-        page === 'bots'
-          ? h(BotPicker, { selected: bot, personal })
-          : page && typeof page === 'object'
-            ? h(BotEditor, { edit: page.edit, newChat })
-            : page && h(Library, { page, clips, insert })
+        page === 'profile'
+          ? bot && h(Profile, { bot, instructions: session.instructions })
+          : page === 'unsupported'
+            ? h(
+                Drawer,
+                { title: 'Update required' },
+                h(
+                  'div',
+                  null,
+                  botHeader('Update required'),
+                  'This version of Kodelet does not support conversation settings.'
+                )
+              )
+            : page === 'bots'
+              ? h(BotPicker, { selected: bot, personal })
+              : page && typeof page === 'object'
+                ? h(BotEditor, { edit: page.edit, current: page.current, newChat })
+                : page && h(Library, { page, clips, insert })
       ),
       newChat &&
         h(
@@ -809,7 +849,10 @@ export default function activate({ React, replace }) {
               ? h(
                   'div',
                   { className: 'orbit-portrait', style: { '--tint': faces[bot.face].tint } },
-                  avatar(bot)
+                  button(`Edit ${bot.name} for this chat`, editCurrent, avatar(bot), {
+                    className: 'orbit-edit-portrait',
+                    'aria-haspopup': 'dialog',
+                  })
                 )
               : h(Eclipse),
             h('h1', null, bot ? `Chat with ${bot.name}` : 'What’s on your mind?'),
@@ -901,8 +944,7 @@ const personalStarters = [
   ],
 ];
 
-// Only explicitly saved bot definitions belong in browser storage. The bot's
-// introduction is an ordinary, editable user message, not a system prompt.
+// Templates stay in this browser. The daemon saves a snapshot on the first turn.
 const botKey = 'orbit.personal-bots.v1';
 function validBot(bot) {
   return (
@@ -910,8 +952,8 @@ function validBot(bot) {
     Object.hasOwn(faces, bot.face) &&
     typeof bot.name === 'string' &&
     typeof bot.role === 'string' &&
-    /^[^()\r\n]{1,24}$/.test(bot.name) &&
-    /^[^()\r\n]{1,36}$/.test(bot.role) &&
+    /^[^\r\n]{1,24}$/.test(bot.name) &&
+    /^[^\r\n]{1,36}$/.test(bot.role) &&
     typeof bot.instructions === 'string' &&
     bot.instructions.trim().length > 0 &&
     bot.instructions.length <= 480
@@ -927,18 +969,32 @@ function readBots() {
   }
 }
 function introduction(bot) {
-  return `Be ${bot.name} (${bot.role}) for this chat. ${bot.instructions}`;
+  return `Your name is ${bot.name}. Your role is ${bot.role}.\n`;
 }
-function hasIntro(text, bot) {
-  const intro = introduction(bot);
-  return text === intro || text.startsWith(`${intro}\n\n`);
+function identity(metadata) {
+  const name = metadata?.['orbit.name'];
+  const role = metadata?.['orbit.role'];
+  const face = metadata?.['orbit.face'];
+  if (!name || !role || !Object.hasOwn(faces, face)) return null;
+  return { name, role, face, starters: presets.find((item) => item.name === name)?.starters };
 }
-function identify(text, personal) {
-  const match = /^Be ([^()\r\n]{1,24}) \(([^()\r\n]{1,36})\) for this chat\. /.exec(text);
-  if (!match) return null;
-  const [, name, role] = match;
-  const bot = [...presets, ...personal].find((item) => item.name === name && item.role === role);
-  return { name, role, face: bot?.face || 'sun' };
+function botSettings(session, bot) {
+  const settings = { ...session };
+  const metadata = { ...settings.metadata };
+  if (bot) {
+    metadata['orbit.name'] = bot.name;
+    metadata['orbit.role'] = bot.role;
+    metadata['orbit.face'] = bot.face;
+    metadata['composer.placeholder'] = `Ask ${bot.name}…`;
+    settings.instructions = introduction(bot) + bot.instructions;
+  } else {
+    for (const key of ['orbit.name', 'orbit.role', 'orbit.face', 'composer.placeholder'])
+      delete metadata[key];
+    delete settings.instructions;
+  }
+  if (Object.keys(metadata).length) settings.metadata = metadata;
+  else delete settings.metadata;
+  return Object.keys(settings).length ? settings : null;
 }
 
 const starters = [
@@ -1248,6 +1304,15 @@ const css = `
   /* Notices and extension commands above the editor take precedence over the illustration. */
   .chat-main-panel:has(.chat-empty-state) .composer-surface:not(:first-child) .orbit-hero { display: none }
   .chat-main-panel:has(.chat-empty-state) .composer-dock:has(.orbit-hero) > div:has(.composer-surface:not(:first-child)) { padding-top: 24px }
+  .composer-surface:has(.orbit-bot-toggle .orbit-face) .composer-instructions { display: none }
+  .orbit-edit-portrait { pointer-events: auto; border-radius: 50%; cursor: pointer; transition: scale .2s }
+  .orbit-edit-portrait:hover { scale: 1.04 }
+  .orbit-edit-portrait:focus-visible { outline: 2px solid var(--tint); outline-offset: 4px }
+  .orbit-inspect { border-radius: 50%; cursor: pointer }
+  .orbit-profile { display: flex; align-items: center; gap: 14px; margin: 12px 0; font-size: 20px }
+  .orbit-profile .orbit-face { width: 68px; height: 68px }
+  .orbit-profile small { display: block; font-size: 14px; color: #abaaba }
+  .orbit-profile + div article { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; font-size: 15px }
   .orbit-hero canvas { height: var(--planet-h); width: 100%; object-fit: contain; mask-image: linear-gradient(transparent, black 10% 90%, transparent) }
   .orbit-hero h1 { margin-top: 7px; text-align: center; letter-spacing: -.045em; font-size: var(--headline); line-height: 1.2; font-weight: 500; color: #f2f2f4 }
   .orbit-portrait { width: 100%; height: var(--planet-h); display: grid; place-items: center; position: relative; isolation: isolate;

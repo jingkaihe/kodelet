@@ -18,6 +18,7 @@ export function SidebarSlot(props: ComponentProps<typeof ChatSidebar>) {
         hasMore: Boolean(props.onLoadOlderChats),
         conversations: props.conversations.map((chat) => ({
           id: chat.id,
+          sessionMetadata: chat.session?.metadata ?? chat.metadata?.session?.metadata,
           title: previewConversation(chat),
           projectId: chat.projectId,
           runnerId: chat.runnerId,

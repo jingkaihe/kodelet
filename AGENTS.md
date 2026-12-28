@@ -6,6 +6,10 @@ Keep the Web UI trust boundaries separate: daemon themes are declarative, runner
 
 SDKs live in `sdk/typescript/` and `sdk/go/`. Keep their wire types aligned with `pkg/extensions` and `pkg/acp`.
 
+The [browser SDK](sdk/typescript/README.md#browser-sdk) (`kodelet/web`) and Node SDK share `host-core.ts` and `runtime-core.ts`. Keep the `sdk/typescript/src/web.ts` import graph browser-safe. The Web UI builds against that source via TypeScript, Vite and Vitest aliases; its chat transport and wire types live in `sdk/typescript/src/web/`. Test both the SDK and frontend when changing them. Only trusted browser code supplies live callbacks; the runner supplies data, not code.
+
+Conversation `session` settings are immutable after creation. Keep instructions separate from transcript text, include only display metadata in summaries, and intersect saved tool restrictions with each turn's policy. Live SDK extensions are attached separately and are not persisted as executable code.
+
 `sdk/go/`, `extensions/mcp/`, `extensions/schedule/`, and `extensions/memory/` are separate Go modules, excluded from root `./...` checks. Keep MCP dependencies out of the core and SDKs; see the [MCP guide](skills/kodelet/references/mcp.md). The [schedule extension](extensions/schedule/README.md) and [memory extension](extensions/memory/README.md) ship with releases like the MCP extension.
 
 The daemon projects saved conversations into a separate read-only SQL event log (`pkg/conversations/eventlog`, `conversation-events.db` beside `storage.db`); `_conversation/query` and `kodelet conversation query` read it, and the memory extension exposes it to agents. Keep its schema in step with `eventlog.Schema` and the memory extension's tool descriptions; it is a cache, so bump `schemaVersion` or `ProjectionVersion` instead of writing migrations.

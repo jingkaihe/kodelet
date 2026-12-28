@@ -1,11 +1,12 @@
 import type { Conversation, PendingImageAttachment, Runner } from '../../types';
 import type { ChatContextSettings } from './useChatSettings';
 
-/** Conversation data helpers for the chat page. */
+export { generateConversationId } from 'kodelet/web';
 
 /** A new conversation on a remote runner, shown before the server confirms its directory. */
 export interface OptimisticRemoteConversation {
   conversationId: string;
+  session?: Conversation['session'];
   projectId?: string;
   runnerId: string;
   environmentProfile?: string;
@@ -84,27 +85,6 @@ export const mergeConversationUsage = (
     ...currentConversation,
     usage,
   };
-};
-
-const randomHex = (byteCount: number): string => {
-  const bytes = new Uint8Array(byteCount);
-  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
-    crypto.getRandomValues(bytes);
-  } else {
-    for (let index = 0; index < bytes.length; index += 1) {
-      bytes[index] = Math.floor(Math.random() * 256);
-    }
-  }
-
-  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
-};
-
-export const generateConversationId = (): string => {
-  const timestamp = new Date()
-    .toISOString()
-    .replace(/[-:]/g, '')
-    .replace(/\.\d{3}Z$/, '');
-  return `${timestamp}-${randomHex(8)}`;
 };
 
 export const buildConversationPreview = (

@@ -319,6 +319,8 @@ kodelet web-plugin disable token-budget
 
 All three commands require a daemon administrator. Target a remote daemon with `--server` and the usual sign-in or `--auth-token`. Installation copies the reviewed files to the daemon's `web-plugins` directory under `KODELET_BASE_PATH` (default `~/.kodelet`); it does not compile or run them there. Install the same name again to update or re-enable it. Open pages offer **Reload** when the active bundles change; disabling a plugin does **not** revoke code already running in a browser. If a component throws while rendering, Kodelet restores the native control. Open `/?safe-mode=1` or add `?safe-mode=1` to a conversation URL to bypass plugin loading entirely. Safe mode lasts for this page, not other users or tabs.
 
+Plugins can configure a new chat or run their own sessions with the [browser SDK](web-plugins/README.md#use-the-browser-sdk-in-a-plugin). Conversation instructions are saved separately from messages and can be inspected in the chat. They are not secrets. Safe mode stops plugin code from loading; it does not erase a saved conversation's instructions, metadata or tool restrictions.
+
 The trust check guards against accidents, not an agent with shell access as the daemon's OS user. Such an agent can access local administrator credentials or modify files. Keep untrusted runners separate from the daemon. See the [web plugin author guide](web-plugins/README.md) for the bundle format and API.
 
 #### Web UI authentication

@@ -37,7 +37,7 @@ export interface MessageSenderOptions {
   draftConversationId: string;
 
   // Settings a new conversation starts with.
-  draftTarget: ReturnType<typeof newChatTarget>;
+  draftTarget: ReturnType<typeof newChatTarget> & Pick<Conversation, 'session'>;
   selectedRunnerID: string;
   selectedEnvironmentProfile: string;
   selectedProfile: string;
@@ -214,6 +214,7 @@ export const createMessageSender = ({
         preview: userPreview,
         cwd: currentCWDLabel,
         projectId: draftTarget.projectId,
+        session: draftTarget.session,
         runnerId: selectedRunnerID || undefined,
         environmentProfile: selectedRunnerID ? selectedEnvironmentProfile || undefined : undefined,
         runner: selectedRunnerID ? currentRunner : undefined,
@@ -251,6 +252,7 @@ export const createMessageSender = ({
           content: initialUserContent,
           conversationId: targetConversationId,
           projectId: target?.projectId,
+          session: target?.session,
           runnerId: target?.runnerId,
           environmentProfile: target?.runnerId ? target.environmentProfile : undefined,
           profile:
@@ -352,6 +354,7 @@ export const createMessageSender = ({
                       preview: userPreview,
                       cwd: effectiveCWD,
                       projectId: draftTarget.projectId,
+                      session: draftTarget.session,
                       runnerId: selectedRunnerID || undefined,
                       environmentProfile: selectedRunnerID
                         ? selectedEnvironmentProfile || undefined

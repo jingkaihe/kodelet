@@ -162,6 +162,7 @@ export function useChatNavigation({
   const handleOpenConversation = (nextConversationId: string) => {
     if (
       !conversationId &&
+      !session.draftSession &&
       !draft.trim() &&
       attachments.length === 0 &&
       !draftWorkspaceRef.current?.runnerIds.size

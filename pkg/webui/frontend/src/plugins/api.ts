@@ -1,7 +1,9 @@
+import type { Client, defineExtension, SessionSettings, z } from 'kodelet/web';
 import type React from 'react';
 
 export interface SidebarConversation {
   id: string;
+  sessionMetadata?: Record<string, string>;
   title: string;
   projectId?: string;
   runnerId?: string;
@@ -70,6 +72,7 @@ export interface WebPluginSlots {
   'message.footer': {
     data: {
       conversationId: string | null;
+      session?: SessionSettings;
       role: 'user' | 'assistant';
       text: string;
       streaming: boolean;
@@ -87,6 +90,7 @@ export interface WebPluginSlots {
   'composer.footer': {
     data: {
       conversationId: string | null;
+      session?: SessionSettings;
       draft: string;
       attachments: number;
       context: string;
@@ -99,6 +103,8 @@ export interface WebPluginSlots {
     };
     actions: {
       setDraft: (text: string) => void;
+      /** Only available before the first turn. Does not change or submit the draft. */
+      setSession?: (settings: SessionSettings | null) => void;
       focus: () => void;
       submit: () => void;
       stop: () => void;
@@ -116,6 +122,10 @@ export type SlotProps<K extends SlotName> = {
 
 export interface WebPluginAPI {
   apiVersion: 1;
+  /** Shares the host's authenticated browser transport, not its active conversation. */
+  client: Client;
+  defineExtension: typeof defineExtension;
+  z: typeof z;
   React: typeof React;
   replace: <K extends SlotName>(name: K, component: React.ComponentType<SlotProps<K>>) => void;
 }

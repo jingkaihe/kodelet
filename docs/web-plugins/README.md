@@ -28,15 +28,62 @@ Each component gets `{ data, actions, BuiltIn }`. Treat data as read-only. To re
 
 | Slot | Data | Actions |
 | --- | --- | --- |
-| `sidebar` | Active conversation ID, recent conversations, project and runner summaries, loading and pagination state | `select(id)`, `newChat(projectId?)`, `newProject()`, `search()`, `hide()`, `loadOlder(projectId?)`, `fork(id)` |
+| `sidebar` | Active conversation ID, recent conversations with optional `sessionMetadata` hints, project and runner summaries, loading and pagination state | `select(id)`, `newChat(projectId?)`, `newProject()`, `search()`, `hide()`, `loadOlder(projectId?)`, `fork(id)` |
 | `conversation.tabs` | Active tab ID, ordered tabs including drafts, titles, folders and activity state | `select(id)`, `close(id)`, `reorder(ids)`, `newChat()`, `newChatFrom(id)`, `configure(id)` |
-| `message.footer` | Conversation ID, user or assistant role, copyable text, extension attribution, streaming state | `copy()` copies this message block |
-| `composer.footer` | Conversation ID, draft, attachment count, model context label, optional current/max context tokens, streaming and button state | `setDraft(text)`, `focus()`, `submit()`, `stop()` |
+| `message.footer` | Conversation ID, optional `session`, user or assistant role, copyable text, extension attribution, streaming state | `copy()` copies this message block |
+| `composer.footer` | Conversation ID, optional `session`, draft, attachment count, model context label, optional current/max context tokens, streaming and button state | `setDraft(text)`, optional `setSession(settingsOrNull)`, `focus()`, `submit()`, `stop()` |
 | `tool.card` | Grouped calls (ID, name, input, summary, progress, status and result when available), whether nested | `copyInput(index?)`, `copyResult(index?)` default to the first call |
 
 The composer keeps its editor, command suggestions and attachments. The built-in footer includes the media, model, stop and send controls. Render `BuiltIn` directly inside a fragment to preserve the responsive grid. Additional sibling elements occupy full rows; use `type="button"` for buttons.
 
 The message footer follows each copyable text block, including separate assistant replies around tool calls. When customized it also takes over the user's native copy action. Tool cards follow the transcript's grouping and folding rules: consecutive shell commands may share a card. `result` can be missing or partial while a call is running. Treat all tool data and message text as untrusted; render them as text. To display a runner's HTML card, use `BuiltIn`, which keeps it in an isolated frame.
+
+## Use the browser SDK in a plugin
+
+**To configure the native composer**, call `actions.setSession` from a user action. It's available only before the first turn. It replaces the settings for this draft without editing or submitting the text. Pass `null` to clear them. For example:
+
+```js
+actions.setSession?.({
+  instructions: 'Explain with an analogy and ask one question.',
+  metadata: { 'tutor.subject': 'Physics', 'composer.placeholder': 'Ask about physics…' },
+  noTools: true,
+});
+```
+
+The daemon saves the snapshot with the first turn. Read it from `data.session`; the sidebar gets only its metadata. Treat hints as untrusted display data, never authority. The optional `composer.placeholder` hint changes the editor's empty state. Tool restrictions can only narrow existing permissions. To change a saved conversation's settings, start a new chat.
+
+**To run an independent conversation**, use the supplied [browser SDK](../../sdk/typescript/README.md#browser-sdk). It shares the page's authenticated connection, not the selected conversation, project or draft. This complete plugin adds a button that asks a separate agent for an analogy. Only clicking the button sends a request. The example requires an extension-enabled runner.
+
+```js
+export default function activate({ React, replace, client, defineExtension }) {
+  const h = React.createElement;
+  const tutor = defineExtension((ext) => {
+    ext.on('agent.init', () => ({ systemPrompt: { append: 'Use a cooking analogy.' } }));
+  });
+  replace('composer.footer', function Footer({ BuiltIn }) {
+    const [busy, setBusy] = React.useState(false);
+    const [answer, setAnswer] = React.useState('');
+    async function ask() {
+      setBusy(true);
+      let session;
+      try {
+        session = await client.createSession({ extensions: [tutor], noTools: true });
+        setAnswer((await session.send('Explain inertia in one sentence.')).content);
+      } catch (error) {
+        setAnswer(String(error));
+      } finally {
+        setBusy(false);
+        await session?.close();
+      }
+    }
+    return h(React.Fragment, null, h(BuiltIn),
+      h('button', { type: 'button', onClick: ask, disabled: busy }, busy ? 'Thinking…' : 'Explain inertia'),
+      answer && h('output', null, answer));
+  });
+}
+```
+
+Activation also supplies `z` for tool schemas. Use `client.api` to call the daemon directly. Only code in the reviewed plugin runs in the browser; the runner sends event data, not JavaScript. Live hooks belong to SDK sessions, not every conversation open in the Web UI. Closing a session releases its callbacks without deleting the chat or closing the page's event socket.
 
 ## Replace the sidebar without rebuilding Kodelet
 
@@ -69,11 +116,11 @@ Choose **Prompts** or a starter to add text to your draft without sending it. Us
 
 Try **Nova** (science tutor), **Pip** (coding partner) or **Miso** (travel guide) in the sidebar or under **Bots** in a new chat. Try asking Nova and Pip the same question: “Introduce yourself by name and explain a loop.” For a chat in a specific project, start in that project first, then choose the bot in the composer.
 
-Orbit uses `setDraft` to add a visible, editable introduction above your question. Nothing is sent until you send the draft. Switching bots replaces only the unmodified introduction, leaving your question intact. Choose **Chat without a bot** in the picker to remove it. Selecting a bot from a saved chat opens the new-chat draft instead of changing the old conversation.
+Orbit uses `setSession` to keep instructions separate from your question. Click the large portrait to edit the bot for just this chat before sending. Switching bots or choosing **Chat without a bot** preserves your draft. Selecting a bot from a saved chat opens a new draft instead of changing the old conversation.
 
-Choose **Bots → Create a bot** to set a portrait, name, role and instructions. The pencil edits or removes a personal bot. Definitions are stored in this browser profile for this origin, not in the project. Do not put secrets in them. The introduction you send becomes ordinary chat history and is visible wherever that conversation is shared. Editing or removing a bot does not rewrite past chats.
+Choose **Bots → Create a bot** to set a portrait, name, role and instructions. The pencil edits or removes a personal template, stored in this browser profile for this origin, not in the project. Each saved conversation retains its own copy even if you edit or delete the template. Click the bot's name or portrait in a saved chat to inspect that copy. Do not put secrets in it.
 
-These are prompt-based personalities, not separate accounts, system prompts or permission boundaries. They use the conversation's model, tools and project access. Orbit recognises the introduction in a user message to display a name beside replies; it does not change Kodelet's native role or grant any privileges.
+The daemon appends the instructions as user preferences in the system prompt, not as a chat message. Orbit reads the name, role and portrait from metadata rather than guessing from the user's text. Bots use the conversation's model, tools and project access. They are not separate accounts or permission boundaries.
 
 ### Add Flight plan to just one project
 

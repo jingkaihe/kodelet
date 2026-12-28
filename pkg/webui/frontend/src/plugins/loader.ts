@@ -1,4 +1,6 @@
+import { Client, defineExtension, z } from 'kodelet/web';
 import React from 'react';
+import apiService from '../services/api';
 import type { SlotName, SlotProps, WebPlugin } from './api';
 
 export interface WebPluginManifest {
@@ -31,6 +33,7 @@ export async function loadPlugins(plugins: WebPluginManifest[], load = importBun
   const slots: Replacements = {};
   const failed: string[] = [];
   for (const { name, apiVersion, digest } of plugins) {
+    const client = new Client(apiService);
     try {
       if (
         apiVersion !== 1 ||
@@ -43,6 +46,9 @@ export async function loadPlugins(plugins: WebPluginManifest[], load = importBun
       const pending: Replacements = {};
       await activate({
         apiVersion,
+        client,
+        defineExtension,
+        z,
         React,
         replace(key, component) {
           if (supported[key] !== true || typeof component !== 'function') {
@@ -56,6 +62,7 @@ export async function loadPlugins(plugins: WebPluginManifest[], load = importBun
       // A failed activation must not leave a half-installed plugin behind.
       Object.assign(slots, pending);
     } catch (error) {
+      await client.close().catch((cause) => console.error('Failed to close plugin session', cause));
       console.error(`Could not load web plugin ${name}`, error);
       failed.push(name);
     }
