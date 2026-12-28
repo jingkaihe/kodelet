@@ -157,7 +157,7 @@ kodelet web-plugin install --server "$KODELET_SERVER" --trust ./draft-meter
 kodelet web-plugin list --server "$KODELET_SERVER"
 ```
 
-1. **Load:** Check enabled status and digest. Reload signed-in chat, type `orbit`, verify **5 characters** and click the count. Focus should return without sending. If missing, check the console for activation errors and inspect `/api/web-plugins`. A successful install doesn't prove activation.
+1. **Load:** Check enabled status and digest. Reload signed-in chat, type `hello`, verify **5 characters** and click the count. Focus should return without sending. If missing, check the console for activation errors and inspect `/api/web-plugins`. A successful install doesn't prove activation.
 2. **Switch:** Try a narrow viewport, keyboard navigation, a long draft and rapid tab changes. For a theme, select it, switch to a built-in, then reload. Check computed colors and the absence of leftover artwork. Change themes with a terminal and project panel already open.
 3. **Persist:** For bots, compare submitted text with the saved session. Edit a template and check both old and new chats. For services, test a second window, a different identity and a restart. To prove a tool ran, ask it to read a fresh fixture value absent from the prompt and inspect the saved tool result.
 4. **Recover:** Open `/?safe-mode=1`: native controls should return without erasing the theme choice or saved session policy. Reinstall the same name to update or re-enable. Run `kodelet web-plugin disable --server "$KODELET_SERVER" draft-meter` and reload all tabs. Disabling stops the service but cannot unload JavaScript already running. `uninstall` also removes its files, and with `--purge` its service data.
@@ -165,5 +165,5 @@ kodelet web-plugin list --server "$KODELET_SERVER"
 ## Read the code on GitHub
 
 - [TypeScript SDK source](https://github.com/jingkaihe/kodelet/tree/main/sdk/typescript/src) — start with the [browser client and sessions](https://github.com/jingkaihe/kodelet/blob/main/sdk/typescript/src/web/client.ts) or the [Node service API](https://github.com/jingkaihe/kodelet/blob/main/sdk/typescript/src/service.ts).
-- [Orbit](https://github.com/jingkaihe/kodelet/tree/main/docs/web-plugins/orbit) — follow a bot edit from the [chat UI](https://github.com/jingkaihe/kodelet/blob/main/docs/web-plugins/orbit/index.jsx) to the [SQLite service](https://github.com/jingkaihe/kodelet/blob/main/docs/web-plugins/orbit/server.ts).
+- [Jeeves](https://github.com/jingkaihe/kodelet/tree/main/docs/web-plugins/jeeves) — see how a [panel beside the chat](https://github.com/jingkaihe/kodelet/blob/main/docs/web-plugins/jeeves/index.jsx) runs its own chats with live browser tools and a saved tool allowlist.
 - [Plugin API](https://github.com/jingkaihe/kodelet/blob/main/pkg/webui/frontend/src/plugins/api.ts) — check the slot and theme types alongside the [Forest example](#make-a-selectable-theme).

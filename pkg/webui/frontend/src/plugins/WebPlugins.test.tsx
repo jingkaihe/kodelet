@@ -108,7 +108,7 @@ describe('daemon web plugins', () => {
   });
 
   it('exposes a pinned service only to a plugin installed with one', async () => {
-    const withService = { ...manifest, name: 'orbit', service: true };
+    const withService = { ...manifest, name: 'notebook', service: true };
     const call = vi.fn().mockResolvedValue([]);
     const bind = vi.spyOn(apiService, 'pluginService').mockReturnValue({ call });
     const activated: string[] = [];
@@ -116,13 +116,13 @@ describe('daemon web plugins', () => {
       default: definePlugin(async ({ service }) => {
         if (!service) return;
         activated.push(path);
-        await service.call('bots.list');
+        await service.call('notes.list');
       }),
     }));
     expect(result.failed).toEqual([]);
-    expect(activated).toEqual([`/api/web-plugins/orbit/${manifest.digest}.js`]);
+    expect(activated).toEqual([`/api/web-plugins/notebook/${manifest.digest}.js`]);
     expect(bind).toHaveBeenCalledExactlyOnceWith(withService);
-    expect(call).toHaveBeenCalledExactlyOnceWith('bots.list');
+    expect(call).toHaveBeenCalledExactlyOnceWith('notes.list');
   });
 
   it('loads once, shares React, and lets a wrapper keep native state while reading live props and acting', async () => {

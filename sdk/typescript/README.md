@@ -193,7 +193,7 @@ try {
 
 Bundle with `npx esbuild server.ts --bundle --platform=node --format=esm --outfile=server.mjs`. From the plugin call `await service.call("name.set", { name: "Ada" })`. Omitted input defaults to `{}`. Return JSON, pass `ctx.signal` to cancellable work, and use stderr for logs. Throw `forbidden()` to deny access or `conflict(message)` with public text only.
 
-Optional `sqlite()` requires Node.js 22.13+ and opens `kv.sqlite` under `ctx.dataDir`. Both stores support synchronous `get(key, schema?)`, `set(key, value)` and `delete(key)`. The `user` store spans projects. The `project` store isolates each user by project and requires `{ projectId }` as the third argument to `service.call`. See [Orbit](../../docs/web-plugins/orbit/server.ts) for versioned writes.
+Optional `sqlite()` requires Node.js 22.13+ and opens `kv.sqlite` under `ctx.dataDir`. Both stores support synchronous `get(key, schema?)`, `set(key, value)` and `delete(key)`. The `user` store spans projects. The `project` store isolates each user by project and requires `{ projectId }` as the third argument to `service.call`.
 
 ## Development
 
