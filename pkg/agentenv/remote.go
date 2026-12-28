@@ -601,6 +601,20 @@ func (e *RemoteEnvironment) modelName() string {
 	return e.hostConfig.Model
 }
 
+// takesOver reports whether a daemon extension's tool replaces the runner's. A
+// runner that runs scripts itself keeps its own, which its scripts can reach.
+func (e *RemoteEnvironment) takesOver(name string) bool {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	capabilities := e.wireManifest.Capabilities
+	if capabilities.CodeExecution && !capabilities.ScriptToolCalls {
+		return false
+	}
+	return slices.ContainsFunc(e.wireManifest.Tools, func(definition runnerpayload.ToolDefinition) bool {
+		return definition.Name == name && definition.ExtensionID != ""
+	})
+}
+
 // answersScripts reports whether this run's runner can serve scripts in the daemon.
 func (e *RemoteEnvironment) answersScripts() bool {
 	e.mu.RLock()

@@ -346,3 +346,37 @@ func mustJSON(t *testing.T, value any) []byte {
 	require.NoError(t, err)
 	return encoded
 }
+
+func TestDaemonExtensionToolsJoinTheRunnersOwn(t *testing.T) {
+	for _, test := range []struct {
+		name         string
+		capabilities runnerpayload.EnvironmentCapabilities
+		takesOver    bool
+	}{
+		{"scripts in the daemon", runnerpayload.EnvironmentCapabilities{CodeExecution: true, ScriptToolCalls: true}, true},
+		{"no scripts", runnerpayload.EnvironmentCapabilities{}, true},
+		{"scripts on an older runner", runnerpayload.EnvironmentCapabilities{CodeExecution: true}, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			controller := &fakeRemoteController{manifest: runnerpayload.Manifest{RunID: "run", Capabilities: test.capabilities, Tools: []runnerpayload.ToolDefinition{
+				{Name: "bash"},
+				{Name: "memory_lookup", ExtensionID: "memory"},
+			}}}
+			shared, builtin, added := newCentralTool(&[]string{}), newCentralTool(&[]string{}), newCentralTool(&[]string{})
+			builtin.name, added.name = "bash", "schedule_list"
+			environment := NewControlPlaneEnvironment(NewRemoteEnvironment(controller, "runner"), WithDaemonExtensionTools(shared, builtin, added))
+			manifest, err := environment.Open(t.Context(), RunSpec{ConversationID: "conversation"})
+			require.NoError(t, err)
+			t.Cleanup(func() { assert.NoError(t, environment.Close(context.Background())) })
+			assert.NotContains(t, controller.openParams.ReservedToolNames, "memory_lookup", "a clash must not fail the run")
+			assert.Equal(t, []string{"bash", "memory_lookup", "schedule_list"}, manifest.ToolNames())
+			placement := func(name string) ToolPlacement {
+				definition, _ := manifest.ToolDefinition(name)
+				return definition.Placement
+			}
+			assert.Equal(t, ToolPlacementEnvironment, placement("bash"), "an extension never replaces a built-in tool")
+			assert.Equal(t, ToolPlacementControlPlane, placement("schedule_list"))
+			assert.Equal(t, test.takesOver, placement("memory_lookup") == ToolPlacementControlPlane)
+		})
+	}
+}

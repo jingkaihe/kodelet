@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -63,6 +64,7 @@ type ServeConfig struct {
 	TerminalMaxSessions  int
 	RunnerWorkspace      string
 	RunnerSettings       map[string]any
+	Extensions           []string
 	CORSOrigins          []string
 	Debug                debugConfig
 	ConfigError          error
@@ -82,6 +84,7 @@ type trustedServeConfig struct {
 	BrowserEnabled  *bool                   `mapstructure:"browser_enabled"`
 	RunnerWorkspace *string                 `mapstructure:"runner_workspace"`
 	RunnerSettings  map[string]any          `mapstructure:"runner_settings"`
+	Extensions      *[]string               `mapstructure:"extensions"`
 	CORSOrigins     []string                `mapstructure:"cors_origins"`
 	OIDC            *trustedServeOIDCConfig `mapstructure:"oidc"`
 }
@@ -109,6 +112,7 @@ func NewServeConfig() *ServeConfig {
 		CWD:            "",
 		CompactRatio:   llmtypes.DefaultCompactRatio,
 		EmbeddedRunner: true,
+		Extensions:     slices.Clone(controlplane.DefaultExtensions),
 		OIDC: controlplane.OIDCConfig{
 			Scopes:             append([]string(nil), defaultOIDCScopes...),
 			SessionDuration:    defaultOIDCSessionDuration,
@@ -359,6 +363,9 @@ func applyTrustedServeConfig(config *ServeConfig) error {
 		config.RunnerWorkspace = strings.TrimSpace(*trusted.RunnerWorkspace)
 	}
 	config.RunnerSettings = trusted.RunnerSettings
+	if trusted.Extensions != nil {
+		config.Extensions = *trusted.Extensions
+	}
 	if trusted.CORSOrigins != nil {
 		config.CORSOrigins = trusted.CORSOrigins
 	}
@@ -632,6 +639,7 @@ func buildControlPlaneServerConfig(config *ServeConfig) (*controlplane.ServerCon
 		BrowserEnabled:  config.BrowserEnabled,
 		OIDC:            oidcConfig,
 		CORSOrigins:     config.CORSOrigins,
+		Extensions:      config.Extensions,
 	}
 	if webAuthMode == controlplane.WebAuthModeOIDC && localServerHost(config.Host) != "" {
 		// Same-host clients manage the daemon without an OIDC browser login.

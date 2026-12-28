@@ -184,11 +184,12 @@ type agentFixture struct {
 	project string
 }
 
-func newAgentFixture(t *testing.T, settings map[string]any) agentFixture {
+func newAgentFixture(t *testing.T, settings map[string]any, extensions ...string) agentFixture {
 	t.Helper()
 	agent := &scriptedAgent{}
 	checkpointTestModelPolicy(t)
 	config := embeddedRunnerTestConfig(t)
+	config.Extensions = extensions
 	for name, value := range settings {
 		config.EmbeddedRunner.Settings[name] = value
 	}

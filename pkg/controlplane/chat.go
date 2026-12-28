@@ -211,7 +211,11 @@ func (r *serverChatRunner) ResolveEnvironment(ctx context.Context, req chat.Chat
 	),
 		agentenv.WithToolResultFinisher(artifacts.finishResult),
 		agentenv.WithControlPlaneReplacements(tools.ProjectDataTools()...),
-		agentenv.WithControlPlaneServices(r.server.projectToolServices(conversationID, project)),
+		agentenv.WithDaemonExtensionTools(r.server.daemonExtensionTools(ctx)...),
+		agentenv.WithControlPlaneServices(func(ctx context.Context, toolName string) context.Context {
+			ctx = extensions.ContextWithRunnerID(ctx, runnerID)
+			return r.server.projectToolServices(conversationID, project)(ctx, toolName)
+		}),
 	), nil
 }
 

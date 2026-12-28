@@ -8,6 +8,7 @@ const (
 	InventoryScopeGlobal  = "global"
 	InventoryScopePath    = "path"
 	InventoryScopeSession = "session"
+	InventoryScopeDaemon  = "daemon"
 )
 
 // Inventory extension statuses.

@@ -86,6 +86,7 @@ type Server struct {
 	searchIndexDone       chan struct{}
 	eventDatabase         *db.DB // conversation event log; Close closes it after database users stop
 	eventIndexer          *eventlog.Indexer
+	daemonExtensions      *daemonExtensions
 	eventIndexDone        chan struct{}
 	chatRunner            chat.ChatRunner
 	transcription         llmtypes.Transcriber
@@ -224,6 +225,7 @@ type ServerConfig struct {
 	OIDC            OIDCConfig
 	CORSOrigins     []string
 	EmbeddedRunner  *EmbeddedRunnerConfig
+	Extensions      []string           // Names or absolute paths of extensions the operator lets the daemon run.
 	InstanceID      string             // Identity of this process for local discovery.
 	LocalShutdown   context.CancelFunc // Set only by managed server hosts, including wildcard listeners.
 }
@@ -387,6 +389,7 @@ func NewServer(ctx context.Context, config *ServerConfig, frontendHandler Fronte
 		searchIndexer:       searchIndexer,
 		eventDatabase:       eventDatabase,
 		eventIndexer:        eventIndexer,
+		daemonExtensions:    newDaemonExtensions(config.Extensions),
 		chatRunner: &serverChatRunner{
 			runner: chat.NewExecutor("", threadStorage, nil),
 		},
@@ -2741,6 +2744,7 @@ func (s *Server) Serve(ctx context.Context, listener net.Listener) error {
 	serveDone := make(chan error, 1)
 	go func() { serveDone <- s.server.Serve(listener) }()
 	s.startArtifactSweep()
+	s.startDaemonExtensions()
 	runnerCtx, stopRunner := context.WithCancel(context.WithoutCancel(ctx))
 	defer stopRunner()
 	runnerDone := make(chan struct{})
@@ -2780,6 +2784,7 @@ func (s *Server) Serve(ctx context.Context, listener net.Listener) error {
 	case <-time.After(s.httpShutdownTimeout()):
 		runnerErr = errors.New("the built-in runner did not stop before the shutdown timeout")
 	}
+	s.stopDaemonExtensions()
 	shutdownErr := s.shutdownHTTPServer()
 	if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
 		return errors.Wrap(serveErr, "the server stopped accepting connections")
@@ -2944,6 +2949,7 @@ func (s *Server) Close() error {
 			return firstErr
 		}
 	}
+	s.stopDaemonExtensions()
 	s.waitForSearchIndexer()
 	s.waitForEventIndexer()
 	// Stop cancels the sweep; it must release every database handle before

@@ -35,6 +35,7 @@ type ControlPlaneEnvironment struct {
 	*RemoteEnvironment
 	tools        []tooltypes.Tool
 	replacements []tooltypes.Tool
+	extensions   []tooltypes.Tool
 	finishResult ToolResultFinisher
 	services     ToolServices
 
@@ -65,6 +66,14 @@ func WithControlPlaneTools(tools ...tooltypes.Tool) ControlPlaneOption {
 func WithControlPlaneReplacements(tools ...tooltypes.Tool) ControlPlaneOption {
 	return func(environment *ControlPlaneEnvironment) {
 		environment.replacements = append(environment.replacements, tools...)
+	}
+}
+
+// WithDaemonExtensionTools adds tools of the daemon's own extensions. They take
+// over the same tool of a runner extension, but never a built-in tool.
+func WithDaemonExtensionTools(tools ...tooltypes.Tool) ControlPlaneOption {
+	return func(environment *ControlPlaneEnvironment) {
+		environment.extensions = append(environment.extensions, tools...)
 	}
 }
 
@@ -297,6 +306,16 @@ func (e *ControlPlaneEnvironment) pin(manifest Manifest) Manifest {
 		}
 		if e.offersTool(tool.Name()) {
 			manifest.Tools = append(manifest.Tools, newToolDefinition(tool, ToolPlacementControlPlane))
+		}
+	}
+	for _, tool := range e.extensions {
+		index := slices.IndexFunc(manifest.Tools, func(definition ToolDefinition) bool { return definition.Name == tool.Name() })
+		switch {
+		case !e.offersTool(tool.Name()):
+		case index < 0:
+			manifest.Tools = append(manifest.Tools, replacementDefinition(tool, manifest.Config))
+		case e.takesOver(tool.Name()):
+			manifest.Tools[index] = replacementDefinition(tool, manifest.Config)
 		}
 	}
 	slices.SortStableFunc(manifest.Tools, func(a, b ToolDefinition) int { return strings.Compare(a.Name, b.Name) })

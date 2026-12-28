@@ -315,4 +315,4 @@ export const flattenInventoryTree = (
 };
 
 export const scopeLabel = (scope: InventoryScope) =>
-  ({ repo: 'repo', global: 'global', path: 'PATH', session: 'session' })[scope];
+  ({ repo: 'repo', global: 'global', path: 'PATH', session: 'session', daemon: 'server' })[scope];
