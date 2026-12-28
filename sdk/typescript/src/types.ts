@@ -335,10 +335,15 @@ export interface BrowserConnection {
   release(): Promise<void>;
 }
 
-export interface SharedContext extends Required<Pick<BaseCallContext, "cwd">>, Omit<BaseCallContext, "cwd"> {
+/** Data common to every callback, independent of the host's capabilities. */
+export interface CallContext extends Omit<BaseCallContext, "cwd" | "uiScopeId"> {
+  cwd: string;
   signal: AbortSignal;
   /** This extension's `extensions.config` entry from initialization, deeply frozen; `{}` when unset. */
   config: Readonly<Record<string, unknown>>;
+}
+
+export interface SharedContext extends CallContext, Pick<BaseCallContext, "uiScopeId"> {
   storage: StorageContext;
   path: PathContext;
   fs: FileSystemContext;
@@ -373,7 +378,7 @@ export type ShortcutResult = ShortcutSubmitResult;
 
 export interface EventContext extends SharedContext {}
 
-export interface ToolRegistration<Schema extends ToolInputSchema = ToolInputSchema> {
+export interface ToolRegistration<Schema extends ToolInputSchema = ToolInputSchema, Context = ToolContext> {
   name: string;
   description: string;
   inputSchema: Schema;
@@ -387,22 +392,22 @@ export interface ToolRegistration<Schema extends ToolInputSchema = ToolInputSche
    */
   short?: string;
   timeoutInSec?: number;
-  execute(input: InferInput<Schema>, ctx: ToolContext): Awaitable<ToolExecutionResult | string>;
+  execute(input: InferInput<Schema>, ctx: Context): Awaitable<ToolExecutionResult | string>;
 }
 
-export interface CommandRegistration<Schema extends AnyZodSchema | undefined = undefined> {
+export interface CommandRegistration<Schema extends AnyZodSchema | undefined = undefined, Context = CommandContext> {
   name: string;
   aliases?: string[];
   description: string;
   inputSchema?: Schema;
   kind?: CommandKind;
   timeoutInSec?: number;
-  execute(input: InferInput<Schema>, ctx: CommandContext): Awaitable<CommandResult | undefined>;
+  execute(input: InferInput<Schema>, ctx: Context): Awaitable<CommandResult | undefined>;
 }
 
-export interface ShortcutOptions {
+export interface ShortcutOptions<Context = ShortcutContext> {
   description?: string;
-  handler(ctx: ShortcutContext): Awaitable<ShortcutResult | void>;
+  handler(ctx: Context): Awaitable<ShortcutResult | void>;
 }
 
 export type EventName =
@@ -560,9 +565,9 @@ export interface EventSubscriptionOptions {
   timeoutInSec?: number;
 }
 
-export type EventHandler<Name extends EventName = EventName> = (
+export type EventHandler<Name extends EventName = EventName, Context = EventContext> = (
   event: ExtensionEvent<Name>,
-  ctx: EventContext,
+  ctx: Context,
 ) => Awaitable<EventResult | void>;
 
 /** A self-contained profile using ordinary configuration keys and built-in defaults. */
@@ -630,7 +635,22 @@ export interface InitializeContext {
 /** Registers extension features from initialize parameters such as `params.extension.config`. */
 export type InitializeHandler = (params: InitializeParams, ctx: InitializeContext) => Awaitable<void>;
 
-export interface ExtensionAPI {
+/** Contexts supplied by a host. Default type parameters preserve the Node SDK contracts. */
+export interface ExtensionContexts {
+  tool: CallContext;
+  command: CallContext & { input: CommandInvocation };
+  shortcut: CallContext;
+  event: CallContext;
+}
+
+export interface NodeContexts extends ExtensionContexts {
+  tool: ToolContext;
+  command: CommandContext;
+  shortcut: ShortcutContext;
+  event: EventContext;
+}
+
+export interface ExtensionAPI<C extends ExtensionContexts = NodeContexts> {
   setMetadata(metadata: ExtensionMetadata): void;
   /**
    * Run handler once, at the first initialization and before registrations are
@@ -642,20 +662,20 @@ export interface ExtensionAPI {
   registerProfile(registration: ExtensionProfileRegistration): string;
   /** Offer a panel for projects to copy. */
   registerPanelTemplate(template: PanelTemplate): void;
-  registerTool<Schema extends ToolInputSchema>(registration: ToolRegistration<Schema>): void;
+  registerTool<Schema extends ToolInputSchema>(registration: ToolRegistration<Schema, C["tool"]>): void;
   /** Register at most one card per previously registered tool. */
   registerToolCard(card: ToolCard): void;
   registerCommand<Schema extends AnyZodSchema | undefined = undefined>(
-    registration: CommandRegistration<Schema>,
+    registration: CommandRegistration<Schema, C["command"]>,
   ): void;
   /** Register at most one button per previously registered primary command. */
   registerComposerButton(button: ComposerButton): void;
-  registerShortcut(shortcut: string, options: ShortcutOptions): void;
-  on<Name extends EventName>(event: Name, handler: EventHandler<Name>): void;
-  on<Name extends EventName>(event: Name, options: EventSubscriptionOptions, handler: EventHandler<Name>): void;
+  registerShortcut(shortcut: string, options: ShortcutOptions<C["shortcut"]>): void;
+  on<Name extends EventName>(event: Name, handler: EventHandler<Name, C["event"]>): void;
+  on<Name extends EventName>(event: Name, options: EventSubscriptionOptions, handler: EventHandler<Name, C["event"]>): void;
 }
 
-export type ExtensionEntrypoint = (ext: ExtensionAPI) => Awaitable<void>;
+export type ExtensionEntrypoint<C extends ExtensionContexts = NodeContexts> = (ext: ExtensionAPI<C>) => Awaitable<void>;
 
 export interface InitializeParams {
   protocolVersion: string;

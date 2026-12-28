@@ -6,6 +6,8 @@ import path from "node:path";
 import nodeProcess from "node:process";
 import { promisify } from "node:util";
 
+import { HostRPCError } from "./runtime-core.js";
+import { createCallContext } from "./shared-context.js";
 import type {
   BaseCallContext,
   BackgroundTaskLease,
@@ -36,17 +38,7 @@ import type {
 const execFileAsync = promisify(execFile);
 const conversationForkUnavailableCode = -32004;
 
-export class HostRPCError extends Error {
-  readonly code: number;
-  readonly data?: unknown;
-
-  constructor(error: { code: number; message: string; data?: unknown }) {
-    super(error.message);
-    this.name = "HostRPCError";
-    this.code = error.code;
-    this.data = error.data;
-  }
-}
+export { HostRPCError } from "./runtime-core.js";
 
 export class ConversationForkUnavailableError extends Error {
   constructor(message: string) {
@@ -215,39 +207,14 @@ export function createShortcutContext(
   return createSharedContext(init, context, signal, currentHostRPCClient());
 }
 
-const emptyConfig: Readonly<Record<string, unknown>> = Object.freeze({});
-const configSnapshots = new WeakMap<InitializeParams, Readonly<Record<string, unknown>>>();
-
-/** Returns a deeply frozen copy of the initialize config, shared by every context of that initialization. */
-function extensionConfig(init: InitializeParams | undefined): Readonly<Record<string, unknown>> {
-  if (!init?.extension.config) {
-    return emptyConfig;
-  }
-  let snapshot = configSnapshots.get(init);
-  if (!snapshot) {
-    snapshot = deepFreeze(structuredClone(init.extension.config));
-    configSnapshots.set(init, snapshot);
-  }
-  return snapshot;
-}
-
-function deepFreeze<T>(value: T): T {
-  if (value !== null && typeof value === "object" && !Object.isFrozen(value)) {
-    Object.freeze(value);
-    for (const child of Object.values(value)) {
-      deepFreeze(child);
-    }
-  }
-  return value;
-}
-
 function createSharedContext(
   init: InitializeParams | undefined,
   context: BaseCallContext,
   signal: AbortSignal,
   client: HostRPCClient | undefined,
 ): SharedContext {
-  const cwd = path.resolve(context.cwd ?? init?.extension.cwd ?? nodeProcess.cwd());
+  const call = createCallContext(init, context, signal);
+  const cwd = path.resolve(call.cwd);
   const dataDir = path.resolve(
     init?.extension.dataDir || path.join(os.homedir(), ".kodelet", "extensions", "data", init?.extension.id ?? "extension"),
   );
@@ -296,18 +263,9 @@ function createSharedContext(
   const resolveFsPath = (target: string): string => (path.isAbsolute(target) ? target : resolveWorkspacePath(target));
 
   return {
-    signal,
-    config: extensionConfig(init),
-    sessionId: context.sessionId,
-    runnerId: init?.extension.runnerId,
-    conversationId: context.conversationId,
+    ...call,
     uiScopeId: uiScopeId || undefined,
     cwd,
-    provider: context.provider,
-    model: context.model,
-    profile: context.profile,
-    recipeName: context.recipeName,
-    invokedBy: context.invokedBy,
     storage: {
       dataDir,
       async readText(target) {

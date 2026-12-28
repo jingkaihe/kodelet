@@ -1,34 +1,23 @@
 import nodeProcess from "node:process";
 
 import { createExtensionHost, type ExtensionHost } from "./api.js";
-import { HostRPCError, runWithHostRPCClient, type HostRPCClient } from "./context.js";
-import type { ExtensionEntrypoint, HandleEventParams } from "./types.js";
+import { runWithHostRPCClient, type HostRPCClient } from "./context.js";
+import {
+  asError,
+  errorMessage,
+  ExtensionRuntimeCore,
+  HostRPCError,
+  type ActiveRequest,
+  type ExtensionRPCMessage,
+  type ExtensionRuntimeTransport as RuntimeTransport,
+  type JsonRpcResponse,
+  type ReverseRPC,
+} from "./runtime-core.js";
+import type { ExtensionEntrypoint } from "./types.js";
 
-const hostDisconnectShutdownTimeoutMs = 1000;
+export type { ExtensionRPCMessage } from "./runtime-core.js";
 
-interface JsonRpcRequest {
-  jsonrpc: "2.0";
-  id?: number | string | null;
-  parentId?: number | string;
-  method: string;
-  params?: unknown;
-}
-
-interface JsonRpcResponse {
-  jsonrpc: "2.0";
-  id: number | string | null;
-  result?: unknown;
-  error?: {
-    code: number;
-    message: string;
-    data?: unknown;
-  };
-}
-
-export type ExtensionRPCMessage = JsonRpcRequest | JsonRpcResponse;
-
-export interface ExtensionRuntimeTransport {
-  send(message: ExtensionRPCMessage): Promise<void>;
+export interface ExtensionRuntimeTransport extends RuntimeTransport {
   /** Return undefined to forward the request to the runner instead. */
   request?(method: string, params: unknown, signal: AbortSignal): Promise<unknown> | undefined;
 }
@@ -39,43 +28,7 @@ interface PendingRequest {
   reject(error: Error): void;
 }
 
-type SessionEndHandler = (params: HandleEventParams<"session.end">, signal?: AbortSignal) => Promise<unknown>;
-
-class ActiveRequest {
-  readonly controller = new AbortController();
-  readonly cancelled: Promise<never>;
-  active = true;
-  private rejectCancellation!: (error: Error) => void;
-
-  constructor(readonly id: number | string) {
-    this.cancelled = new Promise<never>((_, reject) => {
-      this.rejectCancellation = reject;
-    });
-  }
-
-  cancel(error: Error): void {
-    if (!this.active) {
-      return;
-    }
-    this.active = false;
-    this.controller.abort(error);
-    this.rejectCancellation(error);
-  }
-
-  finish(): void {
-    const wasActive = this.active;
-    this.active = false;
-    if (wasActive) {
-      this.controller.abort(new Error("Extension request completed"));
-    }
-  }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-class RuntimeHostRPCClient implements HostRPCClient {
+class RuntimeHostRPCClient implements HostRPCClient, ReverseRPC {
   private nextId = 0;
   private pending = new Map<number, PendingRequest>();
   private notificationHandlers = new Set<(method: string, params: unknown) => void>();
@@ -83,11 +36,18 @@ class RuntimeHostRPCClient implements HostRPCClient {
 
   constructor(private readonly transport: ExtensionRuntimeTransport, private readonly fail: (error: Error) => void) {}
 
-  send(message: ExtensionRPCMessage): void {
-    if (this.controller.signal.aborted) return;
-    void Promise.resolve().then(() => {
-      if (!this.controller.signal.aborted) return this.transport.send(message);
-    }).catch((error) => this.fail(asError(error)));
+  run(request: ActiveRequest | undefined, fn: () => Promise<unknown>): Promise<unknown> {
+    if (!request) return runWithHostRPCClient(this, fn);
+    return runWithHostRPCClient({
+      request: (method, params) => this.requestFor(request, method, params),
+      requestPersistent: async (method, params) => {
+        if (request.active) {
+          return await this.requestFor(request, method, params);
+        }
+        return await this.request(method, params);
+      },
+      persistent: this,
+    }, fn);
   }
 
   request(method: string, params?: unknown): Promise<unknown> {
@@ -148,7 +108,6 @@ class RuntimeHostRPCClient implements HostRPCClient {
   }
 
   finishRequest(request: ActiveRequest, error = new Error("Extension request completed")): void {
-    request.finish();
     for (const [reverseId, pending] of this.pending) {
       if (pending.request === request) {
         this.pending.delete(reverseId);
@@ -181,49 +140,9 @@ export async function runExtension(entrypoint: ExtensionEntrypoint | { default: 
   runStdioServer(host);
 }
 
-/** The same extension dispatcher used by stdio and session-scoped ACP relays. */
-export class ExtensionRuntime {
-  private readonly hostClient: RuntimeHostRPCClient;
-  private readonly activeRequests = new Map<number | string, ActiveRequest>();
-  private readonly handleSessionEnd: SessionEndHandler;
-  private closed = false;
-  private closePromise?: Promise<void>;
-
-  constructor(private readonly host: ExtensionHost, transport: ExtensionRuntimeTransport) {
-    this.hostClient = new RuntimeHostRPCClient(transport, (error) => { void this.close(error); });
-    this.handleSessionEnd = createSessionEndHandler(host);
-  }
-
-  receive(message: ExtensionRPCMessage): void {
-    if (this.closed) throw new Error("Extension runtime is closed");
-    handleMessage(this.host, this.hostClient, this.activeRequests, this.handleSessionEnd, message);
-  }
-
-  close(error = new Error("Extension host disconnected")): Promise<void> {
-    if (this.closePromise) return this.closePromise;
-    this.closed = true;
-    this.hostClient.close(error);
-    for (const request of this.activeRequests.values()) {
-      request.cancel(error);
-      this.hostClient.finishRequest(request, error);
-    }
-    this.activeRequests.clear();
-    const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
-    const timeout = new Promise<void>((resolve) => {
-      timer = setTimeout(() => {
-        controller.abort(new Error("Extension shutdown timed out after host disconnect"));
-        resolve();
-      }, hostDisconnectShutdownTimeoutMs);
-    });
-    const cleanup = runWithHostRPCClient(this.hostClient, () => this.handleSessionEnd(
-      { id: "host-disconnected", event: "session.end", context: {} }, controller.signal,
-    )).then(() => undefined, () => undefined);
-    this.closePromise = Promise.race([cleanup, timeout]).finally(() => {
-      clearTimeout(timer);
-      controller.abort(error);
-    });
-    return this.closePromise;
+export class ExtensionRuntime extends ExtensionRuntimeCore {
+  constructor(host: ExtensionHost, transport: ExtensionRuntimeTransport) {
+    super(host, transport, new RuntimeHostRPCClient(transport, (error) => { void this.close(error); }));
   }
 }
 
@@ -256,126 +175,6 @@ function runStdioServer(host: ExtensionHost): void {
   nodeProcess.stdin.once("close", shutdownAfterHostDisconnect);
   nodeProcess.stdin.once("error", shutdownAfterHostDisconnect);
   nodeProcess.stdin.resume();
-}
-
-function createSessionEndHandler(host: ExtensionHost): SessionEndHandler {
-  let execution: Promise<unknown> | undefined;
-  return (params, signal) => {
-    execution ??= host.handleEvent(params, signal);
-    return execution;
-  };
-}
-
-function handleMessage(
-  host: ExtensionHost,
-  hostClient: RuntimeHostRPCClient,
-  activeRequests: Map<number | string, ActiveRequest>,
-  handleSessionEnd: SessionEndHandler,
-  message: ExtensionRPCMessage,
-): void {
-  const request = message as JsonRpcRequest;
-  if (!request.method) {
-    // Duplex IDs are independent: even unmatched responses are not requests.
-    hostClient.handleResponse(request as JsonRpcResponse);
-    return;
-  }
-
-  if (request.method === "$/cancelRequest" && (request.id === undefined || request.id === null)) {
-    const params = request.params;
-    if (isRecord(params) && (typeof params.id === "number" || typeof params.id === "string")) {
-      const error = new Error("Extension request cancelled");
-      const request = activeRequests.get(params.id);
-      if (request) {
-        request.cancel(error);
-        hostClient.finishRequest(request, error);
-      }
-    }
-    return;
-  }
-
-  if (request.id === undefined || request.id === null) {
-    hostClient.handleNotification(request.method, request.params);
-    return;
-  }
-
-  startRequest(host, hostClient, activeRequests, handleSessionEnd, request);
-}
-
-function startRequest(
-  host: ExtensionHost,
-  hostClient: RuntimeHostRPCClient,
-  activeRequests: Map<number | string, ActiveRequest>,
-  handleSessionEnd: SessionEndHandler,
-  request: JsonRpcRequest,
-): void {
-  const requestId = request.id as number | string;
-  const previous = activeRequests.get(requestId);
-  if (previous) {
-    const reusedError = new Error("Extension request id was reused");
-    previous.cancel(reusedError);
-    hostClient.finishRequest(previous, reusedError);
-  }
-  const active = new ActiveRequest(requestId);
-  activeRequests.set(requestId, active);
-  const requestClient: HostRPCClient = {
-    request: (method, params) => hostClient.requestFor(active, method, params),
-    requestPersistent: async (method, params) => {
-      if (active.active) {
-        return await hostClient.requestFor(active, method, params);
-      }
-      return await hostClient.request(method, params);
-    },
-    persistent: hostClient,
-  };
-
-  const execution = runWithHostRPCClient(requestClient, () => dispatch(host, request, active.controller.signal, handleSessionEnd));
-  void Promise.race([execution, active.cancelled])
-    .then((result) => {
-      const shouldRespond = active.active;
-      hostClient.finishRequest(active);
-      if (shouldRespond) {
-        hostClient.send({ jsonrpc: "2.0", id: requestId, result: result ?? null });
-      }
-    })
-    .catch((error) => {
-      const shouldRespond = active.active;
-      hostClient.finishRequest(active);
-      if (shouldRespond) {
-        hostClient.send({ jsonrpc: "2.0", id: requestId, error: { code: error instanceof HostRPCError ? error.code : -32000, message: errorMessage(error) } });
-      }
-    })
-    .finally(() => {
-      hostClient.finishRequest(active);
-      if (activeRequests.get(requestId) === active) {
-        activeRequests.delete(requestId);
-      }
-    });
-}
-
-async function dispatch(
-  host: ExtensionHost,
-  request: JsonRpcRequest,
-  signal: AbortSignal,
-  handleSessionEnd: SessionEndHandler,
-): Promise<unknown> {
-  switch (request.method) {
-    case "extension.initialize":
-      return await host.initialize(request.params as never, signal);
-    case "extension.tool.execute":
-      return await host.executeTool(request.params as never, signal);
-    case "extension.command.execute":
-      return await host.executeCommand(request.params as never, signal);
-    case "extension.shortcut.execute":
-      return (await host.executeShortcut(request.params as never, signal)) ?? null;
-    case "extension.event.handle": {
-      if (isRecord(request.params) && request.params.event === "session.end") {
-        return await handleSessionEnd(request.params as unknown as HandleEventParams<"session.end">, signal);
-      }
-      return await host.handleEvent(request.params as never, signal);
-    }
-    default:
-      throw new HostRPCError({ code: -32601, message: `Unknown JSON-RPC method: ${request.method}` });
-  }
 }
 
 function tryReadFrame(buffer: Buffer): { payload: Buffer; remaining: Buffer } | undefined {
@@ -413,7 +212,7 @@ function parseContentLength(header: string): number {
   throw new Error("Missing Content-Length header");
 }
 
-function writeMessageAsync(message: JsonRpcRequest | JsonRpcResponse): Promise<void> {
+function writeMessageAsync(message: ExtensionRPCMessage): Promise<void> {
   const payload = JSON.stringify(message);
   const frame = `Content-Length: ${Buffer.byteLength(payload, "utf8")}\r\n\r\n${payload}`;
   return new Promise((resolve, reject) => {
@@ -425,12 +224,4 @@ function writeMessageAsync(message: JsonRpcRequest | JsonRpcResponse): Promise<v
       }
     });
   });
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
-function asError(error: unknown): Error {
-  return error instanceof Error ? error : new Error(String(error));
 }
