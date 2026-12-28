@@ -13,6 +13,7 @@ import (
 
 	"github.com/jingkaihe/kodelet/pkg/logger"
 	"github.com/jingkaihe/kodelet/pkg/panels"
+	"github.com/jingkaihe/kodelet/pkg/slashcommands"
 	tooltypes "github.com/jingkaihe/kodelet/pkg/types/tools"
 	"github.com/pkg/errors"
 	"golang.org/x/sync/errgroup"
@@ -76,6 +77,7 @@ type Command struct {
 	ExtensionID  string
 	Process      *Process
 	Registration CommandRegistration
+	button       slashcommands.Button
 }
 
 // Shortcut describes an effective extension shortcut exposed to an interactive host.
@@ -410,6 +412,8 @@ func (r *Runtime) register(ctx context.Context, proc *Process, result *Initializ
 		r.commands = append(r.commands, Command{ExtensionID: proc.Extension.ID, Process: proc, Registration: command})
 		status.Commands = append(status.Commands, primaryName)
 	}
+	r.registerToolCards(ctx, proc, result.ToolCards)
+	r.registerComposerButtons(ctx, proc, result.ComposerButtons)
 	for _, registration := range result.Shortcuts {
 		key, err := NormalizeShortcutKey(registration.Key)
 		if err != nil {

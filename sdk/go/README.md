@@ -52,6 +52,38 @@ Install globally under `~/.kodelet/extensions/<name>/`, or see [extension discov
 
 Schemas are inferred from Go types: `json` tags name fields, `omitempty`/`omitzero` make them optional, and `jsonschema` tags add descriptions. Inputs are validated before handlers run. Register everything before serving; invalid or duplicate registrations panic. Handlers run concurrently, so protect shared state.
 
+### Web UI registrations
+
+Import `_ "embed"` and call this helper after registering the `tasks` tool and the `review` command in the same extension. Each tool can have one card, and each primary command can have one button.
+
+```go
+//go:embed card.html
+var cardHTML string
+
+//go:embed board.html
+var boardHTML string
+
+func registerViews(ext *extension.Extension) {
+	ext.RegisterToolCard(extension.ToolCard{Tool: "tasks", HTML: cardHTML})
+	ext.RegisterComposerButton(extension.ComposerButton{Command: "review", Title: "Review", Icon: "check"})
+	ext.RegisterPanelTemplate(extension.PanelTemplate{
+		Name:  "board",
+		Title: "Task board",
+		HTML:  boardHTML,
+		Sidebar: &extension.PanelSidebar{
+			Title:      "Open tasks",
+			Collection: "tasks",
+			Label:      "name",
+			Where:      map[string]any{"status": "open"},
+		},
+	})
+}
+```
+
+Pass the card as nonblank, self-contained HTML (up to 64 KiB in UTF-8), not a path or URL. Buttons invoke the primary command without arguments. Omit the slash and don't use an alias or a reserved built-in (`rename` or `reload`). Use a title of 1–40 characters and optionally an icon: `check`, `play`, `sparkles`, `search`, `terminal` or `wand`.
+
+The optional `Sidebar` lists items from a project collection. Its `Title` takes 1–60 characters and `Label` is the top-level field key to display (1–80 characters). The optional `Where` filter compares top-level fields for equality, like `project_data_get`. Here the list shows the `name` of each task whose `status` is `open`.
+
 ## Running agent sessions
 
 The `agent` package requires `kodelet` on `PATH` and a configured daemon and runner. Credentials stay on the daemon; session working directories refer to the runner's machine.

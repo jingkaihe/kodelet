@@ -579,6 +579,16 @@ export interface PanelCollection {
   schema: JSONSchema;
 }
 
+/** A panel's sidebar list of project items. */
+export interface PanelSidebar {
+  title: string;
+  collection: string;
+  /** Top-level field key to display for each item. */
+  label: string;
+  /** Match top-level fields by equality, as in project_data_get. */
+  where?: Record<string, unknown>;
+}
+
 /** A web page over a project's data, for projects to copy. */
 export interface PanelTemplate {
   /** Lowercase letters, numbers and dashes. */
@@ -591,6 +601,24 @@ export interface PanelTemplate {
   sites?: string[];
   html: string;
   collections?: PanelCollection[];
+  sidebar?: PanelSidebar;
+}
+
+/** A prebuilt HTML card for a tool registered by this extension. */
+export interface ToolCard {
+  tool: string;
+  /** Inline HTML, at most 64 KiB in UTF-8. */
+  html: string;
+}
+
+export const composerButtonIcons = ["check", "play", "sparkles", "search", "terminal", "wand"] as const;
+
+/** A composer action that invokes an extension command without arguments. */
+export interface ComposerButton {
+  /** Primary command name without the leading slash. */
+  command: string;
+  title: string;
+  icon?: typeof composerButtonIcons[number];
 }
 
 /** Context passed to initialize handlers. */
@@ -599,7 +627,7 @@ export interface InitializeContext {
   signal: AbortSignal;
 }
 
-/** Registers tools, profiles, panel templates, commands, shortcuts, or event handlers from initialize parameters such as `params.extension.config`. */
+/** Registers extension features from initialize parameters such as `params.extension.config`. */
 export type InitializeHandler = (params: InitializeParams, ctx: InitializeContext) => Awaitable<void>;
 
 export interface ExtensionAPI {
@@ -615,9 +643,13 @@ export interface ExtensionAPI {
   /** Offer a panel for projects to copy. */
   registerPanelTemplate(template: PanelTemplate): void;
   registerTool<Schema extends ToolInputSchema>(registration: ToolRegistration<Schema>): void;
+  /** Register at most one card per previously registered tool. */
+  registerToolCard(card: ToolCard): void;
   registerCommand<Schema extends AnyZodSchema | undefined = undefined>(
     registration: CommandRegistration<Schema>,
   ): void;
+  /** Register at most one button per previously registered primary command. */
+  registerComposerButton(button: ComposerButton): void;
   registerShortcut(shortcut: string, options: ShortcutOptions): void;
   on<Name extends EventName>(event: Name, handler: EventHandler<Name>): void;
   on<Name extends EventName>(event: Name, options: EventSubscriptionOptions, handler: EventHandler<Name>): void;
@@ -647,6 +679,8 @@ export interface InitializeResult {
     hidden: boolean;
   }>;
   panelTemplates?: PanelTemplate[];
+  toolCards?: ToolCard[];
+  composerButtons?: ComposerButton[];
   tools: Array<{
     name: string;
     description: string;

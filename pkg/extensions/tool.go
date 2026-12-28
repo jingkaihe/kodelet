@@ -27,6 +27,7 @@ type Tool struct {
 	outputSchema map[string]any
 	group        string
 	short        string
+	cardHTML     string
 	timeout      time.Duration
 	maxOutput    int
 }
@@ -160,8 +161,13 @@ func (t *Tool) execute(ctx context.Context, parameters string, onUpdate tooltype
 			kind = "cancelled"
 		}
 		return &ToolResult{
-			toolName: t.name, extensionID: t.extensionID, executionTime: executionTime, err: err.Error(),
-			failureKind: kind, failureOutcome: "unknown",
+			toolName:       t.name,
+			extensionID:    t.extensionID,
+			cardHTML:       t.cardHTML,
+			executionTime:  executionTime,
+			err:            err.Error(),
+			failureKind:    kind,
+			failureOutcome: "unknown",
 		}
 	}
 	return t.resultFromExecution(*result, executionTime)
@@ -193,6 +199,7 @@ func (t *Tool) resultFromExecution(result ToolExecutionResult, executionTime tim
 		truncated:         truncated,
 		err:               result.Error,
 		data:              normalizeExtensionResultData(result.Data, t.maxOutput),
+		cardHTML:          t.cardHTML,
 		structuredContent: structuredContent,
 		attachments:       append([]tooltypes.ToolAttachment(nil), result.Attachments...),
 	}
@@ -326,6 +333,7 @@ type ToolResult struct {
 	truncated         bool
 	err               string
 	data              map[string]any
+	cardHTML          string
 	structuredContent any
 	attachments       []tooltypes.ToolAttachment
 	failureKind       string
@@ -363,6 +371,7 @@ func (r *ToolResult) StructuredData() tooltypes.StructuredToolResult {
 			Output:        r.result,
 			Truncated:     r.truncated,
 			Data:          r.data,
+			CardHTML:      r.cardHTML,
 			ExecutionTime: r.executionTime,
 		},
 	}

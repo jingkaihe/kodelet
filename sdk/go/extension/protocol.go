@@ -37,14 +37,16 @@ type ExtensionInfo struct {
 
 // InitializeResult declares an extension's registrations.
 type InitializeResult struct {
-	Name           string                    `json:"name"`
-	Version        string                    `json:"version,omitempty"`
-	Profiles       []ProfileDeclaration      `json:"profiles,omitempty"`
-	PanelTemplates []PanelTemplate           `json:"panelTemplates,omitempty"`
-	Tools          []ToolDeclaration         `json:"tools"`
-	Commands       []CommandDeclaration      `json:"commands"`
-	Shortcuts      []ShortcutDeclaration     `json:"shortcuts"`
-	Subscriptions  []SubscriptionDeclaration `json:"subscriptions"`
+	Name            string                    `json:"name"`
+	Version         string                    `json:"version,omitempty"`
+	Profiles        []ProfileDeclaration      `json:"profiles,omitempty"`
+	PanelTemplates  []PanelTemplate           `json:"panelTemplates,omitempty"`
+	ToolCards       []ToolCard                `json:"toolCards,omitempty"`
+	ComposerButtons []ComposerButton          `json:"composerButtons,omitempty"`
+	Tools           []ToolDeclaration         `json:"tools"`
+	Commands        []CommandDeclaration      `json:"commands"`
+	Shortcuts       []ShortcutDeclaration     `json:"shortcuts"`
+	Subscriptions   []SubscriptionDeclaration `json:"subscriptions"`
 }
 
 // ProfileDeclaration is a registered model profile.
@@ -63,6 +65,15 @@ type PanelTemplate struct {
 	Sites       []string          `json:"sites,omitempty"` // HTTPS hosts the page loads from.
 	HTML        string            `json:"html"`
 	Collections []PanelCollection `json:"collections,omitempty"`
+	Sidebar     *PanelSidebar     `json:"sidebar,omitempty"`
+}
+
+// PanelSidebar lists project items alongside a panel.
+type PanelSidebar struct {
+	Title      string         `json:"title"`
+	Collection string         `json:"collection"`
+	Label      string         `json:"label"`           // Top-level field key to display for each item.
+	Where      map[string]any `json:"where,omitempty"` // Top-level field equality, as in project_data_get.
 }
 
 // PanelCollection defines items that a template needs. A project that has the
@@ -71,6 +82,19 @@ type PanelCollection struct {
 	Name        string         `json:"name"`
 	Description string         `json:"description"`
 	Schema      map[string]any `json:"schema"`
+}
+
+// ToolCard supplies prebuilt inline HTML for a tool registered by this extension.
+type ToolCard struct {
+	Tool string `json:"tool"`
+	HTML string `json:"html"` // At most 64 KiB in UTF-8.
+}
+
+// ComposerButton invokes a registered command without arguments.
+type ComposerButton struct {
+	Command string `json:"command"` // Primary command name without the leading slash.
+	Title   string `json:"title"`
+	Icon    string `json:"icon,omitempty"` // check, play, sparkles, search, terminal or wand.
 }
 
 // ToolDeclaration is a registered tool.

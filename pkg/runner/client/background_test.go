@@ -916,6 +916,16 @@ func runBackgroundExtensionHelper() {
 			}
 			continue
 		case "extension.initialize":
+			if mode == "presentation" {
+				result = json.RawMessage(`{
+					"name":"lifetime",
+					"tools":[{"name":"lifetime","description":"Inspect lifetime","inputSchema":{"type":"object"}}],
+					"toolCards":[{"tool":"lifetime","html":"  <b>ui-only & café</b>\r\n"}],
+					"commands":[{"name":"inspect","description":"Inspect","aliases":["/alias"]}],
+					"composerButtons":[{"command":"inspect","title":"Inspect now","icon":"search"}]
+				}`)
+				break
+			}
 			var params struct {
 				Extension struct {
 					CWD     string         `json:"cwd"`

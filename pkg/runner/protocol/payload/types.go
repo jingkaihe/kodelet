@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"slices"
 
 	"github.com/jingkaihe/kodelet/pkg/extensions"
 	"github.com/jingkaihe/kodelet/pkg/runner/protocol"
@@ -122,6 +123,10 @@ func ComputeManifestDigest(manifest Manifest) (string, error) {
 	manifest.ExtensionGeneration = 0
 	// Display-only metadata must not change execution or discovery identity.
 	manifest.ExtensionCount = nil
+	manifest.Commands = slices.Clone(manifest.Commands)
+	for i := range manifest.Commands {
+		manifest.Commands[i].Button = slashcommands.Button{}
+	}
 	// Subscriber hints only avoid no-op RPCs; omit them from protocol-v1 digests
 	// so older hosts can still verify manifests after dropping unknown fields.
 	manifest.TurnEndSubscribed = nil

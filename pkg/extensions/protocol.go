@@ -106,6 +106,19 @@ type CommandRegistration struct {
 	TimeoutInSec *float64       `json:"timeoutInSec,omitempty"`
 }
 
+// ToolCardRegistration supplies a self-contained display document for an owned tool.
+type ToolCardRegistration struct {
+	Tool string `json:"tool"`
+	HTML string `json:"html"`
+}
+
+// ComposerButtonRegistration offers an argument-free invocation of a primary command.
+type ComposerButtonRegistration struct {
+	Command string `json:"command"`
+	Title   string `json:"title"`
+	Icon    string `json:"icon,omitempty"`
+}
+
 // ShortcutRegistration is returned by an extension during initialization.
 type ShortcutRegistration struct {
 	Key         string `json:"key"`
@@ -185,14 +198,16 @@ type initializeExtensionInfo struct {
 
 // InitializeResult is returned by extension.initialize.
 type InitializeResult struct {
-	Name           string                 `json:"name"`
-	Version        string                 `json:"version,omitempty"`
-	Profiles       []ProfileRegistration  `json:"profiles,omitempty"`
-	Tools          []ToolRegistration     `json:"tools,omitempty"`
-	Commands       []CommandRegistration  `json:"commands,omitempty"`
-	Shortcuts      []ShortcutRegistration `json:"shortcuts,omitempty"`
-	Subscriptions  []Subscription         `json:"subscriptions,omitempty"`
-	PanelTemplates []panels.Template      `json:"panelTemplates,omitempty"`
+	Name            string                       `json:"name"`
+	Version         string                       `json:"version,omitempty"`
+	Profiles        []ProfileRegistration        `json:"profiles,omitempty"`
+	Tools           []ToolRegistration           `json:"tools,omitempty"`
+	ToolCards       []ToolCardRegistration       `json:"toolCards,omitempty"`
+	Commands        []CommandRegistration        `json:"commands,omitempty"`
+	ComposerButtons []ComposerButtonRegistration `json:"composerButtons,omitempty"`
+	Shortcuts       []ShortcutRegistration       `json:"shortcuts,omitempty"`
+	Subscriptions   []Subscription               `json:"subscriptions,omitempty"`
+	PanelTemplates  []panels.Template            `json:"panelTemplates,omitempty"`
 }
 
 type executeToolParams struct {

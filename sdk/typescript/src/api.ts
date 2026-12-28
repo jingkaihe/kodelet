@@ -2,11 +2,13 @@ import { z } from "zod";
 
 import { createCommandContext, createEventContext, createShortcutContext, createToolContext } from "./context.js";
 import { extensionProfileOptionsSchema } from "./execution.js";
+import { composerButtonIcons } from "./types.js";
 import type {
   AnyZodSchema,
   BaseCallContext,
   CommandRegistration,
   CommandResult,
+  ComposerButton,
   EventHandler,
   EventName,
   EventResult,
@@ -26,10 +28,39 @@ import type {
   PanelTemplate,
   ShortcutOptions,
   ShortcutResult,
+  ToolCard,
   ToolExecutionResult,
   ToolInputSchema,
   ToolRegistration,
 } from "./types.js";
+
+const panelNamePattern = /^[a-z0-9][a-z0-9-]{0,62}$/;
+
+function displayText(limit: number) {
+  return z.string().refine((value) => value.trim() !== "" && [...value].length <= limit, {
+    message: `Expected 1–${limit} characters of nonblank text`,
+  });
+}
+
+const panelSidebarSchema = z.strictObject({
+  title: displayText(60),
+  collection: z.string().regex(panelNamePattern),
+  label: displayText(80),
+  where: z.record(z.string(), z.json()).optional(),
+});
+
+const toolCardSchema = z.strictObject({
+  tool: z.string().refine((name) => name.trim() !== "", "Tool card needs a tool name"),
+  html: z.string().refine((html) => html.trim() !== "" && Buffer.byteLength(html) <= 64 * 1024, {
+    message: "Tool card HTML must be nonempty and at most 64 KiB",
+  }),
+});
+
+const composerButtonSchema = z.strictObject({
+  command: z.string().regex(/^[^\p{White_Space}/]+$/u, "Composer button needs a command name without / or arguments"),
+  title: displayText(40),
+  icon: z.enum(composerButtonIcons).optional(),
+});
 
 interface RegisteredTool {
   registration: ToolRegistration<ToolInputSchema>;
@@ -61,7 +92,9 @@ export class ExtensionHost implements ExtensionAPI {
   private profiles = new Map<string, NonNullable<InitializeResult["profiles"]>[number]>();
   private panelTemplates = new Map<string, PanelTemplate>();
   private tools = new Map<string, RegisteredTool>();
+  private toolCards = new Map<string, ToolCard>();
   private commands = new Map<string, RegisteredCommand>();
+  private composerButtons = new Map<string, ComposerButton>();
   private shortcuts = new Map<string, RegisteredShortcut>();
   private handlers: RegisteredEventHandler[] = [];
   private order = 0;
@@ -96,7 +129,7 @@ export class ExtensionHost implements ExtensionAPI {
 
   registerPanelTemplate(template: PanelTemplate): void {
     const { name, title, html, collections = [] } = template;
-    if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(name)) {
+    if (!panelNamePattern.test(name)) {
       throw new Error("Panel template names must have up to 63 lowercase letters, numbers and dashes");
     }
     if (!title?.trim() || !html?.trim()) {
@@ -104,6 +137,9 @@ export class ExtensionHost implements ExtensionAPI {
     }
     if (collections.some(({ name, description, schema }) => !name || !description || !isRecord(schema) || !Object.keys(schema).length)) {
       throw new Error(`Panel template ${name} collections need a name, description and schema`);
+    }
+    if (template.sidebar !== undefined) {
+      panelSidebarSchema.parse(template.sidebar);
     }
     if (this.panelTemplates.has(name)) {
       throw new Error(`Duplicate panel template: ${name}`);
@@ -126,6 +162,17 @@ export class ExtensionHost implements ExtensionAPI {
     });
   }
 
+  registerToolCard(card: ToolCard): void {
+    const parsed = toolCardSchema.parse(card);
+    if (!this.tools.has(parsed.tool)) {
+      throw new Error(`Tool card requires a tool registered by this extension: ${parsed.tool}`);
+    }
+    if (this.toolCards.has(parsed.tool)) {
+      throw new Error(`Duplicate tool card: ${parsed.tool}`);
+    }
+    this.toolCards.set(parsed.tool, parsed);
+  }
+
   registerCommand<Schema extends AnyZodSchema | undefined = undefined>(registration: CommandRegistration<Schema>): void {
     const primaryName = normalizeCommandName(registration.name);
     const names = [primaryName, ...(registration.aliases ?? []).map(normalizeCommandName).filter((name) => name && name !== primaryName)];
@@ -141,6 +188,20 @@ export class ExtensionHost implements ExtensionAPI {
       registration: registration as CommandRegistration<AnyZodSchema | undefined>,
       inputSchema: registration.inputSchema ? zodSchemaToJsonSchema(registration.inputSchema) : undefined,
     });
+  }
+
+  registerComposerButton(button: ComposerButton): void {
+    const parsed = composerButtonSchema.parse(button);
+    if (parsed.command === "rename" || parsed.command === "reload") {
+      throw new Error(`Composer button cannot target a built-in command: ${parsed.command}`);
+    }
+    if (!this.commands.has(parsed.command)) {
+      throw new Error(`Composer button requires a primary command registered by this extension: ${parsed.command}`);
+    }
+    if (this.composerButtons.has(parsed.command)) {
+      throw new Error(`Duplicate composer button: ${parsed.command}`);
+    }
+    this.composerButtons.set(parsed.command, parsed);
   }
 
   registerShortcut(shortcut: string, options: ShortcutOptions): void {
@@ -189,6 +250,8 @@ export class ExtensionHost implements ExtensionAPI {
       version: this.metadata.version,
       ...(this.profiles.size ? { profiles: structuredClone([...this.profiles.values()]) } : {}),
       ...(this.panelTemplates.size ? { panelTemplates: structuredClone([...this.panelTemplates.values()]) } : {}),
+      ...(this.toolCards.size ? { toolCards: structuredClone([...this.toolCards.values()]) } : {}),
+      ...(this.composerButtons.size ? { composerButtons: structuredClone([...this.composerButtons.values()]) } : {}),
       tools: [...this.tools.values()].map(({ registration, inputSchema, outputSchema }) => ({
         name: registration.name,
         description: registration.description,

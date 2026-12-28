@@ -132,7 +132,10 @@ func BuildDocument(record convtypes.ConversationRecord) (Document, error) {
 			content = message.ToolOutput
 			if strings.TrimSpace(content) == "" {
 				content = message.Content
-				if _, ok := record.ToolResults[message.ToolCallID]; ok {
+				if result, ok := record.ToolResults[message.ToolCallID]; ok {
+					// Memory tools can read this fallback; never index UI documents.
+					encoded, _ := result.WithoutToolCards().MarshalJSON()
+					content = string(encoded)
 					document.structuredResults = append(document.structuredResults, index)
 				}
 			}

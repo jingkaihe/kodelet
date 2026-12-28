@@ -71,12 +71,13 @@ type PanelGetOutput struct {
 
 // PanelTemplate describes a panel that an extension offers.
 type PanelTemplate struct {
-	ID          string   `json:"id"`
-	Title       string   `json:"title"`
-	Description string   `json:"description,omitempty"`
-	Icon        string   `json:"icon,omitempty"`
-	Sites       []string `json:"sites,omitempty"`
-	Collections []string `json:"collections,omitempty"`
+	ID          string          `json:"id"`
+	Title       string          `json:"title"`
+	Description string          `json:"description,omitempty"`
+	Icon        string          `json:"icon,omitempty"`
+	Sites       []string        `json:"sites,omitempty"`
+	Collections []string        `json:"collections,omitempty"`
+	Sidebar     *panels.Sidebar `json:"sidebar,omitempty"`
 }
 
 // panelTools returns the tools that read, try and publish panels.
@@ -236,6 +237,7 @@ func DescribeTemplates(templates []panels.Template) []PanelTemplate {
 	for i, template := range templates {
 		described[i] = PanelTemplate{
 			ID: template.ID, Title: template.Title, Description: template.Description, Icon: template.Icon, Sites: template.Sites,
+			Sidebar: template.Sidebar,
 		}
 		for _, collection := range template.Collections {
 			described[i].Collections = append(described[i].Collections, collection.Name)
@@ -261,6 +263,8 @@ func FillFromTemplate(request *projects.PanelApplyRequest, templates []panels.Te
 	}
 	request.Note = cmp.Or(request.Note, "From the template "+id)
 	request.Collections = template.Collections
+	request.Sidebar = template.Sidebar
+	request.ClearSidebar = request.Version != 0 && template.Sidebar == nil
 	var err error
 	request.HTML, err = panels.Compress([]byte(template.HTML))
 	return err

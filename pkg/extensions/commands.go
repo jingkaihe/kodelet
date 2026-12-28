@@ -62,6 +62,7 @@ func SlashCommands(commands []Command) []slashcommands.Command {
 			Description: description,
 			Hint:        hint,
 			Placeholder: "/" + name + " " + hint,
+			Button:      command.button,
 		})
 	}
 	return converted

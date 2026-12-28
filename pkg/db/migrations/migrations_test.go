@@ -15,7 +15,7 @@ import (
 
 func TestAll(t *testing.T) {
 	migrations := All()
-	require.Len(t, migrations, 27)
+	require.Len(t, migrations, 28)
 
 	versions := make([]int64, 0, len(migrations))
 	for _, migration := range migrations {
@@ -52,6 +52,7 @@ func TestAll(t *testing.T) {
 		20261226120000,
 		20261227120000,
 		20261227130000,
+		20261228120000,
 	}, versions)
 }
 
@@ -83,6 +84,8 @@ func TestMigrationsCreateExpectedSchema(t *testing.T) {
 	assertTableExists(t, database.Writer.DB, "runner_runs")
 	assertTableExists(t, database.Writer.DB, "conversation_runner_affinity")
 	assertTableExists(t, database.Writer.DB, "projects")
+	assertColumnExists(t, database.Writer.DB, "project_panel_versions", "sidebar_json")
+	assertIndexExists(t, database.Writer.DB, "idx_project_items_collection")
 	assertTableExists(t, database.Writer.DB, "conversation_projects")
 	assertIndexExists(t, database.Writer.DB, "idx_conversation_projects_project")
 	assertTableExists(t, database.Writer.DB, "web_auth_sessions")
@@ -170,7 +173,32 @@ func TestMigrationsCreateExpectedSchema(t *testing.T) {
 		20261226120000,
 		20261227120000,
 		20261227130000,
+		20261228120000,
 	}, versions)
+}
+
+func TestPanelSidebarMigrationKeepsExistingVersions(t *testing.T) {
+	ctx := t.Context()
+	database := openMigrationsTestDB(t)
+	runner := db.NewMigrationRunner(database)
+	require.NoError(t, runner.Run(ctx, migrationsBefore(t, All(), 20261228120000)))
+	_, err := database.Writer.ExecContext(ctx, `
+		INSERT INTO projects (id, name, created_at, updated_at)
+		VALUES ('shop', 'Shop', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
+		INSERT INTO project_panels (id, project_id, name, title, position, version, created_at, updated_at)
+		VALUES ('board', 'shop', 'board', 'Board', 0, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
+		INSERT INTO project_panel_versions (panel_id, version, html_gzip, created_by, created_at)
+		VALUES ('board', 1, X'0102', 'user', CURRENT_TIMESTAMP);`)
+	require.NoError(t, err)
+
+	require.NoError(t, runner.Run(ctx, All()))
+	var html []byte
+	var sidebar *string
+	err = database.Reader.QueryRowContext(ctx, `SELECT html_gzip, sidebar_json
+		FROM project_panel_versions WHERE panel_id = 'board' AND version = 1`).Scan(&html, &sidebar)
+	require.NoError(t, err)
+	assert.Equal(t, []byte{1, 2}, html)
+	assert.Nil(t, sidebar)
 }
 
 func TestProviderMetadataAndCWDBackfillMigrations(t *testing.T) {
@@ -478,6 +506,8 @@ func TestMigrationFunctionsReturnTransactionErrors(t *testing.T) {
 		{"project data down", Migration20261227120000CreateProjectData().Down},
 		{"project panels up", Migration20261227130000CreateProjectPanels().Up},
 		{"project panels down", Migration20261227130000CreateProjectPanels().Down},
+		{"panel sidebar up", Migration20261228120000AddPanelSidebar().Up},
+		{"panel sidebar down", Migration20261228120000AddPanelSidebar().Down},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			err := tt.run(closedTx(t))
@@ -492,6 +522,10 @@ func TestMigrationsDownFunctions(t *testing.T) {
 	database := openMigrationsTestDB(t)
 	runner := db.NewMigrationRunner(database)
 	require.NoError(t, runner.Run(ctx, All()))
+
+	require.NoError(t, runner.Rollback(ctx, All()))
+	assertColumnMissing(t, database.Writer.DB, "project_panel_versions", "sidebar_json")
+	assertIndexMissing(t, database.Writer.DB, "idx_project_items_collection")
 
 	require.NoError(t, runner.Rollback(ctx, All()))
 	assertTableMissing(t, database.Writer.DB, "project_panel_versions")

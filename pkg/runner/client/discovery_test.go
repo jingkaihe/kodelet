@@ -2,17 +2,79 @@ package client
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/jingkaihe/kodelet/pkg/extensions"
 	"github.com/jingkaihe/kodelet/pkg/runner/protocol"
 	runnerpayload "github.com/jingkaihe/kodelet/pkg/runner/protocol/payload"
+	"github.com/jingkaihe/kodelet/pkg/slashcommands"
 	llmtypes "github.com/jingkaihe/kodelet/pkg/types/llm"
+	tooltypes "github.com/jingkaihe/kodelet/pkg/types/tools"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestRunnerExtensionButtonDiscoveryAndToolCardWire(t *testing.T) {
+	service, workspace := newBackgroundTestService(t, "presentation")
+	require.NoError(t, service.SetRegistration(protocol.RegisterResult{RunnerID: "runner", Generation: 1, CodeExecution: true}))
+	discover := func(options *llmtypes.ExecutionOptions) runnerpayload.WorkspaceDiscoverResult {
+		return callService[runnerpayload.WorkspaceDiscoverResult](t, service, protocol.MethodWorkspaceDiscover,
+			protocol.WorkspaceDiscoverParams{CWD: workspace, Options: options})
+	}
+	discovery := discover(nil)
+	index := slices.IndexFunc(discovery.Commands, func(command slashcommands.Command) bool { return command.Name == "inspect" })
+	require.NotEqual(t, -1, index)
+	assert.Contains(t, string(mustJSON(t, discovery.Commands[index])), `"button":{"title":"Inspect now","icon":"search"}`)
+	disabled := discover(&llmtypes.ExecutionOptions{NoExtensions: new(true)})
+	assert.NotContains(t, string(mustJSON(t, disabled.Commands)), `"button"`)
+
+	manifest, err := service.openRun(t.Context(), protocol.RunOpenParams{
+		RunID: "run", ConversationID: "saved", CWD: workspace, CodeExecution: true,
+		Options: &llmtypes.ExecutionOptions{CodeMode: new("on")},
+	})
+	require.NoError(t, err)
+	require.Equal(t, discovery.Commands, manifest.Commands)
+	assert.NotContains(t, string(mustJSON(t, manifest)), "ui-only")
+	var legacy runnerpayload.Manifest
+	require.NoError(t, json.Unmarshal(mustJSON(t, manifest), &legacy))
+	legacy.Commands[index].Button = slashcommands.Button{}
+	digest, err := runnerpayload.ComputeManifestDigest(legacy)
+	require.NoError(t, err)
+	assert.Equal(t, manifest.Digest, digest, "dropping the display-only button must not invalidate a v1 manifest")
+
+	execute := func(params runnerpayload.ToolExecuteParams) tooltypes.StructuredToolResult {
+		t.Helper()
+		params.RunID = manifest.RunID
+		execution, err := service.executeTool(t.Context(), params)
+		require.NoError(t, err)
+		var wire runnerpayload.ToolResult
+		require.NoError(t, json.Unmarshal(mustJSON(t, execution.Result), &wire))
+		require.True(t, wire.Structured.Success, wire.Error)
+		assert.Contains(t, wire.AssistantFacing, "handled inspect")
+		assert.NotContains(t, wire.AssistantFacing, "ui-only")
+		assert.NotContains(t, wire.DisplayOutput, "ui-only")
+		assert.NotContains(t, string(mustJSON(t, wire.ContentParts)), "ui-only")
+		return wire.Structured
+	}
+	direct := execute(runnerpayload.ToolExecuteParams{
+		ToolCallID: "direct", Name: "lifetime", Input: json.RawMessage(`{"operation":"inspect"}`),
+	})
+	parent := execute(runnerpayload.ToolExecuteParams{
+		ToolCallID: "parent", Name: "code_execute", ManifestDigest: manifest.Digest,
+		CallableTools: new([]string{"lifetime"}),
+		Input:         mustJSON(t, map[string]string{"code": `return await tools.lifetime({operation: "inspect"})`}),
+	})
+	code := parent.Metadata.(tooltypes.CodeExecutionMetadata)
+	require.Len(t, code.Calls, 1)
+	require.NotNil(t, code.Calls[0].Result)
+	for _, result := range []tooltypes.StructuredToolResult{direct, *code.Calls[0].Result} {
+		assert.Equal(t, "  <b>ui-only & café</b>\r\n", result.Metadata.(tooltypes.ExtensionToolMetadata).CardHTML)
+	}
+}
 
 func TestRunnerDiscoveryUsesRequestedDirectoryAndProfile(t *testing.T) {
 	root := t.TempDir()

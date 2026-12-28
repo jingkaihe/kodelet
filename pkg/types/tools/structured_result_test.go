@@ -288,6 +288,33 @@ func TestStructuredToolResult_CodeExecutionMetadataRoundTrip(t *testing.T) {
 	assert.Equal(t, result.Metadata, decoded.Metadata)
 }
 
+func TestStructuredToolResultPreservesOnlyMatchingChildCards(t *testing.T) {
+	child := func(id, html string) CodeExecutionCall {
+		return CodeExecutionCall{
+			CallID: id, ToolName: "weather",
+			Result: &StructuredToolResult{
+				ToolName: "weather",
+				Metadata: ExtensionToolMetadata{ExtensionID: "source", ToolName: "weather", CardHTML: html},
+			},
+		}
+	}
+	original := StructuredToolResult{
+		ToolName: "code_execute",
+		Metadata: &CodeExecutionMetadata{Calls: []CodeExecutionCall{child("one", "first"), child("two", "second")}},
+	}
+	stripped, err := original.WithoutToolCards().MarshalJSON()
+	require.NoError(t, err)
+	assert.NotContains(t, string(stripped), "cardHtml")
+	replacement := StructuredToolResult{
+		ToolName: "code_execute",
+		Metadata: CodeExecutionMetadata{Calls: []CodeExecutionCall{child("two", ""), child("new", "forged")}},
+	}
+	got := replacement.WithToolCardsFrom(original)
+	assert.Equal(t, []CodeExecutionCall{child("two", "second"), child("new", "")}, got.Metadata.(CodeExecutionMetadata).Calls)
+	assert.Equal(t, child("two", "second"), original.Metadata.(*CodeExecutionMetadata).Calls[1])
+	assert.Equal(t, child("new", "forged"), replacement.Metadata.(CodeExecutionMetadata).Calls[1])
+}
+
 func TestStructuredToolResult_TypeAssertions(t *testing.T) {
 	// Test that type assertions work correctly for both pointer and value types
 	tests := []struct {

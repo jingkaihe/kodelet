@@ -12,6 +12,7 @@ import {
   type AgentFinishedEventPayload,
   type BackgroundTaskLease,
   type BrowserConnection,
+  type ComposerButton,
   ConversationForkUnavailableError,
   ExtensionHost,
   type ExtensionProfileRegistration,
@@ -24,6 +25,8 @@ import {
   type JSONSchema,
   type InitializeParams,
   type PanelCollection,
+  type PanelSidebar,
+  type ToolCard,
   type ToolPresentation,
   type ToolAttachment,
 } from "./index.js";
@@ -354,6 +357,93 @@ test("panel templates are declared as registered and checked", async () => {
   assert.throws(() => ext.registerPanelTemplate({ name: "b", title: "B", html: "<p>B</p>", collections: [untyped] }), /description and schema/);
   assert.throws(() => ext.registerPanelTemplate({ name: "a", title: "Again", html: "<p>A</p>" }), /Duplicate/);
   assert.equal("panelTemplates" in (await new ExtensionHost().initialize(params)), false);
+});
+
+test("initialize declares owned cards, primary command buttons and sidebar filters as snapshots", async () => {
+  const card: ToolCard = { tool: "tasks", html: "<p>Tasks</p>" };
+  const button: ComposerButton = { command: "review", title: "Review", icon: "check" };
+  const where = { status: "open", archived: false, owner: null };
+  const sidebar: PanelSidebar = { title: "Open tasks", collection: "work-items", label: "name", where };
+  const harness = await createTestHarness(defineExtension((ext) => {
+    ext.registerTool({ name: "tasks", description: "List tasks", inputSchema: {}, execute: () => "ok" });
+    ext.registerToolCard(card);
+    ext.registerCommand({ name: "/review", description: "Review", execute: () => undefined });
+    ext.registerComposerButton(button);
+    ext.registerPanelTemplate({ name: "board", title: "Tasks", html: "<main></main>", sidebar });
+    ext.onInitialize(() => {
+      ext.registerCommand({ name: "refresh", description: "Refresh", execute: () => undefined });
+      ext.registerComposerButton({ command: "refresh", title: "Refresh" });
+    });
+  }));
+  card.html = "changed";
+  button.title = "changed";
+  where.status = "closed";
+
+  const result = await harness.initialize();
+  assert.deepEqual(result.toolCards, [{ tool: "tasks", html: "<p>Tasks</p>" }]);
+  assert.deepEqual(result.composerButtons, [
+    { command: "review", title: "Review", icon: "check" },
+    { command: "refresh", title: "Refresh" },
+  ]);
+  assert.deepEqual(result.panelTemplates?.[0].sidebar, {
+    title: "Open tasks", collection: "work-items", label: "name", where: { status: "open", archived: false, owner: null },
+  });
+  result.toolCards![0].html = "changed again";
+  result.composerButtons![0].title = "changed again";
+  const next = await harness.initialize();
+  assert.equal(next.toolCards?.[0].html, "<p>Tasks</p>");
+  assert.equal(next.composerButtons?.[0].title, "Review");
+
+  const empty = await new ExtensionHost().initialize({ protocolVersion: "1", extension: { id: "empty" } });
+  assert.equal("toolCards" in empty, false);
+  assert.equal("composerButtons" in empty, false);
+});
+
+test("tool cards require an owned tool and at most 64 KiB of nonblank inline HTML", () => {
+  const ext = new ExtensionHost();
+  ext.registerTool({ name: "tasks", description: "List tasks", inputSchema: {}, execute: () => "ok" });
+  assert.throws(() => ext.registerToolCard({ tool: "other", html: "<p>Hi</p>" }), /registered by this extension/);
+  const html = "é".repeat(32 * 1024);
+  for (const invalid of ["", "  ", html + "x"]) {
+    assert.throws(() => ext.registerToolCard({ tool: "tasks", html: invalid }), /HTML/);
+  }
+  ext.registerToolCard({ tool: "tasks", html });
+  assert.throws(() => ext.registerToolCard({ tool: "tasks", html: "another" }), /Duplicate/);
+});
+
+test("composer buttons reject aliases, arguments, invalid titles or icons and duplicate commands", () => {
+  const ext = new ExtensionHost();
+  ext.registerCommand({ name: "/review", aliases: ["r"], description: "Review", execute: () => undefined });
+  const button = { command: "review", title: "Review" };
+  for (const command of ["", "other", "r", "/review"]) {
+    assert.throws(() => ext.registerComposerButton({ ...button, command }), /command/);
+  }
+  for (const command of ["review --all", "rename", "reload"]) {
+    ext.registerCommand({ name: command, description: "Test", execute: () => undefined });
+    assert.throws(() => ext.registerComposerButton({ ...button, command }), /command/);
+  }
+  const withArgs = { ...button, args: ["--all"] };
+  assert.throws(() => ext.registerComposerButton(withArgs), /args/);
+  assert.throws(() => ext.registerComposerButton({ ...button, icon: "bad" as never }), /icon/);
+  for (const title of [" ", "🔎".repeat(41)]) {
+    assert.throws(() => ext.registerComposerButton({ ...button, title }), /title/);
+  }
+  ext.registerComposerButton({ ...button, title: "🔎".repeat(40), icon: "search" });
+  assert.throws(() => ext.registerComposerButton(button), /Duplicate/);
+});
+
+test("panel sidebar validates collection names, character limits and JSON equality filters", () => {
+  const ext = new ExtensionHost();
+  const panel = { name: "board", title: "Tasks", html: "<p>Tasks</p>" };
+  const sidebar = { title: "📋".repeat(60), collection: "a".repeat(63), label: "🔑".repeat(80) };
+  for (const invalid of [
+    { title: " " }, { title: sidebar.title + "a" }, { label: "" }, { label: sidebar.label + "a" },
+    { collection: "Bad!" }, { collection: "-tasks" }, { collection: sidebar.collection + "a" },
+    { where: [] }, { where: null }, { where: { status: () => "open" } },
+  ]) {
+    assert.throws(() => ext.registerPanelTemplate({ ...panel, sidebar: { ...sidebar, ...invalid } as PanelSidebar }));
+  }
+  ext.registerPanelTemplate({ ...panel, sidebar });
 });
 
 test("initialize handlers run once in registration order before declarations", async () => {

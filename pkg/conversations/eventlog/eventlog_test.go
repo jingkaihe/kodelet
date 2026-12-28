@@ -13,10 +13,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/jingkaihe/kodelet/pkg/conversations"
 	"github.com/jingkaihe/kodelet/pkg/conversations/searchindex"
 	"github.com/jingkaihe/kodelet/pkg/conversations/sqlite"
 	"github.com/jingkaihe/kodelet/pkg/db"
 	"github.com/jingkaihe/kodelet/pkg/db/dbtest"
+	"github.com/jingkaihe/kodelet/pkg/llm"
 	convtypes "github.com/jingkaihe/kodelet/pkg/types/conversations"
 	llmtypes "github.com/jingkaihe/kodelet/pkg/types/llm"
 	tooltypes "github.com/jingkaihe/kodelet/pkg/types/tools"
@@ -293,6 +295,48 @@ func TestIndexerProjectsLikeAFullyLoadedRecord(t *testing.T) {
 	require.Len(t, blank.Rows, 1)
 	assert.Contains(t, blank.Rows[0][0], `"error":"unreadable image"`,
 		"a blank output is replaced by the whole serialized result")
+}
+
+func TestToolCardSavedForTranscriptAndToolAPIButNotMemory(t *testing.T) {
+	const html = "  <p>display-only & café</p>\r\n"
+	record := convtypes.NewConversationRecord("tool-card")
+	record.Provider = "anthropic"
+	record.RawMessages = json.RawMessage(`[
+		{"role":"assistant","content":[{"type":"tool_use","id":"call","name":"forecast","input":{}}]},
+		{"role":"user","content":[{"type":"tool_result","tool_use_id":"call","content":[]}]}
+	]`)
+	metadata := tooltypes.ExtensionToolMetadata{
+		ExtensionID: "weather", ToolName: "forecast", Output: "sunny",
+		Data: map[string]any{"city": "Paris"}, CardHTML: html,
+	}
+	record.ToolResults["call"] = tooltypes.StructuredToolResult{ToolName: "forecast", Success: true, Metadata: &metadata}
+	source := savedConversations(t, record)
+	service := conversations.NewConversationService(source)
+	saved, err := service.GetToolResult(t.Context(), record.ID, "call")
+	require.NoError(t, err)
+	assert.Equal(t, metadata, saved.Result.Metadata)
+	loaded, err := source.Load(t.Context(), record.ID)
+	require.NoError(t, err)
+	entries, err := llm.ExtractConversationRecordEntries(loaded)
+	require.NoError(t, err)
+	require.Len(t, entries, 2)
+	assert.Empty(t, entries[1].ToolOutput)
+	assert.Contains(t, entries[1].Content, `"cardHtml":`)
+	var displayed tooltypes.StructuredToolResult
+	require.NoError(t, json.Unmarshal([]byte(entries[1].Content), &displayed))
+	assert.Equal(t, metadata, displayed.Metadata)
+
+	// With no model output, the event log uses the serialized result instead.
+	document, err := BuildDocument(loaded)
+	require.NoError(t, err)
+	store, indexer := newIndexer(t, source)
+	require.Zero(t, refresh(t, indexer))
+	rows := query(t, store, `SELECT content FROM events WHERE kind = 'tool-result'`).Rows
+	require.Len(t, rows, 1)
+	assert.Equal(t, document.Events[1].Content, rows[0][0])
+	assert.Contains(t, rows[0][0], "sunny")
+	assert.NotContains(t, rows[0][0], "cardHtml")
+	assert.NotContains(t, rows[0][0], "display-only")
 }
 
 func TestReplaceKeepsFullTextSearchInStep(t *testing.T) {

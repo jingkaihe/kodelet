@@ -37,5 +37,6 @@ func All() []db.Migration {
 		Migration20261226120000CreateProjects(),
 		Migration20261227120000CreateProjectData(),
 		Migration20261227130000CreateProjectPanels(),
+		Migration20261228120000AddPanelSidebar(),
 	}
 }

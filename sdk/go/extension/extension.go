@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/jingkaihe/kodelet/sdk/go/internal/jsonrpc"
 )
@@ -28,15 +30,17 @@ type Metadata struct {
 // Extension from multiple runtimes, for example across inline SDK sessions;
 // state captured by handlers is shared by all of them.
 type Extension struct {
-	mu             sync.RWMutex
-	metadata       Metadata
-	profiles       []ProfileDeclaration
-	panelTemplates []PanelTemplate
-	tools          []*registeredTool
-	commands       []*registeredCommand
-	shortcuts      []*registeredShortcut
-	handlers       []*registeredHandler
-	names          map[string]struct{}
+	mu              sync.RWMutex
+	metadata        Metadata
+	profiles        []ProfileDeclaration
+	panelTemplates  []PanelTemplate
+	tools           []*registeredTool
+	toolCards       []ToolCard
+	commands        []*registeredCommand
+	composerButtons []ComposerButton
+	shortcuts       []*registeredShortcut
+	handlers        []*registeredHandler
+	names           map[string]struct{}
 
 	initHooks []func(context.Context, InitializeParams) error
 	initOnce  sync.Once
@@ -160,6 +164,26 @@ func RegisterTool[In any](e *Extension, tool Tool[In]) {
 	e.tools = append(e.tools, registered)
 }
 
+// RegisterToolCard registers a card for an existing tool. It panics if the
+// card is invalid, the tool is unknown, or it already has a card.
+func (e *Extension) RegisterToolCard(card ToolCard) {
+	if strings.TrimSpace(card.Tool) == "" {
+		panic("extension: tool card needs a tool name")
+	}
+	if len(card.HTML) > 64*1024 || !utf8.ValidString(card.HTML) || strings.TrimSpace(card.HTML) == "" {
+		panic("extension: tool card HTML must be nonempty UTF-8 and at most 64 KiB")
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !slices.ContainsFunc(e.tools, func(tool *registeredTool) bool { return tool.declaration.Name == card.Tool }) {
+		panic("extension: tool card requires a tool registered by this extension: " + card.Tool)
+	}
+	if slices.ContainsFunc(e.toolCards, func(existing ToolCard) bool { return existing.Tool == card.Tool }) {
+		panic("extension: duplicate tool card: " + card.Tool)
+	}
+	e.toolCards = append(e.toolCards, card)
+}
+
 // CommandKind distinguishes ordinary commands from dynamic recipes.
 type CommandKind string
 
@@ -251,6 +275,39 @@ func RegisterCommand[In any](e *Extension, command Command[In]) {
 		e.names[name] = struct{}{}
 	}
 	e.commands = append(e.commands, registered)
+}
+
+func validDisplayText(text string, limit int) bool {
+	return strings.TrimSpace(text) != "" && utf8.ValidString(text) && utf8.RuneCountInString(text) <= limit
+}
+
+// RegisterComposerButton registers a button for an existing primary command.
+// It panics if the button is invalid, the command is unknown or an alias, or
+// the command already has a button.
+func (e *Extension) RegisterComposerButton(button ComposerButton) {
+	if button.Command == "" || strings.Contains(button.Command, "/") || strings.ContainsFunc(button.Command, unicode.IsSpace) {
+		panic("extension: composer button needs a command name without / or arguments")
+	}
+	if button.Command == "rename" || button.Command == "reload" {
+		panic("extension: composer button cannot target a built-in command: " + button.Command)
+	}
+	if !validDisplayText(button.Title, 40) {
+		panic("extension: composer button title must be 1–40 characters")
+	}
+	switch button.Icon {
+	case "", "check", "play", "sparkles", "search", "terminal", "wand":
+	default:
+		panic("extension: unsupported composer button icon: " + button.Icon)
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !slices.ContainsFunc(e.commands, func(command *registeredCommand) bool { return command.names[0] == button.Command }) {
+		panic("extension: composer button requires a primary command registered by this extension: " + button.Command)
+	}
+	if slices.ContainsFunc(e.composerButtons, func(existing ComposerButton) bool { return existing.Command == button.Command }) {
+		panic("extension: duplicate composer button: " + button.Command)
+	}
+	e.composerButtons = append(e.composerButtons, button)
 }
 
 // ShortcutHandler runs a native TUI shortcut. Return Submit to send a message,
@@ -356,9 +413,19 @@ func (e *Extension) RegisterPanelTemplate(template PanelTemplate) {
 			panic(fmt.Sprintf("extension: panel template %q collections need a Name, Description and Schema", template.Name))
 		}
 	}
+	if sidebar := template.Sidebar; sidebar != nil {
+		switch {
+		case !validDisplayText(sidebar.Title, 60):
+			panic("extension: panel sidebar title must be 1–60 characters")
+		case !panelNamePattern.MatchString(sidebar.Collection):
+			panic("extension: invalid panel sidebar collection: " + sidebar.Collection)
+		case !validDisplayText(sidebar.Label, 80):
+			panic("extension: panel sidebar label must be 1–80 characters")
+		}
+	}
 	copied, err := cloneJSON(template)
 	if err != nil {
-		panic(fmt.Sprintf("extension: panel template %q collections must be JSON: %v", template.Name, err))
+		panic(fmt.Sprintf("extension: panel template %q must be JSON: %v", template.Name, err))
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -414,13 +481,15 @@ func (e *Extension) initialize(ctx context.Context, params InitializeParams) (In
 		name = params.Extension.ID
 	}
 	result := InitializeResult{
-		Name:           name,
-		Version:        e.metadata.Version,
-		Tools:          make([]ToolDeclaration, 0, len(e.tools)),
-		Commands:       make([]CommandDeclaration, 0, len(e.commands)),
-		Shortcuts:      make([]ShortcutDeclaration, 0, len(e.shortcuts)),
-		Subscriptions:  e.subscriptions(),
-		PanelTemplates: slices.Clone(e.panelTemplates),
+		Name:            name,
+		Version:         e.metadata.Version,
+		Tools:           make([]ToolDeclaration, 0, len(e.tools)),
+		Commands:        make([]CommandDeclaration, 0, len(e.commands)),
+		Shortcuts:       make([]ShortcutDeclaration, 0, len(e.shortcuts)),
+		Subscriptions:   e.subscriptions(),
+		PanelTemplates:  slices.Clone(e.panelTemplates),
+		ToolCards:       slices.Clone(e.toolCards),
+		ComposerButtons: slices.Clone(e.composerButtons),
 	}
 	for _, profile := range e.profiles {
 		profile.Options = mustCloneMap(profile.Options)

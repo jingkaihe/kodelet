@@ -33,25 +33,27 @@ var ErrPanelNotFound = errors.New("panel not found")
 // Panel is a web page saved to a project. Its sites are those that its current
 // version asks for, which it can reach only once a user approves them.
 type Panel struct {
-	ID            string    `db:"id" json:"id"`
-	ProjectID     string    `db:"project_id" json:"project_id"`
-	Name          string    `db:"name" json:"name"`
-	Title         string    `db:"title" json:"title"`
-	Icon          string    `db:"icon" json:"icon,omitempty"`
-	Version       int64     `db:"version" json:"version"`
-	Sites         siteList  `db:"sites_json" json:"sites"`
-	ApprovedSites siteList  `db:"approved_sites_json" json:"approved_sites"`
-	CreatedBy     string    `db:"created_by" json:"created_by"`
-	UpdatedAt     time.Time `db:"updated_at" json:"updated_at"`
+	ID            string          `db:"id" json:"id"`
+	ProjectID     string          `db:"project_id" json:"project_id"`
+	Name          string          `db:"name" json:"name"`
+	Title         string          `db:"title" json:"title"`
+	Icon          string          `db:"icon" json:"icon,omitempty"`
+	Version       int64           `db:"version" json:"version"`
+	Sites         siteList        `db:"sites_json" json:"sites"`
+	Sidebar       *panels.Sidebar `db:"sidebar_json" json:"sidebar,omitempty"`
+	ApprovedSites siteList        `db:"approved_sites_json" json:"approved_sites"`
+	CreatedBy     string          `db:"created_by" json:"created_by"`
+	UpdatedAt     time.Time       `db:"updated_at" json:"updated_at"`
 }
 
 // PanelVersion describes one published document.
 type PanelVersion struct {
-	Version   int64     `db:"version" json:"version"`
-	Sites     siteList  `db:"sites_json" json:"sites"`
-	Note      string    `db:"note" json:"note,omitempty"`
-	CreatedBy string    `db:"created_by" json:"created_by"`
-	CreatedAt time.Time `db:"created_at" json:"created_at"`
+	Version   int64           `db:"version" json:"version"`
+	Sites     siteList        `db:"sites_json" json:"sites"`
+	Sidebar   *panels.Sidebar `db:"sidebar_json" json:"sidebar,omitempty"`
+	Note      string          `db:"note" json:"note,omitempty"`
+	CreatedBy string          `db:"created_by" json:"created_by"`
+	CreatedAt time.Time       `db:"created_at" json:"created_at"`
 }
 
 // PanelSettings are what a user can change without publishing. Nil keeps the
@@ -122,6 +124,10 @@ type PanelApplyRequest struct {
 	HTML    []byte   `json:"html"`
 	// Collections are created unless they exist.
 	Collections []panels.Collection `json:"collections,omitempty"`
+	// File edits keep the current section. Applying a template replaces it,
+	// even when the new template no longer offers one.
+	Sidebar      *panels.Sidebar `json:"sidebar,omitempty"`
+	ClearSidebar bool            `json:"clear_sidebar,omitempty"`
 }
 
 // PanelApplyResult reports a published version.
@@ -133,7 +139,7 @@ type PanelApplyResult struct {
 }
 
 const selectPanels = `SELECT panel.id, panel.project_id, panel.name, panel.title, panel.icon, panel.version,
-	panel.approved_sites_json, panel.updated_at, version.sites_json, version.created_by
+	panel.approved_sites_json, panel.updated_at, version.sites_json, version.sidebar_json, version.created_by
 	FROM project_panels panel
 	JOIN project_panel_versions version ON version.panel_id = panel.id AND version.version = panel.version`
 
@@ -168,7 +174,7 @@ func (s *Store) FindPanel(ctx context.Context, projectID, name string) (Panel, e
 // PanelVersions lists the versions that are kept, newest first.
 func (s *Store) PanelVersions(ctx context.Context, id string) ([]PanelVersion, error) {
 	versions := []PanelVersion{}
-	err := s.db.Reader.SelectContext(ctx, &versions, `SELECT version, sites_json, note, created_by, created_at
+	err := s.db.Reader.SelectContext(ctx, &versions, `SELECT version, sites_json, sidebar_json, note, created_by, created_at
 		FROM project_panel_versions WHERE panel_id = ? ORDER BY version DESC`, id)
 	return versions, errors.Wrap(err, "failed to list panel versions")
 }
@@ -201,6 +207,9 @@ func (s *Store) SavePanel(ctx context.Context, projectID, actor string, change P
 	}
 	if err := normalizePanelText(change.Title, change.Icon); err != nil {
 		return Panel{}, nil, err
+	}
+	if err := change.Sidebar.Validate(); err != nil {
+		return Panel{}, nil, Invalidf("%v", err)
 	}
 	if utf8.RuneCountInString(change.Note) > maxPanelNote {
 		return Panel{}, nil, Invalidf("a note can have at most %d characters", maxPanelNote)
@@ -244,6 +253,9 @@ func (s *Store) SavePanel(ctx context.Context, projectID, actor string, change P
 		if change.Sites != nil {
 			current.Sites = change.Sites
 		}
+		if change.Sidebar != nil || change.ClearSidebar {
+			current.Sidebar = change.Sidebar
+		}
 		if created, err = defineMissing(ctx, tx, projectID, actor, change.Collections); err != nil {
 			return "", err
 		}
@@ -278,8 +290,9 @@ func createPanel(ctx context.Context, tx *sqlx.Tx, projectID string, change Pane
 // longer fit, but never a panel's current one.
 func publishPanel(ctx context.Context, tx *sqlx.Tx, panel Panel, actor, note string, html []byte, now time.Time) error {
 	version := panel.Version + 1
-	_, err := tx.ExecContext(ctx, `INSERT INTO project_panel_versions (panel_id, version, html_gzip, sites_json, note, created_by, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?)`, panel.ID, version, html, panel.Sites, note, actor, now)
+	_, err := tx.ExecContext(ctx, `INSERT INTO project_panel_versions
+		(panel_id, version, html_gzip, sites_json, sidebar_json, note, created_by, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, panel.ID, version, html, panel.Sites, panel.Sidebar, note, actor, now)
 	if err != nil {
 		return errors.Wrap(err, "failed to save the panel's version")
 	}
@@ -331,15 +344,17 @@ func (s *Store) RestorePanel(ctx context.Context, id, actor string, version int6
 			return "", err
 		}
 		type document struct {
-			HTML  []byte   `db:"html_gzip"`
-			Sites siteList `db:"sites_json"`
+			HTML    []byte          `db:"html_gzip"`
+			Sites   siteList        `db:"sites_json"`
+			Sidebar *panels.Sidebar `db:"sidebar_json"`
 		}
 		earlier, err := load[document](ctx, tx, Invalidf("version %d is no longer kept", version),
-			"SELECT html_gzip, sites_json FROM project_panel_versions WHERE panel_id = ? AND version = ?", id, version)
+			"SELECT html_gzip, sites_json, sidebar_json FROM project_panel_versions WHERE panel_id = ? AND version = ?", id, version)
 		if err != nil {
 			return "", err
 		}
 		panel.Sites = earlier.Sites
+		panel.Sidebar = earlier.Sidebar
 		return id, publishPanel(ctx, tx, panel, actor, fmt.Sprintf("Restored version %d", version), earlier.HTML, now)
 	})
 }

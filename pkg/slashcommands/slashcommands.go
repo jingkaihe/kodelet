@@ -19,13 +19,20 @@ const RenameCommandName = "rename"
 
 const ReloadCommandName = "reload"
 
-// Command describes an available slash command backed by a recipe.
+// Button describes a composer shortcut for the command, without arguments.
+type Button struct {
+	Title string `json:"title"`
+	Icon  string `json:"icon,omitempty"`
+}
+
+// Command describes an available slash command.
 type Command struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
 	Hint        string `json:"hint,omitempty"`
 	Placeholder string `json:"placeholder,omitempty"`
 	Digest      string `json:"digest,omitempty"`
+	Button      Button `json:"button,omitzero"`
 }
 
 // Expansion is the result of rendering a slash command.

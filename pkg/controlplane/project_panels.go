@@ -27,6 +27,7 @@ const (
 )
 
 func (s *Server) setupProjectPanelRoutes(api *mux.Router) {
+	api.HandleFunc("/projects/{id}/sidebar", s.projectHandler(s.getProjectSidebar)).Methods("GET")
 	api.HandleFunc("/projects/{id}/panels", s.projectHandler(s.listPanels)).Methods("GET")
 	api.HandleFunc("/projects/{id}/panels/{name}", s.projectHandler(s.uploadPanel)).Methods("PUT")
 	api.HandleFunc("/projects/{id}/panel-templates", s.projectHandler(s.listPanelTemplates)).Methods("GET")
@@ -41,6 +42,11 @@ func (s *Server) setupProjectPanelRoutes(api *mux.Router) {
 	api.HandleFunc("/project-panels/{id}/items/apply", s.projectHandler(userRequest(s.applyPanelItems))).Methods("POST")
 	api.HandleFunc("/project-panels/{id}/items/delete", s.projectHandler(userRequest(s.deletePanelItems))).Methods("POST")
 	api.HandleFunc("/project-panels/{id}/document/{fingerprint}", s.projectHandler(s.getPanelDocument)).Methods("GET")
+}
+
+func (s *Server) getProjectSidebar(_ http.ResponseWriter, r *http.Request) (any, error) {
+	sections, err := s.projects.Sidebar(r.Context(), mux.Vars(r)["id"])
+	return map[string]any{"sections": sections}, err
 }
 
 // shownPanel is a panel with the address of the document that shows it now,

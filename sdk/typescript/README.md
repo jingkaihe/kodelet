@@ -6,6 +6,33 @@ The SDK starts `kodelet acp` as a client of the Kodelet daemon. The daemon owns 
 
 `ext.registerProfile({ name, provider, model, ...configuration })` declares a self-contained profile using ordinary snake_case configuration keys and built-in defaults. See the [registration example](../../skills/kodelet/references/sdk.md#registered-model-profiles). Session `ExecutionOptions` remains a separate camelCase API.
 
+## Web UI registrations
+
+Call this helper after registering the `tasks` tool and the `review` command in the same extension. Each tool can have one card, and each primary command can have one button.
+
+```ts
+import { readFileSync } from "node:fs";
+import type { ExtensionAPI } from "kodelet";
+
+function registerViews(ext: ExtensionAPI) {
+  ext.registerToolCard({
+    tool: "tasks",
+    html: readFileSync(new URL("./card.html", import.meta.url), "utf8"),
+  });
+  ext.registerComposerButton({ command: "review", title: "Review", icon: "check" });
+  ext.registerPanelTemplate({
+    name: "board",
+    title: "Task board",
+    html: readFileSync(new URL("./board.html", import.meta.url), "utf8"),
+    sidebar: { title: "Open tasks", collection: "tasks", label: "name", where: { status: "open" } },
+  });
+}
+```
+
+Pass the card as nonblank, self-contained HTML (up to 64 KiB in UTF-8), not a path or URL. Buttons invoke the primary command without arguments. Omit the slash and don't use an alias or a reserved built-in (`rename` or `reload`). Use a title of 1–40 characters and optionally an icon: `check`, `play`, `sparkles`, `search`, `terminal` or `wand`.
+
+The optional `sidebar` lists items from a project collection. Its `title` takes 1–60 characters and `label` is the top-level field key to display (1–80 characters). The optional `where` filter compares top-level fields for equality, like `project_data_get`. Here the list shows the `name` of each task whose `status` is `open`.
+
 ## Inline extensions
 
 Pass extension entrypoints to `Client.createSession({ extensions })` to expose callbacks from your TypeScript process without installing extension executables on the runner:

@@ -6,12 +6,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/gorilla/mux"
 	"github.com/jingkaihe/kodelet/pkg/chat"
+	"github.com/jingkaihe/kodelet/pkg/db/dbtest"
 	"github.com/jingkaihe/kodelet/pkg/extensions"
 	"github.com/jingkaihe/kodelet/pkg/panels"
 	"github.com/jingkaihe/kodelet/pkg/projects"
@@ -79,6 +82,73 @@ func TestProjectPanelAPI(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, f.document(t, saved.Document).StatusCode)
 	f.call(t, http.MethodGet, project+"/data/tasks", "", &items)
 	assert.Len(t, items.Items, 1, "deleting a panel keeps the data")
+}
+
+func TestProjectSidebarAPI(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "storage.db")
+	store := projects.NewStore(dbtest.Open(t, path))
+	server := &Server{projects: store}
+	template := panels.Template{
+		ID: "work/board", Name: "board", Title: "Board", HTML: "<p>Board</p>",
+		Collections: []panels.Collection{{Name: "tasks", Description: "Work.", Schema: map[string]any{"type": "object"}}},
+		Sidebar:     &panels.Sidebar{Title: "Open", Collection: "tasks", Label: "title", Where: map[string]any{"done": false}},
+	}
+	assert.Equal(t, template.Sidebar, tools.DescribeTemplates([]panels.Template{template})[0].Sidebar)
+	publish := func(projectID string, version int64) {
+		t.Helper()
+		request := projects.PanelApplyRequest{Name: "plan", Version: version}
+		require.NoError(t, tools.FillFromTemplate(&request, []panels.Template{template}, template.ID))
+		input, err := json.Marshal(request)
+		require.NoError(t, err)
+		_, err = server.callProjectTool(ctx, runnerregistry.ActiveTool{
+			Name: tools.PanelApplyToolName, ConversationID: "chat",
+			Project: &protocol.ProjectGrant{ID: projectID, Panels: true},
+		}, input)
+		require.NoError(t, err)
+	}
+	create := func(name string) string {
+		t.Helper()
+		project, err := store.Create(ctx, projects.CreateRequest{Settings: projects.Settings{Name: name}})
+		require.NoError(t, err)
+		publish(project.ID, 0)
+		_, err = store.Apply(ctx, project.ID, "user", projects.ApplyRequest{
+			Collection: "tasks", Items: []projects.ItemChange{
+				{ID: "one", Data: map[string]any{"title": name, "done": false, "private": "not a label"}},
+				{ID: "two", Data: map[string]any{"title": "Complete", "done": true}},
+			},
+		})
+		require.NoError(t, err)
+		return project.ID
+	}
+	create("Other project")
+	id := create("Pay bill")
+	panel, err := store.FindPanel(ctx, id, "plan")
+	require.NoError(t, err)
+
+	// A new daemon has only the saved database, no runner or extension.
+	offline := &Server{projects: projects.NewStore(dbtest.Open(t, path))}
+	router := mux.NewRouter()
+	offline.setupProjectPanelRoutes(router.PathPrefix("/api").Subrouter())
+	get := func(ctx context.Context, projectID string, status int) string {
+		t.Helper()
+		request := httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/projects/"+projectID+"/sidebar", nil)
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, request)
+		require.Equal(t, status, response.Code, response.Body.String())
+		return response.Body.String()
+	}
+	get(ctx, id, http.StatusUnauthorized)
+	user := contextWithPrincipal(ctx, Principal{ID: "user", Roles: []string{string(RoleUser)}})
+	get(user, "missing", http.StatusNotFound)
+	want := fmt.Sprintf(`{"sections":[{
+		"panelId":%q, "panelName":"plan", "title":"Open", "collection":"tasks",
+		"rows":[{"id":"one", "label":"Pay bill"}]
+	}]}`, panel.ID)
+	assert.JSONEq(t, want, get(user, id, http.StatusOK))
+	template.Sidebar = nil
+	publish(id, panel.Version)
+	assert.JSONEq(t, `{"sections":[]}`, get(user, id, http.StatusOK))
 }
 
 func TestPanelErrorsAreGroupedForTheCurrentVersion(t *testing.T) {

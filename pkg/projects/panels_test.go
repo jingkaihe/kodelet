@@ -108,6 +108,41 @@ func TestPanelPublishAndRestore(t *testing.T) {
 	assert.ErrorContains(t, err, "no longer kept")
 }
 
+func TestPanelSidebarVersions(t *testing.T) {
+	f := newPanelFixture(t)
+	invalid := &panels.Sidebar{Title: "Tasks", Collection: "bad/name", Label: "title"}
+	var refused *InvalidError
+	require.ErrorAs(t, f.refused(PanelApplyRequest{
+		Name: "board", Title: new("Board"), Sidebar: invalid,
+	}, "sidebar collection"), &refused)
+
+	open := &panels.Sidebar{
+		Title: "Open", Collection: "tasks", Label: "title", Where: map[string]any{"done": false},
+	}
+	first := f.save(PanelApplyRequest{Name: "board", Title: new("Board"), Sidebar: open})
+	assert.Equal(t, open, first.Sidebar)
+	edited := f.save(PanelApplyRequest{Name: "board", Version: first.Version})
+	assert.Equal(t, open, edited.Sidebar, "editing the HTML keeps the section")
+	all := &panels.Sidebar{Title: "All tasks", Collection: "tasks", Label: "name"}
+	replaced := f.save(PanelApplyRequest{Name: "board", Version: edited.Version, Sidebar: all})
+	assert.Equal(t, all, replaced.Sidebar)
+	cleared := f.save(PanelApplyRequest{Name: "board", Version: replaced.Version, ClearSidebar: true})
+	assert.Nil(t, cleared.Sidebar)
+
+	versions, err := f.store.PanelVersions(t.Context(), first.ID)
+	require.NoError(t, err)
+	require.Len(t, versions, 4)
+	assert.Nil(t, versions[0].Sidebar)
+	assert.Equal(t, all, versions[1].Sidebar)
+	assert.Equal(t, open, versions[2].Sidebar)
+	restored, err := f.store.RestorePanel(t.Context(), first.ID, "user", first.Version)
+	require.NoError(t, err)
+	assert.Equal(t, open, restored.Sidebar)
+	restored, err = f.store.RestorePanel(t.Context(), first.ID, "user", cleared.Version)
+	require.NoError(t, err)
+	assert.Nil(t, restored.Sidebar)
+}
+
 func TestPanelOrderAndDeletion(t *testing.T) {
 	f := newPanelFixture(t)
 	names := func() string {

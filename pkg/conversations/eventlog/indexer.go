@@ -297,7 +297,7 @@ func (i *Indexer) serializeStructuredResults(ctx context.Context, document *Docu
 		// be serialized leaves the model's blank output.
 		content := ""
 		if result, ok := results[event.ToolCallID]; ok {
-			if encoded, err := result.MarshalJSON(); err == nil {
+			if encoded, err := result.WithoutToolCards().MarshalJSON(); err == nil {
 				content = string(encoded)
 			}
 		}

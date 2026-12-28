@@ -291,7 +291,10 @@ func (r *Runtime) dispatchToolOutput(ctx context.Context, eventName string, call
 	modifiedOutput := false
 	input := json.RawMessage(toolInput)
 	for _, handler := range r.toolOutputEventHandlers(eventName, output) {
-		payload := toolResultPayload{Tool: toolResultPayloadTool{Name: toolName, CallID: toolCallID, Input: input, Output: currentOutput}}
+		// Registrations are host-bound, not part of the mutable hook payload.
+		payload := toolResultPayload{Tool: toolResultPayloadTool{
+			Name: toolName, CallID: toolCallID, Input: input, Output: currentOutput.WithoutToolCards(),
+		}}
 		result, err := r.dispatchEventToHandler(ctx, handler, eventName, payload, callContext)
 		if err != nil {
 			logger.G(ctx).WithError(err).WithField("extension", handler.process.Extension.ID).WithField("event", eventName).Warn("extension tool output handler failed")
@@ -317,7 +320,7 @@ func (r *Runtime) dispatchToolOutput(ctx context.Context, eventName string, call
 		// Result hooks may redact diagnostics, but not change whether a call
 		// ran. Older hooks also don't know to round-trip this optional field.
 		modified.Outcome = output.Outcome
-		currentOutput = normalizeStructuredExtensionPresentation(modified, r.config.MaxOutputSize)
+		currentOutput = normalizeStructuredExtensionPresentation(modified.WithToolCardsFrom(output), r.config.MaxOutputSize)
 		modifiedOutput = true
 	}
 

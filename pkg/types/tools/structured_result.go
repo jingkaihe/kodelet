@@ -294,6 +294,7 @@ type ExtensionToolMetadata struct {
 	Output        string         `json:"output"`
 	Truncated     bool           `json:"truncated,omitempty"`
 	Data          map[string]any `json:"data,omitempty"`
+	CardHTML      string         `json:"cardHtml,omitempty"` // Untrusted display-only snapshot, never model content.
 	ExecutionTime time.Duration  `json:"executionTime"`
 }
 

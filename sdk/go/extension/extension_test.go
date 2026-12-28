@@ -502,6 +502,137 @@ func TestPanelTemplatesAreDeclaredAndChecked(t *testing.T) {
 	}
 }
 
+func addWebCommand(ext *extension.Extension, name string, aliases ...string) {
+	extension.RegisterCommand(ext, extension.Command[map[string]any]{
+		Name:        name,
+		Aliases:     aliases,
+		Description: "Test command",
+		Execute: func(context.Context, map[string]any, *extension.CommandContext) (extension.CommandResult, error) {
+			return extension.Pass(), nil
+		},
+	})
+}
+
+func newWebExtension() *extension.Extension {
+	ext := extension.New(extension.Metadata{})
+	addTool(ext, "tasks", func(context.Context, *extension.ToolContext) (extension.ToolResult, error) {
+		return extension.Text("ok"), nil
+	})
+	addWebCommand(ext, "/review", "r")
+	return ext
+}
+
+func TestWebRegistrationsOnInitializeWire(t *testing.T) {
+	initialize := func(ext *extension.Extension) map[string]json.RawMessage {
+		t.Helper()
+		w := runtimeWire(t, ext, extension.RuntimeOptions{}, nil)
+		w.send(`{"jsonrpc":"2.0","id":1,"method":"extension.initialize","params":{"extension":{"id":"work"}}}`)
+		reply := w.next()
+		require.Nil(t, reply.Error)
+		var result map[string]json.RawMessage
+		require.NoError(t, json.Unmarshal(reply.Result, &result))
+		return result
+	}
+	plain := initialize(newWebExtension())
+	assert.NotContains(t, plain, "toolCards")
+	assert.NotContains(t, plain, "composerButtons")
+
+	ext := newWebExtension()
+	ext.RegisterToolCard(extension.ToolCard{Tool: "tasks", HTML: "<p>Tasks</p>"})
+	ext.RegisterComposerButton(extension.ComposerButton{Command: "review", Title: "Review", Icon: "check"})
+	ext.OnInitialize(func(context.Context, extension.InitializeParams) error {
+		addWebCommand(ext, "refresh")
+		ext.RegisterComposerButton(extension.ComposerButton{Command: "refresh", Title: "Refresh"})
+		return nil
+	})
+	sidebar := &extension.PanelSidebar{
+		Title:      "Open tasks",
+		Collection: "work-items",
+		Label:      "name",
+		Where:      map[string]any{"status": "open", "archived": false, "owner": nil},
+	}
+	ext.RegisterPanelTemplate(extension.PanelTemplate{
+		Name: "board", Title: "Tasks", HTML: "<main></main>", Sidebar: sidebar,
+	})
+	sidebar.Label = "changed"
+	sidebar.Where["status"] = "closed"
+
+	result := initialize(ext)
+	assert.JSONEq(t, `[{"tool":"tasks","html":"<p>Tasks</p>"}]`, string(result["toolCards"]))
+	assert.JSONEq(t, `[
+		{"command":"review","title":"Review","icon":"check"},
+		{"command":"refresh","title":"Refresh"}
+	]`, string(result["composerButtons"]))
+	assert.JSONEq(t, `[{
+		"name":"board","title":"Tasks","html":"<main></main>",
+		"sidebar":{"title":"Open tasks","collection":"work-items","label":"name","where":{"status":"open","archived":false,"owner":null}}
+	}]`, string(result["panelTemplates"]))
+}
+
+func TestToolCardValidation(t *testing.T) {
+	ext := newWebExtension()
+	html := strings.Repeat("é", 32*1024)
+	for _, card := range []extension.ToolCard{
+		{Tool: "other", HTML: "<p>Hi</p>"},
+		{Tool: "tasks"},
+		{Tool: "tasks", HTML: " "},
+		{Tool: "tasks", HTML: html + "x"},
+	} {
+		assert.Panics(t, func() { ext.RegisterToolCard(card) })
+	}
+	ext.RegisterToolCard(extension.ToolCard{Tool: "tasks", HTML: html})
+	assert.PanicsWithValue(t, "extension: duplicate tool card: tasks", func() {
+		ext.RegisterToolCard(extension.ToolCard{Tool: "tasks", HTML: "another"})
+	})
+}
+
+func TestComposerButtonValidation(t *testing.T) {
+	ext := newWebExtension()
+	for _, command := range []string{"review --all", "rename", "reload"} {
+		addWebCommand(ext, command)
+	}
+	for _, command := range []string{"", "other", "r", "/review", "review --all", "rename", "reload"} {
+		assert.Panics(t, func() {
+			ext.RegisterComposerButton(extension.ComposerButton{Command: command, Title: "Review"})
+		}, "command %q", command)
+	}
+	for _, button := range []extension.ComposerButton{
+		{Command: "review", Title: " "},
+		{Command: "review", Title: strings.Repeat("🔎", 41)},
+		{Command: "review", Title: "Review", Icon: "bad"},
+	} {
+		assert.Panics(t, func() { ext.RegisterComposerButton(button) }, "%+v", button)
+	}
+	ext.RegisterComposerButton(extension.ComposerButton{Command: "review", Title: strings.Repeat("🔎", 40), Icon: "search"})
+	assert.PanicsWithValue(t, "extension: duplicate composer button: review", func() {
+		ext.RegisterComposerButton(extension.ComposerButton{Command: "review", Title: "Review"})
+	})
+}
+
+func TestPanelSidebarValidation(t *testing.T) {
+	ext := extension.New(extension.Metadata{})
+	panel := extension.PanelTemplate{Name: "board", Title: "Tasks", HTML: "<p>Tasks</p>"}
+	for _, sidebar := range []extension.PanelSidebar{
+		{Title: " ", Collection: "tasks", Label: "name"},
+		{Title: strings.Repeat("📋", 61), Collection: "tasks", Label: "name"},
+		{Title: "Tasks", Collection: "tasks"},
+		{Title: "Tasks", Collection: "tasks", Label: strings.Repeat("🔑", 81)},
+		{Title: "Tasks", Collection: "Bad!", Label: "name"},
+		{Title: "Tasks", Collection: "-tasks", Label: "name"},
+		{Title: "Tasks", Collection: strings.Repeat("a", 64), Label: "name"},
+		{Title: "Tasks", Collection: "tasks", Label: "name", Where: map[string]any{"status": func() {}}},
+	} {
+		panel.Sidebar = &sidebar
+		assert.Panics(t, func() { ext.RegisterPanelTemplate(panel) }, "%+v", sidebar)
+	}
+	panel.Sidebar = &extension.PanelSidebar{
+		Title:      strings.Repeat("📋", 60),
+		Collection: strings.Repeat("a", 63),
+		Label:      strings.Repeat("🔑", 80),
+	}
+	ext.RegisterPanelTemplate(panel)
+}
+
 func TestShortcutsNormalizeAndRequireSubmitSupport(t *testing.T) {
 	ext := extension.New(extension.Metadata{})
 	ext.RegisterShortcut(" Control+Option+K ", extension.Shortcut{

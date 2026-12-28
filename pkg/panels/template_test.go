@@ -1,6 +1,7 @@
 package panels
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -27,5 +28,31 @@ func TestTemplateValidate(t *testing.T) {
 		panel := valid()
 		change(&panel)
 		assert.ErrorContains(t, panel.Validate(), want)
+	}
+}
+
+func TestTemplateSidebar(t *testing.T) {
+	template := Template{Name: "board", Title: "Board", HTML: "<p>Board</p>"}
+	valid := Sidebar{
+		Title: strings.Repeat("日", 60), Collection: "work-1", Label: strings.Repeat("名", 80),
+		Where: map[string]any{"done": false, "owner": nil},
+	}
+	template.Sidebar = &valid
+	assert.NoError(t, template.Validate(), "the collection can already exist in the project")
+	for _, test := range []struct {
+		want   string
+		change func(*Sidebar)
+	}{
+		{"title", func(s *Sidebar) { s.Title = " " }},
+		{"title", func(s *Sidebar) { s.Title += "x" }},
+		{"collection", func(s *Sidebar) { s.Collection = "" }},
+		{"collection", func(s *Sidebar) { s.Collection = "Other/tasks" }},
+		{"label", func(s *Sidebar) { s.Label = " " }},
+		{"label", func(s *Sidebar) { s.Label += "x" }},
+	} {
+		sidebar := valid
+		test.change(&sidebar)
+		template.Sidebar = &sidebar
+		assert.ErrorContains(t, template.Validate(), test.want)
 	}
 }
