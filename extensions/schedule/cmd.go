@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"text/tabwriter"
 	"time"
 
@@ -586,9 +587,21 @@ func runExtension(ctx context.Context, settings extensionSettings) error {
 	stores := &storeOpener{path: settings.DBPath}
 	defer stores.Close()
 	ext := extension.New(extension.Metadata{Name: "schedule", Version: version})
-	scheduler := &hostedScheduler{settings: settings.Daemon, run: runDaemon, retry: schedulerRetry}
-	defer scheduler.stop()
-	configureHost(ext, settings.AutoApprove, func() { scheduler.start(ctx) })
+	schedulerCtx, stopScheduler := context.WithCancel(ctx)
+	var scheduler sync.WaitGroup
+	defer scheduler.Wait() // It detaches from its runs, which continue on the server.
+	defer stopScheduler()
+	configureHost(ext, settings.AutoApprove, func() {
+		scheduler.Go(func() {
+			hostScheduler(schedulerCtx, schedulerRetry, func(ctx context.Context) error {
+				daemon, err := settings.Daemon()
+				if err != nil {
+					return err
+				}
+				return runDaemon(ctx, daemon, slog.Default())
+			})
+		})
+	})
 	configureExtension(ext, stores, time.Now, settings.AutoApprove)
 	if err := ext.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
 		return err

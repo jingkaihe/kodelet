@@ -113,11 +113,15 @@ func newExtension(client querier, recall recaller) *extension.Extension {
 //	        model: gpt-6-luna
 //	        reasoning_effort: low
 func (m *memory) configure(ext *extension.Extension, config map[string]any) error {
-	host, err := configuredHost(config)
+	fallback := extension.HostDaemon // Beside the event log.
+	if config["profile"] != nil {
+		fallback = extension.HostRunner // Daemon extensions cannot register profiles.
+	}
+	host, err := extension.ConfiguredHost(config, fallback)
 	if err != nil {
 		return err
 	}
-	ext.SetMetadata(extension.Metadata{Name: "memory", Version: version, Host: host})
+	ext.SetMetadata(extension.Metadata{Host: host})
 	recall := false
 	if raw, ok := config["recall"]; ok && raw != nil {
 		enabled, ok := raw.(bool)
@@ -132,7 +136,7 @@ func (m *memory) configure(ext *extension.Extension, config map[string]any) erro
 		return errors.New("memory config.profile configures memory_recall; set memory config.recall to true to enable it")
 	}
 	if hasProfile && host == extension.HostDaemon {
-		return errors.New("memory config.profile needs memory config.host: runner, because daemon extensions cannot register profiles")
+		return errors.New("memory config.profile needs memory config.host: runner")
 	}
 	if !recall {
 		return nil
@@ -176,23 +180,6 @@ func (m *memory) configure(ext *extension.Extension, config map[string]any) erro
 	}
 	m.profile = ext.RegisterProfile(registration)
 	return nil
-}
-
-// configuredHost runs memory in the daemon, beside the event log, unless
-// config.host says otherwise or a recall profile needs a runner.
-func configuredHost(config map[string]any) (extension.Host, error) {
-	raw, ok := config["host"]
-	if !ok || raw == nil {
-		if config["profile"] != nil {
-			return extension.HostRunner, nil
-		}
-		return extension.HostDaemon, nil
-	}
-	switch host, _ := raw.(string); extension.Host(host) {
-	case extension.HostDaemon, extension.HostRunner:
-		return extension.Host(host), nil
-	}
-	return "", errors.New("memory config.host must be daemon or runner")
 }
 
 // source answers queries in the daemon directly, and elsewhere through kodelet acp.

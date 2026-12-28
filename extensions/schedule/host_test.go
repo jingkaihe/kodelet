@@ -2,8 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
-	"log/slog"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
@@ -56,33 +54,35 @@ func TestExtensionDeclaresItsHost(t *testing.T) {
 
 func TestHostedSchedulerWaitsForTheLock(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "schedule.db")
-	lock, err := acquireDaemonLock(path)
+	installed, err := acquireDaemonLock(path)
 	require.NoError(t, err)
-	var attempts, running atomic.Int32
-	scheduler := &hostedScheduler{
-		retry:    10 * time.Millisecond,
-		settings: func() (daemonSettings, error) { return daemonSettings{DBPath: path}, nil },
-		run: func(ctx context.Context, settings daemonSettings, _ *slog.Logger) error {
+	var attempts atomic.Int32
+	running, stopped := make(chan struct{}), make(chan struct{})
+	ctx, stop := context.WithCancel(t.Context())
+	go func() {
+		defer close(stopped)
+		hostScheduler(ctx, 10*time.Millisecond, func(ctx context.Context) error {
 			attempts.Add(1)
-			own, err := acquireDaemonLock(settings.DBPath)
+			lock, err := acquireDaemonLock(path)
 			if err != nil {
 				return err
 			}
-			defer own.Close()
-			running.Add(1)
+			defer lock.Close()
+			close(running)
 			<-ctx.Done()
-			running.Add(-1)
 			return ctx.Err()
-		},
-	}
-	scheduler.start(t.Context())
+		})
+	}()
 	require.Eventually(t, func() bool { return attempts.Load() > 2 }, time.Second, time.Millisecond)
-	assert.Zero(t, running.Load(), "an installed schedule daemon keeps the schedules")
-	require.NoError(t, lock.Close())
-	require.Eventually(t, func() bool { return running.Load() == 1 }, time.Second, time.Millisecond)
-	scheduler.stop()
-	assert.Zero(t, running.Load(), "stopping waits for the scheduler")
-	(&hostedScheduler{}).stop()
+	select {
+	case <-running:
+		t.Fatal("an installed schedule daemon keeps the schedules")
+	default:
+	}
+	require.NoError(t, installed.Close())
+	<-running
+	stop()
+	<-stopped
 }
 
 func TestDaemonSettingsHaveDefaultsWithoutFlags(t *testing.T) {
@@ -93,15 +93,4 @@ func TestDaemonSettingsHaveDefaultsWithoutFlags(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, defaultDaemonConfig(), daemon.Config)
 	assert.Equal(t, "kodelet", daemon.Kodelet)
-}
-
-func TestHostedSchedulerReportsSettingsErrors(t *testing.T) {
-	var asked atomic.Int32
-	scheduler := &hostedScheduler{retry: time.Millisecond, settings: func() (daemonSettings, error) {
-		asked.Add(1)
-		return daemonSettings{}, errors.New("invalid poll_interval")
-	}}
-	scheduler.start(t.Context())
-	require.Eventually(t, func() bool { return asked.Load() > 1 }, time.Second, time.Millisecond)
-	scheduler.stop()
 }

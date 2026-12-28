@@ -39,6 +39,21 @@ const (
 	HostDaemon Host = "daemon"
 )
 
+// ConfiguredHost reads the user's choice of host from an extension's setting
+// "host", for extensions that work on either. Declare the result with
+// SetMetadata in an OnInitialize handler.
+func ConfiguredHost(config map[string]any, fallback Host) (Host, error) {
+	value := config["host"]
+	if value == nil {
+		return fallback, nil
+	}
+	name, _ := value.(string)
+	if host := Host(name); host == HostRunner || host == HostDaemon {
+		return host, nil
+	}
+	return "", fmt.Errorf("config.host must be %s or %s", HostDaemon, HostRunner)
+}
+
 // Extension holds an extension's registrations. It is safe to serve one
 // Extension from multiple runtimes, for example across inline SDK sessions;
 // state captured by handlers is shared by all of them.
