@@ -139,7 +139,7 @@ To iterate, edit your local copy of `index.js`, review it, reinstall and reload.
 
 ## Try Orbit, a complete chat example
 
-[Orbit](orbit/index.js) replaces the expanded sidebar, wraps the composer footer with a searchable prompt library and adds **Save** beside the native reply copy button. It uses your existing model and permissions. The centred welcome screen, typography and compact footer also style internal host CSS classes, which are not part of the v1 contract.
+[Orbit](orbit/index.js) replaces the expanded sidebar, wraps the composer footer with a searchable prompt library and adds **Save** beside the native reply copy button. It uses your existing model and permissions. The build embeds the [stylesheet](orbit/orbit.css), [citadel panorama](orbit/citadel.webp) and [16 portraits](orbit/portraits.webp) directly in the browser bundle. The command deck, typography and compact footer also style internal host CSS classes, which are not part of the v1 contract.
 
 Review the UI and [Orbit service](orbit/server.ts) first. Use a test daemon with services enabled as above and Node.js 22.13+ on its PATH. Disable plugins that claim the same slots (including the two examples above), then run from the checkout:
 
@@ -151,7 +151,7 @@ kodelet web-plugin install --trust --trust-service ./docs/web-plugins/orbit/dist
 kodelet web-plugin disable orbit
 ```
 
-Choose **Prompts** or a starter to add text to your draft without sending it. Use **Save → View in library → Quote in draft** to reuse a reply. Saved copies remain until you remove them from the library, even if you delete the chat. Clicking a project filters the sidebar; its **+** starts a chat in that project. Choose **Kodelet** at the bottom to reach the original sidebar and settings.
+Choose **Prompts** or a prompt card to add text to your draft without sending it. **More ideas** rotates the cards without changing the draft. Use **Save → View in library → Quote in draft** to reuse a reply. Saved copies remain until you remove them from the library, even if you delete the chat. Clicking a project filters the sidebar; its **+** starts a chat in that project. Choose **Kodelet** at the bottom to reach the original sidebar and settings.
 
 ### Give a conversation a named bot
 
@@ -163,7 +163,7 @@ Use the pencil beside **any** bot to update its role, portrait or instructions f
 
 Orbit stores custom bot templates, overrides and bookmarked replies per signed-in identity across projects in `web-plugins/data/orbit/kv.sqlite` under the daemon base path. Reload a second browser to see changes. The service rejects stale writes instead of overwriting a newer edit. **Bots → Copy local bots to this server** appears if older browser-only templates on this origin can be imported. This optional copy skips existing saved names and leaves the old local copy untouched.
 
-Choose **Restore defaults** to undo changes to a built-in bot. Built-in names are fixed. Use **Bots → Create a bot** for a personal template you can also rename or remove.
+Choose **Restore defaults** to undo changes to a built-in bot. Built-in names are fixed. Use **Bots → Create a bot** for a personal template you can also rename or remove. Pick any of the 16 avatars independently of the bot’s name, role and instructions. The [portrait catalogue](orbit/portraits.json) lists the tiles in reading order; its keys are stable identifiers shared by the UI and service, including the four original IDs.
 
 The daemon appends the instructions as user preferences in the system prompt, not as a chat message. Orbit reads the name, role and portrait from metadata rather than guessing from the user's text. Bots use the conversation's model, tools and project access. They are not separate accounts or permission boundaries.
 

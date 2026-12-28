@@ -1,3 +1,11 @@
+// The build inlines the artwork and stylesheet in one browser module.
+import citadel from './citadel.webp';
+import portraits from './portraits.webp';
+import faces from './portraits.json';
+import css from './orbit.css';
+
+const stylesheet = `${css}\n.orbit-face { background-image: url(${portraits}) }`;
+
 // Orbit's private service owns the templates and explicitly bookmarked replies.
 export default async function activate({ React, replace, service }) {
   if (!service) throw new Error('Orbit requires its companion service.');
@@ -29,103 +37,18 @@ export default async function activate({ React, replace, service }) {
     );
   }
 
-  // Small, original SVG portraits; no external images or user-supplied markup.
+  // The portrait sheet reads left to right. The first four IDs predate it and
+  // remain valid in personal templates and immutable conversation snapshots.
+  const faceIds = Object.keys(faces);
   function avatar({ face }) {
-    const { tint } = faces[face];
-    const ink = '#211c32';
-    const path = (d, fill = 'none', stroke = 'none', strokeWidth = 3) =>
-      h('path', { d, fill, stroke, strokeWidth });
-    const dot = (cx, cy, r, fill) => h('circle', { cx, cy, r, fill });
-    const rect = (x, y, width, height, rx, fill) => h('rect', { x, y, width, height, rx, fill });
-    const svg = (...children) =>
-      h(
-        'svg',
-        {
-          viewBox: '0 0 100 100',
-          className: 'orbit-face',
-          'aria-hidden': true,
-          strokeLinecap: 'round',
-          strokeLinejoin: 'round',
-          style: { '--tint': tint },
-        },
-        ...children
-      );
-    if (face === 'cat')
-      return svg(
-        path(
-          'M13 42Q10 7 17 8L39 22Q50 19 61 22L83 8Q90 7 87 42C105 93 -5 93 13 42Z',
-          '#ffae62',
-          ink,
-          3
-        ),
-        path('M18 35L18 16L32 26M82 35L82 16L68 26', '#ec7560'),
-        path(
-          'M34 24L39 34L42 22M47 22L50 36L54 22M59 22L61 34L67 24M13 45L25 50L12 51M87 45L75 50L88 51',
-          '#d57138'
-        ),
-        path('M17 64Q31 64 44 54Q50 49 56 54Q69 64 83 64C74 83 26 83 17 64', '#fff3d2'),
-        dot(32, 47, 4.2, ink),
-        dot(68, 47, 4.2, ink),
-        dot(24, 56, 4, '#fa8273'),
-        dot(76, 56, 4, '#fa8273'),
-        path('M46 53L50 57L54 53Z', ink, ink, 2),
-        path('M41 59Q46 64 50 57Q54 64 59 59', 'none', ink, 2.5),
-        path('M24 74Q50 85 76 74L65 95L51 88L37 95Z', '#d65244', ink, 2),
-        dot(51, 85, 5, '#ffda71')
-      );
-    if (face === 'robot')
-      return svg(
-        path('M50 25V12', 'none', ink, 4),
-        dot(50, 11, 7, ink),
-        dot(50, 11, 5, '#ffca64'),
-        rect(4, 39, 92, 27, 9, ink),
-        rect(6, 41, 88, 20, 7, '#4bb0a3'),
-        rect(28, 69, 44, 29, 13, ink),
-        rect(31, 70, 38, 28, 12, '#51b5a6'),
-        rect(41, 83, 18, 6, 2, '#3e746c'),
-        rect(12, 19, 76, 61, 21, ink),
-        rect(15, 22, 70, 55, 18, tint),
-        rect(21, 29, 58, 39, 14, '#11333b'),
-        path('M22 31Q26 25 39 25', 'none', '#eaffef', 3),
-        rect(31, 39, 7, 15, 4, '#98fceb'),
-        rect(62, 39, 7, 15, 4, '#98fceb'),
-        path('M45 55L48 58H52L55 55', 'none', '#98fceb', 3),
-        dot(74, 71, 2.3, '#216f6a')
-      );
-    if (face === 'astro')
-      return svg(
-        rect(22, 68, 56, 38, 20, ink),
-        rect(25, 71, 50, 36, 18, '#aba0f2'),
-        rect(37, 81, 26, 18, 6, '#625592'),
-        dot(44, 88, 3, '#b5ffdb'),
-        dot(50, 44, 39, ink),
-        dot(50, 44, 36, '#e4dbff'),
-        dot(50, 47, 34, tint),
-        rect(6, 34, 88, 27, 10, ink),
-        rect(8, 37, 84, 21, 7, '#8e78eb'),
-        rect(16, 21, 68, 51, 24, ink),
-        rect(19, 24, 62, 45, 21, '#312a61'),
-        path('M22 44C28 19 69 19 77 40Q51 29 22 44', '#514797'),
-        path('M28 36Q33 30 42 30', 'none', '#b5adff', 3),
-        rect(33, 43, 6, 11, 3, '#fff5d9'),
-        rect(61, 43, 6, 11, 3, '#fff5d9'),
-        path('M46 55Q50 59 54 55', 'none', '#f6e1ff', 2.5),
-        path('M76 9L79 19L89 22L79 25L76 35L73 25L63 22L73 19Z', '#ffdd92', '#fff0ce', 1)
-      );
-    return svg(
-      path(
-        'M50 3L61 16L78 12L80 30L96 36L88 52L96 68L79 74L76 91L59 87L49 98L39 86L22 90L20 73L4 67L12 50L4 35L20 29L23 12L39 16Z',
-        '#ff8b58',
-        ink
-      ),
-      dot(50, 51, 32, '#fdac46'),
-      dot(50, 48, 30, tint),
-      dot(36, 46, 3.7, ink),
-      dot(64, 46, 3.7, ink),
-      dot(29, 55, 5, '#f79867'),
-      dot(71, 55, 5, '#f79867'),
-      path('M43 54Q50 64 57 54', 'none', ink, 3)
-    );
+    const index = faceIds.indexOf(face);
+    return h('span', {
+      className: 'orbit-face',
+      'aria-hidden': true,
+      style: {
+        backgroundPosition: `${((index % 4) * 100) / 3}% ${(Math.floor(index / 4) * 100) / 3}%`,
+      },
+    });
   }
 
   // These slots are siblings. Keep draft selection and navigation in memory,
@@ -192,6 +115,25 @@ export default async function activate({ React, replace, service }) {
     );
   }
 
+  function crest() {
+    // Three lancets and a suspended diamond echo the citadel in the panorama.
+    return h(
+      'svg',
+      {
+        viewBox: '0 0 40 48',
+        width: 34,
+        height: 42,
+        fill: 'none',
+        stroke: 'currentColor',
+        strokeWidth: 1.5,
+        'aria-hidden': true,
+      },
+      h('path', { d: 'M20 2 31 16V33L20 45 9 33V16Z M9 20 3 14V31L13 41 M31 20 37 14V31L27 41' }),
+      h('path', { d: 'M20 8V39M14 29V19L20 11 26 19V29L20 36Z' }),
+      h('path', { d: 'M20 15 25 24 20 32 15 24Z', fill: 'currentColor' })
+    );
+  }
+
   function Sidebar({ data, actions, BuiltIn }) {
     const [native, setNative] = useState(false);
     const [filter, setFilter] = useState(null);
@@ -230,22 +172,9 @@ export default async function activate({ React, replace, service }) {
       h(
         'header',
         null,
-        h(
-          'svg',
-          { width: 32, height: 32, viewBox: '0 0 32 32', fill: 'none', 'aria-hidden': true },
-          h('circle', { cx: 16, cy: 16, r: 10.6, stroke: 'currentColor', strokeWidth: 2.3 }),
-          h('ellipse', {
-            cx: 16,
-            cy: 16,
-            rx: 16.7,
-            ry: 4.7,
-            transform: 'rotate(-35 16 16)',
-            stroke: 'currentColor',
-            strokeWidth: 1.65,
-          }),
-          h('circle', { cx: 25.4, cy: 4.25, r: 2.4, fill: '#ffb97b' })
-        ),
-        'Orbit',
+        crest(),
+        h('span', null, 'Orbit'),
+        h('small', null, 'by Kodelet'),
         button('Collapse sidebar', actions.hide, icon('collapse', 19), { className: 'orbit-icon' })
       ),
       button(
@@ -254,7 +183,7 @@ export default async function activate({ React, replace, service }) {
           setFilter(null);
           actions.newChat();
         },
-        h(Fragment, null, icon('edit'), 'New chat', icon('plus', 17)),
+        h(Fragment, null, icon('plus', 19), 'New chat'),
         { className: 'orbit-row orbit-new' }
       ),
       button(
@@ -300,13 +229,12 @@ export default async function activate({ React, replace, service }) {
           'Projects',
           button('New project', actions.newProject, icon('plus', 16), { className: 'orbit-icon' })
         ),
-        data.projects.map((p, i) =>
+        data.projects.map((p) =>
           h(
             'div',
             {
               className: 'orbit-project',
               key: p.id,
-              style: { '--tint': ['#c0a8ff', '#8cbfff', '#f2b48d', '#8ed6bb'][i % 4] },
             },
             button(
               `Filter by ${p.name}`,
@@ -521,20 +449,14 @@ export default async function activate({ React, replace, service }) {
               query ? 'No matches. Try another word.' : 'Use Save under a reply to keep it here.'
             ),
           prompts
-            ? items.map(([name, symbol, text, color]) =>
+            ? items.map(([name, symbol, text]) =>
                 button(
                   `Insert ${name}`,
                   () => insert(text),
                   h(
                     Fragment,
                     null,
-                    h(
-                      'strong',
-                      null,
-                      h('span', { style: { color } }, icon(symbol)),
-                      name,
-                      icon('insert', 16)
-                    ),
+                    h('strong', null, icon(symbol), name, icon('insert', 16)),
                     h('span', null, text)
                   ),
                   { key: name, className: 'orbit-prompt' }
@@ -600,7 +522,7 @@ export default async function activate({ React, replace, service }) {
         h(
           'p',
           null,
-          'Use the pencil to edit a bot for future chats. Click its large portrait to tailor just this chat.'
+          'Use the pencil to edit a bot for future chats. Select its portrait in the banner to tailor just this chat.'
         ),
         h(
           'div',
@@ -728,8 +650,14 @@ export default async function activate({ React, replace, service }) {
           },
           h(
             'div',
-            { className: 'orbit-portraits', role: 'group', 'aria-label': 'Portrait' },
-            Object.entries(faces).map(([face, { label }]) =>
+            { className: 'orbit-portrait-label' },
+            'Avatar',
+            h('span', null, faces[bot.face])
+          ),
+          h(
+            'div',
+            { className: 'orbit-portraits', role: 'group', 'aria-label': 'Avatar' },
+            Object.entries(faces).map(([face, label]) =>
               button(label, () => change('face', face), avatar({ face }), {
                 disabled: saving,
                 key: face,
@@ -817,7 +745,7 @@ export default async function activate({ React, replace, service }) {
     return h(
       Fragment,
       null,
-      h('style', null, css),
+      h('style', null, stylesheet),
       h(BuiltIn),
       h(
         'div',
@@ -872,49 +800,86 @@ export default async function activate({ React, replace, service }) {
                 ? h(BotEditor, { edit: page.edit, current: page.current, newChat })
                 : page && h(Library, { page, clips, insert })
       ),
-      newChat &&
-        h(
-          Fragment,
-          null,
-          h(
-            'div',
-            { className: 'orbit-hero' },
-            bot
-              ? h(
-                  'div',
-                  { className: 'orbit-portrait', style: { '--tint': faces[bot.face].tint } },
-                  button(`Edit ${bot.name} for this chat`, editCurrent, avatar(bot), {
-                    className: 'orbit-edit-portrait',
-                    'aria-haspopup': 'dialog',
-                  })
-                )
-              : h(Eclipse),
-            h('h1', null, bot ? `Chat with ${bot.name}` : 'What’s on your mind?'),
-            bot && h('p', null, bot.role)
-          ),
-          h(
-            'div',
-            { className: 'orbit-starters' },
-            (bot ? bot.starters || personalStarters : starters.slice(0, 5)).map(
-              ([name, symbol, text, color]) =>
-                button(
-                  name,
-                  () => insert(text),
-                  h(Fragment, null, h('span', { style: { color } }, icon(symbol, 16)), name),
-                  { key: name, title: text }
-                )
-            )
-          )
-        )
+      newChat && h(Welcome, { bot, editCurrent, insert })
     );
   }
 
-  function Eclipse() {
-    const ref = useRef(null);
-    useEffect(() => {
-      paintSky(ref.current);
-    }, []);
-    return h('canvas', { ref, width: 1400, height: 420, 'aria-hidden': true });
+  function Welcome({ bot, editCurrent, insert }) {
+    const [offset, setOffset] = useState(0);
+    const ideas = bot ? bot.starters || personalStarters : starters;
+    const visible = bot ? ideas : [0, 1, 2].map((i) => ideas[(offset + i) % ideas.length]);
+    const [date] = useState(() =>
+      new Date().toLocaleDateString('en', { weekday: 'long', month: 'long', day: 'numeric' })
+    );
+    return h(
+      Fragment,
+      null,
+      h(
+        'div',
+        { className: 'orbit-hero' },
+        h('img', { src: citadel, alt: '', draggable: false }),
+        bot
+          ? button(
+              `Edit ${bot.name} for this chat`,
+              editCurrent,
+              h(
+                Fragment,
+                null,
+                h('span', { className: 'orbit-portrait' }, avatar(bot), icon('pen', 14)),
+                h(
+                  'span',
+                  { className: 'orbit-intro' },
+                  h('strong', null, bot.name),
+                  h('span', null, bot.role)
+                )
+              ),
+              { className: 'orbit-edit-portrait', 'aria-haspopup': 'dialog' }
+            )
+          : h(
+              'div',
+              { className: 'orbit-greeting' },
+              h('p', null, icon('calendar', 16), date),
+              h('h1', null, 'Command deck')
+            )
+      ),
+      h(
+        'section',
+        { className: 'orbit-starters', 'aria-label': 'Prompt ideas' },
+        h(
+          'header',
+          null,
+          h('h2', null, 'Prompt ideas'),
+          bot
+            ? button(
+                'Browse prompts',
+                () => open('prompts'),
+                h(Fragment, null, 'Browse prompts', icon('arrow', 16))
+              )
+            : button(
+                'More ideas',
+                () => setOffset((i) => (i + 3) % ideas.length),
+                h(Fragment, null, icon('cycle', 16), 'More ideas')
+              )
+        ),
+        h(
+          'div',
+          { 'aria-live': 'polite' },
+          visible.map(([name, symbol, text]) =>
+            button(
+              name,
+              () => insert(text),
+              h(
+                Fragment,
+                null,
+                h('strong', null, icon(symbol, 19), name, icon('insert', 16)),
+                h('span', null, text)
+              ),
+              { key: name, title: text, 'aria-description': text }
+            )
+          )
+        )
+      )
+    );
   }
 
   replace('sidebar', Sidebar);
@@ -922,12 +887,6 @@ export default async function activate({ React, replace, service }) {
   replace('message.footer', MessageActions);
 }
 
-const faces = {
-  astro: { label: 'Astronaut', tint: '#c2adff' },
-  robot: { label: 'Robot', tint: '#93e8d5' },
-  cat: { label: 'Cat', tint: '#ffc386' },
-  sun: { label: 'Sun', tint: '#ffe380' },
-};
 const presets = [
   {
     name: 'Nova',
@@ -935,9 +894,9 @@ const presets = [
     face: 'astro',
     instructions: 'Explain with a vivid analogy, then ask me a question.',
     starters: [
-      ['Black holes', 'learn', 'What happens to time near a black hole?', faces.astro.tint],
-      ['Moonlight', 'bulb', 'Why can we see the Moon during the day?', faces.sun.tint],
-      ['Test me', 'book', 'Quiz me on the solar system, one question at a time.', faces.robot.tint],
+      ['Black holes', 'learn', 'What happens to time near a black hole?'],
+      ['Moonlight', 'bulb', 'Why can we see the Moon during the day?'],
+      ['Test me', 'book', 'Quiz me on the solar system, one question at a time.'],
     ],
   },
   {
@@ -946,9 +905,9 @@ const presets = [
     face: 'robot',
     instructions: 'Start with a tiny runnable example and point out an edge case.',
     starters: [
-      ['Build', 'code', 'Show me a CSS-only loading spinner.', faces.robot.tint],
-      ['Debug', 'search', 'Why does 0.1 + 0.2 differ from 0.3 in JavaScript?', faces.cat.tint],
-      ['Teach me', 'learn', 'Show how a Go channel works.', faces.astro.tint],
+      ['Build', 'code', 'Show me a CSS-only loading spinner.'],
+      ['Debug', 'search', 'Why does 0.1 + 0.2 differ from 0.3 in JavaScript?'],
+      ['Teach me', 'learn', 'Show how a Go channel works.'],
     ],
   },
   {
@@ -957,25 +916,15 @@ const presets = [
     face: 'cat',
     instructions: 'Think like a local. Suggest a walk and a snack, and flag what to verify.',
     starters: [
-      ['Kyoto', 'map', 'Plan a slow morning near the Kamo River.', faces.cat.tint],
-      ['London', 'map', 'Where could I walk from London Bridge on a Sunday?', faces.robot.tint],
-      ['Surprise me', 'bulb', 'Pick a seaside town for a day trip from Tokyo.', faces.astro.tint],
+      ['Kyoto', 'map', 'Plan a slow morning near the Kamo River.'],
+      ['London', 'map', 'Where could I walk from London Bridge on a Sunday?'],
+      ['Surprise me', 'bulb', 'Pick a seaside town for a day trip from Tokyo.'],
     ],
   },
 ];
 const personalStarters = [
-  [
-    'Say hello',
-    'book',
-    'Introduce yourself and suggest two things we could do together.',
-    faces.astro.tint,
-  ],
-  [
-    'Get started',
-    'bulb',
-    'Ask me one question about my goal to help us get started.',
-    faces.sun.tint,
-  ],
+  ['Say hello', 'book', 'Introduce yourself and suggest two things we could do together.'],
+  ['Get started', 'bulb', 'Ask me one question about my goal to help us get started.'],
 ];
 
 // Read-only import from earlier versions of Orbit.
@@ -1050,55 +999,46 @@ const starters = [
     'Brainstorm',
     'bulb',
     'Suggest five unexpected ideas for a weekend project inspired by the night sky.',
-    '#f0c186',
   ],
   [
     'Write',
     'pen',
     'Write a short opening scene set on a night train. Let the sounds tell the story.',
-    '#e4abcc',
   ],
   [
     'Code',
     'code',
     'Build a tiny interactive star map in one HTML file. Explain how to change its colours.',
-    '#9dc9ff',
   ],
   [
     'Learn',
     'learn',
     'Explain why the Moon always shows us the same face. Use an everyday analogy.',
-    '#bda7ff',
   ],
-  [
-    'Plan',
-    'map',
-    'Plan a quiet day in Kyoto by bike, with three stops and a break for lunch.',
-    '#88d7bd',
-  ],
+  ['Plan', 'map', 'Plan a quiet day in Kyoto by bike, with three stops and a break for lunch.'],
   [
     'Compare',
     'grid',
     'Compare two approaches to my problem, including the main trade-off and when to pick each one.',
-    '#a0cefb',
   ],
   [
     'Review',
     'search',
     'Review my draft for clarity. Suggest three concrete edits and explain why they help.',
-    '#efa77c',
   ],
   [
     'Summarize',
     'book',
     'Summarize this conversation in three points. Separate decisions from open questions.',
-    '#93daca',
   ],
 ];
 
 const paths = {
-  bots: 'M12 3v3M7 6h10q3 0 3 3v8q0 3-3 3H7q-3 0-3-3V9q0-3 3-3ZM9 11v3m6-3v3M2 11v4m20-4v4',
-  edit: 'M12 4H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-7 M17 3a2.8 2.8 0 0 1 4 4L11 17l-5 1 1-5z',
+  bots: 'M12 2 19 9 12 16 5 9ZM3 9v8l9 5 9-5V9M12 16v6',
+  calendar:
+    'M5 5h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V7q0-2 2-2M7 3v4m10-4v4M3 10h18M7 14h2m3 0h2m-7 3h2',
+  arrow: 'M4 12h16m-7-7 7 7-7 7',
+  cycle: 'M20 10a8 8 0 0 0-14-3L4 10m0-6v6h6m-6 4a8 8 0 0 0 14 3l2-3m0 6v-6h-6',
   plus: 'M5 12h14M12 5v14',
   close: 'M6 6l12 12M6 18 18 6',
   back: 'M20 12H4m7-7-7 7 7 7',
@@ -1120,355 +1060,3 @@ const paths = {
   insert: 'M18 5v10H5m5-5-5 5 5 5',
   trash: 'M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7',
 };
-
-// Original illustration at 2×. Draw once, not on every draft update or animation frame.
-function paintSky(canvas) {
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return;
-  let seed = 177;
-  const random = () => {
-    seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
-    return seed / 4294967296;
-  };
-  ctx.setTransform(2, 0, 0, 2, 700, 215);
-  ctx.clearRect(-350, -110, 700, 220);
-  const tau = Math.PI * 2;
-  function disc(x, y, r, fill) {
-    ctx.fillStyle = fill;
-    ctx.beginPath();
-    ctx.arc(x, y, r, 0, tau);
-    ctx.fill();
-  }
-  function glow(x, y, r, color, strength) {
-    const gradient = ctx.createRadialGradient(x, y, 0, x, y, r);
-    for (const [distance, opacity] of [
-      [0, 1],
-      [0.22, 0.46],
-      [0.55, 0.12],
-      [1, 0],
-    ]) {
-      gradient.addColorStop(distance, `rgba(${color},${opacity * strength})`);
-    }
-    disc(x, y, r, gradient);
-  }
-  ctx.save();
-  ctx.scale(1.6, 0.68);
-  glow(-36, 0, 183, '73,96,179', 0.29);
-  glow(50, -20, 128, '204,129,75', 0.24);
-  ctx.restore();
-  for (let i = 0; i < 780; i++) {
-    const x = (random() - 0.5) * 670;
-    const y = (random() - 0.5) * 208;
-    ctx.globalAlpha = random() * Math.max(0, 1 - (x / 340) ** 2 - (y / 108) ** 2);
-    disc(x, y, 0.18 + random() ** 5 * 0.9, '#e6edf9');
-  }
-  ctx.globalAlpha = 1;
-  for (const [x, y, size] of [
-    [-188, -17, 3.1],
-    [164, 14, 2.1],
-    [74, -77, 2],
-    [-119, -51, 1.4],
-  ]) {
-    glow(x, y, size * 4, '184,209,255', 0.4);
-    ctx.fillStyle = '#fff';
-    ctx.fillRect(x - 0.25, y - size, 0.5, size * 2);
-    ctx.fillRect(x - size, y - 0.25, size * 2, 0.5);
-  }
-  // Draw the far half of the rings first; only the near half passes over the planet.
-  function rings(start) {
-    ctx.save();
-    ctx.rotate(-0.325);
-    for (const [r, alpha] of [
-      [180, 0.24],
-      [151, 0.48],
-      [145, 0.15],
-      [120, 0.3],
-      [106, 0.13],
-    ]) {
-      ctx.beginPath();
-      ctx.ellipse(0, 0, r, r * 0.19, 0, start, start + Math.PI);
-      ctx.strokeStyle = `rgba(255,240,223,${alpha})`;
-      ctx.lineWidth = 0.65;
-      ctx.stroke();
-    }
-    for (let i = 0; i < 7700; i++) {
-      const radius = 129 + (random() - 0.5) * (random() < 0.83 ? 17 : 65);
-      const t = start + Math.PI * random();
-      const x = Math.cos(t) * radius;
-      const y = Math.sin(t) * radius * 0.19 + (random() - 0.5) ** 3 * 24;
-      ctx.globalAlpha = random() * 0.77;
-      ctx.fillStyle = x < -36 ? '#bdd9ff' : '#ffddb7';
-      ctx.fillRect(x, y, 0.25 + random() * 0.77, 0.6);
-    }
-    ctx.restore();
-  }
-  rings(Math.PI);
-  glow(-42, 22, 84, '106,151,255', 0.7);
-  glow(43, -35, 85, '255,154,80', 0.9);
-  const rim = ctx.createLinearGradient(-52, 35, 44, -42);
-  ['#b7d8ff', '#243049', '#0c0d10', '#7c574e', '#fff4cf'].forEach((c, i) => {
-    rim.addColorStop(i / 4, c);
-  });
-  disc(0, 0, 63, rim);
-  const planet = ctx.createRadialGradient(-12, 13, 18, -10, 10, 80);
-  ['#070709', '#0b0c11', '#141620', '#26222a', '#533930', '#f6a06b', '#fff9da'].forEach((c, i) => {
-    planet.addColorStop([0, 0.46, 0.72, 0.84, 0.92, 0.98, 1][i], c);
-  });
-  disc(-0.45, 0.6, 62.3, planet);
-  ctx.save();
-  ctx.clip();
-  glow(-54, 44, 53, '78,109,176', 0.36);
-  ctx.globalAlpha = 0.075;
-  for (let i = 0; i < 16000; i++) {
-    ctx.fillStyle = i % 2 ? '#efe4d4' : '#000';
-    ctx.fillRect(random() * 128 - 64, random() * 128 - 64, 0.5, 0.5);
-  }
-  ctx.restore();
-  rings(0);
-  glow(46, -43, 34, '255,180,110', 0.85);
-  glow(46, -43, 10, '255,247,208', 1);
-  glow(-169.2, 57.5, 10, '177,209,255', 0.5);
-  disc(-169.2, 57.5, 2.2, '#ebf4ff');
-}
-
-// The slots expose behaviour; the rest is a removable skin over the host's layout.
-const css = `
-  body {
-    color-scheme: dark;
-    --orbit-font: -apple-system, BlinkMacSystemFont, 'Helvetica Neue', 'Segoe UI', sans-serif;
-    --font-heading: var(--orbit-font); --font-body: var(--orbit-font);
-    --kodelet-dark-rgb: 241 241 243; --kodelet-light-rgb: 10 10 12;
-    --kodelet-mid-gray-rgb: 68 68 74; --kodelet-light-gray-rgb: 46 46 50;
-    --kodelet-dark: #f1f1f3; --kodelet-light: #0a0a0c; --kodelet-mid-gray: #44444a;
-    --kodelet-light-gray: #2e2e32; --kodelet-muted: #a3a3ad; --kodelet-surface: #141416;
-    --kodelet-elevated: #222226; --kodelet-panel: #19191d; --kodelet-on-accent: #101013;
-    --kodelet-link: #a9c9ff; --kodelet-success: #88dbb5; --kodelet-error: #ff9b90;
-    --kodelet-syntax-type: #d3b7ff; --kodelet-syntax-number: #ffd19c; --kodelet-syntax-string: #95d7b5;
-    --sidebar-surface-ink: var(--kodelet-dark); --sidebar-surface-opaque: #151517;
-    --sidebar-surface-muted: var(--kodelet-muted); --sidebar-stroke-strong: #ffffff17;
-    --tui-surface: #ffffff17; --color-base-100: #171719; --color-base-200: #202024; --color-base-content: #eee;
-    background: var(--kodelet-light); color: var(--kodelet-dark); font-family: var(--orbit-font);
-  }
-  body::before { display: none }
-  :is(.orbit-nav,.orbit-tools,.orbit-shelf,.orbit-starters,.orbit-message,.orbit-native) button {
-    transition: color .15s, background-color .15s, border-color .15s; letter-spacing: normal; transform: none;
-  }
-  :is(.orbit-nav,.orbit-tools,.orbit-shelf,.orbit-starters,.orbit-message,.orbit-native) button:focus-visible {
-    outline: 2px solid #b8d7ff; outline-offset: -2px;
-  }
-  :is(.orbit-nav,.orbit-shelf,.orbit-starters,.orbit-tools,.orbit-message) svg { flex: none }
-  .orbit-icon { display: grid; place-items: center; color: #9e9ea6; border-radius: 9px; width: 32px; height: 32px; flex: none }
-  .orbit-icon:hover { color: #fff; background: #ffffff0c }
-  .orbit-nav { height: 100%; background: #131315; border-right: 1px solid #ffffff0d; display: flex; flex-direction: column;
-    padding: calc(18px + env(safe-area-inset-top)) 16px 0; font: 14px/1.4 var(--orbit-font) }
-  .orbit-nav header { display: flex; align-items: center; font-size: 22px; font-weight: 610; letter-spacing: -1px; gap: 9px; padding: 2px 5px 25px 8px }
-  .orbit-nav header button, .orbit-nav h2 button, .orbit-row kbd, .orbit-row small, .orbit-new svg:last-child, .orbit-account > svg { margin-left: auto }
-  .orbit-row, .orbit-account, .orbit-native > button { display: flex; align-items: center; gap: 12px; color: #dddde2; font-weight: 450; padding: 0 13px; border-radius: 12px; width: 100%; min-height: 42px; text-align: left }
-  .orbit-row kbd, .orbit-row small { color: #92929b; font: 12px var(--orbit-font) }
-  .orbit-row:is(:hover,[aria-pressed=true],[aria-current]), .orbit-account:hover, .orbit-native > button:hover { color: white; background: #ffffff0d }
-  .orbit-new { background: #efeff1; color: #161619; font-weight: 550; margin-bottom: 10px; min-height: 43px; border-radius: 14px }
-  .orbit-new:hover { background: white; color: #050507 }
-  .orbit-nav-scroll { flex: 1; overflow: auto; padding-bottom: 18px; scrollbar-width: thin; scrollbar-color: #353539 transparent }
-  .orbit-nav h2 { display: flex; align-items: center; margin: 20px 4px 4px 13px; min-height: 32px; color: #909099; font-size: 12.5px; font-weight: 510; letter-spacing: .01em }
-  .orbit-nav-scroll p { margin-left: 13px; color: #94949e; font-size: 13px }
-  .orbit-project { display: flex; align-items: center; gap: 3px; padding-right: 4px }
-  .orbit-project .orbit-row { min-width: 0; min-height: 38px }
-  .orbit-project .orbit-row svg { color: var(--tint) }
-  .orbit-project .orbit-icon { color: #8c8c96 }
-  .orbit-face { width: 33px; height: 33px; flex: none; border-radius: 50%; padding: 2px; background: color-mix(in srgb, var(--tint) 17%, #191920) }
-  .orbit-bot-row { display: flex; align-items: center; gap: 3px; padding-right: 4px }
-  .orbit-bot-row .orbit-row { min-height: 51px; min-width: 0; gap: 11px; padding: 5px 10px; font-size: 14px; font-weight: 550 }
-  .orbit-bot-row .orbit-row small { display: block; margin-top: 1px; overflow: hidden; text-overflow: ellipsis; color: #a3a3af; font-weight: 400 }
-  .orbit-bot-row .orbit-row > svg + span { flex: 1 }
-  .orbit-history .orbit-face { width: 21px; height: 21px; padding: 0 }
-  .orbit-history { min-height: 37px; font-size: 13.5px; font-weight: 400; color: #c4c4cc; gap: 9px }
-  .orbit-history span { flex: 1 }
-  .orbit-row span, .orbit-nav h2 span { white-space: nowrap; text-overflow: ellipsis; overflow: hidden }
-  .orbit-nav i { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #73d6a3; flex: none }
-  .orbit-account { padding: 10px; margin-top: 8px; margin-bottom: calc(12px + env(safe-area-inset-bottom)); flex: none }
-  .orbit-account small { display: flex; align-items: center; gap: 6px; margin-top: 2px; font-size: 12px; color: #a0a0ab }
-  .orbit-account > svg { color: #b9b9c3 }
-  .orbit-avatar { display: grid; place-items: center; background: #28282c; border-radius: 50%; color: #e1e1e6; width: 36px; height: 36px; border: 1px solid #ffffff0d }
-  .orbit-native { display: flex; flex-direction: column; height: 100%; background: #151517 }
-  .orbit-native > div { flex: 1; min-height: 0 }
-  .orbit-native > button { justify-content: center; font-size: 14px; margin-top: env(safe-area-inset-top) }
-  .chat-tabs-header { border: 0; font: 13px var(--orbit-font); color: var(--kodelet-muted) }
-  .chat-tabs-header :is(.chat-tab,.chat-tabs-switcher) { border-radius: 11px; border-color: transparent }
-  .chat-tabs-header .chat-tab-select { font-size: 13px }
-  .chat-tabs-header .chat-tab.is-draft .chat-tab-title { font-style: normal }
-  .workspace-tools-shell:not(.is-open) { border: 0; background: var(--kodelet-light) }
-  .workspace-tools-rail button { border-radius: 12px }
-  .workspace-tools-rail button:hover { background: #ffffff0d }
-  :is(.new-chat-context-dialog,.conversation-search-dialog,.ui-input-dialog,.provider-settings-dialog) {
-    --font-mono: var(--orbit-font); border-radius: 20px; box-shadow: 0 18px 60px #0006;
-  }
-  .new-chat-context-dialog :is(.new-chat-field-control,.new-chat-directory-shell,.new-chat-primary-button,.new-chat-secondary-button,.new-chat-select-menu) { border-radius: 11px; font-size: 14px }
-  .new-chat-context-dialog .new-chat-field-label { font-size: 13px }
-  @media (min-width: 1181px) {
-    .chat-tabs-header { padding: 10px 16px; min-height: 58px }
-    .workspace-tools-rail { padding-top: 12px }
-  }
-
-  /* Leave the real editor, keyboard shortcuts, model picker, attachment, stop and send actions in place. */
-  .composer-dock > div, .chat-main-scroll > .max-w-5xl { max-width: 846px; container-type: inline-size }
-  .composer-dock .composer-surface { position: relative; border-radius: 25px; border: 1px solid #39393f; padding: 11px 13px 12px; background: #1c1c20; box-shadow: 0 6px 24px #0002 }
-  .composer-dock .composer-surface:focus-within { border-color: #56565e }
-  .composer-dock .composer-control-grid { grid-template-columns: auto auto minmax(0,1fr) auto; gap: 2px 6px; align-items: center }
-  .composer-dock .composer-control-grid .composer-editor { grid-column: 1/-1; grid-row: 1; min-height: 60px; padding: 8px 10px; font: 16px/1.55 var(--orbit-font) }
-  .composer-editor::placeholder { color: #a6a6af }
-  .composer-dock .composer-control-grid :is(.composer-leading-actions, .composer-context-cluster, .composer-status-actions, .orbit-tools) { grid-row: 2; align-self: center; min-height: 0; padding: 0; margin: 0 }
-  .composer-dock .composer-control-grid .composer-leading-actions { grid-column: 1 }
-  .composer-dock .composer-control-grid .orbit-tools { grid-column: 2 }
-  .composer-dock .composer-control-grid .composer-context-cluster { grid-column: 3; justify-self: stretch; max-width: 100%; justify-content: flex-end }
-  .composer-dock .composer-control-grid .composer-status-actions { grid-column: 4 }
-  .composer-dock .composer-footer-divider { display: none }
-  .composer-dock .composer-icon-button, .composer-dock .composer-action-icon-button, .orbit-tools > button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; width: 37px; height: 37px; border-radius: 50%; color: #dedee4 }
-  .composer-dock .composer-attachment-icon { width: 19px; height: 19px }
-  .orbit-tools { display: flex; align-items: center; gap: 6px }
-  .orbit-tools .orbit-face { width: 23px; height: 23px; padding: 0 }
-  .orbit-tools .orbit-bot-toggle span { max-width: 98px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-  .composer-dock .composer-icon-button, .orbit-tools > button { border: 1px solid #ffffff20 }
-  .orbit-tools > button { width: auto; border-radius: 22px; padding: 0 13px; font: 13px var(--orbit-font) }
-  .orbit-tools > button:hover, .composer-dock .composer-icon-button:hover:not(:disabled) { background: #ffffff0e; color: #fff }
-  .composer-dock .composer-action-icon-button-submit { background: #f1f1f3; color: #101012 }
-  .composer-dock .composer-action-icon-button-submit:disabled { background: #6c6c75; color: #111; opacity: .85 }
-  .composer-dock .composer-action-submit-icon { width: 19px; height: 19px }
-  .composer-dock .composer-inline-context { min-height: 32px }
-  .composer-dock .composer-inline-context-value { font: 13px var(--orbit-font); color: #c6c6ce }
-  .composer-dock .composer-quick-pick { min-height: 36px; gap: 7px; margin-right: 5px }
-  .composer-dock .composer-quick-pick-settings { width: 26px }
-  .composer-dock .composer-select-menu { border-radius: 13px; box-shadow: 0 12px 40px #0007 }
-  .composer-dock .composer-select-option { font: 13px var(--orbit-font) }
-  .orbit-hero, .orbit-starters { display: none }
-  .chat-main-panel:has(.orbit-hero):has(.chat-empty-state) {
-    --planet-h: clamp(125px, 22dvh, 210px);
-    --headline: clamp(26px, 4.7cqw, 40px);
-    background: radial-gradient(ellipse 60% 55% at 50% 38%, #11111777, transparent 83%), #0a0a0c;
-  }
-  .chat-main-panel:has(.orbit-hero) .chat-main-scroll:has(.chat-empty-state) { flex: none; height: 0; visibility: hidden }
-  .chat-main-panel:has(.chat-empty-state) .composer-dock:has(.orbit-hero) { flex: 1; overflow-y: auto; min-height: 0; position: relative; display: flex; align-items: safe center; padding: 0; background: none; backdrop-filter: none; scrollbar-width: thin }
-  .chat-main-panel:has(.chat-empty-state) .composer-dock:has(.orbit-hero) > div { padding-top: calc(var(--planet-h) + 98px); padding-bottom: max(24dvh, 116px); margin-block: auto }
-  .chat-main-panel:has(.chat-empty-state) .orbit-hero { position: absolute; inset: auto 0 calc(100% + 31px); display: flex; flex-direction: column; align-items: center; pointer-events: none; overflow: clip }
-  /* Notices and extension commands above the editor take precedence over the illustration. */
-  .chat-main-panel:has(.chat-empty-state) .composer-surface:not(:first-child) .orbit-hero { display: none }
-  .chat-main-panel:has(.chat-empty-state) .composer-dock:has(.orbit-hero) > div:has(.composer-surface:not(:first-child)) { padding-top: 24px }
-  .composer-surface:has(.orbit-bot-toggle .orbit-face) .composer-instructions { display: none }
-  .orbit-edit-portrait { pointer-events: auto; border-radius: 50%; cursor: pointer; transition: scale .2s }
-  .orbit-edit-portrait:hover { scale: 1.04 }
-  .orbit-edit-portrait:focus-visible { outline: 2px solid var(--tint); outline-offset: 4px }
-  .orbit-inspect { border-radius: 50%; cursor: pointer }
-  .orbit-profile { display: flex; align-items: center; gap: 14px; margin: 12px 0; font-size: 20px }
-  .orbit-profile .orbit-face { width: 68px; height: 68px }
-  .orbit-profile small { display: block; font-size: 14px; color: #abaaba }
-  .orbit-profile + div article { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; font-size: 15px }
-  .orbit-hero canvas { height: var(--planet-h); width: 100%; object-fit: contain; mask-image: linear-gradient(transparent, black 10% 90%, transparent) }
-  .orbit-hero h1 { margin-top: 7px; text-align: center; letter-spacing: -.045em; font-size: var(--headline); line-height: 1.2; font-weight: 500; color: #f2f2f4 }
-  .orbit-portrait { width: 100%; height: var(--planet-h); display: grid; place-items: center; position: relative; isolation: isolate;
-    background: radial-gradient(ellipse 38% 65%, color-mix(in srgb, var(--tint) 17%, transparent), transparent) }
-  .orbit-portrait::before, .orbit-portrait::after { content: ''; position: absolute; height: 37%; width: min(74%,330px); border: 1px solid color-mix(in srgb,var(--tint) 28%,transparent); border-radius: 50%; transform: rotate(-14deg); z-index: -1 }
-  .orbit-portrait::after { transform: rotate(14deg); width: min(64%,288px); opacity: .45 }
-  .orbit-portrait .orbit-face { width: calc(var(--planet-h) * .68); height: auto; padding: 5px; background: #1d1d27; border: 1px solid color-mix(in srgb,var(--tint) 42%,transparent); box-shadow: 0 0 44px color-mix(in srgb,var(--tint) 20%,transparent) }
-  .orbit-hero:has(.orbit-portrait) h1 { white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; font-size: min(34px,var(--headline)); padding-inline: 6px }
-  .orbit-hero p { color: #b6b6c3; text-align: center; font: 15px/1.45 var(--orbit-font); margin-top: 6px; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
-  .chat-main-panel:has(.chat-empty-state) .orbit-starters { position: absolute; inset: calc(100% + 22px) 0 auto; display: flex; justify-content: center; flex-wrap: wrap; gap: 9px }
-  .orbit-starters button { font: 13px var(--orbit-font); display: flex; align-items: center; gap: 8px; color: #d6d6df; border-radius: 99px; padding: 10px 16px; border: 1px solid #ffffff18; background: #ffffff04 }
-  .orbit-starters button:hover { background: #ffffff0b; border-color: #ffffff35; color: white }
-  @container (max-width: 610px) {
-    .orbit-tools { gap: 4px }
-    .orbit-tools > button { width: 37px; padding: 0 }
-    .orbit-tools > button span { display: none }
-    .orbit-starters button { padding: 10px 13px }
-    .composer-dock .composer-inline-context-value { font-size: 12px }
-    .composer-dock .composer-quick-pick { gap: 3px; margin: 0 }
-    .composer-dock .composer-surface { padding: 8px; border-radius: 21px }
-    .composer-dock .composer-control-grid { column-gap: 4px }
-  }
-  @container (max-width: 540px) {
-    .orbit-starters { max-width: 385px; margin-inline: auto }
-    .composer-dock .composer-control-grid:has(:is(.composer-leading-actions, .composer-status-actions) button + button) .composer-context-cluster { grid-row: 3; grid-column: 1 / -1; justify-content: center }
-  }
-  @container (max-width: 410px) {
-    .composer-dock .composer-control-grid:has(.orbit-bot-toggle) .composer-context-cluster { grid-row: 3; grid-column: 1 / -1; justify-content: center }
-  }
-  @container (350px < width <= 410px) {
-    .composer-control-grid:has(.orbit-bot-toggle):not(:has(.composer-leading-actions button + button)) .orbit-tools > button { width: auto; padding: 0 10px }
-    .composer-control-grid:has(.orbit-bot-toggle):not(:has(.composer-leading-actions button + button)) .orbit-tools > button span { display: inline-block; max-width: 64px }
-  }
-  @container (max-width: 350px) {
-    .composer-dock .composer-control-grid .composer-context-cluster { grid-row: 3; grid-column: 1 / -1; justify-content: center }
-    .composer-control-grid:not(:has(.composer-leading-actions button + button)) .orbit-tools > button:first-child { width: auto; padding: 0 12px }
-    .composer-control-grid:not(:has(.composer-leading-actions button + button)) .orbit-tools > button:first-child span { display: inline }
-  }
-  @media (max-width: 650px) {
-    .chat-main-panel:has(.orbit-hero):has(.chat-empty-state) { --planet-h: 141px; --headline: 28px }
-    .orbit-hero canvas { width: 139%; max-width: none }
-    .chat-main-panel:has(.chat-empty-state) .composer-dock:has(.orbit-hero) > div { padding-bottom: max(22dvh, 135px) }
-    .orbit-nav .orbit-row, .orbit-project .orbit-icon { min-height: 42px }
-  }
-  @media (max-height: 600px) {
-    .orbit-hero canvas, .orbit-portrait, .orbit-hero p { display: none }
-    .chat-main-panel:has(.chat-empty-state) .composer-dock:has(.orbit-hero) > div { padding-top: 74px; padding-bottom: 120px }
-  }
-  @media (max-height: 410px) {
-    .chat-main-panel:has(.chat-empty-state) :is(.orbit-starters,.orbit-hero) { display: none }
-    .chat-main-panel:has(.chat-empty-state) .composer-dock:has(.orbit-hero) > div { padding-block: 12px }
-  }
-
-  .chat-message-panel-user { width: fit-content; max-width: min(90%, 44rem); margin-left: auto; background: #222226; border: none; border-radius: 21px; padding: 12px 18px; position: relative }
-  .orbit-own-message { display: contents }
-  .chat-message-panel-user:has(.orbit-own-message) .chat-message-heading { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
-  .chat-message-panel-user .chat-message-actions { position: absolute; top: 100%; right: 0 }
-  .chat-message-panel-assistant .chat-message-role { color: #efeff2; font: 550 15px var(--orbit-font); display: flex; align-items: center; gap: 8px }
-  .chat-message-panel-assistant .chat-message-role span { font-size: 0; display: block; width: 20px; height: 20px; border: 1px solid #ede4db88; background: radial-gradient(circle at 25% 70%,#171824 16%,#272435 55%,#ffb37a 80%,#fff); border-radius: 50% }
-  .chat-message-panel .chat-prose, .chat-message-panel .chat-prose :is(h1,h2,h3,h4) { font-family: var(--orbit-font) }
-  .chat-message-panel .chat-prose, .chat-message-panel-user .whitespace-pre-wrap { font-size: 16px; line-height: 1.65; font-family: var(--orbit-font); color: #e3e3e7 }
-  .orbit-message { display: flex; align-items: center; gap: 8px; color: #aaaab3; font: 13px var(--orbit-font); margin-top: 10px }
-  .orbit-message .chat-message-actions { position: static; pointer-events: auto; margin: 0 }
-  .orbit-message .chat-message-actions button { opacity: 1; pointer-events: auto }
-  .orbit-message > button { display: flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 7px; border-radius: 9px }
-  .orbit-message > button:hover { color: white; background: #ffffff0a }
-  .orbit-message > button[aria-pressed=true] { color: #a9e6c0 }
-  .chat-message-panel-assistant:has(.orbit-byline) .chat-message-heading { display: none }
-  .chat-assistant-blocks > div:has(> .orbit-message .orbit-byline) { padding-top: 44px }
-  .orbit-byline { position: absolute; inset: 0 0 auto; display: flex; align-items: center; gap: 9px; color: #f0f0f4; font: 550 16px var(--orbit-font); overflow-wrap: anywhere }
-  .orbit-byline small { color: #9898a3; font: 12px var(--orbit-font); white-space: nowrap }
-  .orbit-byline span { white-space: nowrap; text-overflow: ellipsis; overflow: hidden }
-  .orbit-shelf { position: fixed; inset: 0 0 0 auto; margin: 0; padding: 0; width: min(430px,100%); max-width: none; height: 100dvh; max-height: 100%; background: #141416; color: #eeeef2; border: 0; border-left: 1px solid #ffffff17; box-shadow: -15px 0 80px #0004; font: 14px/1.45 var(--orbit-font) }
-  .orbit-shelf::backdrop { background: #04040791; backdrop-filter: blur(3px) }
-  .orbit-shelf > div { height: 100%; display: flex; flex-direction: column; padding: calc(23px + env(safe-area-inset-top)) 22px calc(18px + env(safe-area-inset-bottom)); gap: 16px }
-  .orbit-shelf header, .orbit-prompt strong, .orbit-shelf footer, .orbit-shelf label { display: flex; align-items: center; gap: 11px }
-  .orbit-shelf h2 { flex: 1; font-size: 21px; font-weight: 560; letter-spacing: -.5px }
-  .orbit-switch { display: flex; background: #09090c; padding: 4px; border-radius: 14px }
-  .orbit-switch button { flex: 1; padding: 8px; color: #aaaab6; border-radius: 11px }
-  .orbit-switch [aria-pressed=true] { color: #fafafe; background: #2a2a30; box-shadow: 0 1px 3px #0004 }
-  .orbit-shelf label { border: 1px solid #ffffff26; border-radius: 13px; padding: 11px 14px; color: #a8a8b4 }
-  .orbit-shelf label:focus-within { border-color: #98bbe9 }
-  .orbit-shelf input { flex: 1; min-width: 0; background: transparent; border: 0; outline: none; color: white; font: inherit }
-  .orbit-shelf-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #3a3a42 transparent }
-  .orbit-prompt, .orbit-shelf article { display: block; text-align: left; width: 100%; border-radius: 16px; padding: 16px; margin-bottom: 10px; background: #1d1d21; border: 1px solid #ffffff0e }
-  .orbit-prompt:hover { border-color: #ffffff2e; background: #242428 }
-  .orbit-prompt strong { margin-bottom: 7px; font-weight: 540; font-size: 15px }
-  .orbit-prompt strong > svg { margin-left: auto; color: #92929f }
-  .orbit-prompt > span, .orbit-shelf p { color: #bcbcc7; margin: 0; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere }
-  .orbit-shelf footer { margin-top: 10px; justify-content: space-between; color: #abceff }
-  .orbit-shelf small { color: #aaaab3; font-size: 12px; text-align: center }
-  .orbit-shelf .orbit-bot-row { margin-bottom: 8px; background: #1c1c20; border-radius: 16px; padding: 3px }
-  .orbit-shelf .orbit-bot-row .orbit-row { min-height: 68px; font-size: 16px; gap: 14px }
-  .orbit-shelf .orbit-bot-row small { text-align: left; font-size: 13px; margin-top: 3px }
-  .orbit-shelf .orbit-face { width: 46px; height: 46px }
-  .orbit-create { display: flex; align-items: center; justify-content: center; gap: 9px; width: 100%; min-height: 46px; border-radius: 14px; background: #ffffff0a; color: #e4e4ee; margin-top: 12px }
-  .orbit-create:hover { background: #ffffff14 }
-  .orbit-shelf .orbit-bot-form { padding: 3px; margin: -3px }
-  .orbit-portraits { display: flex; align-items: center; justify-content: space-evenly; margin: 7px 0 28px }
-  .orbit-portraits button { padding: 4px; border: 2px solid transparent; border-radius: 50% }
-  .orbit-portraits button[aria-pressed=true] { border-color: #fafafa }
-  .orbit-portraits .orbit-face { width: clamp(43px, 14vw, 66px); height: auto }
-  .orbit-bot-form label, .orbit-bot-form label:focus-within { display: block; padding: 0; margin: 0 0 19px; color: #cccdd6; font-size: 14px; border: none }
-  .orbit-bot-form :is(input,textarea) { display: block; width: 100%; padding: 12px 14px; margin-top: 7px; color: #f0f0f4; background: #1e1e22; border: 1px solid #ffffff22; border-radius: 13px; font: 16px/1.45 var(--orbit-font); outline: none }
-  .orbit-bot-form :is(input,textarea):focus { border-color: #b3c9fa }
-  .orbit-bot-form textarea { min-height: 130px; resize: vertical }
-  .orbit-bot-form p { font-size: 13px; margin-bottom: 16px }
-  .orbit-bot-form .orbit-save { background: #eeeef1; color: #111114; font-weight: 560 }
-  .orbit-bot-form .orbit-save:hover { background: white }
-  .orbit-shelf :is(.orbit-remove,[role=alert]) { color: #ffb59e }
-`;

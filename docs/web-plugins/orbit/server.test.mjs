@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import faces from './portraits.json' with { type: 'json' };
 
 test('Orbit keeps bookmarks and templates per user across restarts and rejects stale edits', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'orbit-test-'));
@@ -25,7 +26,7 @@ test('Orbit keeps bookmarks and templates per user across restarts and rejects s
       [fileURLToPath(new URL('dist/server.mjs', import.meta.url))],
       {
         env: { ...process.env, KODELET_PLUGIN_DATA_DIR: dir, KODELET_PLUGIN_NAME: 'orbit' },
-        input: input + '\n',
+        input: `${input}\n`,
         encoding: 'utf8',
         timeout: 10000,
       }
@@ -60,4 +61,14 @@ test('Orbit keeps bookmarks and templates per user across restarts and rejects s
   assert.deepEqual(alice.result, save.result);
   assert.deepEqual(bob.result, { version: 0, bots: [], clips: [] });
   assert.deepEqual(removed.result, { version: 3, bots: [], clips });
+
+  const collection = Object.keys(faces).map((face) => ({ ...bots[0], face, name: faces[face] }));
+  assert.equal(collection.length, 16);
+  const [saved, invalid] = run(
+    ['bob', { version: 0, bots: collection }],
+    ['bob', { version: 1, bots: [{ ...bots[0], face: 'unknown' }] }]
+  );
+  assert.deepEqual(saved.result.bots, collection);
+  assert.equal(invalid.error.code, -32602);
+  assert.deepEqual(run(['bob'])[0].result.bots, collection);
 });

@@ -7,6 +7,7 @@ import {
   z,
   type ServiceContext,
 } from 'kodelet/service';
+import faces from './portraits.json';
 
 const bot = z.strictObject({
   name: z
@@ -22,7 +23,7 @@ const bot = z.strictObject({
     .max(36)
     .regex(/^[^\r\n]+$/),
   instructions: z.string().trim().min(1).max(2048),
-  face: z.enum(['astro', 'robot', 'cat', 'sun']),
+  face: z.enum(Object.keys(faces)),
 });
 const presets = ['Nova', 'Pip', 'Miso'];
 const bots = z
