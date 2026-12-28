@@ -129,7 +129,9 @@ export function stepOf(item) {
   // Claude subscriptions capitalize tool names.
   const [doing, done] = labels[item.name.toLowerCase()] ?? [item.name, item.name];
   if (item.running) return { label: doing + '…', status: 'running' };
-  return { label: done, status: item.result?.success === false ? 'failed' : 'done' };
+  return item.result?.success === false
+    ? { label: done + ' (failed)', status: 'failed' }
+    : { label: done, status: 'done' };
 }
 
 /** Describes a run of steps in one line, counting repeats. */
@@ -137,7 +139,7 @@ export function summarize(items) {
   const running = items.findLast((item) => item.running);
   if (running) return stepOf(running);
   const counts = new Map();
-  let failed = false;
+  let failed = 0;
   let thoughts = 0;
   for (const item of items) {
     if (item.type === 'thought') {
@@ -146,14 +148,15 @@ export function summarize(items) {
     }
     const { label, status } = stepOf(item);
     counts.set(label, (counts.get(label) ?? 0) + 1);
-    failed ||= status === 'failed';
+    if (status === 'failed') failed += 1;
   }
   const label = [...counts].map(([text, count]) => (count > 1 ? text + ' ×' + count : text));
   const thought = thoughts && thoughts + (thoughts === 1 ? ' thought' : ' thoughts');
   return {
     label: label.join(' · ') || 'Had ' + thought,
     thoughts: label.length && thought ? ' · ' + thought : undefined,
-    status: failed ? 'failed' : 'done',
+    // The label names the steps that failed. Jeeves often recovers from one.
+    status: failed && failed === items.length - thoughts ? 'failed' : 'done',
   };
 }
 

@@ -99,3 +99,13 @@ test('an agent card follows the agent to its outcome', () => {
   assert.equal(outcomeOf('a1', later), 'failed');
   assert.equal(outcomeOf('b2', later), undefined);
 });
+
+test('a combined line names the step that failed', () => {
+  const call = (name, success) => ({ type: 'tool', name, result: { success } });
+  assert.deepEqual(summarize([call('memory_search', false), call('jeeves_chats', true)]), {
+    label: 'Searched past chats (failed) · Checked your chats',
+    thoughts: undefined,
+    status: 'done',
+  });
+  assert.equal(summarize([call('jeeves_chats', false)]).status, 'failed');
+});

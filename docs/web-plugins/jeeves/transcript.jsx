@@ -271,7 +271,6 @@ export function createTranscript(React, { openChat, statusOf }) {
           <span className="jeeves-row-label tool-summary-text">
             {label}
             {thoughts && <span className="activity-run-thoughts">{thoughts}</span>}
-            {failed && <span className="tool-summary-status"> failed</span>}
           </span>
           <span className="tool-summary-chevron" aria-hidden="true">
             <Icon name="chevron" size={12} />
