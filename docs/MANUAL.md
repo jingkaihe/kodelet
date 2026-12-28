@@ -288,42 +288,33 @@ The sidebar groups chats by project or working directory. Open a chat's **••
 
 #### Custom Web UI themes
 
-On the daemon machine, put a YAML file in `~/.kodelet/web-themes/` (under `KODELET_BASE_PATH` if set). Reload the browser and choose it from the palette menu in the sidebar. The browser remembers your selection and caches the selected colors for the first paint. The embedded terminal and project panels follow the palette too. Theme files never run code or load fonts from the network.
+To change colors and local fonts without running code, save a theme on the daemon, reload the page and select it from the sidebar palette. Use `$KODELET_BASE_PATH/web-themes/` if you changed the base directory.
 
 ```yaml
 # ~/.kodelet/web-themes/forest.yaml
 base: gruvbox-dark
-colors:
-  background: "#1b2420"
-  surface: "#15201b"
-  foreground: "#d9ecdf"
-  accent: "#7fb069"
+colors: { background: "#1b2420", accent: "#7fb069" }
 fonts: { body: Inter, mono: Menlo }
 ```
 
-Use a built-in `base`: `kodelet` (Gruvbox light), `gruvbox-dark` or `kodelet-classic`. The filename stem is the ID (up to 63 lowercase letters, numbers and dashes, beginning with a letter or number). The optional `label` overrides the name in the menu. Use `.yaml` or `.yml`; the daemon skips invalid files, files over 16 KiB and names reserved for System or built-in palettes. Check the daemon log if a file doesn't appear.
-
-All overrides are optional. Colors use quoted `#rrggbb` values: `background`, `surface`, `foreground`, `accent`, `onAccent`, `muted`, `link`, `success`, `warning`, `error`, `elevated`, `border` and `selection`. A custom accent also sets links unless you specify `link` separately. Fonts take one family name each: `body` for prose, `heading` for controls and headings, and `mono` for code and the terminal.
+The terminal and project panels follow your selection. If the file doesn't appear, check the [theme options](web-plugins/README.md#theme-options) and the daemon log.
 
 #### Trusted web plugins
 
-Web plugins are **administrator-installed JavaScript running inside every user's signed-in chat page**. They can read conversations, change the page and make requests as that user. Review the actual bundle, including its dependencies, before trusting it. Use [runner extensions](#extensions) instead for sandboxed cards, command buttons and project lists. Installing an extension, opening a repository or connecting a runner never installs a web plugin.
+Use a [web plugin](web-plugins/README.md) to wrap or replace chat controls for **everyone on the daemon**. Its JavaScript can read chats and act as each signed-in user. For a single project, use a [panel](#panels). For tool cards or command buttons, use a [runner extension](extension-design.md#tool-cards-and-composer-buttons).
 
-From a checkout, try the [token budget example](web-plugins/token-budget/index.js) on a test daemon:
+As an administrator, review the [token budget example](web-plugins/token-budget/index.js) and try it on a test daemon from the repository root:
 
 ```bash
 kodelet web-plugin install --trust ./docs/web-plugins/token-budget
 kodelet web-plugin list
+# Reload a chat and type to see the character count.
 kodelet web-plugin disable token-budget
 ```
 
-All three commands require a daemon administrator. Target a remote daemon with `--server` and the usual sign-in or `--auth-token`. Installation copies the reviewed files to the daemon's `web-plugins` directory under `KODELET_BASE_PATH` (default `~/.kodelet`); it never builds code or runs `index.js` there. Install the same name again to update or re-enable it. Open pages offer **Reload** when the active bundles change; disabling a plugin does **not** revoke code already running in a browser. If a component throws while rendering, Kodelet restores the native control. Open `/?safe-mode=1` or add `?safe-mode=1` to a conversation URL to bypass plugin loading entirely. Safe mode lasts for this page, not other users or tabs.
+Use `--server` to target another daemon. Reinstall the same name to update or re-enable it. Reload after changes: disabling doesn't unload JavaScript in open tabs. If the UI breaks, open `/?safe-mode=1` to skip plugins on that page. Saved chat instructions and permissions still apply.
 
-An optional [plugin service](web-plugins/README.md#add-a-plugin-service) can run a **command with full daemon OS privileges** or call a separately operated HTTP endpoint. Services are off by default. To enable them, set `KODELET_ALLOW_WEB_PLUGIN_SERVICES=1` on a token- or OIDC-authenticated daemon at startup, then install the reviewed plugin using an administrator bearer credential and `kodelet web-plugin install --trust --trust-service <dir>`. Browser cookies alone cannot authorize service installation. Disabling the plugin blocks new calls and stops its local process, but does not delete its data or stop an external HTTP server. Browser safe mode is not a server kill switch.
-
-Plugins can configure a new chat or run their own sessions with the [browser SDK](web-plugins/README.md#use-the-browser-sdk-in-a-plugin). Conversation instructions are saved separately from messages and can be inspected in the chat. They are not secrets. Safe mode stops plugin code from loading; it does not erase a saved conversation's instructions, metadata or tool restrictions.
-
-The trust check guards against accidents, not an agent with shell access as the daemon's OS user. Such an agent can access local administrator credentials or modify files. Keep untrusted runners separate from the daemon. See the [web plugin author guide](web-plugins/README.md) for the bundle format and API.
+[Plugin services](web-plugins/README.md#add-a-plugin-service) are off by default. They can run commands **as the daemon OS user** or call an external server. To opt in, start a token- or OIDC-authenticated daemon with `KODELET_ALLOW_WEB_PLUGIN_SERVICES=1` and install the reviewed bundle with `--trust --trust-service`. Safe mode doesn't stop services; disabling the plugin blocks calls without deleting its data.
 
 #### Web UI authentication
 
@@ -817,9 +808,9 @@ A panel is a web page that shows and changes the project's data, such as a board
 
 Panels appear as icons beside every chat in the project, and each can open on a page of its own. A panel's settings rename, reorder or delete it, or bring back an earlier version.
 
-Some templates also add a list, such as **Open tasks**, under the project in the sidebar. Click an item to open that panel. The list and the panel keep working with the runner offline.
+A template can list items under the project in the sidebar. Click an item to open the panel, even when the runner is offline.
 
-Runner extensions can add [tool cards and composer buttons](extension-design.md#tool-cards-and-composer-buttons). Expand a completed tool call to see its saved card, or choose **Tool output** beneath it for the ordinary result. A button above the composer runs a slash command on the current runner, without sending your draft or attachments. Hover for the command name. These buttons are unavailable when the runner is offline.
+[Runner extensions](extension-design.md#tool-cards-and-composer-buttons) can show a saved card above **Tool output** or add a composer button. A button runs a command on the connected runner without sending your draft or attachments.
 
 Panels run in a sandbox, without access to your account, chats or files. If one needs a website, for example to load a chart library, Kodelet asks you first: allow a site only if you would let it see the project's data. The sandbox cannot guarantee that a hostile panel never sends project data out, so do not keep passwords or other secrets there.
 

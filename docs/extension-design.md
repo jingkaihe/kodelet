@@ -577,26 +577,16 @@ TypeScript `ext.registerPanelTemplate(...)` and Go `ext.RegisterPanelTemplate(..
 
 They are listed as `<extension-id>/<name>`. A user adds one in the Web UI, or an agent does when asked. The project keeps its own copy, so changing or removing the extension does not affect it. Panels are not trusted more because they come from an extension: they run in the same sandbox, and a user approves their sites.
 
-A template can also declare a `sidebar` section: `{title: "Open tasks", collection: "tasks", label: "title", where: {done: false}}`. The project saves this declaration with each panel version. HTML edits keep it, a new template replaces it, and restoring a version restores the section but not older data. Kodelet, not the extension, draws the first eight matching rows for each section in an expanded project. `where` is the same optional equality filter as `project_data_get`. `label` names a top-level field; a missing or nonscalar label falls back to the item ID. Click a row to open the panel with that ID available from `await kodelet.linkedItem()`. Only the current project's panel opens beside a chat; other projects open on their own page. No connected runner is needed.
+Optional `sidebar`: `{title: "Open tasks", collection: "tasks", label: "title", where: {done: false}}`. Kodelet shows the first eight matches under the project, even offline. Use a 1–60 character title and a 1–80 character top-level field name for `label`. Missing or nonscalar labels fall back to the item ID. `where` uses `project_data_get` equality filters. Read a clicked ID with `await kodelet.linkedItem()`. The declaration follows panel versions, not data: HTML edits keep it, new templates replace it and restores recover it.
 
 ### Tool cards and composer buttons
 
-These are runner extensions, not trusted page plugins. Register the tool and primary slash command first. The [TypeScript](../sdk/typescript/README.md) and [Go](../sdk/go/README.md) SDKs then offer these operations:
+See the [TypeScript](../sdk/typescript/README.md#web-ui-registrations) and [Go](../sdk/go/README.md#web-ui-registrations) examples. `extension.initialize` returns `toolCards` and `composerButtons`. Register at most one per tool or primary command owned by the extension. The runner ignores invalid declarations with diagnostics.
 
-```ts
-ext.registerToolCard({
-  tool: "weather",
-  html: `<p id="station"></p><script>
-    const { data, output } = window.kodelet.result;
-    document.getElementById("station").textContent = data?.station ?? output;
-  </script>`,
-});
-ext.registerComposerButton({ command: "review", title: "Review", icon: "check" });
-```
+- **Buttons** submit or queue a command without touching the draft. Use the primary name without slash, arguments, aliases or reserved names (`rename`, `reload`). Titles take 1–40 characters. Optional icons: `check`, `play`, `sparkles`, `search`, `terminal` or `wand`. Buttons require live discovery.
+- **Cards** are self-contained HTML up to 64 KiB. Each result saves its own `metadata.cardHtml` outside model output. Opening a saved result uses that snapshot, even offline. Ordinary output remains available.
 
-On the wire, `extension.initialize` returns `toolCards` and `composerButtons` arrays. Each registration must belong to the declaring extension. The runner ignores invalid declarations with diagnostics. A button invokes one discovered primary command (no slash, alias or arguments) via ordinary chat submission or queueing. Its title is 1–40 characters; icons are optional: `check`, `play`, `sparkles`, `search`, `terminal` or `wand`. Buttons are not saved in history and disappear when discovery is unavailable. They neither send nor clear an unsent draft or images.
-
-Card HTML is one inline document of at most 64 KiB in UTF-8. The daemon saves it in `metadata.cardHtml` with each structured tool result, not in model output. Opening a completed result uses that exact snapshot, even after the extension changes or the runner disconnects. The ordinary output stays available. Cards get only `window.kodelet.result` (`tool`, `success` and optional `output`, `error` and `data`) and panel theme variables such as `--kodelet-accent`. Output is data, not trusted markup: use `textContent`. The host permits an opaque sandbox with inline scripts and styles, data images and local fonts; no project API, same-origin access, forms, popup or host action bridge. The only message it accepts is a bounded content height. Like a panel, a sandbox is not a guarantee against all data exfiltration. Never put secrets into a card.
+The opaque card sandbox exposes `window.kodelet.result` (`tool`, `success` and optional `output`, `error`, `data`) and panel theme variables. Use `textContent` for untrusted values. Inline scripts, styles, data images and local fonts are allowed; project access, forms, popups and host actions are not. The host accepts only a bounded height. Don't include secrets.
 
 ### Live conversation forks
 

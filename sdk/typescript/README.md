@@ -4,57 +4,46 @@ Choose `kodelet` for Node.js (starts `kodelet acp`) or `kodelet/web` for a signe
 
 ## Browser SDK
 
-Bundle this entry point for a page served from the daemon's origin. It uses the browser's session cookie and CSRF token, not a pasted admin key. [Trusted web plugins](../../docs/web-plugins/README.md#use-the-browser-sdk-in-a-plugin) already receive `client`, `defineExtension` and `z`; they don't need to import or bundle the SDK.
+Use `kodelet/web` on the daemon's origin. It handles session cookies and CSRF. [Web plugins](../../docs/web-plugins/README.md#use-the-browser-sdk-in-a-plugin) receive `client`, `defineExtension` and `z` directly; skip the import and close only sessions you create.
 
 ```ts
 import { Client, defineExtension, z } from "kodelet/web";
 
 const clock = defineExtension((ext) => {
-  ext.on("agent.init", () => ({
-    systemPrompt: { append: "Use browser_time for questions about my local time." },
-  }));
+  ext.on("agent.init", () => ({ systemPrompt: { append: "Use browser_time for local time." } }));
   ext.registerTool({
     name: "browser_time",
-    description: "Read the local time in the user's browser",
+    description: "Read the user's local time",
     inputSchema: z.object({}),
-    async execute() {
-      return new Date().toString();
-    },
+    async execute() { return new Date().toString(); },
   });
 });
 
 const client = new Client();
 try {
   const session = await client.createSession({
-    instructions: "Explain things simply, in one sentence.",
-    metadata: { "example.label": "Clock" },
+    instructions: "Answer in one sentence.",
     allowedTools: ["browser_time"],
     extensions: [clock],
   });
-  const reply = await session.send("What time is it here?", {
-    onEvent(event) {
-      if (event.kind === "text-delta") console.log(event.delta);
-    },
-  });
-  console.log(reply.content);
+  console.log((await session.send("What time is it here?")).content);
   await session.close();
-
   const resumed = await client.createSession({ resume: session.id, extensions: [clock] });
-  console.log((await resumed.getConversation()).session?.metadata);
+  console.log((await resumed.getConversation()).session);
 } finally {
   await client.close();
 }
 ```
 
-The first submitted turn creates the conversation. Select a `projectId`, `runner` or `profile` on creation, or use daemon defaults. Pass execution overrides such as `options: { reasoningEffort: "low", maxTurns: 4 }` only when the selected model and policy support them. `session.runAndWait({ message, content, signal, onEvent })` is the object form of `send`. While a run is active, use `session.steer(text)` to send guidance or `session.cancel()` to stop that turn. Closing a handle stops its active run and detaches its callbacks, not its saved history. Use `client.api` for lower-level operations such as `getProjects()`, `getConversations()` and `streamConversation()`.
+Select `projectId`, `runner` or `profile` at creation. Pass `{ onEvent, signal }` to `send` to observe or abort a turn. Use `session.steer(text)` or `session.cancel()` during a run. Use `client.api` for lower-level calls such as `getProjects()` or `streamConversation()`.
 
 ### What survives a reload?
 
-- **Saved settings:** `instructions`, `metadata`, `noTools` and `allowedTools` are an immutable snapshot, sent as `session` in the initial chat request. Resume by ID without supplying them again. Instructions are literal user preferences appended to the rendered system prompt, not chat messages or executable templates. Conversation detail exposes the snapshot; lists include only its metadata hints. Don't store secrets here.
-- **Tool limits:** `noTools: true` or `allowedTools: []` denies all tools. An allowlist restricts existing permissions; it never grants access. Restrictions inside `options` apply to turns sent through that handle and cannot widen saved restrictions.
-- **Live code:** `onEvent` observes the chat stream. To intercept events, pass `extensions`: these share the Node SDK's typed hook dispatcher, including `agent.init`, `user.message`, `tool.call`, `tool.result`, `turn.end` and `agent.finished`. The runner must support and allow session extensions; `options.noExtensions` prevents attachment. Callbacks stay in the page. After a reload or connection loss, resume with the same entrypoints in the same order to reattach them. Browser contexts have no Node filesystem, subprocess or runner reverse-RPC helpers. Treat tool input as untrusted; never evaluate runner-provided code.
+- **Saved:** the first send fixes `instructions`, `metadata`, `noTools` and `allowedTools`. Resume by ID without repeating them. Instructions are literal system prompt preferences, not messages. Only metadata appears in lists. Never store secrets here.
+- **Permissions:** `noTools: true` or `allowedTools: []` blocks all tools. Session and turn restrictions can only narrow permissions. Use `options` for handle-specific overrides such as `maxTurns`.
+- **Live only:** reattach extensions in the same order after disconnect. Hooks use the Node SDK dispatcher but run in the page, without Node APIs or runner reverse RPC. The runner must allow extensions. Never execute runner-provided code.
 
-Instructions are limited to 8,192 UTF-8 bytes. Metadata accepts up to 32 identifier keys (64 bytes each) with nonempty single-line string values (1,024 bytes each), 8,192 bytes total. An allowlist accepts up to 128 unique tool names (128 bytes each).
+Limits in UTF-8 bytes: instructions 8,192; metadata 8,192 total, up to 32 keys (64 each) with nonempty single-line values (1,024 each); 128 unique tool names (128 each).
 
 ## Extension model profiles
 
@@ -62,30 +51,18 @@ Instructions are limited to 8,192 UTF-8 bytes. Metadata accepts up to 32 identif
 
 ## Web UI registrations
 
-Call this helper after registering the `tasks` tool and the `review` command in the same extension. Each tool can have one card, and each primary command can have one button.
+After registering the `tasks` tool and `review` command, pass self-contained HTML strings to the same extension:
 
 ```ts
-import { readFileSync } from "node:fs";
-import type { ExtensionAPI } from "kodelet";
-
-function registerViews(ext: ExtensionAPI) {
-  ext.registerToolCard({
-    tool: "tasks",
-    html: readFileSync(new URL("./card.html", import.meta.url), "utf8"),
-  });
-  ext.registerComposerButton({ command: "review", title: "Review", icon: "check" });
-  ext.registerPanelTemplate({
-    name: "board",
-    title: "Task board",
-    html: readFileSync(new URL("./board.html", import.meta.url), "utf8"),
-    sidebar: { title: "Open tasks", collection: "tasks", label: "name", where: { status: "open" } },
-  });
-}
+ext.registerToolCard({ tool: "tasks", html: cardHTML });
+ext.registerComposerButton({ command: "review", title: "Review", icon: "check" });
+ext.registerPanelTemplate({
+  name: "board", title: "Task board", html: boardHTML,
+  sidebar: { title: "Open tasks", collection: "tasks", label: "name", where: { status: "open" } },
+});
 ```
 
-Pass the card as nonblank, self-contained HTML (up to 64 KiB in UTF-8), not a path or URL. Buttons invoke the primary command without arguments. Omit the slash and don't use an alias or a reserved built-in (`rename` or `reload`). Use a title of 1–40 characters and optionally an icon: `check`, `play`, `sparkles`, `search`, `terminal` or `wand`.
-
-The optional `sidebar` lists items from a project collection. Its `title` takes 1–60 characters and `label` is the top-level field key to display (1–80 characters). The optional `where` filter compares top-level fields for equality, like `project_data_get`. Here the list shows the `name` of each task whose `status` is `open`.
+See [card limits, button names and sidebar filters](../../docs/extension-design.md#tool-cards-and-composer-buttons).
 
 ## Inline extensions
 
@@ -194,30 +171,19 @@ An image attachment is user-visible but is not automatically sent as pixels to t
 
 ## Web plugin server (Node.js)
 
-Use `kodelet/service` for a trusted [web plugin](../../docs/web-plugins/README.md) with a stdio backend. Keep this entry point out of the browser bundle. A service runs as the daemon user, **not** in a sandbox. The daemon authenticates each call; authorize it using `ctx.userId`, `ctx.roles` and optional `ctx.projectId`, never identity fields from the browser's input.
-
-For example, save this as `server.ts`. The browser plugin can call `await service?.call<string[]>("bots.list")` or `await service?.call<string[]>("bots.add", { name: "Nova" })` using the optional injected client.
+Use `kodelet/service` for a trusted [stdio service](../../docs/web-plugins/README.md#local-process), never in the browser. It runs as the daemon user. Validate inputs with Zod and authorize using `ctx.userId`, `ctx.roles` and optional `ctx.projectId`, not caller-supplied identity.
 
 ```ts
-import { conflict, defineService, runService, sqlite, z } from "kodelet/service";
+import { defineService, runService, sqlite, z } from "kodelet/service";
 
 const service = defineService();
 const db = await sqlite();
-const names = z.array(z.string());
-
-service.method("bots.list", z.object({}), (_, ctx) => {
-  return db.scope(ctx).user.get("bots", names) ?? [];
+const name = z.string().trim().min(1).max(80);
+service.method("name.get", z.object({}), (_, ctx) => db.scope(ctx).user.get("name", name) ?? null);
+service.method("name.set", z.object({ name }), (input, ctx) => {
+  db.scope(ctx).user.set("name", input.name);
+  return input.name;
 });
-
-service.method("bots.add", z.object({ name: z.string().trim().min(1).max(80) }), ({ name }, ctx) => {
-  const { user } = db.scope(ctx);
-  const bots = user.get("bots", names) ?? [];
-  if (bots.includes(name)) throw conflict("That bot already exists");
-  const updated = [...bots, name];
-  user.set("bots", updated);
-  return updated;
-});
-
 try {
   await runService(service);
 } finally {
@@ -225,15 +191,9 @@ try {
 }
 ```
 
-Bundle the server, including the SDK and Zod, separately from `index.js`. With esbuild installed, run `npx esbuild server.ts --bundle --platform=node --format=esm --outfile=server.mjs`. Add `"service": {"transport":"stdio","command":"node","args":["server.mjs"]}` to `plugin.json`. The exact `server.mjs` argument selects the reviewed, uploaded file; no wrapper, shell expansion or dependency installation is needed on the daemon. Review both bundles before installing with **both** `--trust` and `--trust-service`.
+Bundle with `npx esbuild server.ts --bundle --platform=node --format=esm --outfile=server.mjs`. From the plugin call `await service.call("name.set", { name: "Ada" })`. Omitted input defaults to `{}`. Return JSON, pass `ctx.signal` to cancellable work, and use stderr for logs. Throw `forbidden()` to deny access or `conflict(message)` with public text only.
 
-`service.method(name, schema, handler)` parses the input with Zod before invoking the handler, inferring the transformed type. Omitted input defaults to `{}`. Return JSON or a promise of JSON. Use `throw conflict(message)` only for public text (up to 512 UTF-8 bytes) or `throw forbidden()` to deny access. Validation errors and unexpected exceptions don't send private details to the browser.
-
-`runService` handles one newline-delimited JSON-RPC 2.0 call at a time. Each request and response, including its envelope, is limited to 1 MiB of UTF-8. Pass `ctx.signal` to cancellable work; the daemon enforces a 30-second deadline and can kill the process. Reserve stdout exclusively for replies. Use stderr for diagnostics; the SDK also redirects the global console to stderr while serving.
-
-Storage is optional and plugin-owned. `ctx.plugin` and the absolute, persistent `ctx.dataDir` come from `KODELET_PLUGIN_NAME` and `KODELET_PLUGIN_DATA_DIR`. Only `sqlite()` requires Node.js 22.13+; it dynamically loads `node:sqlite` and opens `kv.sqlite` in that directory. Pass the original context to `db.scope(ctx)`. Its `user` store spans that user's projects; `project` isolates the same user by project and throws if no project was selected. Pass `{ projectId }` as the third argument to the browser's `service.call` for project access.
-
-Both stores have synchronous `get(key, schema?)` (returns `undefined` if absent), `set(key, value)` and `delete(key)` (returns whether the key existed). Use a synchronous Zod schema to validate stored JSON on read. Read/check/write within one handler cannot interleave with another call on the same process; this is not a transaction across processes.
+Optional `sqlite()` requires Node.js 22.13+ and opens `kv.sqlite` under `ctx.dataDir`. Both stores support synchronous `get(key, schema?)`, `set(key, value)` and `delete(key)`. The `user` store spans projects. The `project` store isolates each user by project and requires `{ projectId }` as the third argument to `service.call`. See [Orbit](../../docs/web-plugins/orbit/server.ts) for versioned writes.
 
 ## Development
 
