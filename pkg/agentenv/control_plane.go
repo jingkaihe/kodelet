@@ -36,6 +36,7 @@ type ControlPlaneEnvironment struct {
 	tools        []tooltypes.Tool
 	replacements []tooltypes.Tool
 	finishResult ToolResultFinisher
+	services     ToolServices
 
 	pinnedMu sync.RWMutex
 	pinned   Manifest
@@ -44,6 +45,9 @@ type ControlPlaneEnvironment struct {
 // ToolResultFinisher completes a script's result with central services, such as
 // loading selected images for the model.
 type ToolResultFinisher func(context.Context, runnerpayload.ToolExecuteResult) runnerpayload.ToolExecuteResult
+
+// ToolServices adds the central services that one control-plane call may use.
+type ToolServices func(ctx context.Context, toolName string) context.Context
 
 // ControlPlaneOption configures a control-plane environment.
 type ControlPlaneOption func(*ControlPlaneEnvironment)
@@ -68,6 +72,13 @@ func WithControlPlaneReplacements(tools ...tooltypes.Tool) ControlPlaneOption {
 func WithToolResultFinisher(finish ToolResultFinisher) ControlPlaneOption {
 	return func(environment *ControlPlaneEnvironment) {
 		environment.finishResult = finish
+	}
+}
+
+// WithControlPlaneServices provides services to each control-plane tool call.
+func WithControlPlaneServices(services ToolServices) ControlPlaneOption {
+	return func(environment *ControlPlaneEnvironment) {
+		environment.services = services
 	}
 }
 
@@ -160,6 +171,9 @@ func (e *ControlPlaneEnvironment) executeControlPlaneTool(ctx context.Context, t
 	defer func() {
 		telemetry.RecordToolExecution(ctx, request.Name, isScriptChild(ctx), time.Since(started), toolOutcome(ctx, execution, err))
 	}()
+	if e.services != nil {
+		ctx = e.services(ctx, request.Name)
+	}
 	input, err := rawToolInput(request.Input)
 	if err != nil {
 		return ToolExecution{}, err

@@ -22,6 +22,7 @@ import (
 	runnerpayload "github.com/jingkaihe/kodelet/pkg/runner/protocol/payload"
 	runnerregistry "github.com/jingkaihe/kodelet/pkg/runner/registry"
 	"github.com/jingkaihe/kodelet/pkg/telemetry"
+	"github.com/jingkaihe/kodelet/pkg/tools"
 	convtypes "github.com/jingkaihe/kodelet/pkg/types/conversations"
 	llmtypes "github.com/jingkaihe/kodelet/pkg/types/llm"
 	"github.com/pkg/errors"
@@ -207,7 +208,11 @@ func (r *serverChatRunner) ResolveEnvironment(ctx context.Context, req chat.Chat
 			}
 			return convtypes.GenerateID(), nil
 		}),
-	), agentenv.WithToolResultFinisher(artifacts.finishResult)), nil
+	),
+		agentenv.WithToolResultFinisher(artifacts.finishResult),
+		agentenv.WithControlPlaneReplacements(tools.ProjectDataTools()...),
+		agentenv.WithControlPlaneServices(r.server.projectToolServices(conversationID, project)),
+	), nil
 }
 
 // Browser policy is resolved by the server, not by the runner's advertised

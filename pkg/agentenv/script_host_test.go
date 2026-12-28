@@ -296,6 +296,35 @@ func TestScriptStaysOnRunnerThatCannotAnswerIt(t *testing.T) {
 	assert.Equal(t, "digest", environment.controller.executed[0].ManifestDigest)
 }
 
+func TestControlPlaneReplacesToolsTheRunnerOffers(t *testing.T) {
+	for _, capable := range []bool{true, false} {
+		var served []string
+		shell := newCentralTool(&[]string{})
+		shell.name = "bash"
+		absent := newCentralTool(&[]string{})
+		absent.name = "project_data_get"
+		environment := openScriptEnvironment(t, capable,
+			WithControlPlaneReplacements(shell, absent),
+			WithControlPlaneServices(func(ctx context.Context, name string) context.Context {
+				served = append(served, name)
+				return ctx
+			}))
+		assert.NotContains(t, environment.controller.openParams.ReservedToolNames, "bash", "the runner may still offer its own")
+		_, offered := environment.Manifest().ToolDefinition("project_data_get")
+		assert.False(t, offered, "a tool the runner did not offer this conversation stays absent")
+		_, err := environment.ExecuteTool(t.Context(), ToolRequest{Name: "bash", Input: "{}"}, nil)
+		require.NoError(t, err)
+		if capable {
+			assert.Empty(t, environment.controller.executed)
+			assert.Equal(t, []string{"bash"}, served)
+			assert.Len(t, shell.inputs, 1)
+		} else {
+			assert.Len(t, environment.controller.executed, 1, "an older runner keeps running its own tool")
+			assert.Empty(t, shell.inputs)
+		}
+	}
+}
+
 func TestScriptReplyLimitMatchesRuntime(t *testing.T) {
 	assert.Less(t, 2*codemode.MaxHostResponseBytes, 4<<20+1, "a reply and its display details must fit one runner message")
 }

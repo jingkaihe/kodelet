@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/gorilla/mux"
+	"github.com/jingkaihe/kodelet/pkg/agentenv"
 	"github.com/jingkaihe/kodelet/pkg/logger"
 	"github.com/jingkaihe/kodelet/pkg/projects"
 	"github.com/jingkaihe/kodelet/pkg/runner/protocol"
@@ -149,20 +150,44 @@ func (s *Server) HandleRunnerProjectRequest(ctx context.Context, identity runner
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	defer context.AfterFunc(tool.Context, cancel)()
-	result, err := s.callProjectTool(ctx, tool, params.Input)
+	reply, err := s.answerProjectTool(ctx, tool, params.Input)
+	if err != nil {
+		return nil, &protocol.RPCError{Code: protocol.ErrorCodeInternal, Message: err.Error()}
+	}
+	return reply, nil
+}
+
+// answerProjectTool performs one project tool call. A refusal is a reply, and
+// an error says only what an agent may know.
+func (s *Server) answerProjectTool(ctx context.Context, tool runnerregistry.ActiveTool, input json.RawMessage) (tooltypes.ProjectReply, error) {
+	result, err := s.callProjectTool(ctx, tool, input)
 	if err != nil {
 		reply, known := refusedProjectReply(err)
 		if !known {
 			logger.G(ctx).WithError(err).WithField("tool", tool.Name).Error("project tool failed")
-			return nil, &protocol.RPCError{Code: protocol.ErrorCodeInternal, Message: "could not complete the project request"}
+			return tooltypes.ProjectReply{}, errors.New("could not complete the project request")
 		}
 		return reply, nil
 	}
 	payload, err := json.Marshal(result)
 	if err != nil {
-		return nil, &protocol.RPCError{Code: protocol.ErrorCodeInternal, Message: "could not encode the project's answer"}
+		return tooltypes.ProjectReply{}, errors.New("could not encode the project's answer")
 	}
 	return tooltypes.ProjectReply{Result: payload}, nil
+}
+
+// projectToolServices lets the data tools of one conversation run in the
+// daemon. As for a runner, the call decides the tool, project and author.
+func (s *Server) projectToolServices(conversationID string, grant *protocol.ProjectGrant) agentenv.ToolServices {
+	return func(ctx context.Context, toolName string) context.Context {
+		if grant == nil || s.projects == nil {
+			return tooltypes.ContextWithProjectCaller(ctx, nil)
+		}
+		tool := runnerregistry.ActiveTool{Name: toolName, ConversationID: conversationID, Project: grant}
+		return tooltypes.ContextWithProjectCaller(ctx, func(ctx context.Context, input json.RawMessage) (tooltypes.ProjectReply, error) {
+			return s.answerProjectTool(ctx, tool, input)
+		})
+	}
 }
 
 func (s *Server) callProjectTool(ctx context.Context, tool runnerregistry.ActiveTool, input json.RawMessage) (any, error) {
