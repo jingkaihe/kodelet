@@ -50,3 +50,27 @@ kodelet web-plugin disable focus-sidebar
 ```
 
 To iterate, edit your local copy of `index.js`, review it, reinstall and reload. Use `/?safe-mode=1` if your replacement leaves no way to navigate. When passing optional-argument actions as React click handlers, wrap them in a function (e.g. `onClick={() => actions.newChat()}`) so a click event is not passed as a project ID.
+
+## Try Orbit, a complete chat example
+
+[Orbit](orbit/index.js) replaces the expanded sidebar, wraps the composer footer with a searchable prompt library and adds **Save** beside the native reply copy button. It uses your existing model and permissions. The centred welcome screen, typography and compact footer also style internal host CSS classes, which are not part of the v1 contract.
+
+Review the source first. On a test daemon, disable any plugins that claim the same slots (including the two examples above), then run:
+
+```bash
+kodelet web-plugin install --trust ./docs/web-plugins/orbit
+# Reload the chat page to use Orbit. To turn it off, run this and reload:
+kodelet web-plugin disable orbit
+```
+
+Choose **Prompts** or a starter to add text to your draft without sending it. Use **Save → View in library → Quote in draft** to reuse a reply. Saved replies live in memory in this browser tab until reload. Clicking a project filters the sidebar; its **+** starts a chat in that project. Choose **Kodelet** at the bottom to reach the original sidebar and settings.
+
+### Add Flight plan to just one project
+
+The right workspace rail is not a web plugin slot. [Flight plan](orbit/flight-plan.html) is a separate sandboxed checklist that uses the selected project's shared data, even with Orbit disabled. Installing Orbit does not create a collection or publish the panel.
+
+In the target project, from this checkout, ask an agent with the project tools to do the following:
+
+> Create a collection named `flight-plan` with `project_data_apply` for checklist entries with a string `title`, a boolean `done` and optional string `notes`. Use `panel_apply` to publish `docs/web-plugins/orbit/flight-plan.html` as `flight-plan` with the title “Flight plan” and the `checklist` icon.
+
+Select the checklist icon on the right (open the workspace panel first on a phone). Add a task, click its title to edit notes, or tick it to update progress. Reload the page to check persistence; another project has its own panels and items.
