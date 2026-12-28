@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -26,6 +27,7 @@ type sessionExtensionAttachment struct {
 	cancel         context.CancelFunc
 	principalID    string
 	credentialID   string
+	webSessionID   string
 	clientID       string
 	conversationID string
 	identity       runnerregistry.UIRequestIdentity
@@ -41,9 +43,39 @@ type sessionExtensionChannel struct {
 
 type sessionExtensionContextKey struct{}
 
+// Native clients set the header. Browser WebSockets cannot, so allow exactly
+// one clientId in the URL, never credentials or competing client identities.
+func sessionExtensionClientID(r *http.Request) string {
+	headers := r.Header.Values(chat.ClientIDHeader)
+	if r.URL.RawQuery == "" && len(headers) == 1 {
+		return strings.TrimSpace(headers[0])
+	}
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil || len(headers) != 0 || len(query) != 1 || len(query["clientId"]) != 1 {
+		return ""
+	}
+	return query.Get("clientId")
+}
+
+// Callback authority is same-origin only, even for CORS-allowed sites and
+// other loopback ports. Only native header clients may omit Origin.
+func sessionExtensionOriginAllowed(r *http.Request) bool {
+	origins := r.Header.Values("Origin")
+	if len(origins) == 0 {
+		return r.Header.Get(chat.ClientIDHeader) != ""
+	}
+	scheme, defaultPort := "http://", ":80"
+	if isHTTPSRequest(r) {
+		scheme, defaultPort = "https://", ":443"
+	}
+	// Browsers serialize Origin without the default port. Use the request
+	// authority directly, not a forwarded host or a URL with a path.
+	return len(origins) == 1 && r.Host != "" && strings.EqualFold(origins[0], scheme+strings.TrimSuffix(r.Host, defaultPort))
+}
+
 func (s *Server) handleSessionExtensionsWebsocket(w http.ResponseWriter, r *http.Request) {
 	principal, ok := principalFromContext(r.Context())
-	clientID := strings.TrimSpace(r.Header.Get(chat.ClientIDHeader))
+	clientID := sessionExtensionClientID(r)
 	if !ok || !validUIClientID(clientID) {
 		s.writeErrorResponse(w, http.StatusBadRequest, "session extensions require an authenticated client identity", nil)
 		return
@@ -57,6 +89,7 @@ func (s *Server) handleSessionExtensionsWebsocket(w http.ResponseWriter, r *http
 		return
 	}
 	upgrader := s.runnerUpgrader()
+	upgrader.CheckOrigin = sessionExtensionOriginAllowed
 	upgrader.Subprotocols = []string{protocol.SessionExtensionsSubprotocol}
 	conn, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
@@ -65,7 +98,7 @@ func (s *Server) handleSessionExtensionsWebsocket(w http.ResponseWriter, r *http
 	ctx, cancel := context.WithCancel(r.Context())
 	attachment := &sessionExtensionAttachment{
 		server: s, ctx: ctx, cancel: cancel, principalID: principal.ID,
-		credentialID: principal.CredentialID, clientID: clientID,
+		credentialID: principal.CredentialID, webSessionID: principal.SessionID, clientID: clientID,
 		channels: make(map[sessionExtensionChannel]bool),
 	}
 	peer, err := protocol.NewPeer(conn, protocol.PeerConfig{RequestPrefix: "session-server", Handler: attachment})
@@ -303,7 +336,9 @@ func (s *Server) sessionExtensionsForRequest(r *http.Request, req chat.ChatReque
 	s.sessionExtensionsMu.Lock()
 	defer s.sessionExtensionsMu.Unlock()
 	a := s.sessionExtensions[req.SessionExtensionsID]
-	if !ok || a == nil || a.closed || a.ctx.Err() != nil || a.principalID != principal.ID || a.credentialID != principal.CredentialID || a.clientID != clientID || a.conversationID != req.ConversationID || (req.RunnerID != "" && a.identity.RunnerID != req.RunnerID) {
+	if !ok || a == nil || a.closed || a.ctx.Err() != nil ||
+		a.principalID != principal.ID || a.credentialID != principal.CredentialID || a.webSessionID != principal.SessionID ||
+		a.clientID != clientID || a.conversationID != req.ConversationID || (req.RunnerID != "" && a.identity.RunnerID != req.RunnerID) {
 		return nil, errors.New("session extension attachment is not available to this client, conversation, or runner")
 	}
 	return a, nil

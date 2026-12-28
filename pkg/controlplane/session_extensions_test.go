@@ -54,6 +54,125 @@ func TestSessionExtensionWebsocketAuthentication(t *testing.T) {
 	}
 }
 
+func TestSessionExtensionBrowserHandshake(t *testing.T) {
+	server := newRunnerTestServer(t, "client-secret")
+	server.config.CORSOrigins = []string{"https://other.example"}
+	server.router = mux.NewRouter()
+	server.setupRoutes()
+	httpServer := httptest.NewServer(server.router)
+	t.Cleanup(httpServer.Close)
+	endpoint := "ws" + strings.TrimPrefix(httpServer.URL, "http") + protocol.SessionExtensionsEndpoint
+	dialer := websocket.Dialer{Subprotocols: []string{protocol.SessionExtensionsSubprotocol}}
+	page := func(origins ...string) http.Header {
+		return http.Header{"Origin": origins, "Cookie": {webUIAuthCookieName + "=client-secret"}}
+	}
+	same := page(httpServer.URL)
+	withHeader := same.Clone()
+	withHeader.Set(chat.ClientIDHeader, "native")
+	behindProxy := page("https" + strings.TrimPrefix(httpServer.URL, "http"))
+	behindProxy.Set("X-Forwarded-Proto", "https")
+	for _, test := range []struct {
+		name    string
+		headers http.Header
+		query   string
+		status  int
+	}{
+		{"same origin", same, "clientId=page_1", http.StatusSwitchingProtocols},
+		{"TLS termination", behindProxy, "clientId=page", http.StatusSwitchingProtocols},
+		{"missing origin", page(), "clientId=page", http.StatusForbidden},
+		{"opaque origin", page("null"), "clientId=page", http.StatusForbidden},
+		{"different scheme", page(behindProxy.Get("Origin")), "clientId=page", http.StatusForbidden},
+		{"different loopback port", page("http://127.0.0.1:1"), "clientId=page", http.StatusForbidden},
+		{"CORS allowlist", page("https://other.example"), "clientId=page", http.StatusForbidden},
+		{"path", page(httpServer.URL + "/extra"), "clientId=page", http.StatusForbidden},
+		{"userinfo", page("http://user@" + strings.TrimPrefix(httpServer.URL, "http://")), "clientId=page", http.StatusForbidden},
+		{"multiple origins", page(httpServer.URL, "https://other.example"), "clientId=page", http.StatusForbidden},
+		{"ambiguous client", same, "clientId=one&clientId=two", http.StatusBadRequest},
+		{"competing header", withHeader, "clientId=page", http.StatusBadRequest},
+		{"invalid client", same, "clientId=page%20", http.StatusBadRequest},
+		{"query credential", same, "clientId=page&token=client-secret", http.StatusBadRequest},
+		{"missing cookie", http.Header{"Origin": {httpServer.URL}}, "clientId=page", http.StatusUnauthorized},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			conn, response, err := dialer.DialContext(t.Context(), endpoint+"?"+test.query, test.headers)
+			if conn != nil {
+				defer conn.Close()
+			}
+			require.NotNil(t, response)
+			defer response.Body.Close()
+			require.Equal(t, test.status, response.StatusCode)
+			if test.status == http.StatusSwitchingProtocols {
+				require.NoError(t, err)
+				assert.Equal(t, protocol.SessionExtensionsSubprotocol, conn.Subprotocol())
+			} else {
+				require.Error(t, err)
+			}
+		})
+	}
+}
+
+func TestSessionExtensionBrowserAttachmentOwnership(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	server := newRunnerTestServer(t, "")
+	server.authStore, _ = newAuthStoreTest(t)
+	server.config.WebAuthMode = WebAuthModeOIDC
+	server.router = mux.NewRouter()
+	server.setupRoutes()
+	httpServer := httptest.NewServer(server.router)
+	t.Cleanup(httpServer.Close)
+	login := func() (string, Principal) {
+		t.Helper()
+		token, _, err := server.authStore.CreateWebSession(ctx, "issuer", "user", "User", "", []string{string(RoleUser)}, time.Hour)
+		require.NoError(t, err)
+		session, found, err := server.authStore.LoadWebSession(ctx, token)
+		require.NoError(t, err)
+		require.True(t, found)
+		return token, principalFromWebSession(session)
+	}
+	token, owner := login()
+	_, other := login()
+	registration, err := server.runnerRegistry.Register(protocol.RegisterParams{
+		ProtocolVersions: []int{protocol.Version},
+		Capabilities:     protocol.RunnerCapabilities{SessionExtensions: true},
+		Host:             protocol.Host{InstanceID: "host"},
+		Workspace:        protocol.Workspace{Path: "/workspace", Name: "workspace"},
+	}, newRunnerAPITestLink())
+	require.NoError(t, err)
+	dialer := websocket.Dialer{Subprotocols: []string{protocol.SessionExtensionsSubprotocol}}
+	endpoint := "ws" + strings.TrimPrefix(httpServer.URL, "http") + protocol.SessionExtensionsEndpoint + "?clientId=page"
+	conn, response, err := dialer.DialContext(ctx, endpoint, http.Header{
+		"Origin": {httpServer.URL},
+		"Cookie": {webSessionCookieName + "=" + token},
+	})
+	require.NoError(t, err)
+	defer response.Body.Close()
+	peer, err := protocol.NewPeer(conn, protocol.PeerConfig{RequestPrefix: "web"})
+	require.NoError(t, err)
+	defer peer.Close()
+	require.NoError(t, peer.Start(ctx))
+	params := map[string]any{
+		"conversationId": "conversation",
+		"runnerId":       registration.RunnerID,
+		"extensionIds":   []string{"inline-1"},
+	}
+	var descriptor protocol.SessionExtensions
+	require.NoError(t, peer.Call(ctx, protocol.MethodSessionExtensionsAttach, params, &descriptor))
+	require.NoError(t, descriptor.Validate())
+	require.ErrorContains(t, peer.Call(ctx, protocol.MethodSessionExtensionsAttach, params, nil), "already attached")
+	require.ErrorContains(t, peer.Call(ctx, protocol.MethodSessionExtensionFrame, protocol.ExtensionFrame{
+		AttachmentID: descriptor.ID, RunID: "invented", ExtensionID: "inline-1", Close: true,
+	}, nil), "not active")
+
+	chatRequest := chat.ChatRequest{ConversationID: "conversation", RunnerID: registration.RunnerID, SessionExtensionsID: descriptor.ID}
+	request := httptest.NewRequest(http.MethodPost, "/api/chat", nil)
+	request.Header.Set(chat.ClientIDHeader, "page")
+	_, err = server.sessionExtensionsForRequest(request.WithContext(contextWithPrincipal(ctx, owner)), chatRequest)
+	require.NoError(t, err)
+	_, err = server.sessionExtensionsForRequest(request.WithContext(contextWithPrincipal(ctx, other)), chatRequest)
+	require.Error(t, err, "another login for the same user cannot invoke the page's callbacks")
+}
+
 func TestSessionExtensionsReattachAfterConversationMove(t *testing.T) {
 	f := newConversationMoveFixture(t)
 	var runners []string
@@ -143,6 +262,9 @@ func TestSessionExtensionRelayRoundTripOwnershipAndDisconnect(t *testing.T) {
 		func(r *http.Request, _ *chat.ChatRequest) { r.Header.Set(chat.ClientIDHeader, "another-client") },
 		func(r *http.Request, _ *chat.ChatRequest) {
 			*r = *r.WithContext(contextWithPrincipal(ctx, Principal{ID: "other-user"}))
+		},
+		func(r *http.Request, _ *chat.ChatRequest) {
+			*r = *r.WithContext(contextWithPrincipal(ctx, Principal{ID: attachment.principalID, CredentialID: "other-credential"}))
 		},
 		func(_ *http.Request, req *chat.ChatRequest) { req.ConversationID = "another-conversation" },
 		func(_ *http.Request, req *chat.ChatRequest) { req.RunnerID = "another-runner" },
