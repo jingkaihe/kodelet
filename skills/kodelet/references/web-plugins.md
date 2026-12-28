@@ -1,8 +1,20 @@
 # Build a web plugin
 
-Use `kodelet web-plugin` for trusted chat themes and UI code, not `kodelet plugin`. Installation affects **every user and project on the daemon**. For a project workspace use a sandboxed panel; for a tool result or command button use a [runner extension](extensions.md).
+Use `kodelet web-plugin`, not `kodelet plugin`. An administrator installs one version for **every user and project on a daemon**. Its JavaScript runs unsandboxed in signed-in chat, with the current user's privileges. Review the built files and dependencies, confirm the target and get approval before installing.
 
-## Wrap a slot without a build step
+## Pick the smallest change
+
+| Goal | Use | Scope |
+| --- | --- | --- |
+| Change colors, fonts, artwork or layout | `theme()` | Each browser chooses from installed themes. |
+| Change a chat control | `replace()`, usually wrapping `BuiltIn` | All chats, even when another theme is selected. |
+| Add a bot to native chat | `composer.footer` and `actions.setSession` | One conversation, fixed on first send. |
+| Run a separate chat with live hooks | Injected browser `client` | Sessions the plugin creates or resumes. |
+| Save editable templates across devices | Optional plugin service | Scope records by authenticated user and optionally project. |
+| Add a workspace page to one project | `panel_get` and `panel_apply` | Sandboxed right rail, not the chat sidebar. |
+| Add a tool, result card or command button | [Runner extension](extensions.md) | Runner tool policy; never import its scripts into chat. |
+
+## Wrap the composer without a build step
 
 Create `draft-meter/plugin.json`:
 
@@ -24,35 +36,118 @@ export default function activate({ React, replace }) {
 }
 ```
 
-Each slot gets read-only `data`, host `actions` and a ready-to-render `BuiltIn`. Omit `BuiltIn` to replace the control. Register during activation; don't claim a slot already in use.
+Register during activation. Plugins activate in name order; the first successful claim wins. A duplicate slot or theme name, invalid registration or thrown error discards **all** of that plugin's registrations, not its global side effects. Don't block activation on optional network requests. [Test this example](#prove-it-works-and-recover) before adding features.
 
-For a theme, take `theme` instead of (or alongside) `replace` and call `theme({ name: 'forest', label: 'Forest', base: 'gruvbox-dark', colors: { accent: '#7fb069' } })`. Each unique name adds a sidebar choice. Pass optional CSS as `css` rather than injecting a style tag. Switch themes to verify it comes off.
+### Bundle only when needed
 
-| Slot | Typical use |
-| --- | --- |
-| `sidebar` | Filter `data.conversations` and call `actions.select(id)`. |
-| `conversation.tabs` | Render `data.tabs` and call `actions.reorder(ids)`. |
-| `composer.footer` | Set a draft with `actions.setDraft(text)` without sending. |
-| `message.footer` | Show actions such as `actions.copy()` for a text block. |
-| `tool.card` | Render `data.calls` as text. Never inject tool HTML into the page. |
-
-Use the host's React. For JSX, bundle a single ESM file with classic JSX and `React` in scope, e.g. `esbuild src.jsx --bundle --format=esm --outfile=draft-meter/index.js`. Don't bundle another React or import scripts from the runner.
-
-## Verify on a test daemon
-
-Review the built JavaScript and dependencies before trusting them: they can act as any signed-in user. Confirm the target daemon and get administrator approval before installing.
+Use a name matching `[a-z][a-z0-9-]{0,63}`. Ship `plugin.json` (≤16 KiB) and one self-contained UTF-8 ESM `index.js` (≤4 MiB). The daemon doesn't build source or serve sibling assets. For JSX, use the injected React in lexical scope, not a second React or an automatic JSX runtime. With esbuild on PATH, from your plugin directory:
 
 ```bash
-kodelet web-plugin install --trust ./draft-meter
-kodelet web-plugin list
+esbuild src.jsx --bundle --format=esm --jsx=transform --loader:.css=text --loader:.webp=dataurl --outfile=dist/index.js
+cp plugin.json dist/
 ```
 
-Reload chat, type `orbit` and check for **5 characters**. Click the count: the editor should regain focus without sending. Verify that `/?safe-mode=1` shows the native UI. Reinstall and reload to update; run `kodelet web-plugin disable draft-meter` and reload to remove it from the page.
+Import CSS as text and images as data URLs; interpolate the URLs into that CSS. A relative `url(./meadow.webp)` in a text import won't be bundled. Install `dist/`, not the source directory. Check the **final** size after inlining images.
 
-## Choose where state belongs
+## Make a selectable theme
 
-- **Native chat:** Before the first turn, call `actions.setSession?.({ instructions: 'Answer in French.' })` from a composer action. Pass `null` to clear. The first send saves a snapshot without changing the user's text. Never store secrets here. Omit tool settings to inherit normal permissions.
-- **Separate chat:** Use the injected `client.createSession({ extensions })` with `defineExtension` and `z` for live callbacks. Close the session in `finally`, not the shared client. Use `client.api` for direct daemon requests.
-- **Durable plugin data:** Add a separately reviewed stdio or HTTP service only if needed. Call `service.call(method, input, { projectId })`. Validate input and authorize using daemon-provided identity, not fields supplied by the page. A local command has the daemon user's full privileges. Require explicit opt-in (`KODELET_ALLOW_WEB_PLUGIN_SERVICES=1`), token or OIDC authentication and both `--trust` and `--trust-service`. Keep `kodelet/service` out of the browser bundle.
+For a theme-only plugin, use this as `index.js` with a manifest named `forest`. Register multiple choices by calling `theme` again with a different name. No YAML, slot or service is needed.
 
-In a checkout, see `docs/web-plugins/README.md` for service configuration, `pkg/webui/frontend/src/plugins/api.ts` for slot types, and `docs/web-plugins/orbit/` for a working UI and SQLite example.
+```js
+export default function activate({ theme }) {
+  theme({
+    name: 'forest', label: 'Forest', base: 'gruvbox-dark',
+    colors: { background: '#1b2420', accent: '#7fb069' },
+    fonts: { body: 'Inter', mono: 'Menlo' },
+    css: '.chat-main-panel { background-image: linear-gradient(#7fb06918, transparent) }',
+  });
+}
+```
+
+- Theme names follow the plugin naming rules. Reserve `system` and the three bases: `kodelet`, `kodelet-classic` and `gruvbox-dark`. Give each choice a single-line label of up to 60 characters.
+- Use `#rrggbb` colors and one local family per `body`, `heading` or `mono`. Set `background`, `surface`, `foreground`, `accent` and `onAccent` for contrast. Links inherit `accent` unless you set `link`. Other colors: `muted`, `elevated`, `border`, `selection`, `success`, `warning` and `error`.
+- Put shared colors in the palette, not just CSS. First paint and standalone terminal and panel windows use cached palette values, not plugin code. Pass artwork and layout as `css`; the host removes it on switch. A manually appended style tag stays behind.
+- Keep branding in the plugin. Internal selectors can change. CSS-generated names are visual only, not accessible labels or model instructions. Preserve extension labels and non-default placeholders. Test empty **and** populated chats: a centered composer must move out of the transcript's way.
+
+## Compose controls without losing native behavior
+
+Slots receive read-only `data`, `actions` and a ready-to-render `BuiltIn`. Render it once to wrap the native control; omit it only to replace it. The host restores native UI on render errors. Handle event and async errors yourself.
+
+| Slot | What to watch for |
+| --- | --- |
+| `sidebar` | A replacement can hide search, pagination and settings. Keep a path to `BuiltIn`. Use `onClick={() => actions.newChat()}` so React doesn't pass a click event as a project ID. |
+| `conversation.tabs` | Draft tabs are real tabs. Use IDs, not titles or positions; pass the full ordered list of IDs to `actions.reorder`. |
+| `composer.footer` | A wrapper div breaks the grid. Use a fragment and `type="button"`. Preserve draft text and attachments. Respect `canSubmit`, `submitLabel` and `canStop`; sending during streaming may steer or queue. |
+| `message.footer` | A footer belongs to a copyable block, not necessarily a whole turn. Check `role`, `streaming` and `extensionId` before adding labels or save buttons. |
+| `tool.card` | Calls can be grouped, nested or unfinished. Use `copyInput(index)` and `copyResult(index)`. Render untrusted output as text; leave sandboxed HTML to `BuiltIn`. |
+
+For sibling slots, share a small store inside `activate` via `React.useSyncExternalStore`. Return the same snapshot until it changes. Keep unsent text in the host. After navigation, wait for the target draft before applying a pending action. Abort or ignore stale responses so a slow tab cannot overwrite the next chat.
+
+## Separate a bot template from a conversation
+
+Call this from a user action in `composer.footer`. Disable the action when `setSession` is absent. It replaces settings, so retain unrelated fields and metadata.
+
+```js
+function chooseTutor({ data, actions }) {
+  actions.setSession?.({
+    ...data.session,
+    instructions: 'Explain with an analogy, then ask one question.',
+    metadata: { ...data.session?.metadata, 'tutor.name': 'Nova', 'composer.placeholder': 'Ask Nova…' },
+  });
+  actions.focus();
+}
+```
+
+- Don't prepend “Be Nova…” to `data.draft`: it leaks into titles and history. `setSession` neither edits nor sends the draft. Pass `null` only to clear **all** draft settings. Instructions are inspectable, not secret. Sidebar summaries expose `sessionMetadata`, not the prompt.
+- The first send snapshots settings. Edit a reusable template in its store, then start a **new** chat. Render old chats from their saved metadata, not today's template. Keep stable template IDs separate from display names.
+- Omit tool settings to inherit normal tools. `noTools: true` and `allowedTools: []` both disable tools. Restrictions can only narrow permissions; don't save a single turn's recipe limits as bot defaults.
+
+### When you need live hooks
+
+The injected `client` shares authentication, **not** the active chat. Use `await client.api.getProjects()` for direct API access. For a separate session, pass the injected `client` and `defineExtension` to a user-triggered action:
+
+```js
+async function ask({ client, defineExtension }, text) {
+  const brief = defineExtension(ext => {
+    ext.on('agent.init', () => ({ systemPrompt: { append: 'Answer in one sentence.' } }));
+  });
+  const session = await client.createSession({ extensions: [brief] });
+  try {
+    return (await session.send(text)).content;
+  } finally {
+    await session.close();
+  }
+}
+```
+
+Use injected `z` for tool schemas. The runner must permit extensions. Callbacks live in this page; reattach them in the same order on `createSession({ resume: id, extensions })`. Never close the host client or bundle the Node SDK into chat.
+
+## Add persistence only when needed
+
+Use component state for open menus. Browser storage is local to an origin, not an identity or a cross-device database. For durable templates or saved replies, use a separately reviewed service. The plugin owns its schema, migrations and backups.
+
+- **Local:** add `"service":{"transport":"stdio","command":"node","args":["server.mjs"]}` to the manifest. The exact `server.mjs` argument uploads that separate bundle (≤4 MiB). It runs as the daemon OS user. Use `kodelet/service` only there; reserve stdout for JSON-RPC and log to stderr.
+- **HTTP:** use `"service":{"transport":"http"}`. For `draft-meter`, configure `KODELET_WEB_SERVICE_DRAFT_METER_URL` and `KODELET_WEB_SERVICE_DRAFT_METER_TOKEN` on the daemon. Authenticate the daemon before trusting forwarded context. Never ship secrets to the browser.
+- **Both:** enable `KODELET_ALLOW_WEB_PLUGIN_SERVICES=1` on a token- or OIDC-authenticated daemon. Install with an administrator bearer credential and both `--trust --trust-service`. Safe mode skips browser plugins; it doesn't stop services.
+
+Call `await service.call('notes.add', { text }, { projectId, signal })`. Any chat user can call it without your UI. Validate input and authorize using daemon-provided `ctx.userId`, `ctx.roles` and `ctx.projectId`. A shared web token means one identity. With `sqlite()` (Node 22.13+), `db.scope(ctx).user` spans projects; `.project` is **per user per project**, not shared team storage.
+
+Version writes so stale tabs cannot overwrite newer edits. On conflict, reload the current state. On timeout, read back before retrying: a write may have committed. Keep below the 1 MiB message and 30-second call limits, including queue time. An old bundle cannot call a replaced service; reload the page.
+
+## Prove it works and recover
+
+Use an isolated test daemon. Set `KODELET_SERVER` to its base URL and `KODELET_AUTH_TOKEN` to its administrator credential. Keep token URLs out of screenshots and logs. Check the **running daemon's** build, not just the CLI: a new local binary doesn't upgrade an old page.
+
+```bash
+: "${KODELET_SERVER:?Set the test daemon URL first}"
+kodelet web-plugin list --server "$KODELET_SERVER"
+kodelet web-plugin install --server "$KODELET_SERVER" --trust ./draft-meter
+kodelet web-plugin list --server "$KODELET_SERVER"
+```
+
+1. **Load:** Check enabled status and digest. Reload signed-in chat, type `orbit`, verify **5 characters** and click the count. Focus should return without sending. If missing, check the console for activation errors and inspect `/api/web-plugins`. A successful install doesn't prove activation.
+2. **Switch:** Try a narrow viewport, keyboard navigation, a long draft and rapid tab changes. For a theme, select it, switch to a built-in, then reload. Check computed colors and the absence of leftover artwork. Change themes with a terminal and project panel already open.
+3. **Persist:** For bots, compare submitted text with the saved session. Edit a template and check both old and new chats. For services, test a second window, a different identity and a restart. To prove a tool ran, ask it to read a fresh fixture value absent from the prompt and inspect the saved tool result.
+4. **Recover:** Open `/?safe-mode=1`: native controls should return without erasing the theme choice or saved session policy. Reinstall the same name to update or re-enable. Run `kodelet web-plugin disable --server "$KODELET_SERVER" draft-meter` and reload all tabs. Disabling stops the service but cannot unload JavaScript already running.
+
+In a checkout, check `pkg/webui/frontend/src/plugins/api.ts` for v1 types, `docs/web-plugins/README.md` for the service protocol, and `docs/web-plugins/orbit/` for shared slots and versioned SQLite writes (`mise run orbit-test`).

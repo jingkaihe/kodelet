@@ -1,6 +1,6 @@
 # TypeScript SDK
 
-The TypeScript SDK package is imported as `kodelet`. It provides both an agent client API and the extension-authoring API, and re-exports Zod as `z`.
+For Node.js, import `kodelet` for the agent client, extension API and Zod (`z`). For a signed-in browser use `kodelet/web`. [Web plugins](web-plugins.md) already receive a browser client, `defineExtension` and `z`; reserve `kodelet/service` for the separate Node.js process.
 
 ## Agent sessions
 

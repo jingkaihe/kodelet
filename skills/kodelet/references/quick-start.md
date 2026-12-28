@@ -107,6 +107,8 @@ Connection state and the local API credential live under `~/.kodelet/server/` (o
 
 ### Web UI
 
+For themes, custom chat controls or bots, see [Build a web plugin](web-plugins.md). Use a project panel for a workspace page that belongs to one project.
+
 ```bash
 kodelet serve
 kodelet serve --host 0.0.0.0 --port 3000
