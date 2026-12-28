@@ -94,16 +94,16 @@ func ResolveExecutionOptions(ctx context.Context, store conversationservice.Conv
 		// ProfileReasoningEffort deferred this choice until the model override.
 		config.ReasoningEffort = req.ReasoningEffort
 	}
-	// The executor has already resolved the full, immutable session, even
-	// when this turn omitted it. Intersect before any environment is opened.
-	policy := config.EnvironmentOptions()
-	tools := req.Session.ToolRestrictions()
-	if tools != nil {
+	// Capture the ceiling before applying the turn's requested options.
+	var policy *llmtypes.ExecutionOptions
+	if tools := req.Session.ToolRestrictions(); tools != nil {
 		narrowed, err := llmtypes.ApplyEnvironmentOptions(config, tools)
 		if err != nil {
 			return llmtypes.Config{}, err
 		}
-		policy = narrowed.EnvironmentOptions()
+		policy = narrowed.ExecutionOptions
+	} else if config.ExtensionProfile {
+		policy = config.EnvironmentOptions()
 	}
 	config, err := applyExecutionOptions(config, req.Options, record)
 	if err != nil {
@@ -115,15 +115,15 @@ func ResolveExecutionOptions(ctx context.Context, store conversationservice.Conv
 		!slices.Contains(ConversationReasoningEffortOptions(ctx, record), config.ReasoningEffort) {
 		return llmtypes.Config{}, errors.Errorf("reasoning effort %q is not available for this conversation", config.ReasoningEffort)
 	}
-	if config.ExtensionProfile || tools != nil {
+	if policy != nil {
 		restricted, err := llmtypes.ApplyEnvironmentOptions(config, policy)
 		if err != nil {
 			return llmtypes.Config{}, err
 		}
-		// Keep the effective model choice for central tool selection. The
-		// runner still receives only restrictions via RunnerOptions.
+		// RunnerOptions strips these central turn settings.
 		if config.ExecutionOptions != nil {
 			restricted.ExecutionOptions.UseWeakModel = config.ExecutionOptions.UseWeakModel
+			restricted.ExecutionOptions.MaxTurns = config.ExecutionOptions.MaxTurns
 		}
 		return restricted, nil
 	}

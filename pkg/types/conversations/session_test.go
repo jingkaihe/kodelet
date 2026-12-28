@@ -27,7 +27,12 @@ func TestSessionSnapshotAndProjection(t *testing.T) {
 	*session.NoTools = true
 	assert.Equal(t, "display", saved.Metadata["runner_id"])
 	assert.False(t, *saved.NoTools)
-	assert.True(t, saved.ToolRestrictions().ToolsDisabled())
+	policy := saved.ToolRestrictions()
+	assert.True(t, policy.ToolsDisabled())
+	*policy.NoTools = true
+	*policy.AllowedTools = []string{"bash"}
+	assert.False(t, *saved.NoTools)
+	assert.Equal(t, []string{}, saved.AllowedTools)
 	summary := record.ToSummary()
 	assert.Equal(t, "first question", summary.FirstMessage)
 	assert.Equal(t, "actual", summary.Metadata[RunnerIDMetadataKey])

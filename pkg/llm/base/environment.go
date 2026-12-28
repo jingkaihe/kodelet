@@ -119,19 +119,24 @@ func OpenEnvironment(ctx context.Context, thread llmtypes.Thread) (agentenv.Mani
 			return agentenv.Manifest{}, errors.New("thread does not support environment configuration")
 		}
 		config := *manifest.Config
-		// A runner snapshot (including a reload) may narrow the admitted
-		// permissions but cannot replace them with a broader tool policy.
 		session, err := convtypes.SessionFromMetadata(thread.GetMetadata())
 		if err != nil {
 			_ = environment.Close(context.WithoutCancel(ctx))
 			return agentenv.Manifest{}, err
 		}
 		if config.Options != nil && session.ToolRestrictions() != nil {
-			restricted, err := llmtypes.ApplyEnvironmentOptions(thread.GetConfig(), config.Options)
+			// Intersect with the admitted policy, not the temporary recipe
+			// allowlist. The thread enforces that separately for this command.
+			policy := thread.GetConfig()
+			if policy.RecipeToolRestriction {
+				policy.AllowedTools = nil
+			}
+			restricted, err := llmtypes.ApplyEnvironmentOptions(policy, config.Options)
 			if err != nil {
 				_ = environment.Close(context.WithoutCancel(ctx))
 				return agentenv.Manifest{}, errors.Wrap(err, "invalid runner restrictions")
 			}
+			restricted.ExecutionOptions.CodeMode = config.Options.CodeMode // Already negotiated by the runner.
 			config.Options = restricted.ExecutionOptions
 		}
 		configHost.ApplyEnvironmentConfig(config)

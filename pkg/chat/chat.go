@@ -445,12 +445,9 @@ func runDefaultChat(
 	if err != nil {
 		return sessionID, err
 	}
-	invokedBy := "main"
-	if strings.TrimSpace(req.ConversationID) != "" {
-		invokedBy, err = resolveConversationInvokedBy(ctx, storage.Conversations, sessionID)
-		if err != nil {
-			return sessionID, err
-		}
+	invokedBy, _, err := resolveConversationExtensionMetadata(ctx, storage.Conversations, req.ConversationID)
+	if err != nil {
+		return sessionID, err
 	}
 
 	var llmConfig llmtypes.Config
@@ -588,11 +585,9 @@ func runDefaultChat(
 	}
 	defer func() {
 		releaseThread()
-		// Never cache a thread whose durable history failed to load.
-		// A failed opening/user-message hook can leave admitted input only in the
-		// durable checkpoint. Reload it rather than reuse the pre-input live cache.
-		// Also evict a failed first turn's as-yet unsaved preferences.
-		if threadOwner != nil && (loadFailed || ((checkpointSaved || req.Session != nil) && (resultErr != nil || ctx.Err() != nil))) {
+		// Reload after failure if checkpointed input or unsaved preferences may differ.
+		failed := resultErr != nil || ctx.Err() != nil
+		if threadOwner != nil && (loadFailed || failed && (checkpointSaved || req.Session != nil)) {
 			_ = threadOwner.CloseConversation(sessionID)
 		}
 	}()
@@ -773,8 +768,7 @@ func runDefaultChat(
 		sink:           sink,
 	}
 	environmentHandedOff = true
-	messageOpt := executionMessageOpt(req.Options)
-	messageOpt.NoToolUse = messageOpt.NoToolUse || llmConfig.ExecutionOptions.ToolsDisabled()
+	messageOpt := executionMessageOpt(llmConfig.ExecutionOptions)
 	if strings.TrimSpace(req.RunnerID) != "" {
 		ctx = contextWithCentralModelHelper(ctx, thread)
 	}
@@ -1015,40 +1009,33 @@ func closeDefaultChatSession(session *defaultChatSession) error {
 	return err
 }
 
-func resolveConversationInvokedBy(ctx context.Context, store conversationservice.ConversationStore, conversationID string) (string, error) {
-	invokedBy, _, err := resolveConversationExtensionMetadata(ctx, store, conversationID)
-	return invokedBy, err
-}
-
 func resolveConversationExtensionMetadata(ctx context.Context, store conversationservice.ConversationStore, conversationID string) (string, string, error) {
+	conversationID = strings.TrimSpace(conversationID)
+	if conversationID == "" {
+		return "main", "", nil
+	}
 	service, err := conversationServiceFor(store)
 	if err != nil {
 		return "", "", errors.Wrap(err, "failed to open conversation service")
 	}
 
-	record, err := service.GetConversation(ctx, strings.TrimSpace(conversationID))
+	metadata, err := service.GetConversationMetadata(ctx, conversationID)
 	if errors.Is(err, convtypes.ErrConversationNotFound) {
 		return "main", "", nil
 	}
 	if err != nil {
 		return "", "", errors.Wrap(err, "failed to load conversation context")
 	}
-	recipeName, _ := record.Metadata["recipe_name"].(string)
-	return llmbase.ExtensionInvokedByFromMetadata(record.Metadata), strings.TrimSpace(recipeName), nil
+	recipeName, _ := metadata["recipe_name"].(string)
+	return llmbase.ExtensionInvokedByFromMetadata(metadata), strings.TrimSpace(recipeName), nil
 }
 
 // ResolveExtensionCallContext builds the extension context for an interactive
 // operation, including the persisted origin of a resumed conversation.
 func ResolveExtensionCallContext(ctx context.Context, store conversationservice.ConversationStore, conversationID, cwd string, config llmtypes.Config) (extensions.ExtensionCallContext, error) {
-	conversationID = strings.TrimSpace(conversationID)
-	invokedBy := "main"
-	persistedRecipeName := ""
-	if conversationID != "" {
-		var err error
-		invokedBy, persistedRecipeName, err = resolveConversationExtensionMetadata(ctx, store, conversationID)
-		if err != nil {
-			return extensions.ExtensionCallContext{}, err
-		}
+	invokedBy, persistedRecipeName, err := resolveConversationExtensionMetadata(ctx, store, conversationID)
+	if err != nil {
+		return extensions.ExtensionCallContext{}, err
 	}
 	if strings.TrimSpace(config.RecipeName) == "" {
 		config.RecipeName = persistedRecipeName
@@ -1102,26 +1089,26 @@ func ResolveConfigWithReasoning(ctx context.Context, store conversationservice.C
 	}
 
 	record, recordErr := service.GetConversation(ctx, conversationID)
+	if recordErr != nil && !errors.Is(recordErr, convtypes.ErrConversationNotFound) {
+		return llmtypes.Config{}, "", errors.Wrap(recordErr, "failed to load conversation")
+	}
 	if recordErr == nil {
 		if runnerID, _ := record.Metadata[RunnerIDMetadataKey].(string); strings.TrimSpace(runnerID) != "" {
 			return llmtypes.Config{}, "", errors.Errorf("conversation is bound to runner %s and cannot be resumed as a local chat", strings.TrimSpace(runnerID))
 		}
 	}
 
-	resolution, err := conversationservice.ResolveCWD(ctx, ServiceStoreAdapter{Service: service}, conversationID, expandedRequestedCWD, defaultCWD, false)
+	resolution, err := conversationservice.ResolveCWD(ctx, store, conversationID, expandedRequestedCWD, defaultCWD, recordErr == nil)
 	if err != nil {
 		return llmtypes.Config{}, "", err
 	}
 
-	if recordErr != nil {
-		config, newErr := ResolveConfigForNewConversation(requestedProfile, requestedReasoningEffort)
-		if newErr != nil {
-			return llmtypes.Config{}, "", newErr
-		}
-		config.WorkingDirectory = resolution.CWD
-		return config, resolution.CWD, nil
+	var config llmtypes.Config
+	if recordErr == nil {
+		config, err = ResolveConfigForExistingConversation(record, requestedReasoningEffort)
+	} else {
+		config, err = ResolveConfigForNewConversation(requestedProfile, requestedReasoningEffort)
 	}
-	config, err := ResolveConfigForExistingConversation(record, requestedReasoningEffort)
 	if err != nil {
 		return llmtypes.Config{}, "", err
 	}

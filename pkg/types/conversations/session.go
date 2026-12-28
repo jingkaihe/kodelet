@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
+	stderrors "errors"
 	"maps"
 	"reflect"
 	"regexp"
@@ -31,30 +32,28 @@ type Session struct {
 
 var sessionIdentifier = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.:-]*$`)
 
+var rejectSessionNull = jsonv2.WithUnmarshalers(jsonv2.UnmarshalFromFunc(func(d *jsontext.Decoder, _ any) error {
+	if d.PeekKind() == 'n' {
+		return errors.New("session fields must not be null")
+	}
+	return stderrors.ErrUnsupported
+}))
+
 // UnmarshalJSON rejects unknown fields, duplicate keys, invalid Unicode and
 // explicit nulls. In particular, null must never mean an inherited allowlist.
 func (s *Session) UnmarshalJSON(data []byte) error {
 	if len(data) > 128<<10 {
 		return errors.New("session exceeds 128 KiB")
 	}
-	var fields map[string]jsontext.Value
-	if err := jsonv2.Unmarshal(data, &fields); err != nil {
-		return errors.Wrap(err, "invalid session")
-	}
-	for _, value := range fields {
-		if value.Kind() == 'n' {
-			return errors.New("session fields must not be null")
-		}
-	}
 	type wireSession Session
-	var value wireSession
-	if err := jsonv2.Unmarshal(data, &value, jsonv2.RejectUnknownMembers(true)); err != nil {
+	var value Session
+	if err := jsonv2.Unmarshal(data, (*wireSession)(&value), jsonv2.RejectUnknownMembers(true), rejectSessionNull); err != nil {
 		return errors.Wrap(err, "invalid session")
 	}
-	if err := (*Session)(&value).Validate(); err != nil {
+	if err := value.Validate(); err != nil {
 		return err
 	}
-	*s = Session(value)
+	*s = value
 	return nil
 }
 
@@ -160,11 +159,7 @@ func summaryMetadata(metadata map[string]any) map[string]any {
 	result := maps.Clone(metadata)
 	delete(result, SessionMetadataKey)
 	if s, err := SessionFromMetadata(metadata); err == nil {
-		hints := make(map[string]any)
-		if len(s.Metadata) != 0 {
-			hints["metadata"] = s.Metadata
-		}
-		result[SessionMetadataKey] = hints
+		result[SessionMetadataKey] = Session{Metadata: s.Metadata}.MetadataValue()
 	}
 	return result
 }
@@ -178,7 +173,7 @@ func (s *Session) ToolRestrictions() *llmtypes.ExecutionOptions {
 	if s.AllowedTools != nil {
 		options.AllowedTools = &s.AllowedTools
 	}
-	return options
+	return options.Clone()
 }
 
 // ApplyToPrompt appends literal text only after rendering and agent.init.

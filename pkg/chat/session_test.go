@@ -6,8 +6,6 @@ import (
 	"testing"
 
 	"github.com/jingkaihe/kodelet/pkg/agentenv"
-	"github.com/jingkaihe/kodelet/pkg/db"
-	"github.com/jingkaihe/kodelet/pkg/db/migrations"
 	convtypes "github.com/jingkaihe/kodelet/pkg/types/conversations"
 	llmtypes "github.com/jingkaihe/kodelet/pkg/types/llm"
 	"github.com/spf13/viper"
@@ -43,7 +41,7 @@ func TestSessionRequest(t *testing.T) {
 }
 
 func TestSessionToolCeiling(t *testing.T) {
-	base := llmtypes.Config{Provider: "openai", Model: "gpt-4.1", AllowedTools: []string{"file_read", "bash"}}
+	base := llmtypes.Config{Provider: "openai", Model: "gpt-4.1", WeakModel: "small", AllowedTools: []string{"file_read", "bash"}}
 	for _, tc := range []struct {
 		name    string
 		session convtypes.Session
@@ -62,10 +60,16 @@ func TestSessionToolCeiling(t *testing.T) {
 		{"disjoint", convtypes.Session{AllowedTools: []string{"file_read"}}, llmtypes.ExecutionOptions{AllowedTools: new([]string{"bash"})}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			tc.options.MaxTurns, tc.options.UseWeakModel = new(2), new(true)
 			request := ChatRequest{Session: &tc.session, Options: &tc.options}
 			config, err := ResolveExecutionOptions(t.Context(), nil, request, base)
 			require.NoError(t, err)
-			for _, policy := range []*llmtypes.ExecutionOptions{config.RunnerOptions(), config.ExecutionOptions} {
+			want := llmtypes.MessageOpt{PromptCache: true, NoToolUse: !tc.read, MaxTurns: 2, UseWeakModel: true}
+			assert.Equal(t, want, executionMessageOpt(config.ExecutionOptions))
+			runner := config.RunnerOptions()
+			assert.Nil(t, runner.MaxTurns)
+			assert.Nil(t, runner.UseWeakModel)
+			for _, policy := range []*llmtypes.ExecutionOptions{runner, config.ExecutionOptions} {
 				assert.Equal(t, tc.read, policy.ToolAllowed("file_read"))
 				assert.False(t, policy.ToolAllowed("file_write"))
 				assert.False(t, policy.ToolAllowed("bash"))
@@ -86,7 +90,6 @@ func TestSessionSurvivesColdChatResume(t *testing.T) {
 	})
 	viper.Set("profiles.work", map[string]any{"provider": "openai", "model": "gpt-4.1"})
 	viper.Set("profile", "work")
-	require.NoError(t, db.RunMigrations(t.Context(), migrations.All()))
 	storage := openTestStorage(t)
 	environment := &directCommandEnvironment{
 		manifest: agentenv.Manifest{WorkingDirectory: "/runner/project"},
@@ -106,15 +109,20 @@ func TestSessionSurvivesColdChatResume(t *testing.T) {
 		_, err := runner.Run(t.Context(), req, &recordingChatSink{})
 		return err
 	}
-	environment.beforeCommand = func(ctx context.Context) error {
-		checkpoint := agentenv.RunCheckpointFromContext(ctx)
-		require.NotNil(t, checkpoint)
-		require.NoError(t, checkpoint(ctx, "/runner/project"))
+	load := func(ctx context.Context) convtypes.ConversationRecord {
+		t.Helper()
 		record, err := storage.Conversations.Load(ctx, req.ConversationID)
 		require.NoError(t, err)
 		saved, err := convtypes.SessionFromMetadata(record.Metadata)
 		require.NoError(t, err)
-		assert.Equal(t, session, saved, "the first checkpoint already carries the session")
+		assert.Equal(t, session, saved)
+		return record
+	}
+	environment.beforeCommand = func(ctx context.Context) error {
+		checkpoint := agentenv.RunCheckpointFromContext(ctx)
+		require.NotNil(t, checkpoint)
+		require.NoError(t, checkpoint(ctx, "/runner/project"))
+		load(ctx) // The first checkpoint must already carry the session.
 		return nil
 	}
 	require.NoError(t, run())
@@ -132,11 +140,7 @@ func TestSessionSurvivesColdChatResume(t *testing.T) {
 	require.NoError(t, run())
 	assert.Equal(t, &[]string{"file_read"}, resolver.config.RunnerOptions().AllowedTools)
 	assert.Equal(t, &[]string{"file_read"}, runner.sessions[req.ConversationID].thread.GetConfig().ExecutionOptions.AllowedTools)
-	record, err := storage.Conversations.Load(t.Context(), req.ConversationID)
-	require.NoError(t, err)
-	saved, err := convtypes.SessionFromMetadata(record.Metadata)
-	require.NoError(t, err)
-	assert.Equal(t, session, saved)
+	record := load(t.Context())
 	assert.Equal(t, "runner", record.Metadata[RunnerIDMetadataKey])
 	assert.Equal(t, "inspect", record.Summary)
 	assert.NotContains(t, string(record.RawMessages), "Explain")

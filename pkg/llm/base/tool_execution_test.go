@@ -145,18 +145,9 @@ func (t *environmentThreadStub) SetEnvironmentState(state tooltypes.State) {
 }
 
 func (t *environmentThreadStub) ApplyEnvironmentConfig(config agentenv.EnvironmentConfig) {
-	if config.Options != nil {
-		t.config.ExecutionOptions = config.Options.Clone()
-	}
-	t.config.WorkingDirectory = t.environment.Manifest().WorkingDirectory
-	t.config.ToolMode = config.ToolMode
-	t.config.CodeMode = config.CodeMode
-	t.config.EnableFSSearchTools = config.EnableFSSearchTools
-	t.config.Sysprompt = config.SystemPromptPath
-	t.config.SyspromptContent = config.SystemPromptContent
-	t.config.SyspromptInline = config.SystemPromptPath != "" || config.SystemPromptContent != ""
-	t.config.SyspromptArgs = config.SystemPromptArgs
-	t.config.SystemInformation = config.SystemInformation.Clone()
+	host := Thread{Config: t.config, Environment: t.environment}
+	host.ApplyEnvironmentConfig(config)
+	t.config = host.Config
 }
 
 type projectedEnvironment struct {
@@ -366,19 +357,27 @@ func TestOpenEnvironmentAppliesPinnedRunnerConfiguration(t *testing.T) {
 
 func TestSessionToolCeilingSurvivesRunnerManifest(t *testing.T) {
 	session := convtypes.Session{AllowedTools: []string{"file_read"}}
-	thread := &environmentThreadStub{
-		threadStub: &threadStub{
-			config:   llmtypes.Config{ExecutionOptions: session.ToolRestrictions()},
-			metadata: map[string]any{convtypes.SessionMetadataKey: session.MetadataValue()},
-		},
-		environment: &projectedEnvironment{manifest: agentenv.Manifest{
-			Config: &agentenv.EnvironmentConfig{Options: &llmtypes.ExecutionOptions{
-				AllowedTools: new([]string{"file_read", "bash"}),
-			}},
-		}},
-	}
+	options := session.ToolRestrictions()
+	options.CodeMode = new("on")
+	runner := &llmtypes.ExecutionOptions{AllowedTools: new([]string{"file_read", "bash"})}
+	manifest := agentenv.Manifest{Config: &agentenv.EnvironmentConfig{Options: runner}}
+	thread := &environmentThreadStub{threadStub: &threadStub{}, environment: &projectedEnvironment{manifest: manifest}}
+	thread.SetMetadataValue(convtypes.SessionMetadataKey, session.MetadataValue())
+	thread.config.ExecutionOptions = options
 	_, err := OpenEnvironment(t.Context(), thread)
 	require.NoError(t, err)
+	assert.Nil(t, thread.config.ExecutionOptions.CodeMode, "the runner consumed the requested mode")
+	assert.True(t, ToolAllowedForThread(thread, "file_read"))
+	assert.False(t, ToolAllowedForThread(thread, "bash"))
+
+	before := thread.config.AllowedTools
+	agentenv.CommandResult{AllowedTools: []string{"bash"}}.ApplyToConfig(&thread.config)
+	_, err = OpenEnvironment(t.Context(), thread)
+	require.NoError(t, err)
+	assert.Equal(t, tooltypes.OutcomeBlockedByRecipe, toolDenialForThread(thread, "file_read"))
+	assert.False(t, ToolAllowedForThread(thread, "bash"))
+	thread.config.RecipeToolRestriction = false
+	thread.config.AllowedTools = before
 	assert.True(t, ToolAllowedForThread(thread, "file_read"))
 	assert.False(t, ToolAllowedForThread(thread, "bash"))
 }

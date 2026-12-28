@@ -20,12 +20,32 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestSessionExtensionWebsocketAuthentication(t *testing.T) {
-	server := newRunnerTestServer(t, "client-secret")
+func sessionExtensionEndpoints(t *testing.T, server *Server) (origin, endpoint string) {
+	t.Helper()
 	server.router = mux.NewRouter()
 	server.setupRoutes()
 	httpServer := httptest.NewServer(server.router)
 	t.Cleanup(httpServer.Close)
+	return httpServer.URL, "ws" + strings.TrimPrefix(httpServer.URL, "http") + protocol.SessionExtensionsEndpoint
+}
+
+func registerSessionRunner(t *testing.T, server *Server, name string, link *runnerAPITestLink) protocol.RegisterResult {
+	t.Helper()
+	registration, err := server.runnerRegistry.Register(protocol.RegisterParams{
+		ProtocolVersions: []int{protocol.Version},
+		Capabilities:     protocol.RunnerCapabilities{SessionExtensions: true},
+		Host:             protocol.Host{InstanceID: name},
+		Workspace:        protocol.Workspace{Path: "/workspace", Name: name},
+	}, link)
+	require.NoError(t, err)
+	require.NoError(t, server.runnerRegistry.Heartbeat(registration.RunnerID, registration.ConnectionID, registration.Generation, protocol.HeartbeatParams{
+		RunnerID: registration.RunnerID, Generation: registration.Generation, State: protocol.RunnerStateIdle,
+	}))
+	return registration
+}
+
+func TestSessionExtensionWebsocketAuthentication(t *testing.T) {
+	_, endpoint := sessionExtensionEndpoints(t, newRunnerTestServer(t, "client-secret"))
 	for _, test := range []struct {
 		name, token, clientID, origin string
 		subprotocols                  []string
@@ -45,7 +65,7 @@ func TestSessionExtensionWebsocketAuthentication(t *testing.T) {
 			headers.Set(chat.ClientIDHeader, test.clientID)
 			headers.Set("Origin", test.origin)
 			dialer := websocket.Dialer{Subprotocols: test.subprotocols}
-			_, response, err := dialer.DialContext(t.Context(), "ws"+strings.TrimPrefix(httpServer.URL, "http")+protocol.SessionExtensionsEndpoint, headers)
+			_, response, err := dialer.DialContext(t.Context(), endpoint, headers)
 			require.Error(t, err)
 			require.NotNil(t, response)
 			assert.Equal(t, test.status, response.StatusCode)
@@ -57,19 +77,15 @@ func TestSessionExtensionWebsocketAuthentication(t *testing.T) {
 func TestSessionExtensionBrowserHandshake(t *testing.T) {
 	server := newRunnerTestServer(t, "client-secret")
 	server.config.CORSOrigins = []string{"https://other.example"}
-	server.router = mux.NewRouter()
-	server.setupRoutes()
-	httpServer := httptest.NewServer(server.router)
-	t.Cleanup(httpServer.Close)
-	endpoint := "ws" + strings.TrimPrefix(httpServer.URL, "http") + protocol.SessionExtensionsEndpoint
+	origin, endpoint := sessionExtensionEndpoints(t, server)
 	dialer := websocket.Dialer{Subprotocols: []string{protocol.SessionExtensionsSubprotocol}}
 	page := func(origins ...string) http.Header {
 		return http.Header{"Origin": origins, "Cookie": {webUIAuthCookieName + "=client-secret"}}
 	}
-	same := page(httpServer.URL)
+	same := page(origin)
 	withHeader := same.Clone()
 	withHeader.Set(chat.ClientIDHeader, "native")
-	behindProxy := page("https" + strings.TrimPrefix(httpServer.URL, "http"))
+	behindProxy := page("https" + strings.TrimPrefix(origin, "http"))
 	behindProxy.Set("X-Forwarded-Proto", "https")
 	for _, test := range []struct {
 		name    string
@@ -84,14 +100,14 @@ func TestSessionExtensionBrowserHandshake(t *testing.T) {
 		{"different scheme", page(behindProxy.Get("Origin")), "clientId=page", http.StatusForbidden},
 		{"different loopback port", page("http://127.0.0.1:1"), "clientId=page", http.StatusForbidden},
 		{"CORS allowlist", page("https://other.example"), "clientId=page", http.StatusForbidden},
-		{"path", page(httpServer.URL + "/extra"), "clientId=page", http.StatusForbidden},
-		{"userinfo", page("http://user@" + strings.TrimPrefix(httpServer.URL, "http://")), "clientId=page", http.StatusForbidden},
-		{"multiple origins", page(httpServer.URL, "https://other.example"), "clientId=page", http.StatusForbidden},
+		{"path", page(origin + "/extra"), "clientId=page", http.StatusForbidden},
+		{"userinfo", page("http://user@" + strings.TrimPrefix(origin, "http://")), "clientId=page", http.StatusForbidden},
+		{"multiple origins", page(origin, "https://other.example"), "clientId=page", http.StatusForbidden},
 		{"ambiguous client", same, "clientId=one&clientId=two", http.StatusBadRequest},
 		{"competing header", withHeader, "clientId=page", http.StatusBadRequest},
 		{"invalid client", same, "clientId=page%20", http.StatusBadRequest},
 		{"query credential", same, "clientId=page&token=client-secret", http.StatusBadRequest},
-		{"missing cookie", http.Header{"Origin": {httpServer.URL}}, "clientId=page", http.StatusUnauthorized},
+		{"missing cookie", http.Header{"Origin": {origin}}, "clientId=page", http.StatusUnauthorized},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			conn, response, err := dialer.DialContext(t.Context(), endpoint+"?"+test.query, test.headers)
@@ -117,10 +133,7 @@ func TestSessionExtensionBrowserAttachmentOwnership(t *testing.T) {
 	server := newRunnerTestServer(t, "")
 	server.authStore, _ = newAuthStoreTest(t)
 	server.config.WebAuthMode = WebAuthModeOIDC
-	server.router = mux.NewRouter()
-	server.setupRoutes()
-	httpServer := httptest.NewServer(server.router)
-	t.Cleanup(httpServer.Close)
+	origin, endpoint := sessionExtensionEndpoints(t, server)
 	login := func() (string, Principal) {
 		t.Helper()
 		token, _, err := server.authStore.CreateWebSession(ctx, "issuer", "user", "User", "", []string{string(RoleUser)}, time.Hour)
@@ -132,17 +145,10 @@ func TestSessionExtensionBrowserAttachmentOwnership(t *testing.T) {
 	}
 	token, owner := login()
 	_, other := login()
-	registration, err := server.runnerRegistry.Register(protocol.RegisterParams{
-		ProtocolVersions: []int{protocol.Version},
-		Capabilities:     protocol.RunnerCapabilities{SessionExtensions: true},
-		Host:             protocol.Host{InstanceID: "host"},
-		Workspace:        protocol.Workspace{Path: "/workspace", Name: "workspace"},
-	}, newRunnerAPITestLink())
-	require.NoError(t, err)
+	registration := registerSessionRunner(t, server, "host", newRunnerAPITestLink())
 	dialer := websocket.Dialer{Subprotocols: []string{protocol.SessionExtensionsSubprotocol}}
-	endpoint := "ws" + strings.TrimPrefix(httpServer.URL, "http") + protocol.SessionExtensionsEndpoint + "?clientId=page"
-	conn, response, err := dialer.DialContext(ctx, endpoint, http.Header{
-		"Origin": {httpServer.URL},
+	conn, response, err := dialer.DialContext(ctx, endpoint+"?clientId=page", http.Header{
+		"Origin": {origin},
 		"Cookie": {webSessionCookieName + "=" + token},
 	})
 	require.NoError(t, err)
@@ -182,14 +188,7 @@ func TestSessionExtensionsReattachAfterConversationMove(t *testing.T) {
 			assert.Fail(t, "moving or attaching idle callbacks must not call runners", method)
 			return errors.New("unexpected runner RPC")
 		}
-		registration, err := f.server.runnerRegistry.Register(protocol.RegisterParams{
-			ProtocolVersions: []int{protocol.Version}, Capabilities: protocol.RunnerCapabilities{SessionExtensions: true},
-			Host: protocol.Host{InstanceID: name}, Workspace: protocol.Workspace{Path: "/workspace", Name: name},
-		}, link)
-		require.NoError(t, err)
-		require.NoError(t, f.server.runnerRegistry.Heartbeat(registration.RunnerID, registration.ConnectionID, registration.Generation, protocol.HeartbeatParams{
-			RunnerID: registration.RunnerID, Generation: registration.Generation, State: protocol.RunnerStateIdle,
-		}))
+		registration := registerSessionRunner(t, f.server, name, link)
 		runners = append(runners, registration.RunnerID)
 	}
 	record := convtypes.NewConversationRecord("moving-callbacks")
@@ -223,21 +222,11 @@ func TestSessionExtensionRelayRoundTripOwnershipAndDisconnect(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	server := newRunnerTestServer(t, "client-secret")
-	server.router = mux.NewRouter()
-	server.setupRoutes()
-	httpServer := httptest.NewServer(server.router)
-	t.Cleanup(httpServer.Close)
+	origin, _ := sessionExtensionEndpoints(t, server)
 	link := newRunnerAPITestLink()
-	registration, err := server.runnerRegistry.Register(protocol.RegisterParams{
-		ProtocolVersions: []int{protocol.Version}, Capabilities: protocol.RunnerCapabilities{SessionExtensions: true},
-		Host: protocol.Host{InstanceID: "host"}, Workspace: protocol.Workspace{Path: "/workspace", Name: "workspace"},
-	}, link)
-	require.NoError(t, err)
-	require.NoError(t, server.runnerRegistry.Heartbeat(registration.RunnerID, registration.ConnectionID, registration.Generation, protocol.HeartbeatParams{
-		RunnerID: registration.RunnerID, Generation: registration.Generation, State: protocol.RunnerStateIdle,
-	}))
+	registration := registerSessionRunner(t, server, "host", link)
 	identity := runnerUIRequestIdentity(registration)
-	client, err := chat.NewClient(httpServer.URL, "client-secret", registration.RunnerID)
+	client, err := chat.NewClient(origin, "client-secret", registration.RunnerID)
 	require.NoError(t, err)
 	incoming := make(chan protocol.ExtensionFrame, 8)
 	relay, err := client.AttachSessionExtensions(ctx, "conversation", registration.RunnerID, []string{"inline-1"}, func(_ context.Context, frame protocol.ExtensionFrame) error {
@@ -269,15 +258,14 @@ func TestSessionExtensionRelayRoundTripOwnershipAndDisconnect(t *testing.T) {
 		func(_ *http.Request, req *chat.ChatRequest) { req.ConversationID = "another-conversation" },
 		func(_ *http.Request, req *chat.ChatRequest) { req.RunnerID = "another-runner" },
 	} {
-		otherRequest, otherChat := request.Clone(ctx), chatRequest
-		otherRequest = otherRequest.WithContext(request.Context())
+		otherRequest, otherChat := request.Clone(request.Context()), chatRequest
 		mutate(otherRequest, &otherChat)
 		_, err := server.sessionExtensionsForRequest(otherRequest, otherChat)
 		assert.Error(t, err)
 	}
 	_, err = server.sessionExtensionEnvironmentOption(ctx, chatRequest, "conversation", registration.RunnerID)
 	assert.ErrorContains(t, err, "original authenticated client connection", "raw attachment IDs cannot bypass HTTP admission")
-	otherClient, err := chat.NewClient(httpServer.URL, "client-secret", registration.RunnerID)
+	otherClient, err := chat.NewClient(origin, "client-secret", registration.RunnerID)
 	require.NoError(t, err)
 	_, err = otherClient.AttachSessionExtensions(ctx, "conversation", registration.RunnerID, []string{"inline-1"}, func(context.Context, protocol.ExtensionFrame) error { return nil })
 	assert.ErrorContains(t, err, "already has a live")
