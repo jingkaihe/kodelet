@@ -4,27 +4,32 @@
 
 One executable has two modes that share a SQLite store:
 
-- With no arguments, Kodelet starts it as an extension that gives the agent tools to manage the schedules of the current workspace.
-- `kodelet-extension-schedule daemon` runs and manages the schedule daemon, which starts due runs through `kodelet acp`. `daemon install` runs it as a launchd agent on macOS or a systemd user service on Linux. The tools call it the task scheduler.
+- With no arguments, Kodelet starts it as an extension that gives the agent tools to manage the schedules of the current workspace. In the Kodelet server it also starts due runs.
+- `kodelet-extension-schedule daemon` starts due runs without the server's help, as a [separate service](#run-the-daemon).
+
+Either one starts runs through `kodelet acp`. The tools call it the task scheduler.
 
 ## Where it runs
 
-By default the extension runs on runners, and a separate [service](#run-the-daemon) starts due runs. Kodelet's server can do both instead, with nothing else to install:
+It runs in the Kodelet server, which needs no setup: schedules fire while the server is running. The server starts it unless you remove `schedule` from [`serve.extensions`](../../docs/MANUAL.md#extensions-in-the-server).
+
+It runs on runners instead, and needs the separate service, if:
+
+- `auto_approve` is `false`, because the server's extensions cannot ask you anything;
+- `profiles` [defines a profile](#model-profiles), because they cannot register one either;
+- you choose it:
 
 ```yaml
-# ~/.kodelet/config.yaml
 extensions:
   config:
     schedule:
-      host: daemon   # Default: runner
+      host: runner   # Default: daemon, except as above.
 ```
 
-Restart the server afterwards. Then remove the service with `kodelet-extension-schedule daemon uninstall`. Until you do, the service keeps starting runs and the server waits to take over, so no schedule runs twice.
+### Upgrading from 0.9.7 or earlier
 
-- **Your schedules are kept.** Both use the same database, if the server and the service share a `KODELET_BASE_PATH`.
-- **Settings stay in the schedule config file,** including `poll_interval` and `env`.
-- **`auto_approve: false` needs `host: runner`,** because the server's extensions cannot ask you anything. So do profiles that the `profiles` setting defines; profiles Kodelet already has work in both.
-- **Set it for every runner.** Runners on other machines read their own configuration.
+- **If you installed the service,** nothing is lost and no schedule runs twice. Both use the same database, if they share a `KODELET_BASE_PATH`. The service keeps starting runs, and the server takes over once you run `kodelet-extension-schedule daemon uninstall`.
+- **If you have schedules on a separate runner,** they are in that machine's database. Set `host: runner` there to keep managing them; that runner then uses its own copy. Otherwise its service still starts them, but agents see the server's schedules.
 
 ## Install
 
@@ -101,7 +106,7 @@ Schedules use five-field cron expressions (`minute hour day-of-month month day-o
 
 ## Run the daemon
 
-Install the daemon as a service that starts at login and restarts if it fails:
+You need this only when the extension [runs on a runner](#where-it-runs). Install the daemon as a service that starts at login and restarts if it fails:
 
 ```bash
 kodelet-extension-schedule daemon install

@@ -16,19 +16,25 @@ import (
 func TestExtensionDeclaresItsHost(t *testing.T) {
 	for _, test := range []struct {
 		name        string
-		setting     any
+		config      map[string]any
 		runningIn   extension.Host
 		needsAsking bool
 		want        extension.Host
 		starts      bool
 		err         string
 	}{
-		{name: "runner by default", want: extension.HostRunner},
-		{name: "runner by default in the daemon", runningIn: extension.HostDaemon, want: extension.HostRunner},
-		{name: "daemon", setting: "daemon", runningIn: extension.HostDaemon, want: extension.HostDaemon, starts: true},
-		{name: "daemon, seen by a runner", setting: "daemon", want: extension.HostDaemon},
-		{name: "approval", setting: "daemon", runningIn: extension.HostDaemon, needsAsking: true, err: "auto_approve"},
-		{name: "invalid", setting: "cloud", err: "must be daemon or runner"},
+		{name: "daemon by default", runningIn: extension.HostDaemon, want: extension.HostDaemon, starts: true},
+		{name: "daemon, seen by a runner", want: extension.HostDaemon},
+		{name: "runner", config: map[string]any{"host": "runner"}, runningIn: extension.HostDaemon, want: extension.HostRunner},
+		{name: "approval", runningIn: extension.HostDaemon, needsAsking: true, want: extension.HostRunner},
+		{name: "approval in the daemon", config: map[string]any{"host": "daemon"}, needsAsking: true, err: "auto_approve"},
+		{name: "existing profiles", config: map[string]any{"profiles": map[string]any{"work": "For work."}}, want: extension.HostDaemon},
+		{
+			name:   "defined profiles",
+			config: map[string]any{"profiles": map[string]any{"cheap": map[string]any{"description": "Cheap.", "provider": "openai", "model": "small"}}},
+			want:   extension.HostRunner,
+		},
+		{name: "invalid", config: map[string]any{"host": "cloud"}, err: "must be daemon or runner"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			ext := extension.New(extension.Metadata{Name: "schedule"})
@@ -38,7 +44,7 @@ func TestExtensionDeclaresItsHost(t *testing.T) {
 			defer host.Close()
 			params := extensiontest.DefaultInitializeParams()
 			params.Extension.Host = test.runningIn
-			params.Extension.Config = map[string]any{"host": test.setting}
+			params.Extension.Config = test.config
 			result, err := host.Initialize(t.Context(), &params)
 			if test.err != "" {
 				require.ErrorContains(t, err, test.err)

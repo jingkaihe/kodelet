@@ -42,7 +42,8 @@ const rootLong = `Run agent instructions on recurring schedules.
 
 Without a command, serve the Kodelet extension protocol on stdin and stdout.
 Kodelet starts the executable this way to give agents tools that manage the
-schedules of their workspace. Run "daemon install" to start due runs in the
+schedules of their workspace. The Kodelet server also starts due runs, unless
+the extension runs on a runner; then run "daemon install" to start them in the
 background.
 
 Settings come from flags, KODELET_SCHEDULE_* environment variables (for

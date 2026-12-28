@@ -11,18 +11,24 @@ import (
 
 const schedulerRetry = time.Minute
 
-// configureHost declares where the extension runs, and starts the scheduler
-// once it really runs in the Kodelet server. A runner starts the extension only
-// briefly, to learn that it belongs elsewhere.
+// configureHost declares where the extension runs: in the Kodelet server, unless
+// the settings need what only a runner offers. It starts the scheduler once it
+// really runs in the server, because a runner starts the extension only briefly,
+// to learn that it belongs elsewhere.
 func configureHost(ext *extension.Extension, autoApprove bool, startScheduler func()) {
 	ext.OnInitialize(func(_ context.Context, params extension.InitializeParams) error {
-		host, err := extension.ConfiguredHost(params.Extension.Config, extension.HostRunner)
+		fallback := extension.HostDaemon
+		profiles, _ := parseProfiles(params.Extension.Config) // configureExtension reports errors.
+		if !autoApprove || len(profiles.defined()) > 0 {
+			fallback = extension.HostRunner // Daemon extensions cannot ask the user or register profiles.
+		}
+		host, err := extension.ConfiguredHost(params.Extension.Config, fallback)
 		if err != nil {
 			return err
 		}
 		ext.SetMetadata(extension.Metadata{Host: host})
 		if host == extension.HostDaemon && !autoApprove {
-			return errors.New("auto_approve: false needs host: runner, because daemon extensions cannot ask the user")
+			return errors.New("auto_approve: false needs host: runner")
 		}
 		if host == extension.HostDaemon && params.Extension.Host == extension.HostDaemon {
 			startScheduler()

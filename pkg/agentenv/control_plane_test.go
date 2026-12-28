@@ -159,7 +159,7 @@ func TestControlPlaneEnvironmentTakesOverTools(t *testing.T) {
 		Extensions: []tooltypes.Tool{newCentralTool("bash", &[]string{}), newCentralTool("project_data_get", &[]string{})},
 		Tools:      []tooltypes.Tool{builtin},
 	})
-	assert.Equal(t, ToolPlacementControlPlane, fixture.placement("memory_lookup"), "the daemon's extension wins over a runner's")
+	assert.Equal(t, ToolPlacementEnvironment, fixture.placement("memory_lookup"), "a runner may keep the extension to itself")
 	assert.Equal(t, ToolPlacementEnvironment, fixture.placement("bash"), "an extension never replaces a built-in tool")
 	definition, _ := fixture.Manifest().ToolDefinition("project_data_get")
 	assert.Same(t, builtin, definition.Tool, "a built-in tool needs no offer from the runner, and wins over every extension")

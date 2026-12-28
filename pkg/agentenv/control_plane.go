@@ -32,8 +32,8 @@ type ControlPlaneEnvironment struct {
 type ControlPlaneOptions struct {
 	// Tools are built-in tools for this conversation, such as its project's data.
 	Tools []tooltypes.Tool
-	// Extensions are the tools of the daemon's own extensions. They take over
-	// the same tool of a runner extension, but never a built-in tool.
+	// Extensions are the tools of the daemon's own extensions. They only add
+	// tools, so a runner whose extension stays there keeps its own.
 	Extensions []tooltypes.Tool
 	// Services adds the central services that one control-plane call may use.
 	Services func(ctx context.Context, toolName string) context.Context
@@ -111,10 +111,7 @@ func (e *ControlPlaneEnvironment) pin(manifest Manifest) Manifest {
 		}
 	}
 	for _, tool := range e.options.Extensions {
-		fromExtension := slices.ContainsFunc(wire.Tools, func(definition runnerpayload.ToolDefinition) bool {
-			return definition.Name == tool.Name() && definition.ExtensionID != ""
-		})
-		if index(tool.Name()) < 0 || fromExtension {
+		if index(tool.Name()) < 0 {
 			put(tool)
 		}
 	}

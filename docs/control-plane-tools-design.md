@@ -29,7 +29,7 @@ Not goals: one conversation using several runners, extensions that run partly on
 | --- | --- |
 | `bash`, file, patch and search tools, `view_image`, `browser`, `web_fetch` | `code_execute`, `reload_resources` |
 | `skill`, MCP and repository extensions | `project_data_*` |
-| `panel_*`, which use workspace files or Chrome | `memory_*`; `schedule_*` if [configured](../extensions/schedule/README.md#where-it-runs) |
+| `panel_*`, which use workspace files or Chrome | `memory_*`, `schedule_*` |
 | Agent and agent-message tools, until reviewed | |
 
 [`ControlPlaneEnvironment`](../pkg/agentenv/control_plane.go) wraps the runner's environment and routes each call, whether it comes from the model or a script.
@@ -37,7 +37,7 @@ Not goals: one conversation using several runners, extensions that run partly on
 - **Tool list.** The daemon adds its tools to the runner's manifest when a run opens. The list is sorted and fixed for the run, which keeps prompt caches stable.
 - **Settings.** Code mode is a runner setting, so the daemon runs `code_execute` only when the runner offers it. It offers its other tools itself, whatever the runner's version.
 - **Permissions.** Request, recipe, `agent.init` and runner restrictions apply to daemon tools too. The conversation, project and runner come from the daemon, never from a tool's input.
-- **Same name twice.** The daemon's extension wins over a runner's, so a runner that still has memory installed keeps working. It never replaces a built-in tool. `reload_resources` is reserved, so a clash fails visibly.
+- **Same name twice.** A daemon extension only adds tools. A runner whose own extension offers the same one keeps it, so a runner can opt out and older runners work as before. `reload_resources` is reserved, so a clash fails visibly.
 - **Hooks.** The runner's `tool.call`, `tool.update` and `tool.result` hooks run around daemon tools through `lifecycle.dispatch`, so moving a tool never bypasses a policy. The manifest says whether anyone handles them, which saves the round trips when nobody does.
 
 [Code mode, section 4](codemode-design.md#4-where-scripts-run) covers how scripts run.
@@ -55,7 +55,7 @@ A daemon extension is an ordinary extension executable, with the same SDK and pr
 - **`host` is `runner` or `daemon`,** and `runner` if left out. The other side stops the extension and says nothing. Something needed on both sides ships as two extensions.
 - **Declaring `daemon` grants nothing.** The daemon starts only what its operator lists in `serve.extensions`, and never searches a repository or plugin folder.
 - **The request says `host: daemon` too.** A runner must start an extension to read its answer, so extensions begin lasting work, such as a scheduler, only when they see it.
-- **Users can choose the host** if the extension reads a setting and answers accordingly, as memory and schedules do. A lock on the schedule database lets only one scheduler run, so moving it never runs a schedule twice.
+- **Users can choose the host** if the extension reads a setting and answers accordingly, as memory and schedules do. Both prefer the daemon, and fall back to the runner when their settings need it. A lock on the schedule database lets only one scheduler run, so moving it never runs a schedule twice.
 
 | | Runner extension | Daemon extension |
 | --- | --- | --- |
@@ -72,7 +72,7 @@ A daemon extension is an ordinary extension executable, with the same SDK and pr
 
 Runners are upgraded separately from the daemon. Scripts need both sides to support `scriptToolCalls`; otherwise code mode is off for that run and the model gets the tools directly, even in `only` mode.
 
-A new runner leaves memory to the daemon, so with an older daemon it is unavailable unless `extensions.config.memory.host` is `runner`.
+A new runner leaves memory and schedules to the daemon, so with an older daemon they are unavailable unless their `host` is `runner`.
 
 ## Alternatives considered
 
@@ -91,4 +91,4 @@ A conversation with daemon tools and code mode, but no `bash`, files, repository
 
 **Done when,** with every runner offline, a script can search memory, change project data and list schedules, and can start an agent once a runner returns.
 
-Still open: whether agent tools should move to the daemon, after reviewing the subagent extension, and whether schedules should run there by default.
+Still open: whether agent tools should move to the daemon, after reviewing the subagent extension.
