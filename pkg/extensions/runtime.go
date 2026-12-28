@@ -49,7 +49,7 @@ type Runtime struct {
 	initializationError error
 	statuses            []ExtensionStatus
 	host                Host
-	services            DaemonServices
+	queryConversations  ConversationQuerier
 }
 
 // ExtensionTool is a tool an extension registered. Enabled is false when
@@ -166,11 +166,10 @@ func (r *Runtime) initialize(ctx context.Context, discovery *Discovery) error {
 
 func (r *Runtime) initializeExtensions(ctx context.Context, extensions []Extension) error {
 	initialized := make([]struct {
-		process   *Process
-		result    *InitializeResult
-		elsewhere *ExtensionStatus
-		err       error
-		cause     error
+		process *Process
+		result  *InitializeResult
+		err     error
+		status  ExtensionStatus // Of an extension that is not running here.
 	}, len(extensions))
 	var group errgroup.Group
 	group.SetLimit(maxConcurrentExtensionInitializations)
@@ -179,25 +178,19 @@ func (r *Runtime) initializeExtensions(ctx context.Context, extensions []Extensi
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			proc, err := startProcess(r.runtimeCtx, ext, r.config, r.workingDir, r.host, r.services)
+			proc, err := startProcess(r.runtimeCtx, ext, r.config, r.workingDir, r.host, r.queryConversations)
 			if err != nil {
 				if ctxErr := ctx.Err(); ctxErr != nil {
 					return ctxErr
 				}
 				logger.G(ctx).WithError(err).WithField("extension", ext.ID).Warn("failed to start extension; disabling for this process")
 				initialized[i].err = errors.Wrapf(err, "failed to start extension %s", ext.ID)
-				initialized[i].cause = err
+				initialized[i].status = ExtensionStatus{Extension: ext, Err: err}
 				return nil
 			}
 			initCtx, cancel := context.WithTimeout(ctx, extensionInitializeTimeout)
 			result, err := proc.Initialize(initCtx, r.workingDir)
 			cancel()
-			if err == nil && result.Host != "" && result.Host != r.host && result.Host.valid() {
-				_ = proc.Close()
-				logger.G(ctx).WithField("extension", ext.ID).WithField("host", result.Host).Debug("extension runs elsewhere")
-				initialized[i].elsewhere = &ExtensionStatus{Extension: ext, Version: result.Version, Host: result.Host}
-				return ctx.Err()
-			}
 			if err == nil {
 				err = r.checkHost(result)
 			}
@@ -206,13 +199,17 @@ func (r *Runtime) initializeExtensions(ctx context.Context, extensions []Extensi
 				if ctxErr := ctx.Err(); ctxErr != nil {
 					return ctxErr
 				}
+				if errors.Is(err, errRunsElsewhere) {
+					initialized[i].status = ExtensionStatus{Extension: ext, Version: result.Version, Host: result.Host}
+					return nil
+				}
 				logger.G(ctx).WithError(err).WithField("extension", ext.ID).Warn("failed to initialize extension; disabling for this process")
 				initialized[i].err = errors.Wrapf(err, "failed to initialize extension %s", ext.ID)
 				// The extension's own stderr usually explains a failed handshake.
 				if output := proc.recentStderr(); output != "" {
 					err = errors.Wrap(err, output)
 				}
-				initialized[i].cause = err
+				initialized[i].status = ExtensionStatus{Extension: ext, Err: err}
 				return nil
 			}
 			initialized[i].process = proc
@@ -237,24 +234,18 @@ func (r *Runtime) initializeExtensions(ctx context.Context, extensions []Extensi
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if init.elsewhere != nil {
-			r.statuses = append(r.statuses, *init.elsewhere)
+		if init.process == nil {
+			r.statuses = append(r.statuses, init.status)
 			continue
 		}
-		if init.cause != nil {
-			r.statuses = append(r.statuses, ExtensionStatus{Extension: extensions[i], Err: init.cause})
+		if err := r.checkToolConflicts(init.result); err != nil {
+			_ = init.process.Close()
+			r.processes = slices.DeleteFunc(r.processes, func(process *Process) bool { return process == init.process })
+			r.statuses = append(r.statuses, ExtensionStatus{Extension: extensions[i], Err: err})
 			continue
 		}
-		if init.process != nil {
-			if err := r.checkToolConflicts(init.result); err != nil {
-				_ = init.process.Close()
-				r.processes = slices.DeleteFunc(r.processes, func(process *Process) bool { return process == init.process })
-				r.statuses = append(r.statuses, ExtensionStatus{Extension: extensions[i], Err: err})
-				continue
-			}
-			if err := r.register(ctx, init.process, init.result); err != nil {
-				return err
-			}
+		if err := r.register(ctx, init.process, init.result); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -587,6 +578,9 @@ func (r *Runtime) ExtensionCount() int {
 
 // Tools returns registered extension tools sorted by name.
 func (r *Runtime) Tools() []tooltypes.Tool {
+	if r == nil {
+		return nil
+	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	names := make([]string, 0, len(r.tools))

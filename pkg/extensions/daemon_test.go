@@ -93,13 +93,14 @@ func installDaemonExtension(t *testing.T, dir, name string) string {
 	return writeExecutable(t, path, fmt.Sprintf("#!/bin/sh\nKODELET_TEST_DAEMON_EXTENSION=1 exec %q -test.run '^TestDaemonExtensionProcess$' -- %q\n", executable, path))
 }
 
-type fakeDaemonServices struct{ err error }
-
-func (f fakeDaemonServices) QueryConversations(_ context.Context, request convtypes.EventQueryRequest) (convtypes.EventQueryResponse, error) {
-	return convtypes.EventQueryResponse{Columns: []string{"sql"}, Rows: [][]any{{request.SQL}}}, f.err
+func echoQuery(_ context.Context, request convtypes.EventQueryRequest) (convtypes.EventQueryResponse, error) {
+	if request.SQL == "" {
+		return convtypes.EventQueryResponse{}, errors.New("a statement is required")
+	}
+	return convtypes.EventQueryResponse{Columns: []string{"sql"}, Rows: [][]any{{request.SQL}}}, nil
 }
 
-func startDaemonRuntime(t *testing.T, services DaemonServices, settings map[string]map[string]any, names ...string) *Runtime {
+func startDaemonRuntime(t *testing.T, settings map[string]map[string]any, names ...string) *Runtime {
 	t.Helper()
 	t.Setenv("KODELET_BASE_PATH", t.TempDir())
 	dir := t.TempDir()
@@ -112,7 +113,7 @@ func startDaemonRuntime(t *testing.T, services DaemonServices, settings map[stri
 	}
 	config := DefaultConfig()
 	config.Config = settings
-	runtime, err := NewDaemonRuntime(t.Context(), config, services, chosen)
+	runtime, err := NewDaemonRuntime(t.Context(), config, echoQuery, chosen)
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, runtime.Close()) })
 	return runtime
@@ -132,13 +133,14 @@ func callDaemonTool(t *testing.T, runtime *Runtime, name, input string) string {
 }
 
 func TestDaemonRuntimeHostsDaemonExtensions(t *testing.T) {
-	runtime := startDaemonRuntime(t, fakeDaemonServices{}, map[string]map[string]any{"central": {"host": "daemon"}}, "central")
+	runtime := startDaemonRuntime(t, map[string]map[string]any{"central": {"host": "daemon"}}, "central")
 	statuses := runtime.ExtensionStatuses()
 	require.Len(t, statuses, 1)
 	require.NoError(t, statuses[0].Err)
 	assert.Equal(t, HostDaemon, statuses[0].Host)
 
 	assert.Contains(t, callDaemonTool(t, runtime, "query", `{"sql":"SELECT 1"}`), `"rows":[["SELECT 1"]]`)
+	assert.Equal(t, "error -32000: a statement is required", callDaemonTool(t, runtime, "query", "{}"))
 	assert.JSONEq(t, `{"conversationId":"conversation-1","runnerId":"runner-1","cwd":"/on/the/runner","invokedBy":"main"}`, callDaemonTool(t, runtime, "context", `{}`))
 	assert.Contains(t, callDaemonTool(t, runtime, "fork", `{}`), "not available to daemon extensions")
 
@@ -153,14 +155,8 @@ func TestDaemonRuntimeHostsDaemonExtensions(t *testing.T) {
 	require.NotNil(t, rpcErr, "authority ends with the tool call")
 }
 
-func TestDaemonRuntimeExplainsQueryErrors(t *testing.T) {
-	settings := map[string]map[string]any{"central": {"host": "daemon"}}
-	invalid := startDaemonRuntime(t, fakeDaemonServices{err: errors.Wrap(ErrInvalidConversationQuery, "no such column: x")}, settings, "central")
-	assert.Equal(t, "error -32602: no such column: x", callDaemonTool(t, invalid, "query", `{}`))
-}
-
 func TestDaemonRuntimeRefusesWhatItCannotHost(t *testing.T) {
-	runtime := startDaemonRuntime(t, fakeDaemonServices{}, map[string]map[string]any{
+	runtime := startDaemonRuntime(t, map[string]map[string]any{
 		"good":     {"host": "daemon"},
 		"hooks":    {"host": "daemon", "hook": true, "prefix": "h_"},
 		"same":     {"host": "daemon"},
@@ -176,10 +172,10 @@ func TestDaemonRuntimeRefusesWhatItCannotHost(t *testing.T) {
 		}
 	}
 	assert.Equal(t, "daemon", found["good"])
-	assert.Equal(t, "daemon extensions can provide only tools; this one also registers commands, event handlers", found["hooks"])
+	assert.Contains(t, found["hooks"], "can register only tools")
 	assert.Contains(t, found["same"], "already provided by daemon extension good")
 	assert.Contains(t, found["unknown"], `unknown extension host "cloud"`)
-	assert.Contains(t, found["unstated"], "runs on the runner, not the daemon")
+	assert.Equal(t, "runner", found["unstated"])
 	assert.Equal(t, "runner", found["stated"])
 	assert.Len(t, runtime.Tools(), 4, "one bad extension does not stop the others")
 	assert.Equal(t, 1, runtime.ExtensionCount())
@@ -208,22 +204,19 @@ func TestRunnerLeavesDaemonExtensionsAlone(t *testing.T) {
 }
 
 func TestDaemonRuntimeRestartsAnExtensionThatExits(t *testing.T) {
-	runtime := startDaemonRuntime(t, fakeDaemonServices{}, map[string]map[string]any{"central": {"host": "daemon"}}, "central")
+	runtime := startDaemonRuntime(t, map[string]map[string]any{"central": {"host": "daemon"}}, "central")
 	process := runtime.processes[0]
 	first, _ := process.rpcSession()
+	process.mu.Lock()
+	process.failures = maxProcessFailures - 1 // One more disables a runner's extension for good.
+	process.mu.Unlock()
+	go runtime.keepRunning(10 * time.Millisecond)
 	callDaemonTool(t, runtime, "exit", `{}`)
 	require.Eventually(t, func() bool {
 		client, _ := process.rpcSession()
 		return client != nil && client != first
-	}, 3*daemonSuperviseInterval, 20*time.Millisecond, "it restarts without a tool call")
+	}, 5*time.Second, 10*time.Millisecond, "it restarts without a tool call")
 	assert.Contains(t, callDaemonTool(t, runtime, "query", `{"sql":"again"}`), "again")
-
-	process.mu.Lock()
-	process.disabled = true
-	process.mu.Unlock()
-	assert.True(t, process.isDisabled())
-	process.enable()
-	assert.False(t, process.isDisabled())
 }
 
 func TestDaemonRuntimeFollowsExtensionSettings(t *testing.T) {
@@ -243,15 +236,15 @@ func TestResolveDaemonExtension(t *testing.T) {
 	dir, other := t.TempDir(), t.TempDir()
 	path := installDaemonExtension(t, dir, "memory")
 	installDaemonExtension(t, other, "memory")
-	for _, entry := range []string{"memory", "kodelet-extension-memory", " memory ", path} {
+	for _, entry := range []string{"memory", path} {
 		ext, err := ResolveDaemonExtension(entry, []string{".", dir, other})
 		require.NoError(t, err, entry)
 		assert.Equal(t, "memory", ext.ID)
 		assert.Equal(t, filepath.Base(path), filepath.Base(ext.ExecPath))
-		assert.Equal(t, SourceKindDaemon, ext.Kind)
+		assert.Equal(t, SourceKindPath, ext.Kind)
 	}
 	for entry, message := range map[string]string{
-		"":                          "required",
+		"":                          "a name or an absolute path",
 		"./memory":                  "a name or an absolute path",
 		"missing":                   "does not exist",
 		"/bin/sh":                   "must start with",

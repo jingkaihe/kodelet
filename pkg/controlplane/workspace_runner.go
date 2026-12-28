@@ -435,7 +435,7 @@ func (s *Server) handleRunnerDiscovery(w http.ResponseWriter, r *http.Request, m
 		params := protocol.WorkspaceInventoryParams{CWD: target.CWD, Profile: target.Profile, EnvironmentProfile: target.EnvironmentProfile, Options: options}
 		err = s.runnerRegistry.CallRunner(ctx, target.Runner.ID, target.Runner.Generation, method, params, inventory)
 		if err == nil {
-			s.addDaemonExtensions(ctx, inventory)
+			s.addDaemonExtensions(inventory)
 		}
 		result = inventory
 	default:

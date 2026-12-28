@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/jingkaihe/kodelet/pkg/chat"
 	"github.com/jingkaihe/kodelet/pkg/extensions"
@@ -63,6 +64,7 @@ func TestDaemonExtensionServesScripts(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "kodelet-extension-helper")
 	require.NoError(t, os.WriteFile(path, fmt.Appendf(nil, "#!/bin/sh\nKODELET_TEST_DAEMON_HELPER=1 exec %q -test.run '^TestDaemonExtensionHelper$'\n", executable), 0o700))
 	f := newAgentFixture(t, map[string]any{"code_mode": "only"}, path, "not-installed")
+	require.Eventually(t, func() bool { return len(f.server.daemonExtensions.Load().Tools()) == 1 }, 5*time.Second, 10*time.Millisecond)
 	f.run(chat.ChatRequest{ConversationID: "earlier"})
 
 	script, err := json.Marshal(map[string]string{"code": `

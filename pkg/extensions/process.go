@@ -47,8 +47,9 @@ type Process struct {
 	uiHost       ExtensionUIHost
 	uiSource     *processExtensionUISource
 	host         Host
-	services     DaemonServices
-	stderr       *extensionStderrWriter
+
+	queryConversations ConversationQuerier
+	stderr             *extensionStderrWriter
 }
 
 // recentStderr returns the extension's last plain stderr lines. Read it after
@@ -115,18 +116,19 @@ func StartProcess(ctx context.Context, ext Extension, config Config, workspaceCW
 	return startProcess(ctx, ext, config, workspaceCWD, HostRunner, nil)
 }
 
-func startProcess(ctx context.Context, ext Extension, config Config, workspaceCWD string, host Host, services DaemonServices) (*Process, error) {
+func startProcess(ctx context.Context, ext Extension, config Config, workspaceCWD string, host Host, query ConversationQuerier) (*Process, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	p := &Process{
 		host:         host,
-		services:     services,
 		Extension:    ext,
 		config:       config,
 		workspaceCWD: workspaceCWD,
-		runtimeCtx:   ctx,
-		closed:       true,
+
+		queryConversations: query,
+		runtimeCtx:         ctx,
+		closed:             true,
 	}
 	if err := p.start(); err != nil {
 		return nil, err

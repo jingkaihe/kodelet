@@ -1,19 +1,13 @@
 package controlplane
 
 import (
-	"context"
 	"os"
 	"slices"
 	"strings"
-	"sync/atomic"
-	"time"
 
-	"github.com/jingkaihe/kodelet/pkg/conversations/eventlog"
 	"github.com/jingkaihe/kodelet/pkg/extensions"
 	"github.com/jingkaihe/kodelet/pkg/logger"
 	"github.com/jingkaihe/kodelet/pkg/runner/protocol"
-	convtypes "github.com/jingkaihe/kodelet/pkg/types/conversations"
-	tooltypes "github.com/jingkaihe/kodelet/pkg/types/tools"
 	"github.com/pkg/errors"
 )
 
@@ -21,124 +15,55 @@ import (
 // settings, whether to run in the daemon or on a runner.
 var DefaultExtensions = []string{"memory", "schedule"}
 
-const daemonExtensionsWait = 10 * time.Second
-
-// daemonExtensions are the operator's extensions that run in this process's
-// care. ready closes once they have started or failed to.
-type daemonExtensions struct {
-	chosen  []string
-	started atomic.Bool
-	ready   chan struct{}
-	runtime *extensions.Runtime
-}
-
-func newDaemonExtensions(chosen []string) *daemonExtensions {
-	if len(chosen) == 0 {
-		return nil
-	}
-	return &daemonExtensions{chosen: chosen, ready: make(chan struct{})}
-}
-
-// startDaemonExtensions runs after the server accepts connections, because an
-// extension may use its API as soon as it starts.
+// startDaemonExtensions runs the operator's extensions beside the server. It is
+// called once connections are accepted, because they may use its API.
 func (s *Server) startDaemonExtensions() {
-	hosted, ctx := s.daemonExtensions, s.runCtx
-	if hosted == nil || hosted.started.Swap(true) {
+	if len(s.config.Extensions) == 0 {
 		return
 	}
+	ctx := s.runCtx
+	s.daemonExtensionsDone = make(chan struct{})
 	go func() {
-		defer close(hosted.ready)
-		runtime, err := extensions.NewDaemonRuntime(ctx, extensions.LoadConfigFromViper(), s, chosenDaemonExtensions(ctx, hosted.chosen))
+		defer close(s.daemonExtensionsDone)
+		var chosen []extensions.Extension
+		for _, entry := range s.config.Extensions {
+			ext, err := extensions.ResolveDaemonExtension(entry, extensions.DaemonExtensionDirs())
+			switch {
+			case err == nil:
+				chosen = append(chosen, ext)
+			case !errors.Is(err, os.ErrNotExist) || !slices.Contains(DefaultExtensions, entry):
+				logger.G(ctx).WithError(err).Warn("daemon extension was not found")
+			}
+		}
+		runtime, err := extensions.NewDaemonRuntime(ctx, extensions.LoadConfigFromViper(), s.queryConversationEvents, chosen)
 		if err != nil {
 			logger.G(ctx).WithError(err).Error("failed to start daemon extensions")
 			return
 		}
-		hosted.runtime = runtime
+		s.daemonExtensions.Store(runtime)
 		for _, status := range runtime.ExtensionStatuses() {
 			entry := logger.G(ctx).WithField("extension", status.Extension.ID).WithField("path", status.Extension.ExecPath)
-			switch {
-			case status.Err != nil:
+			if status.Err != nil {
 				entry.WithError(status.Err).Warn("daemon extension did not start")
-			case status.Host != extensions.HostDaemon:
-				entry.WithField("host", status.Host).Info("extension is set to run on runners")
-			default:
-				entry.WithField("tools", len(status.Tools)).Info("started daemon extension")
+			} else {
+				entry.WithField("host", status.Host).WithField("tools", len(status.Tools)).Info("checked daemon extension")
 			}
 		}
 	}()
 }
 
-func chosenDaemonExtensions(ctx context.Context, entries []string) []extensions.Extension {
-	dirs := extensions.DaemonExtensionDirs()
-	var chosen []extensions.Extension
-	for _, entry := range entries {
-		ext, err := extensions.ResolveDaemonExtension(entry, dirs)
-		switch {
-		case err == nil && slices.ContainsFunc(chosen, func(other extensions.Extension) bool { return other.ID == ext.ID }):
-			logger.G(ctx).WithField("extension", entry).Warn("daemon extension is listed more than once")
-		case err == nil:
-			chosen = append(chosen, ext)
-		case errors.Is(err, os.ErrNotExist) && slices.Contains(DefaultExtensions, entry):
-			logger.G(ctx).WithField("extension", entry).Debug("daemon extension is not installed")
-		default:
-			logger.G(ctx).WithError(err).WithField("extension", entry).Warn("daemon extension was not found")
-		}
-	}
-	return chosen
-}
-
-// daemonExtensionRuntime waits briefly for startup, so a conversation opened
-// right after the server starts has the same tools as a later one.
-func (s *Server) daemonExtensionRuntime(ctx context.Context) *extensions.Runtime {
-	if s.daemonExtensions == nil || !s.daemonExtensions.started.Load() {
-		return nil
-	}
-	select {
-	case <-s.daemonExtensions.ready:
-		return s.daemonExtensions.runtime
-	case <-ctx.Done():
-	case <-time.After(daemonExtensionsWait):
-		logger.G(ctx).Warn("daemon extensions are still starting; continuing without them")
-	}
-	return nil
-}
-
-func (s *Server) daemonExtensionTools(ctx context.Context) []tooltypes.Tool {
-	if runtime := s.daemonExtensionRuntime(ctx); runtime != nil {
-		return runtime.Tools()
-	}
-	return nil
-}
-
+// stopDaemonExtensions follows the cancellation of the server's context, which
+// ends an unfinished start.
 func (s *Server) stopDaemonExtensions() {
-	hosted := s.daemonExtensions
-	if hosted == nil || !hosted.started.Load() {
-		return
+	if s.daemonExtensionsDone != nil {
+		<-s.daemonExtensionsDone
+		_ = s.daemonExtensions.Load().Close()
 	}
-	select {
-	case <-hosted.ready:
-		_ = hosted.runtime.Close()
-	case <-time.After(s.httpShutdownTimeout()):
-		// Still starting. Cancelling the server's context stops them.
-	}
-}
-
-// QueryConversations answers a daemon extension from the event log.
-func (s *Server) QueryConversations(ctx context.Context, request convtypes.EventQueryRequest) (convtypes.EventQueryResponse, error) {
-	response, err := s.queryConversationEvents(ctx, request)
-	if errors.Is(err, eventlog.ErrInvalidQuery) {
-		return response, errors.Wrap(extensions.ErrInvalidConversationQuery, err.Error())
-	}
-	return response, err
 }
 
 // addDaemonExtensions lists the daemon's extensions beside the runner's.
-func (s *Server) addDaemonExtensions(ctx context.Context, inventory *protocol.WorkspaceInventoryResult) {
-	runtime := s.daemonExtensionRuntime(ctx)
-	if runtime == nil {
-		return
-	}
-	for _, status := range runtime.ExtensionStatuses() {
+func (s *Server) addDaemonExtensions(inventory *protocol.WorkspaceInventoryResult) {
+	for _, status := range s.daemonExtensions.Load().ExtensionStatuses() {
 		if status.Err == nil && status.Host != extensions.HostDaemon {
 			continue
 		}

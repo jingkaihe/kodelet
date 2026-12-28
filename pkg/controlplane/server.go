@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
@@ -86,7 +87,8 @@ type Server struct {
 	searchIndexDone       chan struct{}
 	eventDatabase         *db.DB // conversation event log; Close closes it after database users stop
 	eventIndexer          *eventlog.Indexer
-	daemonExtensions      *daemonExtensions
+	daemonExtensions      atomic.Pointer[extensions.Runtime]
+	daemonExtensionsDone  chan struct{} // Closed once they have started or failed to.
 	eventIndexDone        chan struct{}
 	chatRunner            chat.ChatRunner
 	transcription         llmtypes.Transcriber
@@ -389,7 +391,6 @@ func NewServer(ctx context.Context, config *ServerConfig, frontendHandler Fronte
 		searchIndexer:       searchIndexer,
 		eventDatabase:       eventDatabase,
 		eventIndexer:        eventIndexer,
-		daemonExtensions:    newDaemonExtensions(config.Extensions),
 		chatRunner: &serverChatRunner{
 			runner: chat.NewExecutor("", threadStorage, nil),
 		},
@@ -2784,7 +2785,6 @@ func (s *Server) Serve(ctx context.Context, listener net.Listener) error {
 	case <-time.After(s.httpShutdownTimeout()):
 		runnerErr = errors.New("the built-in runner did not stop before the shutdown timeout")
 	}
-	s.stopDaemonExtensions()
 	shutdownErr := s.shutdownHTTPServer()
 	if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
 		return errors.Wrap(serveErr, "the server stopped accepting connections")

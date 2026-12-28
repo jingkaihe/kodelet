@@ -26,7 +26,6 @@ const (
 	SourceKindGlobalPlugin     SourceKind = "global_plugin"
 	SourceKindPath             SourceKind = "path"
 	SourceKindSession          SourceKind = "session"
-	SourceKindDaemon           SourceKind = "daemon"
 )
 
 // Root describes a directory that should be scanned for extension executables.

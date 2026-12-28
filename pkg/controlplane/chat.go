@@ -209,7 +209,7 @@ func (r *serverChatRunner) ResolveEnvironment(ctx context.Context, req chat.Chat
 		}),
 	)
 	return agentenv.NewControlPlaneEnvironment(remote, agentenv.ControlPlaneOptions{
-		Extensions:   r.server.daemonExtensionTools(ctx),
+		Extensions:   r.server.daemonExtensions.Load().Tools(),
 		FinishResult: artifacts.finishResult,
 		Services: func(ctx context.Context, toolName string) context.Context {
 			ctx = extensions.ContextWithRunnerID(ctx, runnerID)
