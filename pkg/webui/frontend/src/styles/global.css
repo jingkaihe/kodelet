@@ -62,6 +62,8 @@ input:focus-visible,
 }
 
 .theme-picker-menu {
+  max-height: min(75dvh, 32rem);
+  overflow-y: auto;
   position: absolute;
   top: calc(100% + 0.5rem);
   right: 0;

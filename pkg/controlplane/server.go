@@ -446,6 +446,7 @@ func (s *Server) setupRoutes() {
 	// API routes
 	api := s.router.PathPrefix("/api").Subrouter()
 	api.HandleFunc("/status", s.handleStatus).Methods("GET")
+	api.HandleFunc("/web-themes", s.requireRole(RoleUser, s.handleWebThemes)).Methods("GET")
 	if s.config != nil && s.config.LocalShutdown != nil {
 		api.HandleFunc("/server/stop", s.requireRole(RoleAdmin, s.handleLocalServerStop)).Methods("POST")
 	}

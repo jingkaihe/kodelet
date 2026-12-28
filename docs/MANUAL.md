@@ -286,6 +286,27 @@ kodelet serve
 
 The sidebar groups chats by project or working directory. Open a chat's **•••** menu or right-click its title for actions. Choose **Load older chats** below the folders to include earlier conversations. The keyboard and info icons at the bottom open keyboard shortcuts and About. When signed in with OIDC, open the account menu there for the same options and to sign out.
 
+#### Custom Web UI themes
+
+On the daemon machine, put a YAML file in `~/.kodelet/web-themes/` (under `KODELET_BASE_PATH` if set). Reload the browser and choose it from the palette menu in the sidebar. The browser remembers your selection and caches the selected colors for the first paint. The embedded terminal and project panels follow the palette too. Theme files never run code or load fonts from the network.
+
+```yaml
+# ~/.kodelet/web-themes/forest.yaml
+base: gruvbox-dark
+colors:
+  background: "#1b2420"
+  surface: "#15201b"
+  foreground: "#d9ecdf"
+  accent: "#7fb069"
+fonts: { body: Inter, mono: Menlo }
+```
+
+Use a built-in `base`: `kodelet` (Gruvbox light), `gruvbox-dark` or `kodelet-classic`. The filename stem is the ID (up to 63 lowercase letters, numbers and dashes, beginning with a letter or number). The optional `label` overrides the name in the menu. Use `.yaml` or `.yml`; the daemon skips invalid files, files over 16 KiB and names reserved for System or built-in palettes. Check the daemon log if a file doesn't appear.
+
+All overrides are optional. Colors use quoted `#rrggbb` values: `background`, `surface`, `foreground`, `accent`, `onAccent`, `muted`, `link`, `success`, `warning`, `error`, `elevated`, `border` and `selection`. A custom accent also sets links unless you specify `link` separately. Fonts take one family name each: `body` for prose, `heading` for controls and headings, and `mono` for code and the terminal.
+
+#### Web UI authentication
+
 By default, `kodelet serve` uses token authentication and generates separate browser/API and runner tokens when they are not supplied. A generated browser token is not printed for loopback servers; run `kodelet server url [--open]` to get the `?token=...` address, which stores the token in an HTTP-only cookie. Non-loopback servers still print it at startup. To use a stable browser/API token:
 
 ```bash

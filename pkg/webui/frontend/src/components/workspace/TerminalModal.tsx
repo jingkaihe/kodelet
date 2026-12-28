@@ -3,7 +3,7 @@ import ghosttyWasmUrl from 'ghostty-web/ghostty-vt.wasm?url';
 import type React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import apiService from '../../services/api';
-import { subscribeTheme } from '../../theme';
+import { getAppliedTheme, subscribeTheme } from '../../theme';
 import type {
   TerminalClientMessage,
   TerminalExitEvent,
@@ -277,10 +277,7 @@ const TerminalSession: React.FC<TerminalModalProps & TerminalTabSessionProps> = 
   connectingEnabled,
   onPopOutChange,
 }) => {
-  const resolvedTheme = useSyncExternalStore(
-    subscribeTheme,
-    () => document.documentElement.dataset.theme
-  );
+  const resolvedTheme = useSyncExternalStore(subscribeTheme, getAppliedTheme);
   const terminalConnectionKey = getTerminalPopOutTargetKey(target);
   const [resolvedDirectory, setResolvedDirectory] = useState<{
     connectionKey: string;

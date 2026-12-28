@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import page from '../index.html?raw';
 import {
   getTheme,
   initializeTheme,
@@ -38,10 +39,66 @@ describe('Web UI themes', () => {
   afterEach(() => {
     cleanup?.();
     vi.restoreAllMocks();
+    localStorage.removeItem('kodelet.theme.palette');
     meta.remove();
     localStorage.removeItem(THEME_STORAGE_KEY);
     document.documentElement.dataset.theme = 'kodelet';
     delete document.documentElement.dataset.themePreference;
+  });
+
+  const forest = {
+    id: 'forest',
+    label: 'Forest',
+    base: 'gruvbox-dark',
+    colors: { background: '#1b2420', accent: '#7fb069' },
+    fonts: { body: 'Inter', mono: 'Menlo' },
+  } as const;
+
+  it('paints a cached palette before JS loads, reconciles edits and resets a removed file', async () => {
+    cleanup = initializeTheme(async () => [forest]);
+    await Promise.resolve();
+    setTheme('forest');
+    cleanup();
+    const root = document.documentElement;
+    root.removeAttribute('style');
+    root.dataset.theme = 'kodelet';
+    meta.content = '';
+    // Execute the actual blocking script without the app or a daemon response.
+    const bootstrap = new DOMParser().parseFromString(page, 'text/html').querySelector('script');
+    expect(bootstrap?.textContent).toBeTruthy();
+    new Function(bootstrap?.textContent ?? '')();
+    expect(root.dataset.theme).toBe('gruvbox-dark');
+    expect(root.dataset.themePreference).toBe('forest');
+    expect(meta.content).toBe('#1b2420');
+    expect(root.style.getPropertyValue('--kodelet-light-rgb')).toBe('27 36 32');
+    expect(root.style.getPropertyValue('--kodelet-link')).toBe('#7fb069');
+    expect(root.style.getPropertyValue('--font-body')).toContain('Inter');
+    cleanup = initializeTheme(async () => [{ ...forest, colors: { background: '#102030' } }]);
+    expect(getTheme()).toBe('forest');
+    expect(meta.content).toBe('#1b2420');
+    await Promise.resolve();
+    expect(meta.content).toBe('#102030');
+    expect(root.style.getPropertyValue('--kodelet-link')).toBe('');
+    cleanup();
+    cleanup = initializeTheme(async () => []);
+    await Promise.resolve();
+    expect(getTheme()).toBe('system');
+    expect(root.style.getPropertyValue('--font-body')).toBe('');
+    expect(localStorage.getItem('kodelet.theme.palette')).toBeNull();
+  });
+
+  it('accepts a saved choice without its cache but does not race a newer choice', async () => {
+    localStorage.setItem(THEME_STORAGE_KEY, 'forest');
+    localStorage.setItem('kodelet.theme.palette', '{');
+    cleanup = initializeTheme(async () => [forest]);
+    await Promise.resolve();
+    expect(getTheme()).toBe('forest');
+    cleanup();
+    cleanup = initializeTheme(async () => [forest]);
+    setTheme('kodelet');
+    await Promise.resolve();
+    expect(getTheme()).toBe('kodelet');
+    expect(document.documentElement.style.getPropertyValue('--kodelet-light-rgb')).toBe('');
   });
 
   it.each(THEMES)('restores $label and its browser chrome color', ({ id, background }) => {

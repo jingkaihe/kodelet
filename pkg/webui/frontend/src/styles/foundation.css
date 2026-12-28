@@ -2,7 +2,7 @@
    Kodelet Web UI
    ============================================ */
 
-/* Palettes change colors only; typography and component geometry stay shared.
+/* Palettes can change colors and font families; component geometry stays shared.
    Keep only the DaisyUI tokens used by the enabled controls and utilities. */
 :root {
   color-scheme: light;

@@ -260,6 +260,30 @@ describe('TerminalModal', () => {
       delete document.documentElement.dataset.themePreference;
     });
 
+    it('replays the terminal for an override of the same base theme', async () => {
+      cleanupTheme();
+      cleanupTheme = initializeTheme(async () => [
+        {
+          id: 'forest',
+          label: 'Forest',
+          base: 'gruvbox-dark',
+          colors: { background: '#1b2420', foreground: '#c1e1e0' },
+          fonts: { mono: 'Menlo' },
+        },
+      ]);
+      await Promise.resolve();
+      setTheme('gruvbox-dark');
+      await openTerminal();
+      act(() => setTheme('forest'));
+      await waitFor(() => expect(MockTerminal.instances).toHaveLength(2));
+      expect(MockTerminal.instances[1].options.theme).toMatchObject({
+        background: '#1b2420',
+        foreground: '#c1e1e0',
+      });
+      expect(MockTerminal.instances[1].options.fontFamily).toContain('Menlo');
+      act(() => setTheme('system'));
+    });
+
     it.each(THEMES)('opens with the complete $label palette and existing mono font', async ({
       id,
       background,

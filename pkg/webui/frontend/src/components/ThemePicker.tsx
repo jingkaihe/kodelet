@@ -1,9 +1,10 @@
 import { Check, Monitor, Palette } from 'lucide-react';
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
-import { getTheme, setTheme, subscribeTheme, THEME_OPTIONS } from '../theme';
+import { getTheme, getThemeOptions, setTheme, subscribeTheme } from '../theme';
 
 export default function ThemePicker() {
   const theme = useSyncExternalStore(subscribeTheme, getTheme);
+  const options = useSyncExternalStore(subscribeTheme, getThemeOptions);
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -42,7 +43,7 @@ export default function ThemePicker() {
         className="sidebar-toggle-button"
         onClick={() => setOpen(!open)}
         ref={buttonRef}
-        title={`Theme: ${THEME_OPTIONS.find((option) => option.id === theme)?.label}`}
+        title={`Theme: ${options.find((option) => option.id === theme)?.label}`}
         type="button"
       >
         <Palette aria-hidden="true" className="h-4 w-4" strokeWidth={1.9} />
@@ -86,7 +87,7 @@ export default function ThemePicker() {
           <div className="theme-picker-heading" role="presentation">
             Appearance
           </div>
-          {THEME_OPTIONS.map((option) => (
+          {options.map((option) => (
             <button
               aria-checked={theme === option.id}
               className="theme-picker-option"
@@ -100,7 +101,7 @@ export default function ThemePicker() {
               tabIndex={-1}
               type="button"
             >
-              {option.id === 'system' ? (
+              {!('background' in option) ? (
                 <span aria-hidden="true" className="flex w-6 shrink-0 justify-center">
                   <Monitor className="h-4 w-4" strokeWidth={1.9} />
                 </span>
@@ -111,7 +112,7 @@ export default function ThemePicker() {
                   <span style={{ background: option.foreground }} />
                 </span>
               )}
-              <span>{option.label}</span>
+              <span className="truncate">{option.label}</span>
               {theme === option.id && <Check aria-hidden="true" className="h-4 w-4" />}
             </button>
           ))}

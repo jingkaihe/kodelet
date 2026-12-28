@@ -18,6 +18,31 @@ describe('ThemePicker', () => {
     delete document.documentElement.dataset.themePreference;
   });
 
+  it('updates an open picker when daemon palettes arrive', async () => {
+    cleanup();
+    const user = userEvent.setup();
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    cleanup = initializeTheme(async () => {
+      await pending;
+      return [
+        { id: 'forest', label: 'Forest', base: 'gruvbox-dark', colors: { accent: '#7fb069' } },
+      ];
+    });
+    render(<ThemePicker />);
+    const trigger = screen.getByRole('button', { name: 'Choose theme' });
+    await user.click(trigger);
+    await act(async () => finish());
+    await user.click(screen.getByRole('menuitemradio', { name: 'Forest' }));
+    expect(trigger).toHaveAttribute('title', 'Theme: Forest');
+    expect(document.documentElement.style.getPropertyValue('--color-primary')).toBe('#7fb069');
+    await user.click(trigger);
+    await user.click(screen.getByRole('menuitemradio', { name: 'Gruvbox dark' }));
+    expect(document.documentElement.style.getPropertyValue('--color-primary')).toBe('');
+  });
+
   it('exposes all palettes, applies the selection, and returns focus', async () => {
     const user = userEvent.setup();
     render(<ThemePicker />);

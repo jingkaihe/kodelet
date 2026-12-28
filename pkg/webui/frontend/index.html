@@ -14,6 +14,20 @@
           const saved = localStorage.getItem('kodelet.theme');
           if (['system', 'kodelet', 'kodelet-classic', 'gruvbox-dark'].includes(saved)) {
             preference = saved;
+          } else if (saved) {
+            const palette = JSON.parse(localStorage.getItem('kodelet.theme.palette'));
+            if (palette?.id === saved && ['kodelet', 'kodelet-classic', 'gruvbox-dark'].includes(palette.base)
+              && typeof palette.label === 'string' && typeof palette.background === 'string'
+              && typeof palette.foreground === 'string' && typeof palette.surface === 'string'
+              && Object.entries(palette.variables).every(([name, value]) =>
+                /^--[a-z0-9-]+$/.test(name) && typeof value === 'string' && !/[();\\]/.test(value))) {
+              const root = document.documentElement;
+              root.dataset.themePreference = saved;
+              root.dataset.theme = palette.base;
+              for (const [name, value] of Object.entries(palette.variables)) root.style.setProperty(name, value);
+              document.querySelector('meta[name="theme-color"]').content = palette.background;
+              return;
+            }
           }
         } catch { /* Storage is optional. */ }
         const theme = preference === 'system'
