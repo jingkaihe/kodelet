@@ -1,6 +1,6 @@
-// Orbit. One self-contained web plugin, using only the host's React and v1 actions.
-// No imports, network requests or persistent copies of messages.
-export default function activate({ React, replace }) {
+// Orbit's private service owns the templates and explicitly bookmarked replies.
+export default async function activate({ React, replace, service }) {
+  if (!service) throw new Error('Orbit requires its companion service.');
   const { createElement: h, Fragment, useRef, useState, useEffect, useSyncExternalStore } = React;
 
   function icon(name, size = 18) {
@@ -128,13 +128,15 @@ export default function activate({ React, replace }) {
     );
   }
 
-  // These slots are siblings in the layout. Share one shelf,
-  // in memory only: a reload or a new browser tab starts with no clippings.
+  // These slots are siblings. Keep draft selection and navigation in memory,
+  // and update the shared shelf only after the service confirms a write.
   const listeners = new Set();
+  const fromService = ({ version, clips, bots }) => ({ version, clips, bots: botTemplates(bots) });
   let shelf = {
+    ...fromService(await service.call('shelf.get')),
     page: null,
-    clips: [],
-    bots: readBots(),
+    saving: false,
+    error: '',
     pending: null,
     selected: null,
   };
@@ -148,8 +150,23 @@ export default function activate({ React, replace }) {
     shelf = { ...shelf, ...change };
     for (const notify of listeners) notify();
   }
-  const open = (page) => update({ page });
-  const remove = (clip) => update({ clips: shelf.clips.filter((item) => item !== clip) });
+  const open = (page) => update({ page, error: '' });
+  async function persist(change) {
+    if (shelf.saving) return false;
+    update({ saving: true, error: '' });
+    try {
+      const result = await service.call('shelf.update', { version: shelf.version, ...change });
+      update({ ...fromService(result), saving: false });
+      return true;
+    } catch (err) {
+      const error =
+        err.status === 409 ? err.message : 'Could not save to Orbit. Reload and try again.';
+      update({ saving: false, error, page: shelf.page || 'saved' });
+      return false;
+    }
+  }
+  const remove = (clip) => persist({ clips: shelf.clips.filter((item) => item !== clip) });
+  const savedBots = () => shelf.bots.filter((item) => !presets.some((p) => sameBot(item, p)));
   const choose = (bot) => update({ pending: { bot }, page: null });
 
   function botRow(bot, active, start, edit) {
@@ -377,7 +394,7 @@ export default function activate({ React, replace }) {
   }
 
   function MessageActions({ data, BuiltIn }) {
-    const { clips } = useShelf();
+    const { clips, saving } = useShelf();
     const { extensionId, streaming } = data;
     if (data.role === 'user') {
       // Only our own bubbles can omit the heading. Keep extension attribution visible.
@@ -404,13 +421,13 @@ export default function activate({ React, replace }) {
       h(BuiltIn),
       !streaming &&
         button(
-          saved ? 'Remove from library' : 'Save reply in this tab',
+          saved ? 'Remove from library' : 'Save reply to library',
           () => {
             if (saved) remove(saved);
-            else update({ clips: [{ id: data.conversationId, text: data.text }, ...shelf.clips] });
+            else persist({ clips: [{ id: data.conversationId, text: data.text }, ...shelf.clips] });
           },
           h(Fragment, null, icon(saved ? 'check' : 'bookmark', 15), saved ? 'Saved' : 'Save'),
-          { 'aria-pressed': !!saved }
+          { 'aria-pressed': !!saved, disabled: saving }
         ),
       !streaming && saved && button('View saved replies', () => open('saved'), 'View in library')
     );
@@ -439,6 +456,7 @@ export default function activate({ React, replace }) {
   }
 
   function Library({ page, clips, insert }) {
+    const { saving, error } = useShelf();
     const [query, search] = useState('');
     const prompts = page === 'prompts';
     const matches = (text) => text.toLowerCase().includes(query.trim().toLowerCase());
@@ -495,6 +513,7 @@ export default function activate({ React, replace }) {
         h(
           'div',
           { className: 'orbit-shelf-scroll' },
+          error && h('p', { role: 'alert' }, error),
           !items.length &&
             h(
               'p',
@@ -535,6 +554,7 @@ export default function activate({ React, replace }) {
                       'Quote in draft'
                     ),
                     button('Remove saved reply', () => remove(clip), icon('trash', 16), {
+                      disabled: saving,
                       className: 'orbit-icon',
                     })
                   )
@@ -546,7 +566,7 @@ export default function activate({ React, replace }) {
           null,
           prompts
             ? 'Insert a prompt, edit it, then send when ready.'
-            : 'Saved in this tab only, until you reload.'
+            : 'Saved on this server until you remove them, even if you delete the chat.'
         )
       )
     );
@@ -564,6 +584,12 @@ export default function activate({ React, replace }) {
 
   function BotPicker({ selected, bots }) {
     const editBot = (edit) => open({ edit });
+    const { saving, error } = useShelf();
+    const saved = savedBots();
+    // Never upload the previous browser-only templates without consent.
+    const local = legacyBots().filter(
+      (bot) => !saved.some((item) => item.name.toLowerCase() === bot.name.toLowerCase())
+    );
     return h(
       Drawer,
       { title: 'Choose a bot' },
@@ -580,6 +606,14 @@ export default function activate({ React, replace }) {
           'div',
           { className: 'orbit-shelf-scroll' },
           bots.map((bot) => botRow(bot, selected?.name === bot.name, choose, editBot)),
+          error && h('p', { role: 'alert' }, error),
+          local.length > 0 &&
+            button(
+              'Import local bots',
+              () => persist({ bots: [...saved, ...local] }),
+              `Copy local bots to this server · ${local.map((bot) => bot.name).join(', ')}`,
+              { className: 'orbit-create', disabled: saving }
+            ),
           button('Create a bot', () => open({}), h(Fragment, null, icon('plus'), 'Create a bot'), {
             className: 'orbit-create',
           }),
@@ -625,6 +659,7 @@ export default function activate({ React, replace }) {
   }
 
   function BotEditor({ edit, newChat, current }) {
+    const { saving, error: serviceError } = useShelf();
     const [bot, setBot] = useState(edit || { name: '', role: '', instructions: '', face: 'sun' });
     const [error, setError] = useState('');
     const [confirming, confirm] = useState(false);
@@ -635,7 +670,8 @@ export default function activate({ React, replace }) {
       confirm(false);
       setBot({ ...bot, [field]: value });
     }
-    function save(remove) {
+    async function save(remove) {
+      if (saving) return;
       const next = {
         face: bot.face,
         name: bot.name.trim(),
@@ -644,13 +680,7 @@ export default function activate({ React, replace }) {
       };
       if (!remove && !validBot(next)) return setError('Enter a name, role and instructions.');
       if (current) return choose(next);
-      // Don't silently overwrite a bot edited or deleted in another tab.
-      const latest = readBots();
-      if (edit && !latest.some((item) => sameBot(item, edit))) {
-        update({ bots: latest });
-        return setError('This bot changed in another tab. Close and reopen the editor.');
-      }
-      const remaining = latest.filter((item) => item.name !== edit?.name);
+      const remaining = shelf.bots.filter((item) => item.name !== edit?.name);
       if (
         !remove &&
         remaining.some((item) => item.name.toLowerCase() === next.name.toLowerCase())
@@ -659,12 +689,9 @@ export default function activate({ React, replace }) {
       }
       if (!remove) remaining.unshift(next);
       const saved = remaining.filter((item) => !presets.some((p) => sameBot(item, p)));
-      try {
-        localStorage.setItem(botKey, JSON.stringify(saved));
-      } catch {
-        return setError('Could not save. Allow site storage for this browser and try again.');
-      }
-      update({ bots: botTemplates(saved), page: null });
+      const editor = shelf.page;
+      if (!(await persist({ bots: saved })) || shelf.page !== editor) return;
+      open(null);
       if (newChat && !remove) choose(next);
       if (newChat && remove && shelf.selected === edit.name) choose(preset || null);
     }
@@ -675,6 +702,7 @@ export default function activate({ React, replace }) {
         label,
         h(key === 'instructions' ? 'textarea' : 'input', {
           value: bot[key],
+          disabled: saving,
           maxLength,
           placeholder,
           required: true,
@@ -703,6 +731,7 @@ export default function activate({ React, replace }) {
             { className: 'orbit-portraits', role: 'group', 'aria-label': 'Portrait' },
             Object.entries(faces).map(([face, { label }]) =>
               button(label, () => change('face', face), avatar({ face }), {
+                disabled: saving,
                 key: face,
                 'aria-pressed': bot.face === face,
               })
@@ -721,13 +750,13 @@ export default function activate({ React, replace }) {
             null,
             current
               ? 'This changes only the next chat, not your saved bot. Instructions are stored with the conversation when you send.'
-              : 'Saved in this browser and added to the system prompt for new chats. Existing chats won’t change. Avoid secrets.'
+              : 'Saved on this server for new chats. Existing chats keep their original instructions. Avoid secrets.'
           ),
-          error && h('p', { role: 'alert' }, error),
+          (error || serviceError) && h('p', { role: 'alert' }, error || serviceError),
           h(
             'button',
-            { type: 'submit', className: 'orbit-create orbit-save' },
-            current ? 'Apply to chat' : newChat ? 'Save and use' : 'Save bot'
+            { type: 'submit', className: 'orbit-create orbit-save', disabled: saving },
+            saving ? 'Saving…' : current ? 'Apply to chat' : newChat ? 'Save and use' : 'Save bot'
           ),
           preset
             ? !sameBot(edit, preset) &&
@@ -739,7 +768,7 @@ export default function activate({ React, replace }) {
                 button(
                   confirming ? 'Confirm removal' : 'Remove bot',
                   () => (confirming ? save(true) : confirm(true)),
-                  confirming ? 'Remove from this browser?' : 'Remove bot',
+                  confirming ? 'Remove from this server?' : 'Remove bot',
                   { className: 'orbit-create orbit-remove' }
                 )
         )
@@ -949,7 +978,7 @@ const personalStarters = [
   ],
 ];
 
-// Templates stay in this browser. The daemon saves a snapshot on the first turn.
+// Read-only import from earlier versions of Orbit.
 const botKey = 'orbit.personal-bots.v1';
 // Leave room for the name and role under the daemon's 8 KiB UTF-8 limit.
 const maxInstructions = 2048;
@@ -978,14 +1007,13 @@ function validBot(bot) {
     bot.instructions.length <= maxInstructions
   );
 }
-function readBots() {
+function legacyBots() {
   try {
-    const saved = JSON.parse(localStorage.getItem(botKey) || '[]')
+    return JSON.parse(localStorage.getItem(botKey) || '[]')
       .filter(validBot)
       .map(({ name, role, face, instructions }) => ({ name, role, face, instructions }));
-    return botTemplates(saved);
   } catch {
-    return presets;
+    return [];
   }
 }
 function introduction(bot) {
@@ -1442,5 +1470,5 @@ const css = `
   .orbit-bot-form p { font-size: 13px; margin-bottom: 16px }
   .orbit-bot-form .orbit-save { background: #eeeef1; color: #111114; font-weight: 560 }
   .orbit-bot-form .orbit-save:hover { background: white }
-  .orbit-bot-form :is(.orbit-remove,[role=alert]) { color: #ffb59e }
+  .orbit-shelf :is(.orbit-remove,[role=alert]) { color: #ffb59e }
 `;

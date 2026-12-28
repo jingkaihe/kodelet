@@ -256,6 +256,22 @@ run = [
   "cd pkg/webui/frontend && npm run test:coverage",
 ]
 
+[tasks.orbit-build]
+description = "Bundle the Orbit example with the local TypeScript service SDK"
+run = '''
+set -eu
+orbit="$PWD/docs/web-plugins/orbit"
+cd sdk/typescript
+./node_modules/.bin/tsc -p "$orbit/tsconfig.json"
+./node_modules/.bin/esbuild "$orbit/server.ts" --bundle --platform=node --format=esm --target=node22 --outfile="$orbit/dist/server.mjs"
+cp "$orbit/plugin.json" "$orbit/index.js" "$orbit/dist/"
+'''
+
+[tasks.orbit-test]
+description = "Exercise the bundled Orbit service against a temporary database"
+depends = ["orbit-build"]
+run = "node --test docs/web-plugins/orbit/server.test.mjs"
+
 [tasks.sdk-test]
 description = "Run TypeScript SDK typecheck and tests"
 run = [
