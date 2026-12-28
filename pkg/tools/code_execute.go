@@ -33,6 +33,12 @@ type CodeExecutionContext struct {
 	ValidateImage func(detail string) error
 }
 
+// MaxCodeDetailBytes bounds the child details one script keeps for display.
+const MaxCodeDetailBytes = 512 << 10
+
+// CodeReplyLimitMessage tells a script that a tool ran but its reply could not be used.
+const CodeReplyLimitMessage = "child reply is not valid JSON or exceeds the 2 MiB limit; the tool will not be retried"
+
 type codeExecutionContextKey struct{}
 
 // ContextWithCodeExecution installs the authorized runner-local child dispatcher.
@@ -49,6 +55,8 @@ type CodeToolReply struct {
 	// Host-only, effective display details; never exposed to JavaScript.
 	Input  json.RawMessage                 `json:"-"`
 	Result *tooltypes.StructuredToolResult `json:"-"`
+	// DetailsOmitted means a runner already dropped the details as too large.
+	DetailsOmitted bool `json:"-"`
 }
 
 // CodeToolError preserves known execution outcomes without implying rollback.
@@ -196,7 +204,7 @@ func (t *CodeExecuteTool) ExecuteStreaming(ctx context.Context, state tooltypes.
 		display.Data, display.Attachments = nil, nil
 		body, err := json.Marshal(display)
 		size := len(body) + len(reply.Input)
-		if err != nil || detailBytes+size > 512*1024 {
+		if err != nil || reply.DetailsOmitted || detailBytes+size > MaxCodeDetailBytes {
 			entry.DetailsOmitted = true
 			entry.DisplayOutcome = display.EffectiveOutcome()
 			return
@@ -351,7 +359,7 @@ func (t *CodeExecuteTool) ExecuteStreaming(ctx context.Context, state tooltypes.
 		references := reply.Attachments
 		var outputErr error
 		if encodeErr != nil || len(encoded) > codemode.MaxHostResponseBytes {
-			outputErr = errors.New("child reply is not valid JSON or exceeds the 2 MiB limit; the tool will not be retried")
+			outputErr = errors.New(CodeReplyLimitMessage)
 		} else if callErr == nil && len(outputSchemas[request.Name]) > 0 {
 			// Validate only successful replies, from the serialized snapshot rather
 			// than raw reply data. A failure's partial result (ToolError.result, typed

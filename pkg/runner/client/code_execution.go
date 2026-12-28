@@ -3,7 +3,6 @@ package client
 import (
 	"context"
 	"encoding/json"
-	"strings"
 	"time"
 
 	"github.com/jingkaihe/kodelet/pkg/agentenv"
@@ -12,7 +11,6 @@ import (
 	"github.com/jingkaihe/kodelet/pkg/runner/protocol"
 	runnerpayload "github.com/jingkaihe/kodelet/pkg/runner/protocol/payload"
 	"github.com/jingkaihe/kodelet/pkg/tools"
-	"github.com/jingkaihe/kodelet/pkg/tools/renderers"
 	tooltypes "github.com/jingkaihe/kodelet/pkg/types/tools"
 	"github.com/jingkaihe/kodelet/pkg/vision"
 	"github.com/pkg/errors"
@@ -151,79 +149,11 @@ func (s *Service) codeExecutionContext(ctx context.Context, run *activeRun, para
 				return childError(kind, "unknown", err.Error())
 			}
 			reply := codeReply(execution)
-			if execution.FailureKind != "" || !execution.Result.Structured.Success {
-				kind, outcome := execution.FailureKind, execution.FailureOutcome
-				if kind == "" {
-					kind = "tool_error"
-				}
-				if outcome == "" {
-					outcome = "completed"
-				}
-				return reply, &tools.CodeToolError{
-					Kind:    kind,
-					Tool:    name,
-					CallID:  callID,
-					Outcome: outcome,
-					Message: execution.Result.Structured.Error,
-					Result:  &reply,
-				}
-			}
-			return reply, nil
+			return reply, tools.CodeToolFailure(name, callID, execution.FailureKind, execution.FailureOutcome, reply)
 		},
 	}, nil
 }
 
 func codeReply(execution runnerpayload.ToolExecuteResult) tools.CodeToolReply {
-	structured := execution.Result.Structured
-	reply := tools.CodeToolReply{
-		Data:        structured.Data,
-		Attachments: append([]tooltypes.ToolAttachment{}, structured.Attachments...),
-		Input:       execution.Input,
-		Result:      &structured,
-	}
-	if execution.Modified {
-		// Legacy result hooks may redact display output without knowing machine data.
-		reply.Data = nil
-		// Do not restore arguments that a result hook may have removed from metadata.
-		reply.Input = nil
-	}
-	for i := range reply.Attachments {
-		// A failed upload must not expose a runner-local path as a usable artifact.
-		reply.Attachments[i].Path = ""
-	}
-	var bash tooltypes.BashMetadata
-	var file tooltypes.FileReadMetadata
-	var extension tooltypes.ExtensionToolMetadata
-	var web tooltypes.WebFetchMetadata
-	var grep tooltypes.GrepMetadata
-	var glob tooltypes.GlobMetadata
-	switch {
-	case tooltypes.ExtractMetadata(structured.Metadata, &bash):
-		reply.Text = bash.Output
-		reply.Truncated = bash.Truncation != nil && bash.Truncation.Truncated
-	case tooltypes.ExtractMetadata(structured.Metadata, &file):
-		// The canonical lines already carry file content. Retain effective text
-		// only when machine data is unavailable, including hook redaction.
-		if reply.Data == nil {
-			reply.Text = strings.Join(file.Lines, "\n")
-		}
-		reply.Truncated = file.Truncated
-	case tooltypes.ExtractMetadata(structured.Metadata, &extension):
-		reply.Text = extension.Output
-		reply.Truncated = extension.Truncated
-	case tooltypes.ExtractMetadata(structured.Metadata, &web):
-		reply.Text = web.Content
-	default:
-		if execution.Modified || structured.Metadata != nil {
-			reply.Text = renderers.NewRendererRegistry().Render(structured)
-		} else {
-			reply.Text = execution.Result.DisplayOutput
-		}
-		if tooltypes.ExtractMetadata(structured.Metadata, &grep) {
-			reply.Truncated = grep.Truncated
-		} else if tooltypes.ExtractMetadata(structured.Metadata, &glob) {
-			reply.Truncated = glob.Truncated
-		}
-	}
-	return reply
+	return tools.NewCodeToolReply(execution.Result.Structured, execution.Modified, execution.Input, execution.Result.DisplayOutput)
 }

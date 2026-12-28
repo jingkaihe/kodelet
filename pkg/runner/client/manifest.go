@@ -152,6 +152,12 @@ func buildWireManifest(
 		ExtensionGeneration: 1,
 		ExtensionCount:      new(runtime.ExtensionCount()),
 		TurnEndSubscribed:   new(runtime.HasEventSubscribers(extensions.EventTurnEnd)),
+		ToolHooks: &runnerpayload.ToolHooks{
+			Subscribed: runtime.HasEventSubscribers(extensions.EventToolCall) ||
+				runtime.HasEventSubscribers(extensions.EventToolUpdate) ||
+				runtime.HasEventSubscribers(extensions.EventToolResult),
+			Updates: runtime.CanStreamToolUpdates(),
+		},
 		Capabilities: runnerpayload.EnvironmentCapabilities{
 			CodeExecution:      codeExecution,
 			ToolUpdates:        true,

@@ -1158,6 +1158,7 @@ func (s *Service) initializeRunEnvironment(ctx context.Context, run *activeRun, 
 		manifest.Capabilities.EnvironmentReload = true
 		manifest.EnvironmentRevision = 1
 	}
+	manifest.Capabilities.ScriptToolCalls = params.ScriptToolCalls
 	manifest.Digest, err = runnerpayload.ComputeManifestDigest(manifest)
 	return manifest, err
 }
@@ -1608,6 +1609,9 @@ func (s *Service) dispatchLifecycle(ctx context.Context, params runnerpayload.Li
 		return runnerpayload.LifecycleDispatchResult{}, err
 	}
 	defer finish()
+	if params.Strict {
+		operationCtx = extensions.ContextWithStrictToolPolicy(operationCtx)
+	}
 
 	switch params.Event {
 	case runnerpayload.LifecycleUserMessage:
@@ -1699,6 +1703,9 @@ func (s *Service) executeTool(ctx context.Context, params runnerpayload.ToolExec
 		return runnerpayload.ToolExecuteResult{}, err
 	}
 	defer finish()
+	if params.Script {
+		return s.executeScriptTool(operationCtx, run, params)
+	}
 	return s.executeRunTool(operationCtx, run, params, false, nil)
 }
 
@@ -1784,32 +1791,11 @@ func (s *Service) executeRunTool(
 			})
 		})
 	}
-	var updateSink agentenv.ToolUpdateSink
-	if nested {
-		updateSink = childUpdates
-	} else if params.WantUpdates {
-		requestID := protocol.RequestIDFromContext(operationCtx)
-		if requestID == "" {
-			return runnerpayload.ToolExecuteResult{}, errors.New("tool.execute request id is unavailable")
-		}
-		updateSink = func(update agentenv.ToolUpdate) {
-			if peer == nil || update.Result == nil {
-				return
-			}
-			wire := serializeToolResult(update.Result, update.StructuredResult, update.Modified)
-			// Inline attachments are final-result ingress only. Updates have no
-			// upload lifecycle and must not carry image bytes over the RPC link.
-			wire.Structured.Attachments = slices.DeleteFunc(slices.Clone(wire.Structured.Attachments), func(attachment tooltypes.ToolAttachment) bool {
-				return attachment.Data != ""
-			})
-			_ = peer.NotifyUpdate(protocol.MethodToolUpdate, runnerpayload.ToolUpdateParams{
-				RunID:      run.id,
-				RequestID:  requestID,
-				ToolCallID: params.ToolCallID,
-				Sequence:   run.updates.Add(1),
-				Result:     wire,
-				Modified:   update.Modified,
-			})
+	updateSink := childUpdates
+	if !nested && params.WantUpdates {
+		updateSink, err = toolUpdateSink(operationCtx, peer, run, params)
+		if err != nil {
+			return runnerpayload.ToolExecuteResult{}, err
 		}
 	}
 	execution, err := run.environment.ExecuteTool(operationCtx, agentenv.ToolRequest{
@@ -1842,6 +1828,37 @@ func (s *Service) executeRunTool(
 		Modified:       execution.Modified,
 		FailureKind:    execution.FailureKind,
 		FailureOutcome: execution.FailureOutcome,
+	}, nil
+}
+
+// toolUpdateSink sends transient output to the daemon under its own request.
+func toolUpdateSink(ctx context.Context, peer Peer, run *activeRun, params runnerpayload.ToolExecuteParams) (agentenv.ToolUpdateSink, error) {
+	requestID := protocol.RequestIDFromContext(ctx)
+	if requestID == "" {
+		return nil, errors.New("tool.execute request id is unavailable")
+	}
+	return func(update agentenv.ToolUpdate) {
+		if peer == nil || update.Result == nil {
+			return
+		}
+		wire := serializeToolResult(update.Result, update.StructuredResult, update.Modified)
+		// Inline attachments are final-result ingress only. Updates have no
+		// upload lifecycle and must not carry image bytes over the RPC link.
+		wire.Structured.Attachments = slices.DeleteFunc(slices.Clone(wire.Structured.Attachments), func(attachment tooltypes.ToolAttachment) bool {
+			return attachment.Data != ""
+		})
+		message := runnerpayload.ToolUpdateParams{
+			RunID:      run.id,
+			RequestID:  requestID,
+			ToolCallID: params.ToolCallID,
+			Sequence:   run.updates.Add(1),
+			Result:     wire,
+			Modified:   update.Modified,
+		}
+		if params.Script && json.Valid([]byte(update.Input)) {
+			message.Input = json.RawMessage(update.Input)
+		}
+		_ = peer.NotifyUpdate(protocol.MethodToolUpdate, message)
 	}, nil
 }
 

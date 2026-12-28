@@ -407,6 +407,9 @@ type RunOpenParams struct {
 	EnvironmentReload bool `json:"environmentReload,omitempty"`
 	// CodeExecution advertises support for runner-owned nested tool capabilities.
 	CodeExecution bool `json:"codeExecution,omitempty"`
+	// ScriptToolCalls advertises that the daemon can run scripts itself and call
+	// the runner's tools for them.
+	ScriptToolCalls bool `json:"scriptToolCalls,omitempty"`
 	// BrowserEnabled is a server-authorized grant, never a workspace setting.
 	BrowserEnabled bool `json:"browserEnabled,omitempty"`
 	// Project offers the project tools. The daemon sends it only for a

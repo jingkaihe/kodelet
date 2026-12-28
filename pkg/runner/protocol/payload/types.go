@@ -64,11 +64,20 @@ type EnvironmentConfig struct {
 type EnvironmentCapabilities struct {
 	EnvironmentReload  bool `json:"environmentReload,omitempty"`
 	CodeExecution      bool `json:"codeExecution,omitempty"`
+	ScriptToolCalls    bool `json:"scriptToolCalls,omitempty"`
 	ToolUpdates        bool `json:"toolUpdates"`
 	InteractiveUI      bool `json:"interactiveUI"`
 	PersistentWidgets  bool `json:"persistentWidgets"`
 	PersistentSurfaces bool `json:"persistentSurfaces"`
 	Commands           bool `json:"commands"`
+}
+
+// ToolHooks describes the extension policy that applies to tool calls, so the
+// daemon can skip hook requests that would do nothing.
+type ToolHooks struct {
+	Subscribed bool `json:"subscribed"`
+	// Updates reports that partial output cannot bypass a policy on final results.
+	Updates bool `json:"updates"`
 }
 
 // Manifest is the immutable wire snapshot returned by run.open.
@@ -91,6 +100,7 @@ type Manifest struct {
 	ExtensionGeneration int64                         `json:"extensionGeneration"`
 	ExtensionCount      *int                          `json:"extensionCount,omitempty"`    // Advisory; nil means unknown.
 	TurnEndSubscribed   *bool                         `json:"turnEndSubscribed,omitempty"` // Advisory; nil means unknown.
+	ToolHooks           *ToolHooks                    `json:"toolHooks,omitempty"`         // Advisory; nil means unknown.
 	Capabilities        EnvironmentCapabilities       `json:"capabilities"`
 }
 
@@ -118,6 +128,7 @@ func ComputeManifestDigest(manifest Manifest) (string, error) {
 	// Reload is negotiated per run, so it must not split the digest of
 	// identical resources between idle probes and reload-capable runs.
 	manifest.Capabilities.EnvironmentReload = false
+	manifest.Capabilities.ScriptToolCalls = false
 	manifest.Digest = ""
 	manifest.ExtensionGeneration = 0
 	// Display-only metadata must not change execution or discovery identity.
@@ -125,6 +136,7 @@ func ComputeManifestDigest(manifest Manifest) (string, error) {
 	// Subscriber hints only avoid no-op RPCs; omit them from protocol-v1 digests
 	// so older hosts can still verify manifests after dropping unknown fields.
 	manifest.TurnEndSubscribed = nil
+	manifest.ToolHooks = nil
 	manifest.Shortcuts = append([]protocol.ShortcutDescriptor(nil), manifest.Shortcuts...)
 	for i := range manifest.Shortcuts {
 		manifest.Shortcuts[i].Generation = 0
@@ -200,20 +212,22 @@ const (
 
 // LifecycleDispatchParams carries the typed union required by proxied lifecycle events.
 type LifecycleDispatchParams struct {
-	EnvironmentRevision int64                           `json:"environmentRevision,omitempty"`
-	RunID               string                          `json:"runId"`
-	Event               LifecycleEvent                  `json:"event"`
-	Message             string                          `json:"message,omitempty"`
-	SystemPrompt        string                          `json:"systemPrompt,omitempty"`
-	AllowedTools        []string                        `json:"allowedTools,omitempty"`
-	TurnNumber          int                             `json:"turnNumber,omitempty"`
-	FinalOutput         string                          `json:"finalOutput,omitempty"`
-	TurnCount           int                             `json:"turnCount,omitempty"`
-	Messages            []llmtypes.Message              `json:"messages,omitempty"`
-	ToolName            string                          `json:"toolName,omitempty"`
-	ToolInput           json.RawMessage                 `json:"toolInput,omitempty"`
-	ToolCallID          string                          `json:"toolCallId,omitempty"`
-	StructuredResult    *tooltypes.StructuredToolResult `json:"structuredResult,omitempty"`
+	EnvironmentRevision int64              `json:"environmentRevision,omitempty"`
+	RunID               string             `json:"runId"`
+	Event               LifecycleEvent     `json:"event"`
+	Message             string             `json:"message,omitempty"`
+	SystemPrompt        string             `json:"systemPrompt,omitempty"`
+	AllowedTools        []string           `json:"allowedTools,omitempty"`
+	TurnNumber          int                `json:"turnNumber,omitempty"`
+	FinalOutput         string             `json:"finalOutput,omitempty"`
+	TurnCount           int                `json:"turnCount,omitempty"`
+	Messages            []llmtypes.Message `json:"messages,omitempty"`
+	ToolName            string             `json:"toolName,omitempty"`
+	ToolInput           json.RawMessage    `json:"toolInput,omitempty"`
+	ToolCallID          string             `json:"toolCallId,omitempty"`
+	// Strict makes a failed tool hook block the call or withhold its output.
+	Strict           bool                            `json:"strict,omitempty"`
+	StructuredResult *tooltypes.StructuredToolResult `json:"structuredResult,omitempty"`
 }
 
 // LifecycleDispatchResult is the aggregate effective extension decision.
@@ -245,6 +259,8 @@ type ToolExecuteParams struct {
 	// CallableTools and ManifestDigest are host-owned, not model input.
 	CallableTools  *[]string `json:"callableTools,omitempty"`
 	ManifestDigest string    `json:"manifestDigest,omitempty"`
+	// Script marks a call from a script in the daemon. The result has a Script reply.
+	Script bool `json:"script,omitempty"`
 }
 
 // ToolChildParams establishes or releases a runner-local child invocation.
@@ -279,9 +295,25 @@ type ToolExecuteResult struct {
 	Result   ToolResult            `json:"result"`
 	Modified bool                  `json:"modified,omitempty"`
 	Metrics  *ToolExecutionMetrics `json:"metrics,omitempty"`
+	// Script answers a script's call. Result then has only what the UI shows.
+	Script *ScriptReply `json:"script,omitempty"`
 	// Runner-local failure provenance is host-owned, never inferred from hooks.
 	FailureKind    string `json:"-"`
 	FailureOutcome string `json:"-"`
+}
+
+// ScriptReply is what a script receives from a runner tool, after hooks. The
+// failure fields are the runner's own record and never come from a hook.
+type ScriptReply struct {
+	Data           json.RawMessage            `json:"data,omitempty"`
+	Text           string                     `json:"text,omitempty"`
+	Truncated      bool                       `json:"truncated,omitempty"`
+	Attachments    []tooltypes.ToolAttachment `json:"attachments,omitempty"`
+	FailureKind    string                     `json:"failureKind,omitempty"`
+	FailureOutcome string                     `json:"failureOutcome,omitempty"`
+	FailureMessage string                     `json:"failureMessage,omitempty"`
+	// DetailsOmitted means the result was too large to send for display as well.
+	DetailsOmitted bool `json:"detailsOmitted,omitempty"`
 }
 
 // ConversationForkParams identifies the active runner tool requesting a live fork.
@@ -305,6 +337,8 @@ type ToolUpdateParams struct {
 	Sequence   uint64     `json:"sequence"`
 	Result     ToolResult `json:"result"`
 	Modified   bool       `json:"modified,omitempty"`
+	// Input is the effective input of a script's call, omitted after a hook changed the output.
+	Input json.RawMessage `json:"input,omitempty"`
 }
 
 // ExtensionOwner preserves extension process identity across the runner boundary.
