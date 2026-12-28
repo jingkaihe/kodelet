@@ -22,7 +22,22 @@ const (
 var (
 	validDigest = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	ErrNotFound = errors.New("web plugin not found")
+	// ErrInstalled means an installed plugin's service may be using its data.
+	ErrInstalled = errors.New("web plugin is installed")
 )
+
+// UninstallRequest is the administrator's choice about the plugin's data.
+type UninstallRequest struct {
+	Purge bool `json:"purge,omitempty"`
+}
+
+// Removal reports what an uninstall did. Uninstalled is false when it only
+// purged data that an earlier uninstall kept.
+type Removal struct {
+	Name        string `json:"name"`
+	Uninstalled bool   `json:"uninstalled"`
+	Data        string `json:"data,omitempty"` // "kept" or "deleted", if there was any
+}
 
 // Store serializes registry changes on the daemon. Its zero value is ready to use.
 type Store struct {
@@ -65,6 +80,26 @@ func openRegistry(create bool) (*registry, error) {
 		return nil, err
 	}
 	return r, nil
+}
+
+// openRoot reopens the pinned directory by path, so check that it is the same one.
+func (r *registry) openRoot() (*os.Root, error) {
+	root, err := os.OpenRoot(r.dir.Name())
+	if err != nil {
+		return nil, err
+	}
+	pinned, err := r.dir.Stat()
+	if err == nil {
+		var reopened os.FileInfo
+		if reopened, err = root.Stat("."); err == nil && !os.SameFile(pinned, reopened) {
+			err = errors.New("web plugin directory changed")
+		}
+	}
+	if err != nil {
+		root.Close()
+		return nil, err
+	}
+	return root, nil
 }
 
 func (r *registry) load() error {
@@ -116,7 +151,7 @@ func (p Installation) serverFilename() string {
 	return p.Name + "." + p.Digest + ".mjs"
 }
 
-// Only remove versioned code, never the plugin's persistent data directory.
+// Only remove versioned code, never the plugin's persistent data directory; see DeleteData.
 func (r *registry) removeFiles(p Installation) {
 	fd := int(r.dir.Fd())
 	_ = unix.Unlinkat(fd, p.filename(), 0)
@@ -205,6 +240,82 @@ func (s *Store) Disable(name string) (Installation, error) {
 	}
 	r.Plugins[i].Enabled = false
 	return r.Plugins[i], r.save()
+}
+
+// Uninstall removes a plugin's registration and code, whether it is enabled or
+// not. Its data stays until DeleteData, so a later install can use it again.
+func (s *Store) Uninstall(name string) error {
+	if err := ValidateName(name); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, err := openRegistry(false)
+	if err != nil {
+		return err
+	}
+	defer r.dir.Close()
+	i, found := r.lookup(name)
+	if !found {
+		return ErrNotFound
+	}
+	p := r.Plugins[i]
+	r.Plugins = slices.Delete(r.Plugins, i, i+1)
+	if err := r.save(); err != nil {
+		return err
+	}
+	r.removeFiles(p)
+	return nil
+}
+
+// HasData reports whether a plugin's service has a data directory.
+func (s *Store) HasData(name string) (bool, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.withData(name, func(*registry, *os.Root, string) error { return nil })
+}
+
+// DeleteData permanently deletes an uninstalled plugin's data and reports
+// whether there was any. The caller must first stop its service. No service can
+// start meanwhile, because that needs a registration and the store's lock.
+func (s *Store) DeleteData(name string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.withData(name, func(r *registry, root *os.Root, path string) error {
+		if _, installed := r.lookup(name); installed {
+			return ErrInstalled
+		}
+		return root.RemoveAll(path)
+	})
+}
+
+// withData calls use only if the plugin has data. The root confines every path
+// to the plugin directory, even if a service left links behind. The caller holds
+// the store's lock.
+func (s *Store) withData(name string, use func(r *registry, root *os.Root, path string) error) (bool, error) {
+	if err := ValidateName(name); err != nil {
+		return false, err
+	}
+	r, err := openRegistry(false)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer r.dir.Close()
+	root, err := r.openRoot()
+	if err != nil {
+		return false, err
+	}
+	defer root.Close()
+	path := filepath.Join("data", name)
+	if _, err := root.Lstat(path); errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	return true, use(r, root, path)
 }
 
 func (s *Store) Bundle(name, wantDigest string) ([]byte, error) {

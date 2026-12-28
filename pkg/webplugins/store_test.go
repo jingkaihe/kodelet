@@ -263,6 +263,98 @@ func TestWebPluginServiceLifecycle(t *testing.T) {
 	assert.Equal(t, "kept", string(contents))
 }
 
+func TestWebPluginUninstall(t *testing.T) {
+	store, root := newTestStore(t)
+	require.Error(t, store.Uninstall("budget"), "nothing was ever installed")
+	r := registryServiceUpload()
+	p, err := store.Install(r)
+	require.NoError(t, err)
+	other, err := store.Install(testUpload("other", "// other"))
+	require.NoError(t, err)
+	_, _, data, err := store.ResolveService(p.Name, p.Digest)
+	require.NoError(t, err)
+	state := filepath.Join(data, "state")
+	require.NoError(t, os.WriteFile(state, []byte("kept"), 0o600))
+
+	deleted, err := store.DeleteData(p.Name)
+	require.ErrorIs(t, err, ErrInstalled)
+	assert.True(t, deleted, "reports the data it refused to delete")
+	assert.FileExists(t, state)
+	var invalid InvalidError
+	for _, name := range []string{"", "..", "../other", "data/budget"} {
+		require.ErrorAs(t, store.Uninstall(name), &invalid, name)
+		_, err = store.DeleteData(name)
+		require.ErrorAs(t, err, &invalid, name)
+	}
+
+	// A disabled plugin can be uninstalled too. Only its own code goes.
+	_, err = store.Disable(p.Name)
+	require.NoError(t, err)
+	require.NoError(t, store.Uninstall(p.Name))
+	require.ErrorIs(t, store.Uninstall(p.Name), ErrNotFound)
+	assert.NoFileExists(t, filepath.Join(root, p.filename()))
+	assert.NoFileExists(t, filepath.Join(root, p.serverFilename()))
+	list, err := (&Store{}).List()
+	require.NoError(t, err)
+	assert.Equal(t, []Installation{other}, list)
+	bundle, err := store.Bundle(other.Name, other.Digest)
+	require.NoError(t, err)
+	assert.Equal(t, "// other", string(bundle))
+
+	// Its data waits for the next install, until someone deletes it.
+	kept, err := store.HasData(p.Name)
+	require.NoError(t, err)
+	assert.True(t, kept)
+	_, err = store.Install(r)
+	require.NoError(t, err)
+	assert.FileExists(t, state)
+	require.NoError(t, store.Uninstall(p.Name))
+	deleted, err = store.DeleteData(p.Name)
+	require.NoError(t, err)
+	assert.True(t, deleted)
+	assert.NoDirExists(t, data)
+	deleted, err = store.DeleteData(p.Name)
+	require.NoError(t, err)
+	assert.False(t, deleted)
+
+	// Removing the last plugin must leave a registry that still loads.
+	require.NoError(t, store.Uninstall(other.Name))
+	list, err = (&Store{}).List()
+	require.NoError(t, err)
+	assert.Empty(t, list)
+	_, err = store.Install(r)
+	require.NoError(t, err)
+}
+
+func TestWebPluginDeleteDataStaysInside(t *testing.T) {
+	store, root := newTestStore(t)
+	_, err := store.Install(testUpload("other", "// other"))
+	require.NoError(t, err)
+	outside := t.TempDir()
+	victim := filepath.Join(outside, "budget", "file")
+	require.NoError(t, os.Mkdir(filepath.Dir(victim), 0o700))
+	require.NoError(t, os.WriteFile(victim, []byte("safe"), 0o600))
+
+	// A link inside the data is deleted, not followed.
+	data := filepath.Join(root, "data")
+	require.NoError(t, os.MkdirAll(filepath.Join(data, "budget"), 0o700))
+	require.NoError(t, os.Symlink(outside, filepath.Join(data, "budget", "link")))
+	deleted, err := store.DeleteData("budget")
+	require.NoError(t, err)
+	assert.True(t, deleted)
+	assert.NoDirExists(t, filepath.Join(data, "budget"))
+	// So is one in place of the plugin's directory.
+	require.NoError(t, os.Symlink(filepath.Dir(victim), filepath.Join(data, "budget")))
+	_, err = store.DeleteData("budget")
+	require.NoError(t, err)
+	// One in place of the shared parent is refused.
+	require.NoError(t, os.Remove(data))
+	require.NoError(t, os.Symlink(outside, data))
+	_, err = store.DeleteData("budget")
+	require.Error(t, err)
+	assert.FileExists(t, victim)
+}
+
 func TestWebPluginServiceIntegrity(t *testing.T) {
 	store, root := newTestStore(t)
 	p, err := store.Install(registryServiceUpload())

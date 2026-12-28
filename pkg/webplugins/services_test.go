@@ -218,6 +218,31 @@ func TestServicesFailuresAndRestart(t *testing.T) {
 	assert.Equal(t, 1, again.Count)
 }
 
+// Follow the daemon's order: unregister, stop, then delete.
+func TestServicesUninstallDuringCall(t *testing.T) {
+	services, store, p := installTestService(t, helperUpload(t, "helper"))
+	dir := callHelper(t, services, store, p, Call{Method: "hello"}).Dir
+	blocked := make(chan error, 1)
+	go func() {
+		_, err := services.Call(t.Context(), store, p.Name, p.Digest, Call{Method: "block"})
+		blocked <- err
+	}()
+	require.Eventually(t, func() bool {
+		_, err := os.Stat(filepath.Join(dir, "ready"))
+		return err == nil
+	}, 10*time.Second, 10*time.Millisecond)
+
+	require.NoError(t, store.Uninstall(p.Name))
+	services.Stop(p.Name)
+	require.Error(t, <-blocked)
+	deleted, err := store.DeleteData(p.Name)
+	require.NoError(t, err)
+	assert.True(t, deleted)
+	_, err = services.Call(t.Context(), store, p.Name, p.Digest, Call{Method: "hello"})
+	require.ErrorIs(t, err, ErrNotFound)
+	assert.NoDirExists(t, dir, "a late call must not start the service again")
+}
+
 func TestServicesConcurrentCalls(t *testing.T) {
 	services, store, p := installTestService(t, helperUpload(t, "worker"))
 	const count = 12

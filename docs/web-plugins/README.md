@@ -88,7 +88,7 @@ The injected `service.call('notes.add', { text: 'Hello' }, { projectId, signal }
 
 Any chat user can call the service without its UI. Validate `input` and authorize against daemon-provided `context`. A shared web token means a shared identity. Callers select optional `projectId`; the daemon checks read access. Reject missing scope for project operations.
 
-Calls run serially per plugin: 30 seconds including queue time, 1 MiB per message. Method names match `[A-Za-z][A-Za-z0-9_.-]{0,127}` excluding `rpc.`. Only errors `-32601`, `-32602`, `-32003` and `-32009` expose messages; keep them public. Failed writes may have completed and aren't replayed. A failed process restarts on the next call. Reinstall or disable stops it and rejects stale clients.
+Calls run serially per plugin: 30 seconds including queue time, 1 MiB per message. Method names match `[A-Za-z][A-Za-z0-9_.-]{0,127}` excluding `rpc.`. Only errors `-32601`, `-32602`, `-32003` and `-32009` expose messages; keep them public. Failed writes may have completed and aren't replayed. A failed process restarts on the next call. Reinstalling, disabling or uninstalling stops it and rejects stale clients.
 
 ## Try Orbit, a complete chat example
 

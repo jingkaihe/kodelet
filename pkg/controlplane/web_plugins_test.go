@@ -83,6 +83,7 @@ func TestWebPluginRoutes(t *testing.T) {
 		{"GET", adminPluginAPI, ""},
 		{"POST", adminPluginAPI, upload},
 		{"POST", disable, "{}"},
+		{"POST", adminPluginAPI + "/budget/uninstall", "{}"},
 	} {
 		request("", route.method, route.path, route.body, http.StatusUnauthorized)
 		w := request("user", route.method, route.path, route.body, http.StatusForbidden)
@@ -132,6 +133,56 @@ func TestWebPluginRoutes(t *testing.T) {
 	newURL := fmt.Sprintf("%s/budget/%x.js", pluginAPI, sha256.Sum256([]byte(updated)))
 	assert.Equal(t, updated, request("user", "GET", newURL, "", http.StatusOK).Body.String())
 	request("user", "GET", strings.Replace(url, "budget", "a-1", 1), "", http.StatusOK)
+}
+
+func TestWebPluginUninstallRoute(t *testing.T) {
+	server := newWebPluginTestServer(t, &ServerConfig{AuthToken: "test-admin"})
+	uninstall := func(name, body, contentType string, status int) string {
+		t.Helper()
+		r := httptest.NewRequest("POST", adminPluginAPI+"/"+name+"/uninstall", strings.NewReader(body))
+		r.Header.Set("Authorization", "Bearer test-admin")
+		r.Header.Set("Content-Type", contentType)
+		return servePluginRequest(t, server, r, status).Body.String()
+	}
+	const contentType = "application/json"
+	install := func() string {
+		t.Helper()
+		p, err := server.webPlugins.Install(webplugins.InstallRequest{
+			Manifest: webplugins.Manifest{Name: "budget", APIVersion: 1, Service: &webplugins.ServiceConfig{Transport: "stdio", Command: "unused"}},
+			Bundle:   []byte("// OK"), Trust: true, TrustService: true,
+		})
+		require.NoError(t, err)
+		_, _, data, err := server.webPlugins.ResolveService(p.Name, p.Digest)
+		require.NoError(t, err)
+		return data
+	}
+	uninstall("budget", "{}", contentType, http.StatusNotFound)
+	uninstall("budget", `{"purge":true}`, contentType, http.StatusNotFound)
+	data := install()
+	uninstall("budget", "{}", "text/plain", http.StatusUnsupportedMediaType)
+	for _, bad := range []string{"", `{"purge":"yes"}`, `{"force":true}`} {
+		uninstall("budget", bad, contentType, http.StatusBadRequest)
+	}
+	uninstall("Bad_Name", `{"purge":true}`, contentType, http.StatusBadRequest)
+	plugins, err := server.webPlugins.List()
+	require.NoError(t, err)
+	require.Len(t, plugins, 1, "rejected requests change nothing")
+
+	assert.JSONEq(t, `{"name":"budget","uninstalled":true,"data":"kept"}`, uninstall("budget", "{}", contentType, http.StatusOK))
+	assert.DirExists(t, data)
+	uninstall("budget", "{}", contentType, http.StatusNotFound)
+	assert.JSONEq(t, `{"name":"budget","uninstalled":false,"data":"deleted"}`, uninstall("budget", `{"purge":true}`, contentType, http.StatusOK))
+	assert.NoDirExists(t, data)
+	uninstall("budget", `{"purge":true}`, contentType, http.StatusNotFound)
+
+	install()
+	assert.JSONEq(t, `{"name":"budget","uninstalled":true,"data":"deleted"}`, uninstall("budget", `{"purge":true}`, contentType, http.StatusOK))
+	assert.NoDirExists(t, data)
+	_, err = server.webPlugins.Install(webplugins.InstallRequest{
+		Manifest: webplugins.Manifest{Name: "plain", APIVersion: 1}, Bundle: []byte("// OK"), Trust: true,
+	})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"name":"plain","uninstalled":true}`, uninstall("plain", `{"purge":true}`, contentType, http.StatusOK))
 }
 
 func TestWebPluginUploadValidation(t *testing.T) {

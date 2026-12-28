@@ -160,7 +160,7 @@ kodelet web-plugin list --server "$KODELET_SERVER"
 1. **Load:** Check enabled status and digest. Reload signed-in chat, type `orbit`, verify **5 characters** and click the count. Focus should return without sending. If missing, check the console for activation errors and inspect `/api/web-plugins`. A successful install doesn't prove activation.
 2. **Switch:** Try a narrow viewport, keyboard navigation, a long draft and rapid tab changes. For a theme, select it, switch to a built-in, then reload. Check computed colors and the absence of leftover artwork. Change themes with a terminal and project panel already open.
 3. **Persist:** For bots, compare submitted text with the saved session. Edit a template and check both old and new chats. For services, test a second window, a different identity and a restart. To prove a tool ran, ask it to read a fresh fixture value absent from the prompt and inspect the saved tool result.
-4. **Recover:** Open `/?safe-mode=1`: native controls should return without erasing the theme choice or saved session policy. Reinstall the same name to update or re-enable. Run `kodelet web-plugin disable --server "$KODELET_SERVER" draft-meter` and reload all tabs. Disabling stops the service but cannot unload JavaScript already running.
+4. **Recover:** Open `/?safe-mode=1`: native controls should return without erasing the theme choice or saved session policy. Reinstall the same name to update or re-enable. Run `kodelet web-plugin disable --server "$KODELET_SERVER" draft-meter` and reload all tabs. Disabling stops the service but cannot unload JavaScript already running. `uninstall` also removes the plugin's files; service data stays unless you add `--purge`, which deletes it for every user.
 
 ## Read the code on GitHub
 

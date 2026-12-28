@@ -51,7 +51,17 @@ Service installs require an admin bearer token, authenticated web mode and serve
 		Args:  cobra.ExactArgs(1),
 		RunE:  runWebPluginCommand,
 	}
-	cmd.AddCommand(install, list, disable)
+	uninstall := &cobra.Command{
+		Use:   "uninstall [--purge] <name>",
+		Short: "Uninstall a Web UI plugin and its service, keeping the service's data unless --purge",
+		Long: `Remove a plugin and its service for all users, whether it is enabled or not. Requires admin access. Open pages keep running it until they reload.
+
+Data that a local service saved stays on the server, and a later install with the same name uses it again. Pass --purge to delete it for good, for every user, including data that an earlier uninstall kept. An external HTTP service manages its own data.`,
+		Args: cobra.ExactArgs(1),
+		RunE: runWebPluginCommand,
+	}
+	uninstall.Flags().Bool("purge", false, "Also permanently delete the data that the plugin's local service saved")
+	cmd.AddCommand(install, list, disable, uninstall)
 	return cmd
 }
 
@@ -87,6 +97,14 @@ func runWebPluginCommand(cmd *cobra.Command, args []string) error {
 		}
 		_, err = fmt.Fprintf(out, "Disabled %s. Reload any open pages to stop running it.\n", args[0])
 		return err
+	case "uninstall":
+		purge, _ := cmd.Flags().GetBool("purge")
+		removal, err := client.UninstallWebPlugin(ctx, args[0], purge)
+		if err != nil {
+			return errors.Wrap(err, "could not uninstall web plugin")
+		}
+		_, err = fmt.Fprintln(out, describeRemoval(removal))
+		return err
 	case "list":
 		plugins, err := client.ListWebPlugins(ctx)
 		if err != nil {
@@ -95,6 +113,19 @@ func runWebPluginCommand(cmd *cobra.Command, args []string) error {
 		return printWebPlugins(out, plugins)
 	}
 	return errors.Errorf("unknown web plugin command %q", cmd.Name())
+}
+
+func describeRemoval(r webplugins.Removal) string {
+	const reload = "Reload any open pages to stop running it."
+	switch {
+	case !r.Uninstalled:
+		return fmt.Sprintf("Deleted the service data kept from an earlier install of %s.", r.Name)
+	case r.Data == "deleted":
+		return fmt.Sprintf("Uninstalled %s and deleted its service data. %s", r.Name, reload)
+	case r.Data == "kept":
+		return fmt.Sprintf("Uninstalled %s. %s\nIts service data was kept. To delete it for good, run this again with --purge.", r.Name, reload)
+	}
+	return fmt.Sprintf("Uninstalled %s. %s", r.Name, reload)
 }
 
 func printWebPlugins(out io.Writer, plugins []webplugins.Installation) error {

@@ -108,6 +108,48 @@ func TestWebPluginCommand(t *testing.T) {
 	}, requests)
 }
 
+func TestWebPluginUninstallCommand(t *testing.T) {
+	var body string
+	reply, status := "", http.StatusOK
+	run := webPluginCLI(t, "https://example.test", "test-token", func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "POST /api/admin/web-plugins/budget/uninstall", r.Method+" "+r.URL.Path)
+		data, err := io.ReadAll(r.Body)
+		require.NoError(t, err)
+		body = string(data)
+		w.WriteHeader(status)
+		fmt.Fprint(w, reply)
+	})
+	_, err := run("uninstall", "../budget")
+	require.ErrorContains(t, err, "name")
+	_, err = run("uninstall")
+	require.Error(t, err)
+	assert.Empty(t, body)
+
+	reply = `{"name":"budget","uninstalled":true,"data":"kept"}`
+	out, err := run("uninstall", "budget")
+	require.NoError(t, err)
+	assert.JSONEq(t, "{}", body)
+	assert.Contains(t, out, "Uninstalled budget. Reload")
+	assert.Contains(t, out, "--purge")
+	reply = `{"name":"budget","uninstalled":true}`
+	out, err = run("uninstall", "budget")
+	require.NoError(t, err)
+	assert.NotContains(t, out, "data")
+	reply = `{"name":"budget","uninstalled":true,"data":"deleted"}`
+	out, err = run("uninstall", "--purge", "budget")
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"purge":true}`, body)
+	assert.Contains(t, out, "Uninstalled budget and deleted its service data.")
+	reply = `{"name":"budget","uninstalled":false,"data":"deleted"}`
+	out, err = run("uninstall", "--purge", "budget")
+	require.NoError(t, err)
+	assert.Contains(t, out, "kept from an earlier install")
+	assert.NotContains(t, out, "Uninstalled")
+	reply, status = `{"error":"web plugin not found"}`, http.StatusNotFound
+	_, err = run("uninstall", "budget")
+	require.ErrorContains(t, err, "web plugin not found")
+}
+
 func TestWebPluginCommandService(t *testing.T) {
 	dir := t.TempDir()
 	const manifest = `{"name":"budget","apiVersion":1,"service":{"transport":"stdio","command":"node","args":["server.mjs"]}}`
