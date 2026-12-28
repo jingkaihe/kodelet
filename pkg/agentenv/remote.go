@@ -92,6 +92,7 @@ type RemoteEnvironment struct {
 	clientCapabilities protocol.ClientCapabilities
 	sessionExtensions  *protocol.SessionExtensions
 	project            *protocol.ProjectGrant
+	reservedToolNames  []string // Names the control plane keeps for its own tools.
 	newRunID           func() (string, error)
 	runID              string
 	manifest           Manifest
@@ -171,7 +172,7 @@ func (e *RemoteEnvironment) Open(ctx context.Context, spec RunSpec) (Manifest, e
 		Project:            e.project,
 		Options:            spec.Config.RunnerOptions(),
 		EnvironmentReload:  true,
-		ReservedToolNames:  []string{ReloadResourcesToolName},
+		ReservedToolNames:  slices.Clone(e.reservedToolNames),
 	}
 	wireManifest, err := e.controller.OpenRun(ctx, e.runnerID, params)
 	if err != nil {
@@ -454,10 +455,6 @@ func (e *RemoteEnvironment) ExecuteTool(ctx context.Context, request ToolRequest
 	if err != nil {
 		return ToolExecution{}, err
 	}
-	if request.Name == ReloadResourcesToolName {
-		request.Input = string(input)
-		return e.requestReload(ctx, request)
-	}
 	params := runnerpayload.ToolExecuteParams{
 		EnvironmentRevision: revision,
 		RunID:               runID,
@@ -582,6 +579,21 @@ func (e *RemoteEnvironment) activeRunSnapshot() (string, int64, error) {
 	return e.runID, e.wireManifest.EnvironmentRevision, nil
 }
 
+// offersTool applies the request's and the runner's tool policy to a
+// control-plane tool, as run.open does for the runner's own.
+func (e *RemoteEnvironment) offersTool(name string) bool {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.hostConfig.EnvironmentOptions().ToolAllowed(name) && e.wireManifest.Config.Options.ToolAllowed(name)
+}
+
+// toolDenial reports why this turn may not call a control-plane tool.
+func (e *RemoteEnvironment) toolDenial(name string) tooltypes.ToolOutcome {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.turnTools.Denial(e.hostConfig, name)
+}
+
 func (e *RemoteEnvironment) dispatchLifecycle(ctx context.Context, params runnerpayload.LifecycleDispatchParams) (runnerpayload.LifecycleDispatchResult, error) {
 	runID, revision, err := e.activeRunSnapshot()
 	if err != nil {
@@ -637,9 +649,6 @@ func (e *RemoteEnvironment) convertManifest(wire runnerpayload.Manifest, config 
 			Placement:    ToolPlacementEnvironment,
 			Tool:         proxy,
 		})
-	}
-	if wire.Capabilities.EnvironmentReload && policy.ToolAllowed(ReloadResourcesToolName) && wire.Config.Options.ToolAllowed(ReloadResourcesToolName) {
-		definitions = append(definitions, reloadResourcesDefinition())
 	}
 
 	return Manifest{

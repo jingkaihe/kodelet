@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed, December 28, 2026. Nothing here is implemented.
+Proposed, December 28, 2026. The [tool boundary](#1-tool-boundary) is implemented; the rest is not.
 
 This builds on the [daemon-first](daemon-first-design.md), [runner](runner-design.md) and [code mode](codemode-design.md) designs. If accepted, it replaces two earlier decisions: that scripts run on the runner ([code mode, section 4](codemode-design.md#4-execution-ownership)), and that project data tools run on the runner so that scripts can call them ([projects, "Where they run"](projects-and-panels-design.md#where-they-run)).
 
@@ -260,7 +260,7 @@ The order matters: moving a tool before scripts can reach it would hide it from 
 
 ### 1. Tool boundary
 
-The composite environment, the router, combined tool lists, one permission check, and hooks around daemon tools. \`reload_resources\` moves onto it as the only daemon tool.
+**Implemented** in [control_plane.go](../pkg/agentenv/control_plane.go). The runner is still required, and scripts cannot call daemon tools until workstream 2. The composite environment, the router, combined tool lists, one permission check, and hooks around daemon tools. \`reload_resources\` moves onto it as the only daemon tool.
 
 **Done when** direct calls behave exactly as before, \`reload_resources\` has no special case in \`RemoteEnvironment.ExecuteTool\`, and a test daemon tool obeys every restriction and hook a runner tool does.
 

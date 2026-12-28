@@ -504,6 +504,7 @@ func TestCodeExecutionSnapshotsEffectiveCallableSet(t *testing.T) {
 					{Name: "search_issues", Group: "mcp/test"},
 					{Name: "host_forbidden"},
 					{Name: "skill", ModelOnly: true},
+					{Name: "memory_lookup", Placement: agentenv.ToolPlacementControlPlane},
 				}},
 				executeTool: func(_ context.Context, request agentenv.ToolRequest, _ agentenv.ToolUpdateSink) (agentenv.ToolExecution, error) {
 					dispatched = true
@@ -515,7 +516,7 @@ func TestCodeExecutionSnapshotsEffectiveCallableSet(t *testing.T) {
 			thread := &environmentThreadStub{
 				environment: environment,
 				threadStub: &threadStub{config: llmtypes.Config{
-					CodeMode: "only", AllowedTools: []string{"code_execute", "bash", "search_issues", "skill"},
+					CodeMode: "only", AllowedTools: []string{"code_execute", "bash", "search_issues", "skill", "memory_lookup"},
 				}},
 			}
 			if test.allowed != nil {

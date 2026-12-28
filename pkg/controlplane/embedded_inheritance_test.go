@@ -241,7 +241,7 @@ KODELET_EMBEDDED_PROFILE_EXTENSION=1 exec %q -test.run '^TestEmbeddedProfileExte
 			record.Metadata = metadata
 			require.NoError(t, store.Save(ctx, record))
 
-			var remote *agentenv.RemoteEnvironment
+			var remote *agentenv.ControlPlaneEnvironment
 			for _, phase := range test.phases {
 				if phase == "reload" {
 					execution, err := remote.ExecuteTool(ctx, agentenv.ToolRequest{
@@ -267,7 +267,7 @@ KODELET_EMBEDDED_PROFILE_EXTENSION=1 exec %q -test.run '^TestEmbeddedProfileExte
 					require.NoError(t, err)
 					environment, err := runner.ResolveEnvironment(ctx, request, conversationID, modelConfig, workspace)
 					require.NoError(t, err)
-					remote = environment.(*agentenv.RemoteEnvironment)
+					remote = environment.(*agentenv.ControlPlaneEnvironment)
 					t.Cleanup(func() { assert.NoError(t, environment.Close(ctx)) })
 					_, err = remote.Open(ctx, agentenv.RunSpec{ConversationID: conversationID, Config: modelConfig})
 					require.NoError(t, err, phase)

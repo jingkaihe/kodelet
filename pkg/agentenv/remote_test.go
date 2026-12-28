@@ -183,7 +183,7 @@ func TestRemoteEnvironmentDeferredReload(t *testing.T) {
 				Capabilities: runnerpayload.EnvironmentCapabilities{EnvironmentReload: true},
 				Tools:        []runnerpayload.ToolDefinition{{Name: "old_tool"}},
 			}}}
-			environment := NewRemoteEnvironment(controller, "runner", WithRemoteRunIDGenerator(func() (string, error) { return "run", nil }))
+			environment := NewControlPlaneEnvironment(NewRemoteEnvironment(controller, "runner", WithRemoteRunIDGenerator(func() (string, error) { return "run", nil })))
 			manifest, err := environment.Open(t.Context(), RunSpec{ConversationID: "conversation"})
 			require.NoError(t, err)
 			require.True(t, controller.openParams.EnvironmentReload)
@@ -432,7 +432,7 @@ func TestRemoteEnvironmentAgentInitTurnPermissions(t *testing.T) {
 		Capabilities: runnerpayload.EnvironmentCapabilities{CodeExecution: true, EnvironmentReload: true},
 		Tools:        []runnerpayload.ToolDefinition{{Name: "clock_now"}, {Name: "code_execute"}},
 	}}
-	environment := NewRemoteEnvironment(controller, "runner")
+	environment := NewControlPlaneEnvironment(NewRemoteEnvironment(controller, "runner"))
 	manifest, err := environment.Open(t.Context(), RunSpec{
 		ConversationID: "saved",
 		Config: llmtypes.Config{ExecutionOptions: &llmtypes.ExecutionOptions{
@@ -521,13 +521,13 @@ func TestRemoteEnvironmentProxiesPinnedRunnerContract(t *testing.T) {
 		Capabilities: runnerpayload.EnvironmentCapabilities{ToolUpdates: true, Commands: true},
 	}
 
-	environment := NewRemoteEnvironment(
+	environment := NewControlPlaneEnvironment(NewRemoteEnvironment(
 		controller,
 		"runner-1",
 		WithRemoteRunIDGenerator(func() (string, error) {
 			return "run-1", nil
 		}),
-	)
+	))
 	manifest, err := environment.Open(t.Context(), RunSpec{
 		ConversationID:           "conversation-1",
 		Reload:                   true,
@@ -709,7 +709,7 @@ func TestRemoteEnvironmentRefreshesTurnEndSubscriptionOnReload(t *testing.T) {
 		RunID: "run", WorkingDirectory: "/workspace", EnvironmentRevision: 1,
 		TurnEndSubscribed: new(false), Capabilities: runnerpayload.EnvironmentCapabilities{EnvironmentReload: true},
 	}}}
-	environment := NewRemoteEnvironment(controller, "runner", WithRemoteRunIDGenerator(func() (string, error) { return "run", nil }))
+	environment := NewControlPlaneEnvironment(NewRemoteEnvironment(controller, "runner", WithRemoteRunIDGenerator(func() (string, error) { return "run", nil })))
 	_, err := environment.Open(t.Context(), RunSpec{ConversationID: "conversation"})
 	require.NoError(t, err)
 	for _, subscribed := range []bool{true, false} {

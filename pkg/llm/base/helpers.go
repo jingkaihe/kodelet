@@ -135,7 +135,9 @@ func codeCallableDefinitions(thread llmtypes.Thread, manifest agentenv.Manifest)
 	var callable []agentenv.ToolDefinition
 	for _, definition := range manifest.Tools {
 		// Model-only tools are declared directly and never callable from scripts.
-		if definition.Name != "code_execute" && !definition.ModelOnly && allowed.ToolAllowed(config, definition.Name) {
+		// Scripts run on the runner, which rejects a set naming tools it does not own.
+		if definition.Name != "code_execute" && !definition.ModelOnly &&
+			definition.Placement != agentenv.ToolPlacementControlPlane && allowed.ToolAllowed(config, definition.Name) {
 			callable = append(callable, definition)
 		}
 	}

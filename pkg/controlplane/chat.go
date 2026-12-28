@@ -193,7 +193,7 @@ func (r *serverChatRunner) ResolveEnvironment(ctx context.Context, req chat.Chat
 		allowed: r.server.config != nil && r.server.config.BrowserEnabled &&
 			authenticated && principal.HasRole(RoleTerminal) && runner.WorkspaceBrowser,
 	}
-	return agentenv.NewRemoteEnvironment(
+	return agentenv.NewControlPlaneEnvironment(agentenv.NewRemoteEnvironment(
 		controller,
 		runnerID,
 		profileOption,
@@ -206,7 +206,7 @@ func (r *serverChatRunner) ResolveEnvironment(ctx context.Context, req chat.Chat
 			}
 			return convtypes.GenerateID(), nil
 		}),
-	), nil
+	)), nil
 }
 
 // Browser policy is resolved by the server, not by the runner's advertised
