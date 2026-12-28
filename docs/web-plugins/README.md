@@ -139,7 +139,7 @@ To iterate, edit your local copy of `index.js`, review it, reinstall and reload.
 
 ## Try Orbit, a complete chat example
 
-[Orbit](orbit/index.js) replaces the expanded sidebar, wraps the composer footer with a searchable prompt library and adds **Save** beside the native reply copy button. It uses your existing model and permissions. The build embeds the [stylesheet](orbit/orbit.css), [citadel panorama](orbit/citadel.webp) and [16 portraits](orbit/portraits.webp) directly in the browser bundle. The command deck, typography and compact footer also style internal host CSS classes, which are not part of the v1 contract.
+[Orbit](orbit/index.js) replaces the expanded sidebar, wraps the composer footer with a searchable prompt library and adds **Save** beside the native reply copy button. It uses your existing model and permissions. The [citadel backdrop](orbit/citadel.webp) fills the chat area and dims behind messages. The build embeds it alongside the [stylesheet](orbit/orbit.css) and [16 portraits](orbit/portraits.webp) directly in the browser bundle. The command deck, typography and compact footer also style internal host CSS classes, which are not part of the v1 contract.
 
 Review the UI and [Orbit service](orbit/server.ts) first. Use a test daemon with services enabled as above and Node.js 22.13+ on its PATH. Disable plugins that claim the same slots (including the two examples above), then run from the checkout:
 
@@ -155,7 +155,9 @@ Choose **Prompts** or a prompt card to add text to your draft without sending it
 
 ### Give a conversation a named bot
 
-Try **Nova** (science tutor), **Pip** (coding partner) or **Miso** (travel guide) in the sidebar or under **Bots** in a new chat. Try asking Nova and Pip the same question: “Introduce yourself by name and explain a loop.” For a chat in a specific project, start in that project first, then choose the bot in the composer.
+Try **Asterion** (science tutor), **Helix-9** (coding partner) or **Vesper** (travel guide) in the sidebar or under **Bots** in a new chat. Try asking Asterion and Helix-9 the same question: “Introduce yourself by name and explain a loop.” For a chat in a specific project, start in that project first, then choose the bot in the composer.
+
+These call signs replace Nova, Pip and Miso for new chats. Saved chats keep their original names and your edits to the built-ins carry over. If a personal bot already uses a call sign, the corresponding built-in keeps its original name.
 
 Orbit uses `setSession` to keep instructions separate from your question. Click the large portrait to edit the bot for just this chat before sending. Switching bots or choosing **Chat without a bot** preserves your draft. Selecting a bot from a saved chat opens a new draft instead of changing the old conversation.
 

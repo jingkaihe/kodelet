@@ -4,7 +4,9 @@ import portraits from './portraits.webp';
 import faces from './portraits.json';
 import css from './orbit.css';
 
-const stylesheet = `${css}\n.orbit-face { background-image: url(${portraits}) }`;
+const stylesheet = `${css}
+.chat-main-panel { --orbit-citadel: url(${citadel}) }
+.orbit-face { background-image: url(${portraits}) }`;
 
 // Orbit's private service owns the templates and explicitly bookmarked replies.
 export default async function activate({ React, replace, service }) {
@@ -92,23 +94,35 @@ export default async function activate({ React, replace, service }) {
   const savedBots = () => shelf.bots.filter((item) => !presets.some((p) => sameBot(item, p)));
   const choose = (bot) => update({ pending: { bot }, page: null });
 
+  // Keep the original template names as storage keys. A personal bot with the
+  // same name as a new call sign takes precedence, even if the case differs.
+  function callSign(name) {
+    const alias = presets.find((item) => item.name === name)?.callSign;
+    if (!alias || shelf.bots.some((item) => item.name.toLowerCase() === alias.toLowerCase())) {
+      return name;
+    }
+    return alias;
+  }
+  const chooseTemplate = (bot) => choose(bot && { ...bot, name: callSign(bot.name) });
+
   function botRow(bot, active, start, edit) {
+    const name = callSign(bot.name);
     return h(
       'div',
       { className: 'orbit-bot-row', key: bot.name },
       button(
-        `Chat with ${bot.name}`,
+        `Chat with ${name}`,
         () => start(bot),
         h(
           Fragment,
           null,
           avatar(bot),
-          h('span', null, bot.name, h('small', null, bot.role)),
+          h('span', null, name, h('small', null, bot.role)),
           active && icon('check', 16)
         ),
         { className: 'orbit-row', 'aria-pressed': active, title: bot.instructions }
       ),
-      button(`Edit ${bot.name}`, () => edit(bot), icon('pen', 15), {
+      button(`Edit ${name}`, () => edit(bot), icon('pen', 15), {
         className: 'orbit-icon',
         'aria-haspopup': 'dialog',
       })
@@ -145,7 +159,7 @@ export default async function activate({ React, replace, service }) {
     function start(bot) {
       closeOnMobile();
       if (data.activeId) actions.newChat();
-      choose(bot);
+      chooseTemplate(bot);
     }
     function editBot(edit) {
       closeOnMobile();
@@ -522,12 +536,12 @@ export default async function activate({ React, replace, service }) {
         h(
           'p',
           null,
-          'Use the pencil to edit a bot for future chats. Select its portrait in the banner to tailor just this chat.'
+          'Use the pencil to edit a bot for future chats. Select its portrait above the composer to tailor just this chat.'
         ),
         h(
           'div',
           { className: 'orbit-shelf-scroll' },
-          bots.map((bot) => botRow(bot, selected?.name === bot.name, choose, editBot)),
+          bots.map((bot) => botRow(bot, selected === bot.name, chooseTemplate, editBot)),
           error && h('p', { role: 'alert' }, error),
           local.length > 0 &&
             button(
@@ -586,7 +600,11 @@ export default async function activate({ React, replace, service }) {
     const [error, setError] = useState('');
     const [confirming, confirm] = useState(false);
     const preset = !current && presets.find((item) => item.name === edit?.name);
-    const title = current ? 'Edit for this chat' : edit ? `Edit ${edit.name}` : 'Create a bot';
+    const title = current
+      ? 'Edit for this chat'
+      : edit
+        ? `Edit ${callSign(edit.name)}`
+        : 'Create a bot';
     function change(field, value) {
       setError('');
       confirm(false);
@@ -605,7 +623,11 @@ export default async function activate({ React, replace, service }) {
       const remaining = shelf.bots.filter((item) => item.name !== edit?.name);
       if (
         !remove &&
-        remaining.some((item) => item.name.toLowerCase() === next.name.toLowerCase())
+        remaining.some((item) =>
+          [item.name, callSign(item.name)].some(
+            (name) => name.toLowerCase() === next.name.toLowerCase()
+          )
+        )
       ) {
         return setError('Choose a different name. You already have a bot with that name.');
       }
@@ -614,8 +636,8 @@ export default async function activate({ React, replace, service }) {
       const editor = shelf.page;
       if (!(await persist({ bots: saved })) || shelf.page !== editor) return;
       open(null);
-      if (newChat && !remove) choose(next);
-      if (newChat && remove && shelf.selected === edit.name) choose(preset || null);
+      if (newChat && !remove) chooseTemplate(next);
+      if (newChat && remove && shelf.selected === edit.name) chooseTemplate(preset || null);
     }
     function field(key, label, placeholder, maxLength) {
       return h(
@@ -665,7 +687,7 @@ export default async function activate({ React, replace, service }) {
               })
             )
           ),
-          !preset && field('name', 'Name', 'e.g. Sunny', 24),
+          !preset && field('name', 'Name', 'e.g. Orion', 24),
           field('role', 'Role', 'e.g. Writing coach', 36),
           field(
             'instructions',
@@ -710,7 +732,9 @@ export default async function activate({ React, replace, service }) {
     const { setDraft, setSession, focus } = actions;
     const newChat = !conversationId;
     const bot = identity(session?.metadata);
-    const selected = bot?.name ?? null;
+    const template =
+      bot && bots.find((item) => item.name === bot.name || callSign(item.name) === bot.name);
+    const selected = template?.name ?? bot?.name ?? null;
     useEffect(() => {
       if (shelf.selected !== selected) update({ selected });
     }, [selected]);
@@ -781,7 +805,7 @@ export default async function activate({ React, replace, service }) {
               h(Profile, {
                 bot,
                 instructions: session.instructions,
-                template: bots.find((item) => item.name === bot.name),
+                template,
               })
           : page === 'unsupported'
             ? h(
@@ -795,18 +819,20 @@ export default async function activate({ React, replace, service }) {
                 )
               )
             : page === 'bots'
-              ? h(BotPicker, { selected: bot, bots })
+              ? h(BotPicker, { selected, bots })
               : page && typeof page === 'object'
                 ? h(BotEditor, { edit: page.edit, current: page.current, newChat })
                 : page && h(Library, { page, clips, insert })
       ),
-      newChat && h(Welcome, { bot, editCurrent, insert })
+      newChat && h(Welcome, { bot, selected, editCurrent, insert })
     );
   }
 
-  function Welcome({ bot, editCurrent, insert }) {
+  function Welcome({ bot, selected, editCurrent, insert }) {
     const [offset, setOffset] = useState(0);
-    const ideas = bot ? bot.starters || personalStarters : starters;
+    const ideas = bot
+      ? presets.find((item) => item.name === selected)?.starters || personalStarters
+      : starters;
     const visible = bot ? ideas : [0, 1, 2].map((i) => ideas[(offset + i) % ideas.length]);
     const [date] = useState(() =>
       new Date().toLocaleDateString('en', { weekday: 'long', month: 'long', day: 'numeric' })
@@ -817,7 +843,6 @@ export default async function activate({ React, replace, service }) {
       h(
         'div',
         { className: 'orbit-hero' },
-        h('img', { src: citadel, alt: '', draggable: false }),
         bot
           ? button(
               `Edit ${bot.name} for this chat`,
@@ -890,6 +915,7 @@ export default async function activate({ React, replace, service }) {
 const presets = [
   {
     name: 'Nova',
+    callSign: 'Asterion',
     role: 'Science tutor',
     face: 'astro',
     instructions: 'Explain with a vivid analogy, then ask me a question.',
@@ -901,6 +927,7 @@ const presets = [
   },
   {
     name: 'Pip',
+    callSign: 'Helix-9',
     role: 'Coding partner',
     face: 'robot',
     instructions: 'Start with a tiny runnable example and point out an edge case.',
@@ -912,6 +939,7 @@ const presets = [
   },
   {
     name: 'Miso',
+    callSign: 'Vesper',
     role: 'Travel guide',
     face: 'cat',
     instructions: 'Think like a local. Suggest a walk and a snack, and flag what to verify.',
@@ -973,7 +1001,7 @@ function identity(metadata) {
   const role = metadata?.['orbit.role'];
   const face = metadata?.['orbit.face'];
   if (!name || !role || !Object.hasOwn(faces, face)) return null;
-  return { name, role, face, starters: presets.find((item) => item.name === name)?.starters };
+  return { name, role, face };
 }
 function botSettings(session, bot) {
   const settings = { ...session };
