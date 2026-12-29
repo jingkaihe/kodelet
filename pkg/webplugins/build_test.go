@@ -180,26 +180,36 @@ func TestWebPluginBundle(t *testing.T) {
 
 func TestWebPluginBundleKeepsOutsideFilesOut(t *testing.T) {
 	useEsbuild(t)
-	private := filepath.Join(t.TempDir(), "credentials.json")
+	outside := t.TempDir()
+	private := filepath.Join(outside, "credentials.json")
 	require.NoError(t, os.WriteFile(private, []byte("{}"), 0o600))
-	const notFound = "an import was not found"
+	const (
+		wrongFolder = ", which is outside the plugin's folder"
+		throughLink = ", which is reached through a link; copy it into the plugin's folder instead"
+		notFound    = "could not build budget: an import was not found"
+	)
 	for source, want := range map[string]string{
-		"import c from '" + private + "'; export default c": "credentials.json, which is outside the plugin's folder",
-		"export * from '../credentials.json'":               notFound,
-		"export * from './linked.json'":                     notFound,
-		"export * from 'mapped'":                            notFound, // by tsconfig.json
-		"export default (":                                  "could not build budget: bun",
+		"// not '" + private + "'\nimport c from '" + private + "'; export default c": `index.jsx line 2 imports "` + private + `"` + wrongFolder,
+		"export * from '/no/such/file.json'":                                          `index.jsx line 1 imports "/no/such/file.json"` + wrongFolder,
+		"\n\nexport * from '../credentials.json'":                                     `index.jsx line 3 imports "../credentials.json"` + wrongFolder,
+		"export * from './lib/outside.js'":                                            `lib/outside.js line 1 imports "../../credentials.json"` + wrongFolder,
+		"export * from './linked.json'":                                               `index.jsx line 1 imports "./linked.json"` + throughLink,
+		"export * from './linked'":                                                    `index.jsx line 1 imports "./linked"` + throughLink,
+		"export * from './shared/credentials.json'":                                   `index.jsx line 1 imports "./shared/credentials.json"` + throughLink,
+		"export * from './missing.js'":                                                notFound,
+		"export * from 'marked'":                                                      notFound,
+		"export * from 'mapped'":                                                      notFound, // by tsconfig.json
+		"export default (":                                                            "could not build budget: bun",
 	} {
 		dir := writePlugin(t, map[string]string{
 			"plugin.json": sourceManifest, "index.jsx": source,
-			"tsconfig.json": `{"compilerOptions":{"paths":{"mapped":["` + private + `"]}}}`,
+			"lib/outside.js": "export * from '../../credentials.json'",
+			"tsconfig.json":  `{"compilerOptions":{"paths":{"mapped":["` + private + `"]}}}`,
 		})
 		require.NoError(t, os.Symlink(private, filepath.Join(dir, "linked.json")))
-		plugin, out, err := prepare(t, dir)
+		require.NoError(t, os.Symlink(outside, filepath.Join(dir, "shared")))
+		plugin, _, err := prepare(t, dir)
 		require.ErrorContains(t, err, want, source)
 		assert.Empty(t, plugin.Bundle)
-		if want == notFound {
-			assert.Contains(t, out, "source/index.jsx:1:14", "esbuild says where")
-		}
 	}
 }

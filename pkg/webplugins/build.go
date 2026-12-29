@@ -5,13 +5,16 @@ import (
 	"cmp"
 	"context"
 	"encoding/json/v2"
+	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -22,6 +25,7 @@ import (
 const (
 	esbuildPackage = "esbuild@0.28.1"
 	buildTimeout   = 5 * time.Minute
+	outsideFolder  = "is outside the plugin's folder"
 )
 
 // Build names the source files that the installing client bundles. It never
@@ -40,6 +44,9 @@ type Package struct {
 }
 
 var (
+	// This matches esbuild's error for an import: what it names, and the file and line.
+	unresolvedImport = regexp.MustCompile(`Could not resolve ("(?:[^"\\]|\\.)*")\s+source/(.+):(\d+):\d+:\n`)
+
 	fileImport = regexp.MustCompile("(?m)^(?:import|export)\\b[^'\"`();=]*['\"]\\.\\.?/")
 
 	// These configure a package manager, or replace the lockfile that is checked.
@@ -47,7 +54,7 @@ var (
 	skippedSource = []string{"node_modules", "bun.lock", "bun.lockb", "bunfig.toml", "npm-shrinkwrap.json"}
 
 	bundleFlags = []string{
-		"--bundle", "--format=esm", "--log-level=warning", "--tsconfig-raw={}", "--loader:.css=text",
+		"--bundle", "--format=esm", "--log-level=warning", "--color=false", "--tsconfig-raw={}", "--loader:.css=text",
 		"--loader:.avif=dataurl", "--loader:.gif=dataurl", "--loader:.jpeg=dataurl", "--loader:.jpg=dataurl",
 		"--loader:.png=dataurl", "--loader:.svg=dataurl", "--loader:.webp=dataurl", "--loader:.woff2=dataurl",
 	}
@@ -108,7 +115,8 @@ func (p *Package) build(ctx context.Context, work string, out io.Writer) error {
 		return err
 	}
 	source := filepath.Join(work, "source")
-	if err := copySource(source, p.dir); err != nil {
+	links, err := copySource(source, p.dir)
+	if err != nil {
 		return err
 	}
 	lock, err := os.ReadFile(filepath.Join(source, "package-lock.json"))
@@ -123,11 +131,11 @@ func (p *Package) build(ctx context.Context, work string, out io.Writer) error {
 		return err
 	}
 	index := slices.Concat(esbuild, []string{"source/" + p.Build.Index, "--outfile=index.js", "--jsx=transform"})
-	if err := bundle(ctx, work, out, index); err != nil || p.Build.Server == "" {
+	if err := bundle(ctx, work, out, index, links); err != nil || p.Build.Server == "" {
 		return err
 	}
 	return bundle(ctx, work, out, slices.Concat(esbuild,
-		[]string{"source/" + p.Build.Server, "--outfile=" + serverScript, "--platform=node", "--target=node22"}))
+		[]string{"source/" + p.Build.Server, "--outfile=" + serverScript, "--platform=node", "--target=node22"}), links)
 }
 
 // buildTools returns the commands that install packages and run esbuild. Both run
@@ -144,10 +152,11 @@ func buildTools() (install, esbuild []string, err error) {
 	return nil, nil, errors.New("it needs Bun or Node.js; install either one and try again")
 }
 
-// copySource copies regular files, so that a link can't bring in other files.
-func copySource(dest, dir string) error {
+// copySource copies regular files, so that a link can't bring in other files. It
+// returns the links that it left out.
+func copySource(dest, dir string) (links []string, err error) {
 	files := os.DirFS(dir)
-	return fs.WalkDir(files, ".", func(path string, entry fs.DirEntry, err error) error {
+	err = fs.WalkDir(files, ".", func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -165,9 +174,12 @@ func copySource(dest, dir string) error {
 				return err
 			}
 			return os.WriteFile(target, data, 0o600)
+		case entry.Type() == fs.ModeSymlink:
+			links = append(links, path)
 		}
 		return nil
 	})
+	return links, err
 }
 
 // checkLockfile accepts only packages that are downloaded over HTTPS. A package
@@ -212,30 +224,93 @@ func runTool(ctx context.Context, dir string, out io.Writer, command []string) e
 
 // bundle runs esbuild in work, and refuses a bundle with files from elsewhere on
 // this machine.
-func bundle(ctx context.Context, work string, out io.Writer, esbuild []string) error {
+func bundle(ctx context.Context, work string, out io.Writer, esbuild, links []string) error {
 	var log bytes.Buffer
 	command := slices.Concat(esbuild, bundleFlags, []string{"--metafile=files.json"})
 	if err := runTool(ctx, work, io.MultiWriter(out, &log), command); err != nil {
-		if strings.Contains(log.String(), "Could not resolve") {
-			return errors.New("an import was not found; a plugin can use files in its own folder, except links, and packages in its package-lock.json")
-		}
-		return err
+		return cmp.Or(explainUnresolved(log.String(), links), err)
 	}
 	data, err := os.ReadFile(filepath.Join(work, "files.json"))
 	if err != nil {
 		return err
 	}
 	var bundled struct {
-		Inputs map[string]any `json:"inputs"`
+		Inputs map[string]struct {
+			Imports []struct {
+				Path     string `json:"path"`
+				Original string `json:"original"`
+			} `json:"imports"`
+		} `json:"inputs"`
 	}
 	if err := json.Unmarshal(data, &bundled); err != nil {
 		return errors.Wrap(err, "invalid list of bundled files")
 	}
-	for input := range bundled.Inputs {
-		// esbuild marks what isn't a file, such as <data:...> and (disabled):source/a.js.
-		if !strings.HasPrefix(input, "source/") && !strings.HasPrefix(input, "<") && !strings.HasPrefix(input, "(disabled):") {
-			return errors.Errorf("it imports %s, which is outside the plugin's folder", filepath.Join(work, input))
+	var outside string
+	for _, input := range slices.Sorted(maps.Keys(bundled.Inputs)) {
+		if isOutside(input) {
+			outside = filepath.Join(work, input)
+			continue
 		}
+		for _, imported := range bundled.Inputs[input].Imports {
+			if _, ok := bundled.Inputs[imported.Path]; ok && isOutside(imported.Path) {
+				return importError(findImport(work, input, imported.Original), imported.Original, outsideFolder)
+			}
+		}
+	}
+	if outside != "" {
+		return errors.Errorf("it imports %s, which %s", outside, outsideFolder)
+	}
+	return nil
+}
+
+// isOutside reports whether a bundled file is from elsewhere on this machine. esbuild
+// marks what isn't a file, such as <data:...> and (disabled):source/a.js.
+func isOutside(input string) bool {
+	return !strings.HasPrefix(input, "source/") && !strings.HasPrefix(input, "<") && !strings.HasPrefix(input, "(disabled):")
+}
+
+func importError(where, specifier, reason string) error {
+	return errors.Errorf("%s imports %q, which %s", where, specifier, reason)
+}
+
+// findImport names a file and the line that imports a path. esbuild lists the files
+// in a bundle without those lines, so this looks for the path in quotes.
+func findImport(work, input, specifier string) string {
+	name := strings.TrimPrefix(input, "source/")
+	source, _ := os.ReadFile(filepath.Join(work, input))
+	quoted := regexp.MustCompile("['\"`]" + regexp.QuoteMeta(specifier) + "['\"`]")
+	for i, line := range strings.Split(string(source), "\n") {
+		if quoted.MatchString(line) && !strings.HasPrefix(strings.TrimSpace(line), "//") {
+			return fmt.Sprintf("%s line %d", name, i+1)
+		}
+	}
+	return name
+}
+
+// explainUnresolved says why esbuild couldn't find an import, or returns nil if it
+// failed for another reason.
+func explainUnresolved(log string, links []string) error {
+	for _, match := range unresolvedImport.FindAllStringSubmatch(log, -1) {
+		specifier, _ := strconv.Unquote(match[1])
+		target := specifier
+		if strings.HasPrefix(specifier, ".") {
+			target = filepath.Join(filepath.Dir(match[2]), specifier)
+		} else if !filepath.IsAbs(specifier) {
+			continue
+		}
+		where := match[2] + " line " + match[3]
+		if !filepath.IsLocal(target) {
+			return importError(where, specifier, outsideFolder)
+		}
+		if slices.ContainsFunc(links, func(link string) bool {
+			return target == link || strings.HasPrefix(target, link+"/") ||
+				target == strings.TrimSuffix(link, filepath.Ext(link))
+		}) {
+			return importError(where, specifier, "is reached through a link; copy it into the plugin's folder instead")
+		}
+	}
+	if strings.Contains(log, "Could not resolve") {
+		return errors.New("an import was not found; a plugin can use files in its own folder and packages in its package-lock.json")
 	}
 	return nil
 }
