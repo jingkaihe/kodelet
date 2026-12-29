@@ -896,7 +896,7 @@ export default function activate({ React, replace, client, defineExtension, z, s
     else changed();
   }
 
-  const { AddImages, Attached, Icon, Portrait, Transcript } = createTranscript(
+  const { AddImages, Attached, Dot, Icon, Portrait, Transcript } = createTranscript(
     React,
     look,
     (id) => {
@@ -906,7 +906,7 @@ export default function activate({ React, replace, client, defineExtension, z, s
     }
   );
 
-  const speech = createVoice({ React, Icon, voice, changed, converse });
+  const speech = createVoice({ React, Dot, Icon, voice, changed, converse });
 
   const IconButton = ({ label, icon, className = '', ...props }) => (
     <button
@@ -1505,7 +1505,7 @@ export default function activate({ React, replace, client, defineExtension, z, s
           onClick={() => toggle()}
         >
           <Portrait />
-          {(unread || busy) && <span className={unread ? '' : 'is-busy'} />}
+          {unread ? <span /> : busy && <Dot />}
         </button>
         {ui.open && <Panel />}
       </>

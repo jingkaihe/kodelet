@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -37,6 +37,11 @@ import {
 } from './core.js';
 import { adjustBox, edgeRange, fitBox, fitDock } from './floating.js';
 import { voiceFor, voices } from './voices.js';
+
+test('no endless CSS animation keeps the browser redrawing at every screen refresh', () => {
+  const css = readFileSync(new URL('./jeeves.css', import.meta.url), 'utf8');
+  assert.doesNotMatch(css, /\binfinite\b/);
+});
 
 test('the right dock reserves space for chat and fits the available column, not the whole window', () => {
   assert.deepEqual(fitDock(null, 1000), { width: 440, min: 360, max: 600, overlay: false });

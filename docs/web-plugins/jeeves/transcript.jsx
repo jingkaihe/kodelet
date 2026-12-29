@@ -50,18 +50,31 @@ export function createTranscript(React, look, openChat) {
     </svg>
   );
   /**
-   * Turns while something works, then closes around the outcome from wherever it had turned to.
-   * It steps at the pace of Kodelet's own spinner, because a CSS animation would have the browser
-   * repaint at every screen refresh for as long as an agent works.
+   * Counts up while something works, at the pace of Kodelet's own spinner. Everything that keeps
+   * moving steps from this, because a CSS animation, even of one small dot, has the browser and
+   * the system redraw at every screen refresh. `calmPace` is for reduced motion; without it, the
+   * count stays at 0.
    */
-  function Ring({ working, children }) {
-    const [angle, setAngle] = React.useState(0);
+  function useSteps(working, calmPace) {
+    const [step, setStep] = React.useState(0);
     React.useEffect(() => {
-      if (!working) return undefined;
       const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      const timer = setInterval(() => setAngle((last) => (last + 24) % 360), calm ? 400 : 125);
+      const pace = calm ? calmPace : 125;
+      if (!working || !pace) return undefined;
+      const timer = setInterval(() => setStep((last) => last + 1), pace);
       return () => clearInterval(timer);
-    }, [working]);
+    }, [working, calmPace]);
+    return step;
+  }
+  /** Fades out and in every 1.5 seconds, `lag` steps behind. */
+  function Dot({ lag = 0 }) {
+    const step = useSteps(true);
+    const opacity = step ? 0.625 + 0.375 * Math.cos(((step - lag) * Math.PI) / 6) : 1;
+    return <span style={{ opacity }} />;
+  }
+  /** Turns while something works, then closes around the outcome from wherever it had turned to. */
+  function Ring({ working, children }) {
+    const angle = (useSteps(working, 400) * 24) % 360;
     return (
       <span className={'jeeves-ring' + (working ? ' is-turning' : '')}>
         <svg viewBox="0 0 32 32" aria-hidden="true">
@@ -362,9 +375,9 @@ export function createTranscript(React, look, openChat) {
               className="jeeves-bubble is-reply jeeves-typing"
               aria-label={look.name + ' is working'}
             >
-              <span />
-              <span />
-              <span />
+              <Dot />
+              <Dot lag={2} />
+              <Dot lag={4} />
             </output>
           )}
         </div>
@@ -380,5 +393,5 @@ export function createTranscript(React, look, openChat) {
     ));
   }
 
-  return { AddImages, Attached, Icon, Portrait, Transcript };
+  return { AddImages, Attached, Dot, Icon, Portrait, Transcript };
 }

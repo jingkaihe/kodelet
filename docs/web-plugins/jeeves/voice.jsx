@@ -10,7 +10,7 @@ function insert(box, words) {
 }
 
 /** Speaking instead of typing. `voice` is missing on older servers. */
-export function createVoice({ React, Icon, voice, changed, converse }) {
+export function createVoice({ React, Dot, Icon, voice, changed, converse }) {
   let offered = null; // what the server has and this page can use, once known
   let dictating = null; // aborts the dictation in progress
   let call = null; // the call in progress
@@ -98,8 +98,11 @@ export function createVoice({ React, Icon, voice, changed, converse }) {
       changed();
     }
     return (
-      <fieldset className={'jeeves-call' + (connected && !muted ? ' is-on' : '')} aria-label="Call">
-        <output>{!connected ? 'Connecting…' : muted ? 'Microphone muted' : 'Listening'}</output>
+      <fieldset className="jeeves-call" aria-label="Call">
+        <output>
+          {connected && !muted && <Dot />}
+          {!connected ? 'Connecting…' : muted ? 'Microphone muted' : 'Listening'}
+        </output>
         {chat !== call.chat && (
           <button type="button" onClick={() => show(call.chat)}>
             Show chat

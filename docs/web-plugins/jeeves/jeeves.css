@@ -39,9 +39,6 @@ main:has(> .jeeves-launcher) {
   background: var(--kodelet-orange);
   box-shadow: 0 0 0 2px var(--kodelet-light);
 }
-.jeeves-launcher > .is-busy {
-  animation: jeeves-pulse 1.6s ease-in-out infinite;
-}
 
 .jeeves-panel {
   position: fixed;
@@ -141,15 +138,13 @@ main:has(> .jeeves-launcher) {
 .jeeves-call output {
   flex: 1;
 }
-.jeeves-call.is-on output::before {
+.jeeves-call output > span {
   display: inline-block;
   width: 0.5rem;
   height: 0.5rem;
   margin-right: 0.5rem;
   border-radius: 50%;
   background: var(--kodelet-success);
-  content: "";
-  animation: jeeves-pulse 1.6s ease-in-out infinite;
 }
 
 /* Replies are on the left beside the portrait, the user's messages on the right. */
@@ -318,18 +313,6 @@ main:has(> .jeeves-launcher) {
   height: 0.42rem;
   border-radius: 50%;
   background: var(--kodelet-muted);
-  animation: jeeves-pulse 1.2s ease-in-out infinite;
-}
-.jeeves-typing span:nth-child(2) {
-  animation-delay: 0.2s;
-}
-.jeeves-typing span:nth-child(3) {
-  animation-delay: 0.4s;
-}
-@keyframes jeeves-pulse {
-  50% {
-    opacity: 0.25;
-  }
 }
 
 /* The main transcript's text and tool rows, drawn in for a narrow column. */
@@ -839,11 +822,6 @@ main:has(> .jeeves-launcher) {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .jeeves-launcher > .is-busy,
-  .jeeves-call output::before,
-  .jeeves-typing span {
-    animation: none;
-  }
   .jeeves-ring circle:last-child {
     transition: none;
   }
