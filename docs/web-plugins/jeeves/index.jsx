@@ -24,6 +24,7 @@ import {
   writePrompt,
   writeUpdates,
 } from './core.js';
+import { adjustBox, edgeRange, fitBox } from './floating.js';
 import { pastedImages, prepareImage } from './images.jsx';
 import css from './jeeves.css';
 import { createTranscript } from './transcript.jsx';
@@ -956,15 +957,26 @@ export default function activate({ React, replace, client, defineExtension, z, s
       pinned.current = true;
       input.current.focus();
     }, [chat]);
-    useLayoutEffect(() => {
+    function fitDraft() {
       const box = input.current;
       box.style.height = 'auto';
       box.style.height = Math.min(box.scrollHeight, 180) + 'px';
-    }, [draft]);
+    }
+    useLayoutEffect(fitDraft, [draft]);
     // Follow new text unless the user has scrolled up to read.
-    useLayoutEffect(() => {
+    function followBottom() {
       if (pinned.current) scroller.current.scrollTop = scroller.current.scrollHeight;
-    });
+    }
+    useLayoutEffect(followBottom);
+    useLayoutEffect(() => {
+      // The frame can resize without rendering the transcript again.
+      const observer = new ResizeObserver(() => {
+        fitDraft();
+        followBottom();
+      });
+      observer.observe(scroller.current);
+      return () => observer.disconnect();
+    }, []);
     function edit(text) {
       chat.draft = text;
       changed();
@@ -1186,11 +1198,116 @@ export default function activate({ React, replace, client, defineExtension, z, s
     };
   }
 
-  function Panel() {
+  const desktop = window.matchMedia('(min-width: 768px)');
+  const edges = { e: 'right', w: 'left', n: 'top', s: 'bottom' };
+  const corners = ['ne', 'nw', 'se', 'sw'];
+  let layout = stored('layout');
+  const visibleBox = () => (desktop.matches ? fitBox(layout, window) : null);
+
+  // Keep the transcript out of the render path while the frame moves.
+  function Frame({ children }) {
+    const [box, setBox] = useState(visibleBox);
+    const drag = useRef(null);
+
+    function cancel() {
+      const start = drag.current;
+      drag.current = null;
+      if (start?.target.hasPointerCapture(start.pointerId))
+        start.target.releasePointerCapture(start.pointerId);
+      setBox(visibleBox());
+    }
+    useLayoutEffect(() => {
+      window.addEventListener('resize', cancel);
+      window.addEventListener('blur', cancel);
+      return () => {
+        window.removeEventListener('resize', cancel);
+        window.removeEventListener('blur', cancel);
+      };
+    }, []);
+
+    function save(next) {
+      layout = next;
+      store('layout', next);
+      setBox(visibleBox());
+    }
+
+    function handle(edge) {
+      if (!box) return {};
+      return {
+        onPointerDown(event) {
+          if (event.button !== 0 || drag.current || event.target.closest('button')) return;
+          event.preventDefault();
+          const { currentTarget: target, pointerId, clientX, clientY } = event;
+          target.focus({ preventScroll: true });
+          target.setPointerCapture(pointerId);
+          drag.current = { pointerId, target, clientX, clientY, box };
+        },
+        onPointerMove(event) {
+          const start = drag.current;
+          if (event.pointerId !== start?.pointerId) return;
+          const dx = event.clientX - start.clientX;
+          const dy = event.clientY - start.clientY;
+          start.next = adjustBox(start.box, edge, dx, dy, window);
+          setBox(start.next);
+        },
+        onPointerUp(event) {
+          const start = drag.current;
+          if (event.pointerId !== start?.pointerId) return;
+          drag.current = null;
+          if (start.next) save(start.next);
+        },
+        onLostPointerCapture(event) {
+          if (event.pointerId === drag.current?.pointerId) cancel();
+        },
+      };
+    }
+
+    function move(event) {
+      if (event.target !== event.currentTarget || drag.current) return;
+      const { key } = event;
+      const dx = key === 'ArrowRight' ? 10 : key === 'ArrowLeft' ? -10 : 0;
+      const dy = key === 'ArrowDown' ? 10 : key === 'ArrowUp' ? -10 : 0;
+      if (!dx && !dy && key !== 'Home') return;
+      event.preventDefault();
+      save(key === 'Home' ? null : adjustBox(box, 'move', dx, dy, window));
+    }
+
+    function separator(edge) {
+      const { vertical, min, max, value } = edgeRange(box, edge, window);
+      function resize(event) {
+        if (drag.current) return;
+        const { key } = event;
+        const sign = edge === 'w' || edge === 'n' ? -1 : 1;
+        let delta;
+        if (key === 'Home') delta = sign * (min - value);
+        else if (key === 'End') delta = sign * (max - value);
+        else if (key === (vertical ? 'ArrowRight' : 'ArrowDown')) delta = 10;
+        else if (key === (vertical ? 'ArrowLeft' : 'ArrowUp')) delta = -10;
+        else return;
+        event.preventDefault();
+        save(adjustBox(box, edge, delta, delta, window));
+      }
+      return (
+        <hr
+          key={edge}
+          className={'jeeves-resize ' + edge}
+          tabIndex={0}
+          aria-label={'Resize chat from ' + edges[edge]}
+          aria-orientation={vertical ? 'vertical' : 'horizontal'}
+          aria-valuemin={min}
+          aria-valuemax={max}
+          aria-valuenow={value}
+          aria-valuetext={value + ' pixels'}
+          onKeyDown={resize}
+          {...handle(edge)}
+        />
+      );
+    }
+
     const title = titles[ui.view];
     const working = current.watched.size;
     const unread = [...chats.values()].some((chat) => chat.unread && chat !== current);
-    useEffect(() => speech.open(), []);
+
     function view(name) {
       ui.view = name;
       changed();
@@ -1198,6 +1315,7 @@ export default function activate({ React, replace, client, defineExtension, z, s
     return (
       <section
         className="jeeves-panel"
+        style={box}
         aria-label={look.name}
         data-voice-shortcuts=""
         {...(title ? {} : dropTarget(current))}
@@ -1205,12 +1323,19 @@ export default function activate({ React, replace, client, defineExtension, z, s
           if (!title) speech.onKeyDown(event, current);
           if (event.key !== 'Escape' || event.nativeEvent.isComposing) return;
           event.stopPropagation();
-          if (ui.confirm) answer(false);
+          if (drag.current) cancel();
+          else if (ui.confirm) answer(false);
           else if (title) view('chat');
           else toggle(false);
         }}
       >
-        <header>
+        <fieldset
+          className="jeeves-header"
+          tabIndex={box ? 0 : undefined}
+          aria-label={box ? 'Move chat with arrow keys. Home resets the layout.' : undefined}
+          onKeyDown={box ? move : undefined}
+          {...handle('move')}
+        >
           {title && <IconButton label="Back to chat" icon="back" onClick={() => view('chat')} />}
           <h2>
             {title ?? (
@@ -1238,7 +1363,26 @@ export default function activate({ React, replace, client, defineExtension, z, s
             onClick={() => show(newChat())}
           />
           <IconButton label={'Close ' + look.name} icon="close" onClick={() => toggle(false)} />
-        </header>
+        </fieldset>
+        {children}
+        {box && Object.keys(edges).map(separator)}
+        {box &&
+          corners.map((corner) => (
+            <div
+              key={corner}
+              className={'jeeves-resize ' + corner}
+              tabIndex={-1}
+              {...handle(corner)}
+            />
+          ))}
+      </section>
+    );
+  }
+
+  function Panel() {
+    useEffect(() => speech.open(), []);
+    return (
+      <Frame>
         <speech.CallBar chat={current} show={show} />
         {ui.view === 'history' ? (
           <History />
@@ -1247,7 +1391,7 @@ export default function activate({ React, replace, client, defineExtension, z, s
         ) : (
           <Conversation chat={current} />
         )}
-      </section>
+      </Frame>
     );
   }
 

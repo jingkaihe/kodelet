@@ -1,5 +1,4 @@
 main:has(> .jeeves-launcher) {
-  --jeeves-width: clamp(25rem, 32vw, 30rem);
   --jeeves-line: color-mix(in srgb, var(--kodelet-dark) 13%, transparent);
   --jeeves-tint: color-mix(in srgb, var(--kodelet-dark) 6%, transparent);
 }
@@ -45,15 +44,16 @@ main:has(> .jeeves-launcher) {
 }
 
 .jeeves-panel {
-  position: absolute;
-  inset: 0 0 0 auto;
+  position: fixed;
   z-index: 40;
   display: flex;
   flex-direction: column;
-  width: var(--jeeves-width);
-  border-left: 1px solid var(--jeeves-line);
+  border: 1px solid var(--jeeves-line);
+  border-radius: 1rem;
   background: var(--kodelet-elevated);
-  box-shadow: -8px 0 28px rgb(0 0 0 / 0.1);
+  box-shadow:
+    0 16px 48px rgb(0 0 0 / 0.18),
+    0 2px 8px rgb(0 0 0 / 0.08);
   color: var(--kodelet-dark);
   font: 0.9rem / 1.5 var(--font-heading);
 }
@@ -66,15 +66,16 @@ main:has(> .jeeves-launcher) {
   outline: 2px solid var(--kodelet-link);
   outline-offset: 2px;
 }
-.jeeves-panel > header {
+.jeeves-header {
   display: flex;
   flex: none;
+  min-width: 0;
   align-items: center;
   gap: 0.25rem;
   padding: calc(env(safe-area-inset-top) + 0.75rem) 0.75rem 0.75rem 1rem;
   border-bottom: 1px solid var(--jeeves-line);
 }
-.jeeves-panel > header h2 {
+.jeeves-header h2 {
   display: flex;
   flex: 1;
   align-items: center;
@@ -108,7 +109,7 @@ main:has(> .jeeves-launcher) {
   font-size: 0.78rem;
   font-weight: 400;
 }
-.jeeves-panel > header small {
+.jeeves-header small {
   flex: none;
   margin-left: 0.4rem;
 }
@@ -720,14 +721,100 @@ main:has(> .jeeves-launcher) {
   color: var(--kodelet-link);
 }
 
+@media (min-width: 768px) {
+  .jeeves-header,
+  .jeeves-resize {
+    touch-action: none;
+    user-select: none;
+    cursor: grab;
+  }
+  .jeeves-header:active {
+    cursor: grabbing;
+  }
+  .jeeves-header:focus-visible,
+  .jeeves-resize:focus-visible {
+    outline: 2px solid var(--kodelet-link);
+    outline-offset: -2px;
+    border-radius: 0.75rem;
+  }
+  /* Only the border is inside the box. Leave the transcript scrollbar alone. */
+  .jeeves-resize {
+    position: absolute;
+    margin: 0;
+    border: 0;
+    border-radius: 0.25rem;
+    background: transparent;
+  }
+  .jeeves-resize:is(:hover, :focus-visible, :active) {
+    background: color-mix(in srgb, var(--kodelet-link) 20%, transparent);
+  }
+  .jeeves-resize:is(.e, .w) {
+    inset-block: 0.75rem;
+    width: 0.5rem;
+    height: auto;
+    cursor: col-resize;
+  }
+  .jeeves-resize:is(.n, .s) {
+    inset-inline: 0.75rem;
+    height: 0.5rem;
+    cursor: row-resize;
+  }
+  .jeeves-resize:is(.ne, .se, .nw, .sw) {
+    width: 1.25rem;
+    height: 1.25rem;
+    cursor: nwse-resize;
+  }
+  .jeeves-resize:is(.ne, .sw) {
+    cursor: nesw-resize;
+  }
+  .jeeves-resize:is(.e, .ne, .se) {
+    right: -0.5rem;
+  }
+  .jeeves-resize:is(.w, .nw, .sw) {
+    left: -0.5rem;
+  }
+  .jeeves-resize:is(.n, .ne, .nw) {
+    top: -0.5rem;
+  }
+  .jeeves-resize:is(.s, .se, .sw) {
+    bottom: -0.5rem;
+  }
+  .jeeves-resize.sw::before {
+    content: "";
+    position: absolute;
+    left: 0.75rem;
+    bottom: 0.75rem;
+    width: 0.8rem;
+    height: 0.8rem;
+    color: var(--kodelet-muted);
+    background: linear-gradient(
+      45deg,
+      transparent 30%,
+      currentColor 30% 38%,
+      transparent 38% 54%,
+      currentColor 54% 62%,
+      transparent 62%
+    );
+  }
+  .jeeves-composer {
+    margin-bottom: 1.25rem;
+  }
+  .jeeves-panel :is(.jeeves-composer, .jeeves-confirm) {
+    min-height: 0;
+    overflow-y: auto;
+  }
+}
 @media (max-width: 767px) {
   .jeeves-panel {
-    width: 100%;
+    position: absolute;
+    inset: 0;
     border: 0;
+    border-radius: 0;
+    box-shadow: none;
   }
 }
 @media (min-width: 1024px) {
-  /* Line up with the main tab strip and composer. */
+  /* Line up with the main tab strip. */
   .jeeves-launcher {
     top: 0.25rem;
     right: 0.5rem;
@@ -737,28 +824,9 @@ main:has(> .jeeves-launcher) {
   :has(+ button.jeeves-launcher) {
     padding-right: 3rem;
   }
-  .jeeves-panel > header {
-    height: 2.5rem;
-    padding-block: 0;
-  }
   .jeeves-icon {
     width: 2rem;
     height: 2rem;
-  }
-  .jeeves-composer {
-    margin-bottom: 1.25rem;
-  }
-}
-@media (min-width: 1280px) {
-  /* Sit beside the chat when there is room, instead of covering part of it. */
-  main:has(> .jeeves-panel) {
-    padding-right: var(--jeeves-width);
-  }
-  main:has(> .jeeves-panel) > .jeeves-launcher {
-    display: none;
-  }
-  .jeeves-panel {
-    box-shadow: none;
   }
 }
 @media (prefers-reduced-motion: reduce) {

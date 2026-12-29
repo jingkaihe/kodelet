@@ -36,6 +36,86 @@ import {
   writePrompt,
   writeUpdates,
 } from './core.js';
+import { adjustBox, edgeRange, fitBox } from './floating.js';
+
+test('a missing or invalid layout opens near the top right', () => {
+  const screen = { innerWidth: 1440, innerHeight: 900 };
+  const expected = { left: 936, top: 64, width: 440, height: 620 };
+  for (const saved of [null, {}, { ...expected, width: '440' }, { ...expected, left: Infinity }])
+    assert.deepEqual(fitBox(saved, screen), expected);
+});
+
+test('a smaller window fits the whole chat without losing the saved layout', () => {
+  const saved = { left: 900, top: 240, width: 820, height: 660 };
+  assert.deepEqual(fitBox(saved, { innerWidth: 800, innerHeight: 340 }), {
+    left: 12,
+    top: 12,
+    width: 776,
+    height: 316,
+  });
+  assert.deepEqual(fitBox(saved, { innerWidth: 1800, innerHeight: 1000 }), saved);
+});
+
+test('moving stops at the viewport edges; resizing keeps the top right fixed', () => {
+  const screen = { innerWidth: 1200, innerHeight: 800 };
+  const box = { left: 500, top: 50, width: 500, height: 480 };
+  assert.deepEqual(adjustBox(box, 'move', -900, 900, screen), { ...box, left: 12, top: 308 });
+  assert.deepEqual(adjustBox(box, 'move', 900, -900, screen), { ...box, left: 688, top: 12 });
+  assert.deepEqual(adjustBox(box, 'sw', -20, 30, screen), {
+    left: 480,
+    top: 50,
+    width: 520,
+    height: 510,
+  });
+  assert.deepEqual(adjustBox(box, 'sw', -900, 900, screen), {
+    left: 12,
+    top: 50,
+    width: 988,
+    height: 738,
+  });
+  assert.deepEqual(adjustBox(box, 'sw', 900, -900, screen), {
+    left: 640,
+    top: 50,
+    width: 360,
+    height: 360,
+  });
+});
+
+test('dragging the right side changes only width and respects the keyboard limits', () => {
+  const screen = { innerWidth: 1200, innerHeight: 800 };
+  const box = { left: 300, top: 50, width: 500, height: 480 };
+  const range = edgeRange(box, 'e', screen);
+  assert.deepEqual(range, { vertical: true, min: 360, max: 888, value: 500 });
+  assert.deepEqual(adjustBox(box, 'e', 75, 60, screen), { ...box, width: 575 });
+  assert.deepEqual(adjustBox(box, 'e', -600, 0, screen), { ...box, width: range.min });
+  assert.deepEqual(adjustBox(box, 'e', 900, 0, screen), { ...box, width: range.max });
+});
+
+test('top corners and sides keep the other edges fixed even on a short screen', () => {
+  const screen = { innerWidth: 1200, innerHeight: 800 };
+  const box = { left: 300, top: 50, width: 500, height: 480 };
+  assert.deepEqual(adjustBox(box, 'ne', 60, -90, screen), {
+    ...box,
+    top: 12,
+    width: 560,
+    height: 518,
+  });
+  assert.deepEqual(adjustBox(box, 'nw', 80, 80, screen), {
+    left: 380,
+    top: 130,
+    width: 420,
+    height: 400,
+  });
+  const short = { ...screen, innerHeight: 300 };
+  const small = fitBox(box, short);
+  assert.deepEqual(adjustBox(small, 'n', 50, 80, short), small);
+  assert.deepEqual(edgeRange(small, 's', short), {
+    vertical: false,
+    min: 276,
+    max: 276,
+    value: 276,
+  });
+});
 
 const tool = (name, output, success = true) => ({
   type: 'tool',
