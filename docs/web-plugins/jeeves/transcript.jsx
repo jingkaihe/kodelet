@@ -50,42 +50,39 @@ export function createTranscript(React, look, openChat) {
     </svg>
   );
   /**
-   * Counts up while something works, at the pace of Kodelet's own spinner. Everything that keeps
-   * moving steps from this, because a CSS animation, even of one small dot, has the browser and
-   * the system redraw at every screen refresh. `calmPace` is for reduced motion; without it, the
-   * count stays at 0.
+   * Counts up every `pace` ms while something works. Everything that keeps moving steps from this,
+   * because a CSS animation, even of one small dot, has the browser and the system redraw at every
+   * screen refresh. `calmPace` is for reduced motion; without it, the count stays at 0.
    */
-  function useSteps(working, calmPace) {
+  function useSteps(working, pace, calmPace) {
     const [step, setStep] = React.useState(0);
     React.useEffect(() => {
       const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      const pace = calm ? calmPace : 125;
-      if (!working || !pace) return undefined;
-      const timer = setInterval(() => setStep((last) => last + 1), pace);
+      const delay = calm ? calmPace : pace;
+      if (!working || !delay) return undefined;
+      const timer = setInterval(() => setStep((last) => last + 1), delay);
       return () => clearInterval(timer);
-    }, [working, calmPace]);
+    }, [working, pace, calmPace]);
     return step;
   }
   /** Fades out and in every 1.5 seconds, `lag` steps behind. */
   function Dot({ lag = 0 }) {
-    const step = useSteps(true);
+    const step = useSteps(true, 125);
     const opacity = step ? 0.625 + 0.375 * Math.cos(((step - lag) * Math.PI) / 6) : 1;
     return <span style={{ opacity }} />;
   }
   /** Turns while something works, then closes around the outcome from wherever it had turned to. */
   function Ring({ working, children }) {
-    const angle = (useSteps(working, 400) * 24) % 360;
+    const angle = (useSteps(working, 33, 100) * 6) % 360;
     return (
       <span className={'jeeves-ring' + (working ? ' is-turning' : '')}>
-        <svg viewBox="0 0 32 32" aria-hidden="true">
+        <svg
+          viewBox="0 0 32 32"
+          aria-hidden="true"
+          style={{ transform: 'rotate(' + (angle - 90) + 'deg)' }}
+        >
           <circle cx="16" cy="16" r="15" />
-          <circle
-            cx="16"
-            cy="16"
-            r="15"
-            pathLength="100"
-            style={{ transform: 'rotate(' + angle + 'deg)' }}
-          />
+          <circle cx="16" cy="16" r="15" pathLength="100" />
         </svg>
         {children}
       </span>

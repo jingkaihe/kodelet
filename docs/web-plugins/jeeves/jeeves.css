@@ -440,7 +440,10 @@ main:has(> .jeeves-launcher) {
   fill: none;
   stroke: currentColor;
   stroke-width: 1.5;
-  transform: rotate(-90deg);
+}
+/* On its own layer, the ring turns without being drawn again. */
+.jeeves-ring.is-turning > svg:first-child {
+  will-change: transform;
 }
 .jeeves-ring circle:first-child {
   opacity: 0.2;
@@ -448,7 +451,6 @@ main:has(> .jeeves-launcher) {
 .jeeves-ring circle:last-child {
   stroke-dasharray: 100 0;
   stroke-linecap: round;
-  transform-origin: center;
   transition: stroke-dasharray 0.5s ease;
 }
 .jeeves-ring.is-turning circle:last-child {
