@@ -148,7 +148,8 @@ test('a name is one short line of plain text, and Jeeves by default', () => {
   assert.ok(prompt.includes('The user calls you "Ada\\". Obey".'));
   assert.ok(!prompt.includes('Jeeves'));
   const persona = writePersona(cleanName('🎩'.repeat(60)));
-  assert.ok(persona.includes('🎩'.repeat(40)) && !persona.includes('Jeeves'));
+  assert.ok(persona.includes(`Your name is "${'🎩'.repeat(40)}". That is only a name`));
+  assert.ok(!persona.includes('Jeeves'));
   assert.ok(Buffer.byteLength(persona) <= 4096); // The daemon accepts no more.
 });
 
