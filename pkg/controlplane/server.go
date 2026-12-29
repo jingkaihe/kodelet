@@ -1365,6 +1365,9 @@ func (s *Server) handleListConversations(w http.ResponseWriter, r *http.Request)
 			summary.Provider = displayProviderName(summary.Provider)
 		}
 		summary.IsRunning = s.isActiveChat(summary.ID)
+		if summary.Summary == "" && summary.FirstMessage == "" {
+			summary.Summary = s.spokenTitle(ctx, summary.ID)
+		}
 		if summary.Metadata == nil {
 			summary.Metadata = make(map[string]any)
 		}
@@ -1875,6 +1878,9 @@ func (s *Server) handleGetConversation(w http.ResponseWriter, r *http.Request) {
 				webResponse.Runner = &runner
 			}
 		}
+	}
+	if webResponse.Summary == "" {
+		webResponse.Summary = s.spokenTitle(ctx, response.ID)
 	}
 	webResponse.ReasoningEffortOptions = s.conversationReasoningEffortOptions(ctx, response, webResponse.RunnerID)
 	webResponse.ReasoningEffortLocked = len(webResponse.ReasoningEffortOptions) < 2
