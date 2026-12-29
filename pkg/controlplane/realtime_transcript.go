@@ -245,8 +245,8 @@ When a result arrives, briefly summarize the key takeaway, status, or next step.
 	var lines []string
 	budget := 16 << 10
 	for i := len(messages) - 1; i >= 0 && budget > 0; i-- {
-		text, ok := messages[i].Content.(string)
-		if !ok || strings.TrimSpace(text) == "" {
+		text := webContentText(messages[i].Content)
+		if strings.TrimSpace(text) == "" {
 			continue
 		}
 		prefix := messages[i].Role + ": "
@@ -273,4 +273,18 @@ When a result arrives, briefly summarize the key takeaway, status, or next step.
 		out.WriteByte('\n')
 	}
 	return out.String()
+}
+
+// webContentText returns a message's words. Some providers store typed input as
+// content blocks, not as a string.
+func webContentText(content any) string {
+	text, _ := content.(string)
+	blocks, _ := content.([]WebContentBlock)
+	for _, block := range blocks {
+		if text != "" && block.Text != "" {
+			text += "\n\n"
+		}
+		text += block.Text
+	}
+	return text
 }
