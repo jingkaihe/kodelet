@@ -158,11 +158,13 @@ export interface VoiceStatus {
 /**
  * Kodelet's own voice input. The page has one microphone, shared with the main chat.
  *
- * To handle Alt+Shift+V while the user is in your own controls, put a `data-voice-shortcuts`
- * attribute on their container and listen there. Otherwise the main composer takes it.
+ * To handle Alt+Shift+V (dictate) and Alt+Shift+R (talk) while the user is in your own controls,
+ * put a `data-voice-shortcuts` attribute on their container and listen there. Otherwise the main
+ * composer takes them.
  */
 export interface PluginVoice {
-  status: () => Promise<{ dictation: VoiceStatus }>;
+  /** What the user can do on this page. Start calls with the browser SDK's `session.call`. */
+  status: () => Promise<{ dictation: VoiceStatus; calls: VoiceStatus }>;
   /**
    * Opens the dictation dialog. Resolves to the text, or null if the user or the signal cancelled.
    * Rejects with a message to show if dictation failed or the microphone is in use. Call it

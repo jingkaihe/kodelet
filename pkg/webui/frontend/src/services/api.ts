@@ -7,7 +7,6 @@ import type {
   AuthPrincipal,
   BrowserSession,
   BrowserTarget,
-  ChatRequest,
   CodexProviderStatus,
   CopilotProviderStatus,
   CreateProjectRequest,
@@ -26,9 +25,6 @@ import type {
   ProjectSettings,
   ProjectSidebarSection,
   ProjectUndoResult,
-  RealtimeCapabilities,
-  RealtimeEvent,
-  RealtimeSession,
   RunnerDiscoveryTarget,
   RunnerEnrollmentDecisionResponse,
   ServerStatus,
@@ -548,40 +544,6 @@ class ApiService extends DaemonAPI {
 
   async stopBrowserSession(id: string): Promise<void> {
     await this.request(`/api/browser/${encodeURIComponent(id)}`, { method: 'DELETE' });
-  }
-
-  async getRealtimeCapabilities(signal?: AbortSignal): Promise<RealtimeCapabilities> {
-    return this.request('/api/realtime', { signal });
-  }
-
-  async startRealtime(
-    offer: string,
-    chat: ChatRequest,
-    options: { signal?: AbortSignal; voice?: string } = {}
-  ): Promise<RealtimeSession> {
-    return this.request('/api/realtime', {
-      method: 'POST',
-      headers: { 'X-Kodelet-Client-ID': this.clientId },
-      body: JSON.stringify({ offer, chat, voice: options.voice }),
-      signal: options.signal,
-    });
-  }
-
-  async endRealtime(id: string): Promise<void> {
-    await this.request(`/api/realtime/${encodeURIComponent(id)}`, {
-      method: 'DELETE',
-      headers: { 'X-Kodelet-Client-ID': this.clientId },
-      keepalive: true,
-    });
-  }
-
-  /** Delivers a live voice call's events until the call ends. */
-  async streamRealtime(
-    id: string,
-    options: { signal: AbortSignal; onEvent: (event: RealtimeEvent) => void }
-  ): Promise<void> {
-    const socket = await this.eventSocket();
-    return socket.attachRealtime(id, options);
   }
 }
 

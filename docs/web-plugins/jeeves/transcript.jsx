@@ -30,6 +30,7 @@ export function createTranscript(React, look, openChat) {
     prompt: 'm6 8 4 4-4 4M13 16h5',
     send: 'M12 19V5m-6 6 6-6 6 6',
     stop: 'M7 7h10v10H7Z',
+    talk: 'M3 10v4M7.5 6v12M12 3v18M16.5 7.5v9M21 10v4',
   };
   const Icon = ({ name, size = 17 }) => (
     <svg

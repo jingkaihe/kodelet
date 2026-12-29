@@ -3,6 +3,8 @@ export {
   Client,
   Session,
   type AgentResponse,
+  type Call,
+  type CallOptions,
   type CreateSessionOptions,
   type RunOptions,
 } from './web/client.js';
@@ -13,6 +15,7 @@ export {
   type PluginService,
   type WebPluginManifest,
 } from './web/transport.js';
+export * from './web/call.js';
 export * from './web/microphone.js';
 export * from './web/types.js';
 export * from './web/chatEvents.js';

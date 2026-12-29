@@ -185,7 +185,7 @@ func (c *realtimeCall) dispatch(ctx context.Context, event llmtypes.RealtimeEven
 			// turn whose browser left, prompts are unavailable to it.
 			req.ClientCapabilities = nil
 		}
-		_, err = s.runObservedChat(ctx, req, observer, c.clientID, nil, receipt)
+		_, err = s.runObservedChat(ctx, req, observer, c.clientID, c.attachment, receipt)
 		if err != nil {
 			return chat.TurnReceipt{}, err
 		}

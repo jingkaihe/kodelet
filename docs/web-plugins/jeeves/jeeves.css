@@ -128,6 +128,29 @@ main:has(> .jeeves-launcher) {
   color: var(--kodelet-dark);
 }
 
+/* Below the header, to stay in sight in every view while the microphone is on. */
+.jeeves-call {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.4rem 0.75rem 0.4rem 1rem;
+  border-bottom: 1px solid var(--jeeves-line);
+}
+.jeeves-call output {
+  flex: 1;
+}
+.jeeves-call.is-on output::before {
+  display: inline-block;
+  width: 0.5rem;
+  height: 0.5rem;
+  margin-right: 0.5rem;
+  border-radius: 50%;
+  background: var(--kodelet-success);
+  content: "";
+  animation: jeeves-pulse 1.6s ease-in-out infinite;
+}
+
 /* Replies are on the left beside the portrait, the user's messages on the right. */
 .jeeves-scroll {
   flex: 1;
@@ -531,12 +554,12 @@ main:has(> .jeeves-launcher) {
   color: var(--kodelet-muted);
   text-align: center;
 }
-:is(.jeeves-welcome, .jeeves-confirm) button {
+:is(.jeeves-call, .jeeves-welcome, .jeeves-confirm) button {
   padding: 0.35rem 0.85rem;
   border: 1px solid var(--jeeves-line);
   border-radius: 0.25rem;
 }
-:is(.jeeves-welcome, .jeeves-confirm, .jeeves-history) button:hover {
+:is(.jeeves-call, .jeeves-welcome, .jeeves-confirm, .jeeves-history) button:hover {
   background: var(--jeeves-tint);
 }
 
@@ -595,7 +618,7 @@ main:has(> .jeeves-launcher) {
 .jeeves-composer .composer-action-icon-button-stop path {
   fill: currentColor;
 }
-.jeeves-composer [aria-disabled="true"] {
+:is(.jeeves-call :disabled, .jeeves-composer [aria-disabled="true"]) {
   opacity: 0.55;
   cursor: not-allowed;
 }
@@ -731,6 +754,7 @@ main:has(> .jeeves-launcher) {
 }
 @media (prefers-reduced-motion: reduce) {
   .jeeves-launcher > .is-busy,
+  .jeeves-call output::before,
   .jeeves-typing span {
     animation: none;
   }

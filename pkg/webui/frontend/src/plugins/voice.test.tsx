@@ -46,7 +46,8 @@ async function click(name: string) {
 
 beforeEach(() => {
   vi.stubGlobal('isSecureContext', true);
-  for (const name of ['AudioContext', 'AudioWorkletNode']) vi.stubGlobal(name, class {});
+  for (const name of ['AudioContext', 'AudioWorkletNode', 'RTCPeerConnection'])
+    vi.stubGlobal(name, class {});
   vi.stubGlobal(
     'navigator',
     Object.create(navigator, { mediaDevices: { value: { getUserMedia } } })
@@ -57,6 +58,7 @@ beforeEach(() => {
     return { start: async () => {}, finish: async () => {}, cancel: () => {} };
   });
   vi.spyOn(apiService, 'getTranscriptionCapabilities').mockResolvedValue(transcription);
+  vi.spyOn(apiService, 'getRealtimeCapabilities').mockResolvedValue(ready);
   vi.spyOn(apiService, 'transcribeAudio').mockResolvedValue({ text: 'spoken words' });
 });
 
@@ -115,15 +117,16 @@ describe('plugin voice', () => {
   });
 
   it('tells a missing feature from one that this page cannot use', async () => {
-    await expect(pluginVoice.status()).resolves.toEqual({ dictation: ready });
+    await expect(pluginVoice.status()).resolves.toEqual({ dictation: ready, calls: ready });
     vi.stubGlobal('isSecureContext', false);
     const insecure = { ...ready, available: false, reason: expect.stringContaining('HTTPS') };
-    await expect(pluginVoice.status()).resolves.toEqual({ dictation: insecure });
+    await expect(pluginVoice.status()).resolves.toEqual({ dictation: insecure, calls: insecure });
     const off = { enabled: false, available: false, reason: 'Turned off.' };
     vi.mocked(apiService.getTranscriptionCapabilities).mockResolvedValue({
       ...transcription,
       ...off,
     });
-    await expect(pluginVoice.status()).resolves.toEqual({ dictation: off });
+    vi.mocked(apiService.getRealtimeCapabilities).mockResolvedValue(off);
+    await expect(pluginVoice.status()).resolves.toEqual({ dictation: off, calls: off });
   });
 });

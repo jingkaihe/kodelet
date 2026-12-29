@@ -1,3 +1,4 @@
+import { callSupportProblem } from 'kodelet/web';
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import DictationDialog from '../components/chat/DictationDialog';
 import { mediaSupportReason, useDictation } from '../features/chat/useDictation';
@@ -31,8 +32,14 @@ function toStatus({ enabled, available, reason }: VoiceStatus, problem: string |
 
 export const pluginVoice: PluginVoice = {
   async status() {
-    const dictation = await apiService.getTranscriptionCapabilities();
-    return { dictation: toStatus(dictation, mediaSupportReason()) };
+    const [dictation, calls] = await Promise.all([
+      apiService.getTranscriptionCapabilities(),
+      apiService.getRealtimeCapabilities(),
+    ]);
+    return {
+      dictation: toStatus(dictation, mediaSupportReason()),
+      calls: toStatus(calls, callSupportProblem()),
+    };
   },
   dictate: ({ signal } = {}) =>
     new Promise((resolve, reject) => {

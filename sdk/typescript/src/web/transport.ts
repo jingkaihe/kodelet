@@ -13,6 +13,9 @@ import type {
   ForkConversationResponse,
   ChatSettings,
   ChatStreamEvent,
+  RealtimeCapabilities,
+  RealtimeEvent,
+  RealtimeSession,
   TurnReceipt,
 } from './types.js';
 import {
@@ -309,6 +312,42 @@ export class DaemonAPI {
     return this.request<TurnReceipt>(
       `/api/conversations/${encodeURIComponent(conversationId)}/turns/${encodeURIComponent(turnId)}`
     );
+  }
+
+  async getRealtimeCapabilities(signal?: AbortSignal): Promise<RealtimeCapabilities> {
+    return this.request('/api/realtime', { signal });
+  }
+
+  /** Allocates a live voice call from a WebRTC offer. Session.call does all of this. */
+  async startRealtime(
+    offer: string,
+    chat: ChatRequest,
+    options: { signal?: AbortSignal; voice?: string; persona?: string } = {}
+  ): Promise<RealtimeSession> {
+    const { signal, voice, persona } = options;
+    return this.request('/api/realtime', {
+      method: 'POST',
+      headers: { 'X-Kodelet-Client-ID': this.clientId },
+      body: JSON.stringify({ offer, chat, voice, persona }),
+      signal,
+    });
+  }
+
+  async endRealtime(id: string): Promise<void> {
+    await this.request(`/api/realtime/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers: { 'X-Kodelet-Client-ID': this.clientId },
+      keepalive: true,
+    });
+  }
+
+  /** Delivers a live voice call's events until the call ends. */
+  async streamRealtime(
+    id: string,
+    options: { signal: AbortSignal; onEvent: (event: RealtimeEvent) => void }
+  ): Promise<void> {
+    const socket = await this.eventSocket();
+    return socket.attachRealtime(id, options);
   }
 
   /** Replaces the page's event socket, for example with a test double. */

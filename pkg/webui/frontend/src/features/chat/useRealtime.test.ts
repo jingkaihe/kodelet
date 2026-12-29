@@ -1,5 +1,5 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { claimMicrophone, microphoneUse } from 'kodelet/web';
+import { claimMicrophone, microphoneUse, Session } from 'kodelet/web';
 import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest';
 import apiService from '../../services/api';
 import type { RealtimeEvent, RealtimeSession } from '../../types';
@@ -281,5 +281,47 @@ describe('useRealtime', () => {
     expect(hook.result.current.busy).toBe(false);
     expect(document.querySelector('audio')).toBeNull();
     expect(track.stop).toHaveBeenCalledOnce();
+  });
+});
+
+describe('Session.call', () => {
+  it('shares the tools and saved chat of a session with its typed turns', async () => {
+    let watch: AbortSignal | undefined;
+    vi.spyOn(apiService, 'streamConversation').mockImplementation(async (_id, { signal }) => {
+      watch = signal;
+    });
+    vi.mocked(apiService.streamChat).mockImplementation(async (_request, { onEvent }) =>
+      onEvent({ kind: 'result', result: 'Typed answer' })
+    );
+    const tools = { id: 'tools', closed: false, close: vi.fn().mockResolvedValue(undefined) };
+    const settings = { runnerId: 'runner', session: { allowedTools: ['look'] } };
+    const chat = new Session(apiService, 'saved-chat', settings, undefined, tools, vi.fn());
+    const onConnected = vi.fn();
+    const call = chat.call({ instructions: 'You are Ada.', onEvent, onConnected });
+    expect(() => chat.call()).toThrow('already in progress');
+    await waitFor(() => expect(apiService.streamRealtime).toHaveBeenCalledOnce());
+    expect(onConnected).toHaveBeenCalledOnce();
+    const [, request, options] = vi.mocked(apiService.startRealtime).mock.calls[0];
+    expect(request).toMatchObject({ ...settings, sessionExtensionsId: 'tools' });
+    expect(options?.persona).toBe('You are Ada.');
+    emit({ kind: 'warning', text: 'Say it again.' });
+    expect(onEvent).toHaveBeenCalledOnce();
+
+    await chat.send('Typed');
+    const [turn] = vi.mocked(apiService.streamChat).mock.calls[0];
+    expect(turn.sessionExtensionsId).toBe('tools');
+    expect(turn.session).toBeUndefined();
+
+    call.end();
+    await call.ended;
+    expect(watch?.aborted).toBe(true);
+    expect(tools.close).not.toHaveBeenCalled();
+    const failed = chat.call();
+    await waitFor(() => expect(apiService.streamRealtime).toHaveBeenCalledTimes(2));
+    emit({ kind: 'error', text: 'Tools disconnected.' });
+    await expect(failed.ended).rejects.toThrow('Tools disconnected.');
+    chat.call();
+    await chat.close();
+    expect(microphoneUse()).toBeNull();
   });
 });

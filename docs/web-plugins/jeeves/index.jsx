@@ -1,5 +1,6 @@
 import { avatars } from './avatars.js';
 import {
+  addCaption,
   cleanName,
   clip,
   contentOf,
@@ -19,6 +20,7 @@ import {
   titleOf,
   transcript,
   writeMessage,
+  writePersona,
   writePrompt,
   writeUpdates,
 } from './core.js';
@@ -36,13 +38,16 @@ const shortcut = isMac ? '⌘J' : 'Ctrl+J';
 const newChat = (id = null) => ({
   id,
   entries: [], // saved on the daemon
-  live: [], // the turn in progress
+  live: [], // the turn in progress, or everything since a call began
   steered: [], // messages waiting for that turn to read them
   updates: new Map(), // how agents ended, until Jeeves has heard
   watched: new Set(), // IDs of running agents
   telling: Promise.resolve(),
-  session: null, // resolves to the turn's session, when this tab runs it
-  sending: false, // whether that session can still take a message
+  session: null, // resolves to the chat's session, while a turn or call in this tab needs it
+  closed: null, // resolves when the last session has closed, as a chat can have only one
+  sending: false, // whether the turn can still take a message
+  call: null, // the call in progress
+  spoken: null, // ends the turn that its voice started
   draft: '',
   images: [], // attached to the draft
   attaching: null, // resolves when files have become images
@@ -140,8 +145,12 @@ export default function activate({ React, replace, client, defineExtension, z, s
 
   // --- Conversations with Jeeves ---
 
-  /** Reads a chat back from the daemon. A deleted one becomes a new chat. */
+  /**
+   * Reads a chat back from the daemon. A deleted one becomes a new chat. During a call, this page
+   * already has all of it.
+   */
   function load(chat) {
+    if (chat.call) return Promise.resolve();
     chat.loading = read(chat).then(() => {
       chat.loading = null;
       remember();
@@ -180,6 +189,50 @@ export default function activate({ React, replace, client, defineExtension, z, s
     }
   }
 
+  /** Attaches this page's tools. A chat's turns and its call share its only session. */
+  async function createSession(chat, title) {
+    const extensions = [butler(chat)];
+    const metadata = {
+      'jeeves.role': 'butler',
+      'composer.placeholder': 'Press ' + shortcut + ' to continue this chat in its own panel',
+    };
+    if (title) metadata['jeeves.title'] = title;
+    await chat.closed;
+    const session = await client.createSession(
+      chat.id ? { resume: chat.id, extensions } : { allowedTools, metadata, extensions }
+    );
+    chat.id = session.id;
+    chats.set(chat.id, chat);
+    remember();
+    return session;
+  }
+
+  /** Closes a session that nothing needs any more, so that another tab can continue the chat. */
+  async function letGo(chat) {
+    const { session } = chat;
+    if (chat.abort || chat.call) return;
+    chat.session = null;
+    chat.closed = session.then((held) => held.close()).catch(() => {});
+    await chat.closed;
+  }
+
+  /** Adds an event to the reply in progress. */
+  function hear(chat, event) {
+    const reply = chat.live.findLast(({ live }) => live);
+    const [next] = chat.steered;
+    const heard = next && event.kind === 'user-message' && readMessage(event.content);
+    if (heard && writeMessage(heard) === writeMessage(next)) {
+      reply.live = false;
+      chat.live.push({ role: 'user', ...chat.steered.shift() }, newReply());
+    } else if (!receive(reply.parts, event)) return;
+    changedSoon();
+  }
+
+  function finish(chat) {
+    chat.sending = false;
+    chat.live.findLast(({ live }) => live).live = false; // Reading it back can take a while.
+  }
+
   function send(chat, message) {
     chat.turn = takeTurn(chat, message);
     return chat.turn;
@@ -191,51 +244,33 @@ export default function activate({ React, replace, client, defineExtension, z, s
     const first = updates.length ? { role: 'update', updates } : { role: 'user', ...message };
     const abort = new AbortController();
     const { signal } = abort;
-    Object.assign(chat, { running: true, error: '', abort, live: [first, newReply()] });
+    const live = [...chat.live, first, newReply()];
+    Object.assign(chat, { running: true, error: '', abort, live });
     changed();
-    let session;
     try {
-      // Tools attach for one turn at a time, so another tab can continue the chat.
-      const extensions = [butler(chat)];
-      const metadata = {
-        'jeeves.role': 'butler',
-        'composer.placeholder': 'Press ' + shortcut + ' to continue this chat in its own panel',
-      };
       // Kodelet names a chat after its first block, which for Claude is an image if there is one.
-      if (message.images.length)
-        metadata['jeeves.title'] = titleOf({ summary: message.text || 'Image' });
-      chat.session = client.createSession(
-        chat.id
-          ? { resume: chat.id, extensions, signal }
-          : { allowedTools, metadata, extensions, signal }
-      );
-      session = await chat.session;
-      chat.id = session.id;
-      chats.set(chat.id, chat);
-      remember();
+      const title = message.images.length ? titleOf({ summary: message.text || 'Image' }) : '';
+      const session = await (chat.session ??= createSession(chat, title));
       chat.sending = true;
-      await session.send(text, {
-        content: contentOf(text, message.images),
-        signal,
-        onEvent(event) {
-          const reply = chat.live.at(-1);
-          const [next] = chat.steered;
-          const heard = next && event.kind === 'user-message' && readMessage(event.content);
-          if (heard && writeMessage(heard) === writeMessage(next)) {
-            reply.live = false;
-            chat.live.push({ role: 'user', ...chat.steered.shift() }, newReply());
-          } else if (!receive(reply.parts, event)) return;
-          changedSoon();
-        },
-      });
+      const content = contentOf(text, message.images);
+      const onEvent = (event) => hear(chat, event);
+      for (let isSent = false; !isSent; ) {
+        try {
+          await session.send(text, { content, signal, onEvent });
+          isSent = true;
+        } catch (error) {
+          // The voice in a call can start a turn just before this. Wait for that to end.
+          if (error.status !== 409 || !chat.call) throw error;
+          await new Promise((resolve) => setTimeout(resolve, 1000));
+        }
+      }
     } catch (error) {
       if (error.name !== 'AbortError') chat.error = error.message;
     }
-    chat.sending = false;
-    chat.live.at(-1).live = false; // Reading the chat back takes longer with images.
-    await session?.close().catch(() => {});
-    const unread = !ui.open || chat !== current;
-    Object.assign(chat, { running: false, abort: null, session: null, unread });
+    finish(chat);
+    chat.abort = null;
+    await letGo(chat);
+    Object.assign(chat, { running: false, unread: !ui.open || chat !== current });
     if (chat.id) await load(chat);
     if (!chat.id) chat.live = [];
     // Return a message that was never saved, so that the user can try again.
@@ -244,6 +279,64 @@ export default function activate({ React, replace, client, defineExtension, z, s
     );
     if (chat.error && !saved && !updates.length) putBack(chat, message);
     changed();
+  }
+
+  /**
+   * Talks with the user until the microphone is off. The voice is another model, which hands
+   * each request to Jeeves as a turn and says what came of it. Rejects if the call failed.
+   */
+  async function converse(chat, { onCall, ...options }) {
+    const mine = {};
+    Object.assign(chat, { call: mine, error: '' });
+    try {
+      await chat.loading;
+      const session = await (chat.session ??= createSession(chat));
+      const call = session.call({
+        ...options,
+        instructions: writePersona(look.name),
+        onEvent(event) {
+          if (event.kind === 'transcript') addCaption(chat.live, event);
+          if (event.kind === 'warning') chat.refused = event.text;
+          changedSoon();
+        },
+        onTurnEvent: (event) => hearSpoken(chat, event),
+      });
+      onCall(call);
+      await call.ended;
+    } finally {
+      void hangUp(chat, mine);
+    }
+  }
+
+  /** Follows a turn that the voice starts. A typed one, which it can add to, reports itself. */
+  function hearSpoken(chat, event) {
+    if (chat.abort) return;
+    if (event.delegatedUser && !chat.spoken) {
+      chat.turn = new Promise((resolve) => (chat.spoken = resolve));
+      chat.live.push(newReply());
+      Object.assign(chat, { running: true, sending: true, error: '' });
+    }
+    if (!chat.spoken) return;
+    hear(chat, event);
+    if (event.kind === 'error') chat.error = event.error;
+    if (event.kind === 'error' || event.kind === 'done') endSpoken(chat);
+  }
+
+  function endSpoken(chat) {
+    finish(chat);
+    chat.spoken();
+    Object.assign(chat, { spoken: null, running: false, unread: !ui.open || chat !== current });
+    changed();
+  }
+
+  /** Lets work that was asked for aloud finish with this page's tools, then reads it back. */
+  async function hangUp(chat, mine) {
+    if (chat.spoken) await follow(chat.id).catch(() => {});
+    if (chat.call !== mine) return; // The user has called again.
+    if (chat.spoken) endSpoken(chat);
+    chat.call = null;
+    await letGo(chat);
+    if (chat.id && !chat.running) await load(chat);
   }
 
   /** Returns an unsent message to the box, above anything typed since. */
@@ -387,7 +480,7 @@ export default function activate({ React, replace, client, defineExtension, z, s
       while (chat.running) await chat.turn;
       await load(chat);
     } while (chat.running);
-    const open = new Set(openAgents(chat.entries).map(({ id }) => id));
+    const open = new Set(openAgents([...chat.entries, ...chat.live]).map(({ id }) => id));
     const updates = [...chat.updates.values()].filter(({ id }) => open.has(id));
     chat.updates.clear();
     if (updates.length) await send(chat, { text: writeUpdates(updates), images: [] });
@@ -787,7 +880,7 @@ export default function activate({ React, replace, client, defineExtension, z, s
     }
   );
 
-  const speech = createVoice({ React, Icon, voice, changed });
+  const speech = createVoice({ React, Icon, voice, changed, converse });
 
   const IconButton = ({ label, icon, className = '', ...props }) => (
     <button
@@ -918,7 +1011,7 @@ export default function activate({ React, replace, client, defineExtension, z, s
           onSubmit={post}
         >
           <Attached images={chat.images} refused={chat.refused} remove={remove} />
-          <speech.DictateButton chat={chat} input={input} />
+          <speech.VoiceButtons chat={chat} input={input} />
           <AddImages add={add} />
           <textarea
             ref={input}
@@ -1130,6 +1223,7 @@ export default function activate({ React, replace, client, defineExtension, z, s
           />
           <IconButton label={'Close ' + look.name} icon="close" onClick={() => toggle(false)} />
         </header>
+        <speech.CallBar chat={current} show={show} />
         {ui.view === 'history' ? (
           <History />
         ) : ui.view === 'look' ? (

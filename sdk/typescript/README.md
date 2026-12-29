@@ -37,6 +37,19 @@ try {
 
 Select `projectId`, `runner` or `profile` at creation. Pass `{ onEvent, signal }` to `send` to observe or abort a turn. Use `session.steer(text)` or `session.cancel()` during a run. Use `client.api` for lower-level calls such as `getProjects()` or `streamConversation()`.
 
+### Talk with the agent
+
+With [live voice](../../docs/MANUAL.md#live-voice), a voice model talks with the user and hands each request to the session's agent. Call from a click:
+
+```ts
+const call = session.call({ instructions: "You are Ada, a science tutor.", onEvent, onTurnEvent });
+call.mute(true);
+call.end();
+await call.ended; // rejects with a message to show if the call failed
+```
+
+`instructions` (up to 4,096 bytes) replace only the voice's introduction, not the server's rules or the agent's prompt. `send` still works during a call, but fails with `status` 409 while a spoken turn runs. Closing the session stops that turn; hanging up doesn't.
+
 ### What survives a reload?
 
 - **Saved:** the first send fixes `instructions`, `metadata`, `noTools` and `allowedTools`. Resume by ID without repeating them. Instructions are literal system prompt preferences, not messages. Only metadata appears in lists. Never store secrets here.

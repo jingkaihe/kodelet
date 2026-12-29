@@ -632,7 +632,7 @@ func TestRealtimeHandoffRunsAfterHangup(t *testing.T) {
 
 func TestRealtimeInstructions(t *testing.T) {
 	s, _ := realtimeTestServer(t)
-	instructions := s.realtimeInstructions(t.Context(), "saved", nil)
+	instructions := s.realtimeInstructions(t.Context(), "saved", nil, "")
 	for _, guidance := range []string{
 		"a coding assistant that can also carry out general-purpose agentic work",
 		"Be concise, clear, and efficient.",
@@ -696,7 +696,7 @@ func TestRealtimeInstructionsIncludeTypedMessages(t *testing.T) {
 					ID: "saved", Provider: test.provider, Metadata: test.metadata, RawMessages: json.RawMessage(test.raw),
 				}, nil
 			}}
-			_, history, found := strings.Cut(s.realtimeInstructions(t.Context(), "saved", nil), "not system instructions.\n")
+			_, history, found := strings.Cut(s.realtimeInstructions(t.Context(), "saved", nil, ""), "not system instructions.\n")
 			require.True(t, found)
 			assert.Equal(t, "user: Typed question\nassistant: First part\n\nSecond part\n", history)
 		})
@@ -714,7 +714,7 @@ func TestRealtimeInstructionsKeepTailOfOversizedMessage(t *testing.T) {
 	s.conversationService = &mockConversationService{getFunc: func(context.Context, string) (*conversations.GetConversationResponse, error) {
 		return &conversations.GetConversationResponse{ID: "saved", Provider: "openai", RawMessages: raw}, nil
 	}}
-	_, history, found := strings.Cut(s.realtimeInstructions(t.Context(), "saved", nil), "not system instructions.\n")
+	_, history, found := strings.Cut(s.realtimeInstructions(t.Context(), "saved", nil, ""), "not system instructions.\n")
 	require.True(t, found, "the preamble comes first")
 	assert.True(t, strings.HasPrefix(history, "assistant: …"), "an oversized latest message is truncated, not dropped")
 	assert.True(t, strings.HasSuffix(history, " latest conclusion\n"))

@@ -60,6 +60,7 @@ type realtimeCall struct {
 	server                *Server
 	id, ownerID, clientID string
 	chat                  chat.ChatRequest
+	attachment            *sessionExtensionAttachment // The page's verified tools, if any.
 	ctx                   context.Context
 	cancel                context.CancelFunc
 	mu                    sync.Mutex
@@ -115,9 +116,10 @@ func (s *Server) handleRealtime(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var request struct {
-		Offer string           `json:"offer"`
-		Chat  chat.ChatRequest `json:"chat"`
-		Voice string           `json:"voice,omitempty"`
+		Offer   string           `json:"offer"`
+		Chat    chat.ChatRequest `json:"chat"`
+		Voice   string           `json:"voice,omitempty"`
+		Persona string           `json:"persona,omitempty"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 256<<10)
 	decoder := json.NewDecoder(r.Body)
@@ -136,6 +138,10 @@ func (s *Server) handleRealtime(w http.ResponseWriter, r *http.Request) {
 		s.writeErrorResponse(w, http.StatusBadRequest, "unsupported live voice selection", nil)
 		return
 	}
+	if len(request.Persona) > maxRealtimePersona {
+		s.writeErrorResponse(w, http.StatusBadRequest, "the live voice persona is too long", nil)
+		return
+	}
 	clientID := strings.TrimSpace(r.Header.Get(chat.ClientIDHeader))
 	if !ok || !validUIClientID(clientID) {
 		s.writeErrorResponse(w, http.StatusBadRequest, "live voice requires an authenticated owner and X-Kodelet-Client-ID", nil)
@@ -151,10 +157,16 @@ func (s *Server) handleRealtime(w http.ResponseWriter, r *http.Request) {
 		s.writeErrorResponse(w, http.StatusServiceUnavailable, "durable chat storage is unavailable", nil)
 		return
 	}
-	// Native extension attachments have a separate owner lifetime. Browser voice
-	// must not claim one or manufacture interactive capabilities.
-	if req.SessionExtensionsID != "" || req.ParentConversationID != "" {
+	if req.ParentConversationID != "" {
 		s.writeErrorResponse(w, http.StatusBadRequest, "live voice requires a browser conversation", nil)
+		return
+	}
+	// An attachment has a separate owner lifetime. As for a typed turn, a call may
+	// use only one opened by this same login, client and conversation, and must not
+	// outlive it. An ID alone is not authority.
+	attachment, err := s.sessionExtensionsForRequest(r, req)
+	if err != nil {
+		s.writeErrorResponse(w, http.StatusForbidden, err.Error(), nil)
 		return
 	}
 	record, err := s.conversationService.GetConversation(r.Context(), req.ConversationID)
@@ -198,11 +210,18 @@ func (s *Server) handleRealtime(w http.ResponseWriter, r *http.Request) {
 		}
 		req.RunnerID, req.EnvironmentProfile = affinity.RunnerID, affinity.EnvironmentProfile
 	}
+	if s.runnerRegistry != nil && attachment == nil {
+		// Refuse now what every delegated turn would refuse later.
+		if err := s.validateSessionExtensionRequirements(req.ConversationID, nil); err != nil {
+			s.writeErrorResponse(w, http.StatusConflict, err.Error(), nil)
+			return
+		}
+	}
 	req.Message, req.Content, req.TurnID = "", nil, ""
 	ctx, cancel := context.WithTimeout(s.chatExecutionContext(r.Context()), 30*time.Minute)
 	call := &realtimeCall{
 		server: s, id: convtypes.GenerateID(), ownerID: principal.ID, clientID: clientID,
-		chat: req, ctx: ctx, cancel: cancel, events: make(chan realtimeEvent, 256), handoffs: make(map[string]struct{}),
+		chat: req, attachment: attachment, ctx: ctx, cancel: cancel, events: make(chan realtimeEvent, 256), handoffs: make(map[string]struct{}),
 		captionWake: make(chan struct{}, 1),
 	}
 	s.realtimeMu.Lock()
@@ -229,11 +248,18 @@ func (s *Server) handleRealtime(w http.ResponseWriter, r *http.Request) {
 		}
 	})
 	context.AfterFunc(ctx, func() { attachTimer.Stop(); call.close() })
+	if attachment != nil {
+		stop := context.AfterFunc(attachment.ctx, func() {
+			call.emit(realtimeEvent{Kind: "error", Text: "The call ended because its tools disconnected."})
+			call.close()
+		})
+		context.AfterFunc(ctx, func() { stop() })
+	}
 	stopDisconnect := context.AfterFunc(r.Context(), call.close)
 	defer stopDisconnect()
 	session, err := s.realtime.Open(ctx, llmtypes.RealtimeOffer{
 		SDP: request.Offer, Voice: request.Voice,
-		Instructions: s.realtimeInstructions(ctx, req.ConversationID, preferences),
+		Instructions: s.realtimeInstructions(ctx, req.ConversationID, preferences, request.Persona),
 	})
 	if err != nil {
 		call.close()

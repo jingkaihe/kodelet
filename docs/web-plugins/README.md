@@ -43,14 +43,14 @@ Pass `null` to clear. The first send saves `data.session` separately from the tr
 
 For an **independent chat**, use the [browser SDK](../../sdk/typescript/README.md#browser-sdk) with the injected `client`. It shares authentication, not the current draft or project. Live hooks apply only to sessions that attach them. Close your session, not the host client. Use `client.api` for direct daemon requests.
 
-## Let users dictate
+## Let users speak
 
 ```js
-const { dictation } = await voice.status(); // { enabled, available, reason? }
+const { dictation, calls } = await voice.status(); // each { enabled, available, reason? }
 const text = await voice.dictate({ signal }); // null if cancelled
 ```
 
-`voice` is missing on older servers. Hide your control unless `enabled`, and disable it with the `reason` unless `available`. Call `dictate` from a click; it rejects with a message to show. To handle `Alt+Shift+V` yourself, put `data-voice-shortcuts` on your container.
+`voice` is missing on older servers. Hide your control unless `enabled`, and disable it with the `reason` unless `available`. Call `dictate` from a click; it rejects with a message to show. For calls, use [`session.call`](../../sdk/typescript/README.md#talk-with-the-agent) and end them when your UI closes. To handle `Alt+Shift+V` and `Alt+Shift+R` yourself, put `data-voice-shortcuts` on your container.
 
 ## Add a plugin service
 
@@ -116,7 +116,7 @@ Reload and press `Cmd+J` (`Ctrl+J` elsewhere). The runner must allow extensions.
 
 Paste, drop or choose up to 10 PNG, JPEG, GIF or WebP images per message, each 5 MB or smaller. This also works over plain HTTP. The browser shrinks large ones before sending them. Jeeves can pass them to the agents it starts or messages, and the panel shows which ones it sent.
 
-With [dictation](../MANUAL.md#microphone-dictation) enabled, the microphone button or `Alt+Shift+V` fills the message box.
+With [dictation](../MANUAL.md#microphone-dictation) or [live voice](../MANUAL.md#live-voice) enabled, use the microphone and waveform buttons, or `Alt+Shift+V` and `Alt+Shift+R`. Closing the panel ends a call. Agents' reports aren't read out, and confirmations always need a click.
 
 Jeeves asks before deleting anything or stopping a chat it didn't start. Agents keep running if you close the browser; it reports back when you reopen the chat that started them. Continue its chats in the panel, since they [need its live tools](#use-the-browser-sdk-in-a-plugin). It wraps `conversation.tabs` and uses some host methods and CSS classes outside the v1 contract.
 

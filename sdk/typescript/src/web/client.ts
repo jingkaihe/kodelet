@@ -1,5 +1,6 @@
 import { executionOptionsSchema, type ExecutionOptions } from '../execution.js';
 import type { ExtensionEntrypoint } from '../portable.js';
+import { startCall, type StartedCall } from './call.js';
 import { attachExtensions, type Attachment } from './relay.js';
 import { DaemonAPI, generateConversationId } from './transport.js';
 import type {
@@ -7,6 +8,7 @@ import type {
   ChatStreamEvent,
   ContentBlock,
   Conversation,
+  RealtimeEvent,
   SessionSettings,
 } from './types.js';
 
@@ -29,6 +31,27 @@ export interface RunOptions {
   content?: ContentBlock[];
   signal?: AbortSignal;
   onEvent?: (event: ChatStreamEvent) => void;
+}
+
+export interface CallOptions {
+  /** Who is speaking, in up to 4,096 bytes. The server adds its own rules. */
+  instructions?: string;
+  /** One of the voices in `api.getRealtimeCapabilities()`. */
+  voice?: string;
+  /** Ends the call. */
+  signal?: AbortSignal;
+  onConnected?: () => void;
+  /** Captions and warnings. */
+  onEvent?: (event: RealtimeEvent) => void;
+  /** Every event of the conversation's turns, spoken or sent. */
+  onTurnEvent?: (event: ChatStreamEvent) => void;
+}
+
+export interface Call {
+  /** Resolves when the call ends, or rejects with a message for the user if it failed. */
+  readonly ended: Promise<void>;
+  mute: (on: boolean) => void;
+  end: () => void;
 }
 
 export interface AgentResponse {
@@ -125,6 +148,7 @@ export class Client {
 export class Session {
   private closing?: Promise<void>;
   private running?: { controller: AbortController; finished: Promise<AgentResponse> };
+  private calling?: StartedCall;
 
   /** @internal Use Client.createSession. */
   constructor(
@@ -207,6 +231,53 @@ export class Session {
     return { conversationId: this.id, turnId, content: result ?? '' };
   }
 
+  /**
+   * Talks with the conversation's agent. A voice hands it each request as an ordinary turn with
+   * this session's tools. Call this from a click or key press. Hanging up leaves a turn running
+   * until this session closes.
+   */
+  call({ instructions, signal, onTurnEvent, ...options }: CallOptions = {}): Call {
+    if (this.closing) throw new Error('Cannot call from a closed session');
+    if (this.calling) throw new Error('A call is already in progress');
+    signal?.throwIfAborted();
+    const watching = new AbortController();
+    let call!: StartedCall;
+    const ended = new Promise<void>((resolve, reject) => {
+      call = startCall({
+        ...options,
+        api: this.api,
+        chat: {
+          ...this.creation,
+          conversationId: this.id,
+          sessionExtensionsId: this.attachment?.id,
+          options: this.options,
+          message: '',
+        },
+        persona: instructions,
+        onStarted: () => {
+          this.creation = undefined;
+          // The server also gives this watcher any prompts from turns that the voice starts.
+          this.api
+            .streamConversation(this.id, {
+              signal: watching.signal,
+              onEvent: (event) => onTurnEvent?.(event),
+            })
+            .catch(() => {}); // The call reports a lost connection.
+        },
+        onEnded: (error) => {
+          this.calling = undefined;
+          watching.abort();
+          if (error) reject(error);
+          else resolve();
+        },
+      });
+    });
+    ended.catch(() => {}); // The caller may not watch it.
+    this.calling = call;
+    signal?.addEventListener('abort', call.end, { once: true });
+    return { ended, mute: call.mute, end: call.end };
+  }
+
   async steer(message: string) {
     if (!this.running) throw new Error('Steering requires an active run');
     return this.api.steerConversation(this.id, message);
@@ -225,6 +296,7 @@ export class Session {
   }
 
   close(): Promise<void> {
+    this.calling?.end();
     this.closing ??= this.cancel()
       .finally(() => this.attachment?.close())
       .finally(this.release);

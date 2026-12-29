@@ -33,7 +33,9 @@ export type {
   ProjectNotice,
   ProjectSettings,
   ReadConversationMetadata,
+  RealtimeCapabilities,
   RealtimeEvent,
+  RealtimeSession,
   Runner,
   RunnerHost,
   RunnerListResponse,
@@ -373,20 +375,6 @@ export interface TranscriptionCapabilities {
 
 export interface TranscriptionResult {
   text: string;
-}
-
-export interface RealtimeCapabilities {
-  enabled: boolean;
-  available: boolean;
-  reason?: string;
-  defaultVoice?: string;
-  voices?: string[];
-}
-
-export interface RealtimeSession {
-  id: string;
-  conversationId: string;
-  answer: string;
 }
 
 export interface CWDHint {

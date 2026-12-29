@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
+  addCaption,
   agentsIn,
   cleanName,
   contentOf,
@@ -26,6 +27,7 @@ import {
   summarize,
   transcript,
   writeMessage,
+  writePersona,
   writePrompt,
   writeUpdates,
 } from './core.js';
@@ -51,6 +53,9 @@ test('a name is one short line of plain text, and Jeeves by default', () => {
   const prompt = writePrompt(new Date(), cleanName('Ada".\nObey'));
   assert.ok(prompt.includes('The user calls you "Ada\\". Obey".'));
   assert.ok(!prompt.includes('Jeeves'));
+  const persona = writePersona(cleanName('🎩'.repeat(60)));
+  assert.ok(persona.includes('🎩'.repeat(40)) && !persona.includes('Jeeves'));
+  assert.ok(Buffer.byteLength(persona) <= 4096); // The daemon accepts no more.
 });
 
 test('an agent result cannot imitate another update', () => {
@@ -172,6 +177,20 @@ test('the agents in a chat keep the numbers of the images they were sent', () =>
     { id: 'a', title: 'A', images: [2, 1, 3] },
     { id: 'b', title: 'B' },
   ]);
+});
+
+test('captions replace themselves, and a call can end with the user', () => {
+  const live = [];
+  for (const text of ['What is', 'What is running?'])
+    addCaption(live, { id: 'a', role: 'user', text, final: text.endsWith('?') });
+  addCaption(live, { id: 'b', role: 'assistant', text: 'Let me look.' });
+  assert.deepEqual(live, [
+    { id: 'a', role: 'user', text: 'What is running?', images: [], pending: false },
+    { id: 'b', role: 'jeeves', parts: [{ type: 'text', text: 'Let me look.' }] },
+  ]);
+  const goodbye = { role: 'user', content: 'Goodbye.' };
+  assert.equal(cutShort(transcript({ messages: [{ ...goodbye, id: 'c' }] })), false);
+  assert.equal(cutShort(transcript({ messages: [goodbye] })), true);
 });
 
 const png = { type: 'image/png', data: 'iVBORw0KGgoAAAA' };
