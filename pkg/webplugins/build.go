@@ -1,15 +1,18 @@
 package webplugins
 
 import (
+	"bytes"
 	"context"
 	"encoding/json/v2"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -38,6 +41,8 @@ type Package struct {
 }
 
 var (
+	unresolvedImport = regexp.MustCompile(`Could not resolve ("(?:[^"\\]|\\.)*")\s+(.+):(\d+):\d+:\n`)
+
 	fileImport = regexp.MustCompile("(?m)^(?:import|export)\\b[^'\"`();=]*['\"]\\.\\.?/")
 
 	// These run code, or replace the lockfile that is checked, when a package
@@ -45,7 +50,7 @@ var (
 	unsafeSource = []string{"node_modules", "bun.lock", "bun.lockb", "bunfig.toml", "npm-shrinkwrap.json"}
 
 	bundleFlags = []string{
-		"--bundle", "--format=esm", "--log-level=warning", "--tsconfig-raw={}", "--loader:.css=text",
+		"--bundle", "--format=esm", "--log-level=warning", "--color=false", "--tsconfig-raw={}", "--loader:.css=text",
 		"--loader:.avif=dataurl", "--loader:.gif=dataurl", "--loader:.jpeg=dataurl", "--loader:.jpg=dataurl",
 		"--loader:.png=dataurl", "--loader:.svg=dataurl", "--loader:.webp=dataurl", "--loader:.woff2=dataurl",
 	}
@@ -129,7 +134,7 @@ func (p *Package) build(ctx context.Context, tools buildTools, out io.Writer) er
 			return err
 		}
 	}
-	if err := copySource(b.source, p.dir); err != nil {
+	if b.links, err = copySource(b.source, p.dir); err != nil {
 		return errors.Wrap(err, "cannot copy the source code")
 	}
 	if err := b.installPackages(ctx); err != nil {
@@ -175,15 +180,16 @@ func findBuildTools() (buildTools, error) {
 	}, nil
 }
 
-// copySource copies regular files, so that a link can't bring in other files.
-func copySource(dest, dir string) error {
+// copySource copies regular files, so that a link can't bring in other files. It
+// returns the links that it left out.
+func copySource(dest, dir string) (links []string, err error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer root.Close()
 	files := root.FS()
-	return fs.WalkDir(files, ".", func(path string, entry fs.DirEntry, err error) error {
+	err = fs.WalkDir(files, ".", func(path string, entry fs.DirEntry, err error) error {
 		if err != nil || path == "." {
 			return err
 		}
@@ -203,14 +209,18 @@ func copySource(dest, dir string) error {
 				return err
 			}
 			return os.WriteFile(target, data, 0o600)
+		case entry.Type()&fs.ModeSymlink != 0:
+			links = append(links, path)
 		}
 		return nil
 	})
+	return links, err
 }
 
 type bundler struct {
 	tools             buildTools
 	source, dist, cwd string
+	links             []string
 	out               io.Writer
 }
 
@@ -292,7 +302,12 @@ func (b bundler) bundle(ctx context.Context, entry, output string, limit int64, 
 	list := filepath.Join(b.dist, output+".json")
 	command := slices.Concat(b.tools.esbuild, []string{filepath.Join(b.source, entry)}, bundleFlags, flags,
 		[]string{"--outfile=" + filepath.Join(b.dist, output), "--metafile=" + list})
+	var log bytes.Buffer
+	b.out = io.MultiWriter(b.out, &log)
 	if err := b.run(ctx, b.cwd, command); err != nil {
+		if reason := b.explain(log.String()); reason != nil && ctx.Err() == nil {
+			return nil, reason
+		}
 		return nil, err
 	}
 	data, err := os.ReadFile(list)
@@ -311,11 +326,96 @@ func (b bundler) bundle(ctx context.Context, entry, output string, limit int64, 
 	return data, errors.Wrapf(err, "cannot read the built %s", output)
 }
 
+// local converts a path that esbuild reports, relative to the folder it runs in, to
+// one in the plugin's folder. It is false for a file from elsewhere.
+func (b bundler) local(path string) (string, bool) {
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(b.cwd, path)
+	}
+	rel, err := filepath.Rel(b.source, path)
+	return rel, err == nil && filepath.IsLocal(rel)
+}
+
+func outsideImport(file string, line int, specifier string) error {
+	return errors.Errorf("%s line %d imports %q, which is outside the plugin's folder", file, line, specifier)
+}
+
+// explain says why esbuild couldn't find a file that the build left out on purpose.
+// It returns nil for any other failure, which esbuild's own output explains.
+func (b bundler) explain(output string) error {
+	for _, match := range unresolvedImport.FindAllStringSubmatch(output, -1) {
+		specifier, err := strconv.Unquote(match[1])
+		file, ok := b.local(match[2])
+		line, _ := strconv.Atoi(match[3])
+		if err != nil || !ok {
+			continue
+		}
+		if filepath.IsAbs(specifier) {
+			return outsideImport(file, line, specifier)
+		}
+		if !strings.HasPrefix(specifier, ".") {
+			continue
+		}
+		target := filepath.Join(filepath.Dir(file), specifier)
+		if !filepath.IsLocal(target) {
+			return outsideImport(file, line, specifier)
+		}
+		if slices.ContainsFunc(b.links, func(link string) bool {
+			return target == link || strings.HasPrefix(target, link+"/") ||
+				target == strings.TrimSuffix(link, filepath.Ext(link))
+		}) {
+			return errors.Errorf("%s line %d imports %q, which is reached through a link; copy it into the plugin's folder instead", file, line, specifier)
+		}
+	}
+	return nil
+}
+
+// lineOf finds the line that imports a path, or 0. esbuild lists the files in a
+// bundle without saying where they were imported.
+func lineOf(source []byte, specifier string) int {
+	for _, quote := range []string{"'", "\"", "`"} {
+		if before, _, found := bytes.Cut(source, []byte(quote+specifier+quote)); found {
+			return bytes.Count(before, []byte("\n")) + 1
+		}
+	}
+	return 0
+}
+
+type bundledFile struct {
+	Imports []struct {
+		Path     string `json:"path"`
+		Original string `json:"original"`
+	} `json:"imports"`
+}
+
+// refuseOutside names the plugin's own import that brought in a file from elsewhere.
+func (b bundler) refuseOutside(outside string, inputs map[string]bundledFile, output string) error {
+	for _, input := range slices.Sorted(maps.Keys(inputs)) {
+		file, ok := b.local(input)
+		if !ok {
+			continue
+		}
+		for _, imported := range inputs[input].Imports {
+			if _, ok := b.local(imported.Path); ok || !filepath.IsAbs(imported.Original) {
+				continue
+			}
+			source, _ := os.ReadFile(filepath.Join(b.source, file))
+			if line := lineOf(source, imported.Original); line > 0 {
+				return outsideImport(file, line, imported.Original)
+			}
+		}
+	}
+	if !filepath.IsAbs(outside) {
+		outside = filepath.Join(b.cwd, outside)
+	}
+	return errors.Errorf("%s would include %s, which is outside the plugin's folder", output, outside)
+}
+
 // checkContents refuses a bundle that contains files from elsewhere on this
 // machine, or browser code that would load more from another site.
 func (b bundler) checkContents(data []byte, output string) error {
 	var list struct {
-		Inputs  map[string]struct{} `json:"inputs"`
+		Inputs  map[string]bundledFile `json:"inputs"`
 		Outputs map[string]struct {
 			Imports []struct {
 				Path     string `json:"path"`
@@ -332,12 +432,8 @@ func (b bundler) checkContents(data []byte, output string) error {
 		if strings.HasPrefix(input, "<") || strings.HasPrefix(input, "(disabled):") {
 			continue
 		}
-		path := input
-		if !filepath.IsAbs(path) {
-			path = filepath.Join(b.cwd, path)
-		}
-		if rel, err := filepath.Rel(b.source, path); err != nil || !filepath.IsLocal(rel) {
-			return errors.Errorf("%s would include %s, which is outside the plugin's folder", output, path)
+		if _, ok := b.local(input); !ok {
+			return b.refuseOutside(input, list.Inputs, output)
 		}
 	}
 	if output == serverScript {

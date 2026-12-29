@@ -298,24 +298,41 @@ func TestWebPluginBundle(t *testing.T) {
 
 func TestWebPluginBundleKeepsOutsideFilesOut(t *testing.T) {
 	useEsbuild(t)
-	private := filepath.Join(t.TempDir(), "credentials.json")
+	outside := t.TempDir()
+	private := filepath.Join(outside, "credentials.json")
 	require.NoError(t, os.WriteFile(private, []byte(`{"token":"SECRET"}`), 0o600))
+	const (
+		wrongFolder = "which is outside the plugin's folder"
+		throughLink = "which is reached through a link"
+	)
 	for name, test := range map[string]struct{ source, want string }{
-		"outside file": {"import c from '" + private + "'; export default c", "outside the plugin's folder"},
-		"linked file":  {"import c from './linked.json'; export default c", "could not build"},
-		"remote code":  {"import x from 'https://example.test/x.js'; export default x", "https://example.test/x.js"},
-		"later import": {"export default () => import('https://example.test/x.js')", "https://example.test/x.js"},
-		"missing":      {"import x from 'marked'; export default x", "could not build"},
-		"syntax error": {"export default (", "could not build"},
-		"path mapping": {"import c from 'mapped'; export default c", "could not build"},
+		"full path":        {"// a comment\nimport c from '" + private + "';\nexport default c", `index.jsx line 2 imports "` + private + `", ` + wrongFolder},
+		"missing path":     {"import c from '/no/such/file.json';\nexport default c", `index.jsx line 1 imports "/no/such/file.json", ` + wrongFolder},
+		"relative path":    {"\n\nimport c from '../credentials.json';\nexport default c", `index.jsx line 3 imports "../credentials.json", ` + wrongFolder},
+		"from a subfolder": {"export * from './lib/outside.js'", `lib/outside.js line 1 imports "../../credentials.json", ` + wrongFolder},
+		"linked file":      {"import c from './linked.json';\nexport default c", `index.jsx line 1 imports "./linked.json", ` + throughLink},
+		"no extension":     {"import c from './linked';\nexport default c", `index.jsx line 1 imports "./linked", ` + throughLink},
+		"linked folder":    {"import c from './shared/credentials.json';\nexport default c", `index.jsx line 1 imports "./shared/credentials.json", ` + throughLink},
+		"remote code":      {"import x from 'https://example.test/x.js'; export default x", "https://example.test/x.js"},
+		"later import":     {"export default () => import('https://example.test/x.js')", "https://example.test/x.js"},
+		"missing package":  {"import x from 'marked'; export default x", "could not build budget: npx"},
+		"missing file":     {"export * from './lib/missing.js'", "could not build budget: npx"},
+		"syntax error":     {"export default (", "could not build budget: npx"},
+		"path mapping":     {"import c from 'mapped'; export default c", "could not build budget: npx"},
 	} {
-		dir := writePlugin(t, map[string]string{
-			"plugin.json": sourceManifest, "index.jsx": test.source,
-			"tsconfig.json": `{"compilerOptions":{"paths":{"mapped":["` + private + `"]}}}`,
+		t.Run(name, func(t *testing.T) {
+			dir := writePlugin(t, map[string]string{
+				"plugin.json":    sourceManifest,
+				"index.jsx":      test.source,
+				"lib/outside.js": "export { default } from '../../credentials.json'",
+				"lib/missing.js": "export { default } from '../missing.json'",
+				"tsconfig.json":  `{"compilerOptions":{"paths":{"mapped":["` + private + `"]}}}`,
+			})
+			require.NoError(t, os.Symlink(private, filepath.Join(dir, "linked.json")))
+			require.NoError(t, os.Symlink(outside, filepath.Join(dir, "shared")))
+			plugin, err := bundle(t, dir)
+			require.ErrorContains(t, err, test.want)
+			assert.Empty(t, plugin.Bundle)
 		})
-		require.NoError(t, os.Symlink(private, filepath.Join(dir, "linked.json")))
-		plugin, err := bundle(t, dir)
-		assert.ErrorContains(t, err, test.want, name)
-		assert.Empty(t, plugin.Bundle, name)
 	}
 }
