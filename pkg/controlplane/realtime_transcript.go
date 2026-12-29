@@ -250,14 +250,24 @@ When a result arrives, briefly summarize the key takeaway, status, or next step.
 	if err != nil {
 		return instructions
 	}
+	lines := make([]transcriptLine, len(messages))
+	for i, message := range messages {
+		lines[i] = transcriptLine{role: message.Role, text: webContentText(message.Content)}
+	}
+	return instructions + recentTranscript(lines, maxRealtimeHistory)
+}
+
+type transcriptLine struct{ id, role, text string }
+
+// recentTranscript formats the latest lines that fit in budget bytes, oldest first.
+func recentTranscript(transcript []transcriptLine, budget int) string {
 	var lines []string
-	budget := maxRealtimeHistory
-	for i := len(messages) - 1; i >= 0 && budget > 0; i-- {
-		text := webContentText(messages[i].Content)
+	for i := len(transcript) - 1; i >= 0 && budget > 0; i-- {
+		text := transcript[i].text
 		if strings.TrimSpace(text) == "" {
 			continue
 		}
-		prefix := messages[i].Role + ": "
+		prefix := transcript[i].role + ": "
 		if len(prefix)+len(text) > budget {
 			// Keep the most recent part of an oversized message rather than
 			// dropping it, and with it all earlier context.
@@ -275,7 +285,6 @@ When a result arrives, briefly summarize the key takeaway, status, or next step.
 		lines = append(lines, prefix+text)
 	}
 	var out strings.Builder
-	out.WriteString(instructions)
 	for i := len(lines) - 1; i >= 0; i-- {
 		out.WriteString(lines[i])
 		out.WriteByte('\n')

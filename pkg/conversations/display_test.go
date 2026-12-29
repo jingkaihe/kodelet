@@ -86,6 +86,12 @@ func TestAddMessageDisplayAndLookup(t *testing.T) {
 	assert.Empty(t, display.Command)
 }
 
+func TestDisplayLeavesOutCallSpeech(t *testing.T) {
+	message := StreamableMessage{Kind: "text", Role: "user", Content: WithCallSpeech("much", "user: How much\n")}
+	message.RawItem = json.RawMessage(`{"content":"with speech"}`)
+	assert.Equal(t, "much", MessageText(ApplyDisplayToStreamableMessages([]StreamableMessage{message}, nil)[0]))
+}
+
 func TestLookupMessageDisplayReadsLegacyMetadata(t *testing.T) {
 	key := MessageDisplayKey("full recipe prompt")
 	metadata := map[string]any{

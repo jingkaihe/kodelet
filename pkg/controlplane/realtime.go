@@ -72,6 +72,7 @@ type realtimeCall struct {
 	// reconnecting must never replay an execution instruction.
 	events   chan realtimeEvent
 	handoffs map[string]struct{}
+	heard    []transcriptLine // Since the last handoff. Only the provider read loop uses it.
 	// work tracks handoff goroutines. They run on the server's execution
 	// context, not ctx, so accepted coding work outlives the call; shutdown
 	// cancels them through that context. Only tests wait for them.
@@ -460,6 +461,7 @@ func (c *realtimeCall) readProvider(session llmtypes.RealtimeSession) {
 				if event.ID == "" || event.Role != "user" && event.Role != "assistant" || len(event.Text) > 64<<10 {
 					continue
 				}
+				c.hear(event)
 				c.queueCaption(realtimeEvent{
 					Kind: "transcript", ID: c.id + ":" + event.ID, Role: event.Role, Text: event.Text, Final: event.Final,
 				}, true)

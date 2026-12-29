@@ -4,10 +4,12 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/jingkaihe/kodelet/pkg/chat"
+	"github.com/jingkaihe/kodelet/pkg/conversations"
 	"github.com/jingkaihe/kodelet/pkg/logger"
 	llmtypes "github.com/jingkaihe/kodelet/pkg/types/llm"
 	"github.com/pkg/errors"
@@ -66,6 +68,7 @@ func (c *realtimeCall) delegate(event llmtypes.RealtimeEvent) {
 	}
 	c.handoffs[event.HandoffID] = struct{}{}
 	c.mu.Unlock()
+	event.Text = c.withSpeech(event.Text)
 	// The provider session never owns accepted coding work. Even a queued steer
 	// that misses the finishing turn still runs after the caller hangs up.
 	c.work.Add(1)
@@ -87,6 +90,30 @@ func (c *realtimeCall) delegate(event llmtypes.RealtimeEvent) {
 		c.complete(event.HandoffID, result, receipt.TurnID)
 	}()
 }
+
+func (c *realtimeCall) hear(event llmtypes.RealtimeEvent) {
+	line := transcriptLine{id: event.ID, role: event.Role, text: oneLine(event.Text)}
+	// Captions are cumulative, so the latest replaces the others.
+	if i := slices.IndexFunc(c.heard, func(heard transcriptLine) bool { return heard.id == line.id }); i >= 0 {
+		c.heard[i] = line
+	} else {
+		c.heard = append(c.heard, line)
+	}
+}
+
+// withSpeech adds what was said since the last handoff. Codex can hand on only
+// the end of what the user said, such as "much" for "How much".
+func (c *realtimeCall) withSpeech(request string) string {
+	heard := slices.DeleteFunc(c.heard, func(line transcriptLine) bool { return line.text == oneLine(request) })
+	c.heard = nil
+	speech := recentTranscript(heard, 4<<10)
+	if speech == "" {
+		return request
+	}
+	return conversations.WithCallSpeech(request, speech)
+}
+
+func oneLine(text string) string { return strings.Join(strings.Fields(text), " ") }
 
 func (c *realtimeCall) dispatch(ctx context.Context, event llmtypes.RealtimeEvent) (chat.TurnReceipt, error) {
 	s := c.server

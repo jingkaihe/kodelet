@@ -348,6 +348,7 @@ func LookupMessageDisplay(metadata map[string]any, modelText string) (MessageDis
 }
 
 // ApplyDisplayToStreamableMessages projects user display overrides and host markers without changing model history.
+// It leaves out speech sent with a voice request, which is saved separately.
 func ApplyDisplayToStreamableMessages(messages []StreamableMessage, metadata map[string]any) []StreamableMessage {
 	if len(messages) == 0 {
 		return messages
@@ -360,6 +361,10 @@ func ApplyDisplayToStreamableMessages(messages []StreamableMessage, metadata map
 		if message.Kind != "text" || strings.TrimSpace(message.Content) == "" {
 			result = append(result, message)
 			continue
+		}
+		if request := withoutCallSpeech(message.Content); message.Role == "user" && request != message.Content {
+			message.Content = request
+			message.RawItem = nil
 		}
 		if display, ok := displays[MessageDisplayKey(message.Content)]; ok && strings.TrimSpace(display.Text) != "" {
 			if IsResourceReloadDisplayKind(display.Kind) {
