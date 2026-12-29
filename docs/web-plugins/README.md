@@ -114,6 +114,8 @@ kodelet web-plugin install --trust --trust-service ./docs/web-plugins/jeeves/dis
 
 Reload and press `Cmd+J` (`Ctrl+J` elsewhere). The runner must allow extensions. Click the portrait to change the name or choose one of eight avatars. Its [service](jeeves/server.js) saves them per identity in `web-plugins/data/jeeves/kv.sqlite` under the daemon base directory, so they apply on every device.
 
+Your chats with Jeeves share one project, which the first new chat creates. The project takes the assistant's name, and follows changes to it until you rename the project yourself. If you delete it, the next chat creates another. It has no profile, runner or folder of its own, so chats use the server's defaults; any that you set apply to new chats. The agents that Jeeves starts go where their work belongs instead. To add earlier chats, start a new one and ask Jeeves to move them there.
+
 Jeeves opens on the right. Drag its left edge to resize it. Choose **Float chat** to move it by the header and resize it by any edge or corner, or **Dock chat on the right** to put it back. The browser remembers the mode, dock width and floating layout separately. On phones the chat still fills the screen.
 
 You can also tab to a resize handle or the floating header and use the arrow keys. On an edge, `Home` and `End` select the smallest and largest size. On the floating header, `Home` resets the layout.

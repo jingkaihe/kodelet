@@ -27,6 +27,7 @@ import {
 import { adjustBox, edgeRange, fitBox, fitDock } from './floating.js';
 import { pastedImages, prepareImage } from './images.jsx';
 import css from './jeeves.css';
+import { keepProject } from './project.js';
 import { createTranscript } from './transcript.jsx';
 import { createVoice } from './voice.jsx';
 import { voiceFor } from './voices.js';
@@ -124,8 +125,11 @@ export default function activate({ React, replace, client, defineExtension, z, s
   }
   // One call at a time, each with the latest choice, so that the last one wins.
   let syncing = Promise.resolve();
+  let naming;
   function choose(change) {
     wear({ ...look.chosen, ...change });
+    clearTimeout(naming);
+    naming = setTimeout(nameProject, 1000); // once the user stops typing
     syncing = syncing
       .then(() => service.call('look.set', look.chosen))
       .then(
@@ -144,6 +148,17 @@ export default function activate({ React, replace, client, defineExtension, z, s
       const saved = await service.call('look.get').catch(() => before);
       if (look.chosen === before) wear(saved);
     });
+  }
+
+  const ownProject = keepProject(api, service);
+  function nameProject() {
+    syncing = syncing.then(() => ownProject.find(look.name)).catch(() => {});
+  }
+  /** Finds the project for a new chat, which can also start without one. */
+  async function placeNewChat() {
+    refresh(); // Another device may have changed the name.
+    await syncing;
+    return ownProject.findOrCreate(look.name).catch(() => undefined);
   }
 
   // --- Conversations with Jeeves ---
@@ -202,7 +217,9 @@ export default function activate({ React, replace, client, defineExtension, z, s
     if (title) metadata['jeeves.title'] = title;
     await chat.closed;
     const session = await client.createSession(
-      chat.id ? { resume: chat.id, extensions } : { allowedTools, metadata, extensions }
+      chat.id
+        ? { resume: chat.id, extensions }
+        : { projectId: await placeNewChat(), allowedTools, metadata, extensions }
     );
     chat.id = session.id;
     chats.set(chat.id, chat);
@@ -564,6 +581,7 @@ export default function activate({ React, replace, client, defineExtension, z, s
       project: names.get(chat.projectId),
       folder: chat.cwd,
       updated: chat.updatedAt,
+      yours: metadataOf(chat)['jeeves.role'] ? true : undefined,
     }));
   }
 
@@ -634,7 +652,7 @@ export default function activate({ React, replace, client, defineExtension, z, s
 
     tool(
       'chats',
-      "List or search the user's chats and agents, newest first.",
+      'List or search the user\'s chats and agents, newest first. "yours" marks your own chats with them.',
       {
         search: optional.describe('Words to find in chats'),
         project_id: optional,
@@ -677,10 +695,11 @@ export default function activate({ React, replace, client, defineExtension, z, s
 
     tool(
       'projects',
-      'List projects with their settings, the runners (machines) where agents can work, and model profiles.',
+      'List projects with their settings, the runners (machines) where agents can work, and model profiles. "yours" marks the project for your own chats with the user.',
       {},
       async () => {
-        const [projects, { runners }, { profiles }] = await Promise.all([
+        const [own, projects, { runners }, { profiles }] = await Promise.all([
+          service.call('project.get').catch(() => ({})),
           api.getProjects(),
           api.getRunners(),
           api.getChatSettings(),
@@ -693,6 +712,7 @@ export default function activate({ React, replace, client, defineExtension, z, s
             runnerId,
             profile,
             chats: conversationCount,
+            yours: id === own.id || undefined,
           })),
           profiles: profiles.filter(({ hidden }) => !hidden).map(({ name }) => name),
           runners: runners.map(({ id, displayName, host, workspace, connected }) => ({

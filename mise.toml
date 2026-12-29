@@ -279,7 +279,7 @@ cp "$jeeves/plugin.json" "$jeeves/dist/"
 [tasks.jeeves-test]
 description = "Test how Jeeves reads chats and saves choices"
 depends = ["jeeves-build"]
-run = "node --test docs/web-plugins/jeeves/core.test.mjs"
+run = "node --test 'docs/web-plugins/jeeves/*.test.mjs'"
 
 [tasks.sdk-test]
 description = "Run TypeScript SDK typecheck and tests"
