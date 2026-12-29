@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -49,6 +50,7 @@ func installWebPlugins(cmd *cobra.Command, arg string) error {
 		}
 		found = append(found, plugin)
 	} else {
+		fmt.Fprintf(cmd.OutOrStdout(), "Fetching %s...\n", arg)
 		checkout, err := plugins.CloneRepo(cmd.Context(), repo, ref)
 		if err != nil {
 			return err
@@ -63,7 +65,7 @@ func installWebPlugins(cmd *cobra.Command, arg string) error {
 		}
 	}
 	if trust, _ := cmd.Flags().GetBool("trust"); !trust {
-		printWebPluginReview(cmd.OutOrStdout(), found)
+		printWebPluginReview(cmd, found)
 		return errors.New("not installed: review the plugin, then pass --trust")
 	}
 	if err := prepareWebPlugins(cmd, found); err != nil {
@@ -97,33 +99,47 @@ func readRepoWebPlugins(ctx context.Context, checkout *plugins.Checkout) ([]*web
 }
 
 // printWebPluginReview shows what installing plugins would let them do.
-func printWebPluginReview(out io.Writer, found []*webplugins.Package) {
-	if source := found[0].Source; source != nil {
-		fmt.Fprintf(out, "Web plugins in %s at commit %s:\n", source.Repo, source.Commit)
-	}
+func printWebPluginReview(cmd *cobra.Command, found []*webplugins.Package) {
 	for _, plugin := range found {
-		fmt.Fprintf(out, "%s\n  Browser: runs for everyone on the server, with each user's access\n", plugin.Manifest.Name)
-		if service := plugin.Manifest.ServiceSummary(); service != "" {
-			fmt.Fprintf(out, "  Service: %s\n", service)
-		}
+		note := ""
 		if plugin.Build != nil {
-			fmt.Fprintln(out, "  Build: bundles its source code on this machine, after downloading any packages it uses")
+			note = "Built on this machine first, which may download packages"
 		}
+		describeWebPlugin(cmd, plugin.Manifest, plugin.Source, note)
+	}
+	fmt.Fprintln(cmd.OutOrStdout())
+}
+
+// describeWebPlugin shows what someone is asked to install or uninstall.
+func describeWebPlugin(cmd *cobra.Command, manifest webplugins.Manifest, source *webplugins.Source, note string) {
+	out := cmd.OutOrStdout()
+	server, _ := serverFlagOrConfig(cmd)
+	fmt.Fprintf(out, "\nWeb plugin: %s (from %s)\n", manifest.Name, source)
+	fmt.Fprintf(out, "  • Runs for everyone on %s, with each user's access\n", server)
+	if service := manifest.ServiceSummary(); service != "" {
+		fmt.Fprintf(out, "  • Its service %s\n", service)
+	}
+	if note != "" {
+		fmt.Fprintf(out, "  • %s\n", note)
 	}
 }
 
 // approveWebPlugins asks whether plugin add may install a repository's web plugins.
 // They run for everyone on a server, so unlike the rest they need approval.
-func approveWebPlugins(cmd *cobra.Command, found []*webplugins.Package) bool {
+func approveWebPlugins(cmd *cobra.Command, found []*webplugins.Package, repo string) bool {
 	if trust, _ := cmd.Flags().GetBool("trust"); trust {
 		return true
 	}
-	printWebPluginReview(cmd.OutOrStdout(), found)
-	server, _ := serverFlagOrConfig(cmd)
-	if confirm(cmd, "Install for everyone on "+server+"?") {
+	printWebPluginReview(cmd, found)
+	var names []string
+	for _, plugin := range found {
+		names = append(names, plugin.Manifest.Name)
+	}
+	list := strings.Join(names, ", ")
+	if confirm(cmd, "Install "+list+"?") {
 		return true
 	}
-	fmt.Fprintln(cmd.OutOrStdout(), "Skipped the web plugins. To install them later, use kodelet web-plugin install --trust.")
+	fmt.Fprintf(cmd.OutOrStdout(), "Skipped %s. To install later: kodelet web-plugin install %s --trust\n", list, repo)
 	return false
 }
 
@@ -135,7 +151,7 @@ func prepareWebPlugins(cmd *cobra.Command, found []*webplugins.Package) error {
 	defer stop()
 	for _, plugin := range found {
 		if warning := plugin.Warning(); warning != "" {
-			fmt.Fprintf(cmd.OutOrStdout(), "Warning: %s: %s\n", plugin.Manifest.Name, warning)
+			commandPresenter(cmd).Warning(plugin.Manifest.Name + ": " + warning)
 		}
 		if plugin.Build != nil {
 			fmt.Fprintf(cmd.OutOrStdout(), "Building %s...\n", plugin.Manifest.Name)
@@ -162,7 +178,7 @@ func uploadWebPlugins(cmd *cobra.Command, found []*webplugins.Package) error {
 		if err != nil {
 			return errors.Wrapf(err, "could not install web plugin %s", plugin.Manifest.Name)
 		}
-		printInstalledWebPlugin(cmd.OutOrStdout(), installed)
+		printInstalledWebPlugin(cmd, installed)
 	}
 	return nil
 }
@@ -180,30 +196,46 @@ func removeRepoWebPlugins(cmd *cobra.Command, repo string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	var names []string
-	for _, p := range installed {
-		if p.Source != nil && strings.EqualFold(p.Source.Repo, repo) {
-			names = append(names, p.Name)
-		}
-	}
-	if len(names) == 0 {
+	installed = slices.DeleteFunc(installed, func(p webplugins.Installation) bool {
+		return p.Source == nil || !strings.EqualFold(p.Source.Repo, repo)
+	})
+	if len(installed) == 0 {
 		return false, nil
 	}
+	var names []string
+	for _, p := range installed {
+		names = append(names, p.Name)
+		note := ""
+		if savesData(p.Manifest) {
+			note = "Any data its service saved is kept"
+		}
+		describeWebPlugin(cmd, p.Manifest, p.Source, note)
+	}
 	out := cmd.OutOrStdout()
-	server, _ := serverFlagOrConfig(cmd)
-	fmt.Fprintf(out, "Web plugins from %s on %s: %s\n", repo, server, strings.Join(names, ", "))
-	if !confirm(cmd, "Uninstall them for everyone, keeping their services' data?") {
-		fmt.Fprintln(out, "Kept the web plugins. To uninstall one, use kodelet web-plugin uninstall <name>.")
+	fmt.Fprintln(out)
+	list := strings.Join(names, ", ")
+	if !confirm(cmd, "Uninstall "+list+"?") {
+		fmt.Fprintf(out, "Kept %s. To uninstall later: kodelet web-plugin uninstall <name>\n", list)
 		return true, nil
 	}
+	fmt.Fprintln(out)
 	// Answering can outlast the first deadline.
 	ctx, cancel = context.WithTimeout(cmd.Context(), webPluginRequestTimeout)
 	defer cancel()
-	for _, name := range names {
-		if err := client.UninstallWebPlugin(ctx, name, false); err != nil {
-			return true, errors.Wrapf(err, "could not uninstall web plugin %s", name)
+	for _, p := range installed {
+		if err := client.UninstallWebPlugin(ctx, p.Name, false); err != nil {
+			return true, errors.Wrapf(err, "could not uninstall web plugin %s", p.Name)
 		}
-		fmt.Fprintf(out, "Uninstalled %s. Reload any open pages to stop running it.\n", name)
+		details := []string{reloadToStop}
+		if savesData(p.Manifest) {
+			details = append(details, keptData+p.Name)
+		}
+		printWebPluginDone(cmd, "Uninstalled", p.Name, details...)
 	}
 	return true, nil
+}
+
+// savesData reports whether a plugin's service can save data on the server.
+func savesData(m webplugins.Manifest) bool {
+	return m.Service != nil && m.Service.Transport == "stdio"
 }

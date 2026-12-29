@@ -99,7 +99,8 @@ func addPluginRepo(cmd *cobra.Command, installer *plugins.Installer, arg string,
 	if err := installer.CheckExisting(repo); err != nil {
 		return err
 	}
-	presenter.Info(fmt.Sprintf("Installing plugins from %s...", repo))
+	out := cmd.OutOrStdout()
+	fmt.Fprintf(out, "Fetching %s...\n", arg)
 	checkout, err := plugins.CloneRepo(cmd.Context(), repo, ref)
 	if err != nil {
 		return err
@@ -111,16 +112,17 @@ func addPluginRepo(cmd *cobra.Command, installer *plugins.Installer, arg string,
 	if err != nil {
 		return err
 	}
-	approved := len(webPlugins) > 0 && approveWebPlugins(cmd, webPlugins)
+	approved := len(webPlugins) > 0 && approveWebPlugins(cmd, webPlugins, arg)
 	if approved {
 		if err := prepareWebPlugins(cmd, webPlugins); err != nil {
 			return err
 		}
 	}
+	fmt.Fprintln(out)
 	result, err := installer.Install(checkout)
 	switch {
 	case err == nil:
-		printInstalledPlugin(result, global)
+		printInstalledPlugin(cmd, result, global)
 	case !errors.Is(err, plugins.ErrNoPlugins) || len(webPlugins) == 0:
 		return err
 	case !approved:
@@ -129,25 +131,48 @@ func addPluginRepo(cmd *cobra.Command, installer *plugins.Installer, arg string,
 	if !approved {
 		return nil
 	}
-	return errors.Wrap(uploadWebPlugins(cmd, webPlugins), "to try again, use kodelet web-plugin install --trust")
+	if err == nil {
+		fmt.Fprintln(out)
+	}
+	return errors.Wrapf(uploadWebPlugins(cmd, webPlugins), "to try again, run kodelet web-plugin install %s --trust", arg)
 }
 
-func printInstalledPlugin(result *plugins.InstallResult, global bool) {
-	if len(result.Skills) > 0 {
-		presenter.Success(fmt.Sprintf("Installed skills: %s", strings.Join(result.Skills, ", ")))
-	}
-	if len(result.Recipes) > 0 {
-		presenter.Success(fmt.Sprintf("Installed recipes: %s", strings.Join(result.Recipes, ", ")))
-	}
-	if len(result.Extensions) > 0 {
-		presenter.Success(fmt.Sprintf("Installed extensions: %s", strings.Join(result.Extensions, ", ")))
-	}
+// commandPresenter prints to a command's own output, in the style of the rest of the CLI.
+func commandPresenter(cmd *cobra.Command) presenter.Presenter {
+	return presenter.NewWithOptions(cmd.OutOrStdout(), cmd.ErrOrStderr(), presenter.ColorAuto)
+}
 
-	location := "local (.kodelet/plugins/)"
-	if global {
-		location = "global (~/.kodelet/plugins/)"
+// printDone reports a finished change, with any details below it.
+func printDone(cmd *cobra.Command, done string, details ...string) {
+	commandPresenter(cmd).Success(done)
+	for _, detail := range details {
+		fmt.Fprintln(cmd.OutOrStdout(), "  "+detail)
 	}
-	presenter.Info(fmt.Sprintf("Plugin '%s' installed to %s", result.PluginName, location))
+}
+
+func pluginsDirectory(global bool) string {
+	if global {
+		return "~/.kodelet/plugins"
+	}
+	return ".kodelet/plugins"
+}
+
+func printInstalledPlugin(cmd *cobra.Command, result *plugins.InstallResult, global bool) {
+	var details []string
+	for _, part := range []struct {
+		label string
+		names []string
+	}{
+		{"Skills:", result.Skills},
+		{"Recipes:", result.Recipes},
+		{"Extensions:", result.Extensions},
+	} {
+		if len(part.names) > 0 {
+			details = append(details, fmt.Sprintf("%-12s %s", part.label, strings.Join(part.names, ", ")))
+		}
+	}
+	name := plugins.PluginNameToUserFacing(result.PluginName)
+	printDone(cmd, fmt.Sprintf("Installed %s on this machine (%s)", name, pluginsDirectory(global)), details...)
 }
 
 // PluginListOutput represents the JSON output structure for plugin list
@@ -525,7 +550,7 @@ Examples:
 		}
 
 		for _, name := range args {
-			if err := removePlugin(cmd, remover, name); err != nil {
+			if err := removePlugin(cmd, remover, name, global); err != nil {
 				return errors.Wrapf(err, "failed to remove %s", name)
 			}
 		}
@@ -533,20 +558,21 @@ Examples:
 	},
 }
 
-func removePlugin(cmd *cobra.Command, remover *plugins.Remover, name string) error {
+func removePlugin(cmd *cobra.Command, remover *plugins.Remover, name string, global bool) error {
 	removeErr := remover.Remove(name)
+	name = plugins.PluginNameToUserFacing(name)
 	if removeErr == nil {
-		presenter.Success(fmt.Sprintf("Removed plugin: %s", name))
+		printDone(cmd, fmt.Sprintf("Removed %s from this machine (%s)", name, pluginsDirectory(global)))
 	} else if !errors.Is(removeErr, plugins.ErrNotInstalled) {
 		return removeErr
 	}
-	found, err := removeRepoWebPlugins(cmd, plugins.PluginNameToUserFacing(name))
+	found, err := removeRepoWebPlugins(cmd, name)
 	if found {
 		return err
 	}
 	if err != nil {
 		// Not everyone who removes the local parts has a server, or administers it.
-		presenter.Warning(fmt.Sprintf("Could not check the server for web plugins from %s: %v", name, err))
+		commandPresenter(cmd).Warning(fmt.Sprintf("Could not check the server for web plugins from %s: %v", name, err))
 	}
 	return removeErr
 }

@@ -38,12 +38,14 @@ func prepare(t *testing.T, dir string) (*Package, string, error) {
 }
 
 // fakeBuildTools makes these the only programs on PATH. Each prints its arguments
-// and the files around it, and writes what esbuild would.
-func fakeBuildTools(t *testing.T, names ...string) {
+// and the files around it, and writes what esbuild would. It returns a file that
+// records what they printed.
+func fakeBuildTools(t *testing.T, names ...string) string {
 	t.Helper()
 	bin := t.TempDir()
 	const script = `#!/bin/sh
-echo "${0##*/} $* | $(/bin/ls | /usr/bin/tr '\n' ' ')"
+echo "${0##*/} $* | $(/bin/ls | /usr/bin/tr '\n' ' ')" | /usr/bin/tee -a "${0%/*}/log"
+[ -z "$FAIL" ] || exit 1
 for arg; do
   case "$arg" in
     --outfile=*) echo "// built" > "${arg#--outfile=}" ;;
@@ -55,6 +57,7 @@ done
 		require.NoError(t, os.WriteFile(filepath.Join(bin, name), []byte(script), 0o755))
 	}
 	t.Setenv("PATH", bin)
+	return filepath.Join(bin, "log")
 }
 
 // useEsbuild makes Bun run the esbuild in this checkout, without a network.
@@ -66,7 +69,7 @@ func useEsbuild(t *testing.T) {
 		t.Skip("install the TypeScript SDK's packages to run this test")
 	}
 	bin := t.TempDir()
-	script := "#!/bin/sh\nshift 3\nexec '" + esbuild + "' \"$@\"\n"
+	script := "#!/bin/sh\nshift 4\nexec '" + esbuild + "' \"$@\"\n"
 	require.NoError(t, os.WriteFile(filepath.Join(bin, "bun"), []byte(script), 0o755))
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
@@ -126,23 +129,30 @@ func TestWebPluginBuildTools(t *testing.T) {
 		installed        []string
 		install, esbuild string
 	}{
-		{[]string{"bun", "npm", "npx"}, "bun install --frozen-lockfile --ignore-scripts", "bun x --bun esbuild@"},
+		{[]string{"bun", "npm", "npx"}, "bun install --frozen-lockfile --ignore-scripts", "bun x --silent --bun esbuild@"},
 		{[]string{"npm", "npx"}, "npm ci --ignore-scripts --no-audit --no-fund", "npx --yes esbuild@"},
 	} {
-		fakeBuildTools(t, test.installed...)
+		log := fakeBuildTools(t, test.installed...)
 		plugin, out, err := prepare(t, dir)
 		require.NoError(t, err)
 		plugin.Approve()
 		assert.NoError(t, plugin.validate())
-		lines := strings.Split(out, "\n")
-		require.Len(t, lines, 4, out)
+		ran, err := os.ReadFile(log)
+		require.NoError(t, err)
+		lines := strings.Split(string(ran), "\n")
+		require.Len(t, lines, 4, string(ran))
 		assert.Equal(t, test.install+" | index.jsx package-lock.json plugin.json server.js ", lines[0])
 		// npx prefers a package from the folder it runs in, so that has only the source.
 		assert.Regexp(t, "^"+test.esbuild+`.* source/index\.jsx .*\| source $`, lines[1])
 		assert.Regexp(t, "^"+test.esbuild+`.* source/server\.js .*--platform=node`, lines[2])
+		assert.NotContains(t, out, test.install, "installing packages is quiet unless it fails")
 	}
+	t.Setenv("FAIL", "1")
+	_, out, err := prepare(t, dir)
+	assert.ErrorContains(t, err, "could not build budget: npm")
+	assert.Contains(t, out, "npm ci")
 	fakeBuildTools(t)
-	_, _, err := prepare(t, dir)
+	_, _, err = prepare(t, dir)
 	assert.ErrorContains(t, err, "could not build budget: it needs Bun or Node.js")
 }
 

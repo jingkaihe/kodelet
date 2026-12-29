@@ -84,49 +84,60 @@ func runWebPluginCommand(cmd *cobra.Command, args []string) error {
 	}
 	ctx, cancel := context.WithTimeout(cmd.Context(), webPluginRequestTimeout)
 	defer cancel()
-	out := cmd.OutOrStdout()
 	switch cmd.Name() {
 	case "enable", "disable":
 		enable := cmd.Name() == "enable"
 		if err := client.SetWebPluginEnabled(ctx, args[0], enable); err != nil {
 			return errors.Wrapf(err, "could not %s web plugin", cmd.Name())
 		}
-		done := "Disabled %s. Reload any open pages to stop running it.\n"
 		if enable {
-			done = "Enabled %s. Reload the Web UI to use it.\n"
+			printWebPluginDone(cmd, "Enabled", args[0], reloadToUse)
+		} else {
+			printWebPluginDone(cmd, "Disabled", args[0], reloadToStop)
 		}
-		_, err = fmt.Fprintf(out, done, args[0])
-		return err
+		return nil
 	case "uninstall":
 		purge, _ := cmd.Flags().GetBool("purge")
 		if err := client.UninstallWebPlugin(ctx, args[0], purge); err != nil {
 			return errors.Wrap(err, "could not uninstall web plugin")
 		}
-		data := "Any data its service saved was kept; add --purge to delete it."
+		data := keptData + args[0]
 		if purge {
 			data = "Any data its service saved was deleted."
 		}
-		_, err = fmt.Fprintf(out, "Uninstalled %s. %s Reload any open pages to stop running it.\n", args[0], data)
-		return err
+		printWebPluginDone(cmd, "Uninstalled", args[0], reloadToStop, data)
+		return nil
 	case "list":
 		plugins, err := client.ListWebPlugins(ctx)
 		if err != nil {
 			return errors.Wrap(err, "could not list web plugins")
 		}
-		return printWebPlugins(out, plugins)
+		return printWebPlugins(cmd.OutOrStdout(), plugins)
 	}
 	return errors.Errorf("unknown web plugin command %q", cmd.Name())
 }
 
-func printInstalledWebPlugin(out io.Writer, p webplugins.Installation) {
-	if p.Enabled {
-		fmt.Fprintf(out, "Installed and enabled %s (%s). Reload the Web UI to use it.\n", p.Name, p.Digest)
-	} else {
-		fmt.Fprintf(out, "Updated %s (%s). It's still disabled; to use it, run: kodelet web-plugin enable %s\n", p.Name, p.Digest, p.Name)
+const (
+	reloadToUse  = "Reload the Web UI to use it."
+	reloadToStop = "Reload any open pages to stop running it."
+	keptData     = "Any data its service saved was kept. To delete it: kodelet web-plugin uninstall --purge "
+)
+
+// printWebPluginDone reports a change to a web plugin, and the server it was made on.
+func printWebPluginDone(cmd *cobra.Command, done, name string, details ...string) {
+	server, _ := serverFlagOrConfig(cmd)
+	printDone(cmd, fmt.Sprintf("%s %s on %s", done, name, server), details...)
+}
+
+func printInstalledWebPlugin(cmd *cobra.Command, p webplugins.Installation) {
+	done, details := "Installed", []string{reloadToUse}
+	if !p.Enabled {
+		done, details = "Updated", []string{"It's still disabled. To use it: kodelet web-plugin enable " + p.Name}
 	}
 	if service := p.ServiceSummary(); service != "" {
-		fmt.Fprintf(out, "Its service %s\n", service)
+		details = append(details, "Its service "+service)
 	}
+	printWebPluginDone(cmd, done, p.Name, details...)
 }
 
 func printWebPlugins(out io.Writer, plugins []webplugins.Installation) error {

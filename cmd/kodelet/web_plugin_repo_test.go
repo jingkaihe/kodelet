@@ -122,7 +122,7 @@ func TestWebPluginInstallFromRepository(t *testing.T) {
 
 	out, err := run("install", "owner/repo@v1")
 	require.ErrorContains(t, err, "--trust")
-	for _, detail := range []string{"owner/repo at commit " + commit, "budget", "node server.mjs", "forest", "Build:"} {
+	for _, detail := range []string{"budget (from owner/repo@" + commit[:7], "node server.mjs", "forest", "Built on this machine"} {
 		assert.Contains(t, out, detail)
 	}
 	assert.NoFileExists(t, built, "nothing may be built before approval")
@@ -179,7 +179,7 @@ func pluginAdd(t *testing.T, answer string, args ...string) (string, error) {
 }
 
 func TestPluginAddAndRemoveWebPlugins(t *testing.T) {
-	fakeGitHub(t, webPluginRepo())
+	commit := fakeGitHub(t, webPluginRepo())
 	store, _ := fakePluginServer(t)
 	built := fakeBun(t, 0)
 	t.Chdir(t.TempDir())
@@ -189,7 +189,7 @@ func TestPluginAddAndRemoveWebPlugins(t *testing.T) {
 		cmd, out := pluginCommand(t, answer)
 		remover, err := plugins.NewRemover()
 		require.NoError(t, err)
-		err = removePlugin(cmd, remover, "owner/repo")
+		err = removePlugin(cmd, remover, "owner/repo", false)
 		return out.String(), err
 	}
 
@@ -197,13 +197,34 @@ func TestPluginAddAndRemoveWebPlugins(t *testing.T) {
 		out, err := pluginAdd(t, answer, "--force")
 		require.NoError(t, err)
 		assert.Contains(t, out, "node server.mjs")
-		assert.Contains(t, out, "Skipped the web plugins")
+		assert.Contains(t, out, "Skipped budget, forest.")
 		assert.FileExists(t, skill)
 		assert.NoFileExists(t, built)
 		assert.Empty(t, installedNames(t, store))
 	}
-	_, err := pluginAdd(t, "y", "--force")
+	out, err := pluginAdd(t, "y", "--force")
 	require.NoError(t, err)
+	assert.Equal(t, strings.ReplaceAll(`Fetching owner/repo@v1...
+
+Web plugin: budget (from owner/repo@COMMIT)
+  • Runs for everyone on https://example.test, with each user's access
+  • Its service runs "node server.mjs" on the server as the Kodelet user
+
+Web plugin: forest (from owner/repo@COMMIT)
+  • Runs for everyone on https://example.test, with each user's access
+  • Built on this machine first, which may download packages
+
+Install budget, forest? [y/N]: Building forest...
+
+✓ Installed owner/repo on this machine (.kodelet/plugins)
+  Skills:      helper
+
+✓ Installed budget on https://example.test
+  Reload the Web UI to use it.
+  Its service runs "node server.mjs" on the server as the Kodelet user
+✓ Installed forest on https://example.test
+  Reload the Web UI to use it.
+`, "COMMIT", commit[:7]), out)
 	assert.Equal(t, "budget forest", installedNames(t, store))
 	_, err = pluginAdd(t, "y")
 	require.ErrorContains(t, err, "--force")
@@ -220,11 +241,13 @@ func TestPluginAddAndRemoveWebPlugins(t *testing.T) {
 		out, err := remove(answer)
 		require.NoError(t, err)
 		assert.NoFileExists(t, skill)
-		assert.Contains(t, out, "Kept the web plugins")
+		assert.Contains(t, out, "Kept budget, forest.")
 		assert.Equal(t, "budget forest", installedNames(t, store))
 	}
-	_, err = remove("y")
+	out, err = remove("y")
 	require.NoError(t, err)
+	assert.Contains(t, out, "--purge budget")
+	assert.NotContains(t, out, "--purge forest", "it has no service to save data")
 	assert.Empty(t, installedNames(t, store))
 	_, err = remove("y")
 	require.ErrorIs(t, err, plugins.ErrNotInstalled)

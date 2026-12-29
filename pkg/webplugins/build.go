@@ -124,7 +124,10 @@ func (p *Package) build(ctx context.Context, work string, out io.Writer) error {
 		if err := checkLockfile(lock); err != nil {
 			return err
 		}
-		if err := runTool(ctx, source, out, install); err != nil {
+		// npm and Bun print different summaries, which only matter if they fail.
+		var log bytes.Buffer
+		if err := runTool(ctx, source, &log, install); err != nil {
+			_, _ = log.WriteTo(out)
 			return err
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -143,7 +146,7 @@ func (p *Package) build(ctx context.Context, work string, out io.Writer) error {
 func buildTools() (install, esbuild []string, err error) {
 	if _, err := exec.LookPath("bun"); err == nil {
 		return []string{"bun", "install", "--frozen-lockfile", "--ignore-scripts"},
-			[]string{"bun", "x", "--bun", esbuildPackage}, nil
+			[]string{"bun", "x", "--silent", "--bun", esbuildPackage}, nil
 	}
 	if _, err := exec.LookPath("npx"); err == nil {
 		return []string{"npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"},
