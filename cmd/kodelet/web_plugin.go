@@ -25,20 +25,20 @@ func newWebPluginCommand() *cobra.Command {
 	}
 	addRemoteAdministrationFlags(cmd)
 	install := &cobra.Command{
-		Use:   "install --trust <dir | owner/repo[@ref]>",
+		Use:   "install <dir | owner/repo[@ref]>",
 		Short: "Install or update trusted Web UI plugins for all users",
 		Long: `Upload plugin.json (for example, {"name":"budget","apiVersion":1}) and index.js (up to 4 MiB) from a local directory, or every plugin in a GitHub repository's web-plugins/<name>/ directories. Requires admin access. The server never builds or runs index.js.
 
 If plugin.json has "build":{"index":"main.jsx"}, this first bundles that source file on this machine, using Bun or Node.js. Add "server" to build a service's server.mjs.
 
-Review the plugin before passing --trust; without it, this only shows what would be installed. The bundle runs unsandboxed on every user's page and can read data and act with that user's signed-in privileges, including an admin's. Installing the same name replaces it, and a disabled plugin stays disabled. Replacing one that came from somewhere else needs --force.
+This shows what would be installed and asks first. If there is no terminal to ask on, review that and pass --trust. The bundle runs unsandboxed on every user's page and can read data and act with that user's signed-in privileges, including an admin's. Installing the same name replaces it, and a disabled plugin stays disabled. Replacing one that came from somewhere else needs --force.
 
---trust also covers any service in plugin.json. A stdio command runs unsandboxed as the daemon user. An exact server.mjs argument uploads that self-contained script (up to 4 MiB). HTTP service endpoints and tokens are configured only on the daemon.
+Approval also covers any service in plugin.json. A stdio command runs unsandboxed as the daemon user. An exact server.mjs argument uploads that self-contained script (up to 4 MiB). HTTP service endpoints and tokens are configured only on the daemon.
 Service installs require an admin bearer token, authenticated web mode and serve.web_plugin_services.enabled: true on the daemon.`,
 		Args: cobra.ExactArgs(1),
 		RunE: runWebPluginCommand,
 	}
-	install.Flags().Bool("trust", false, "Trust the plugin to run with every signed-in user's privileges, and its service on the server (required)")
+	install.Flags().Bool("trust", false, "Install without asking: the plugin runs with every signed-in user's privileges, and its service on the server")
 	install.Flags().Bool("force", false, "Replace a plugin of the same name that came from somewhere else")
 	install.Flags().Bool("trust-service", false, "")
 	_ = install.Flags().MarkDeprecated("trust-service", "--trust covers services too")

@@ -50,7 +50,7 @@ This needs Bun, or Node.js with npm. For JSX, keep the injected React in lexical
 
 Import CSS as text and images as data URLs; interpolate the URLs into that CSS. A relative `url(./meadow.webp)` in a text import won't be bundled. The 4 MiB limit applies after inlining images.
 
-To share plugins on GitHub, commit each one to `web-plugins/<name>/`, as source with `build` or already built. `kodelet plugin add owner/repo[@ref]` installs them with the repository's skills, recipes and extensions; it asks first, and without a terminal it skips them unless given `--trust`. Get the user's approval before passing that. `kodelet web-plugin install --trust owner/repo[@ref]` installs only the web plugins.
+To share plugins on GitHub, commit each one to `web-plugins/<name>/`, as source with `build` or already built. `kodelet plugin add owner/repo[@ref]` installs them with the repository's skills, recipes and extensions; `kodelet web-plugin install owner/repo[@ref]` installs only the web plugins. Both ask first. Without a terminal they show the plugins and install nothing unless given `--trust`; get the user's approval before passing that.
 
 ## Make a selectable theme
 

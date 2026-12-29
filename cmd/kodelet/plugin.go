@@ -41,7 +41,7 @@ The repository should contain:
   - extensions/<name>/kodelet-extension-<name> or extensions/kodelet-extension-<name> for extensions
   - web-plugins/<name>/plugin.json and its code for web plugins
 
-Skills, recipes and extensions are installed on this machine. Web plugins run for everyone on the server, so they need admin access and your approval: this command asks before building or uploading them, and skips them if there is no terminal to ask on.
+Skills, recipes and extensions are installed on this machine. Web plugins run for everyone on the server, so they need admin access and your approval: this command asks before building or uploading them. If there is no terminal to ask on, it installs nothing unless given --trust.
 
 Examples:
   kodelet plugin add user/repo              # Install all plugins from repo
@@ -112,27 +112,26 @@ func addPluginRepo(cmd *cobra.Command, installer *plugins.Installer, arg string,
 	if err != nil {
 		return err
 	}
-	approved := len(webPlugins) > 0 && approveWebPlugins(cmd, webPlugins, arg)
+	approved := false
+	if len(webPlugins) > 0 {
+		if approved, err = approveWebPlugins(cmd, webPlugins, arg); err != nil {
+			return err
+		}
+	}
 	if approved {
 		if err := prepareWebPlugins(cmd, webPlugins); err != nil {
 			return err
 		}
 	}
-	fmt.Fprintln(out)
 	result, err := installer.Install(checkout)
-	switch {
-	case err == nil:
+	if err == nil {
+		fmt.Fprintln(out)
 		printInstalledPlugin(cmd, result, global)
-	case !errors.Is(err, plugins.ErrNoPlugins) || len(webPlugins) == 0:
+	} else if !errors.Is(err, plugins.ErrNoPlugins) || len(webPlugins) == 0 {
 		return err
-	case !approved:
-		return errors.New("nothing was installed")
 	}
 	if !approved {
 		return nil
-	}
-	if err == nil {
-		fmt.Fprintln(out)
 	}
 	return errors.Wrapf(uploadWebPlugins(cmd, webPlugins), "to try again, run kodelet web-plugin install %s --trust", arg)
 }

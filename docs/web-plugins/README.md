@@ -132,7 +132,7 @@ Calls run serially per plugin: 30 seconds including queue time, 1 MiB per messag
 Use Node.js 22.13+ and a daemon with [services enabled](../MANUAL.md#trusted-web-plugins).
 
 ```bash
-kodelet web-plugin install --trust ./docs/web-plugins/jeeves
+kodelet web-plugin install ./docs/web-plugins/jeeves
 ```
 
 Reload and press `Cmd+J` (`Ctrl+J` elsewhere). The runner must allow extensions. Click the portrait to change the name or choose one of eight avatars. Its [service](jeeves/server.js) saves them per identity in `web-plugins/data/jeeves/kv.sqlite` under the daemon base directory, so they apply on every device.
@@ -172,7 +172,7 @@ Pass optional `css` as a string. Chat mounts it only while selected, so don't ad
 [Hedgerow](https://github.com/jingkaihe/skills/tree/main/web-plugins/hedgerow) builds its palette, paintings and stylesheet into one plugin, with no packages. It keeps the native controls, but claims `composer.footer` to name the assistant, so it can't be enabled alongside another plugin that replaces that slot.
 
 ```bash
-kodelet web-plugin install --trust jingkaihe/skills
+kodelet web-plugin install jingkaihe/skills
 ```
 
 Reload and choose **Hedgerow** in the sidebar. While it is selected, the page shows the name Wren from `--assistant`, and new chats save instructions telling the model to use it. Hedgerow hides that text above the composer, but not other conversation instructions. Existing chats keep their settings. Its CSS targets internal classes outside the v1 contract.

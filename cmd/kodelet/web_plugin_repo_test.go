@@ -128,8 +128,11 @@ func TestWebPluginInstallFromRepository(t *testing.T) {
 	assert.NoFileExists(t, built, "nothing may be built before approval")
 	assert.Empty(t, installedNames(t, store))
 
-	_, err = run("install", "--trust", "owner/repo@v1")
-	require.NoError(t, err)
+	cmd, _ := pluginCommand(t, "n")
+	require.NoError(t, installWebPlugins(cmd, "owner/repo@v1"))
+	assert.Empty(t, installedNames(t, store))
+	cmd, _ = pluginCommand(t, "y")
+	require.NoError(t, installWebPlugins(cmd, "owner/repo@v1"))
 	assert.Equal(t, "budget forest", installedNames(t, store))
 	installed, err := store.List()
 	require.NoError(t, err)
@@ -193,16 +196,13 @@ func TestPluginAddAndRemoveWebPlugins(t *testing.T) {
 		return out.String(), err
 	}
 
-	for _, answer := range []string{"", "n"} {
-		out, err := pluginAdd(t, answer, "--force")
-		require.NoError(t, err)
-		assert.Contains(t, out, "node server.mjs")
-		assert.Contains(t, out, "Skipped budget, forest.")
-		assert.FileExists(t, skill)
-		assert.NoFileExists(t, built)
-		assert.Empty(t, installedNames(t, store))
-	}
-	out, err := pluginAdd(t, "y", "--force")
+	out, err := pluginAdd(t, "n")
+	require.NoError(t, err)
+	assert.Contains(t, out, "Skipped budget, forest.")
+	assert.FileExists(t, skill)
+	assert.NoFileExists(t, built)
+	assert.Empty(t, installedNames(t, store))
+	out, err = pluginAdd(t, "y", "--force")
 	require.NoError(t, err)
 	assert.Equal(t, strings.ReplaceAll(`Fetching owner/repo@v1...
 
@@ -260,9 +260,9 @@ func TestPluginAddInstallsNothingOnFailure(t *testing.T) {
 		args   []string
 		want   string
 	}{
-		"failed build":      {status: 1, args: []string{"--trust"}, want: "could not build forest"},
-		"invalid plugin":    {remove: "web-plugins/budget/index.js", args: []string{"--trust"}, want: `invalid web plugin in "web-plugins/budget"`},
-		"all of it skipped": {remove: "skills/helper/SKILL.md", want: "nothing was installed"},
+		"failed build":   {status: 1, args: []string{"--trust"}, want: "could not build forest"},
+		"invalid plugin": {remove: "web-plugins/budget/index.js", args: []string{"--trust"}, want: `invalid web plugin in "web-plugins/budget"`},
+		"nobody to ask":  {want: "pass --trust"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			files := webPluginRepo()

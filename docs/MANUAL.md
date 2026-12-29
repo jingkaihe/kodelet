@@ -297,7 +297,7 @@ Use a [web plugin](web-plugins/README.md) to wrap or replace chat controls for *
 As an administrator, create the two-file [draft meter example](../skills/kodelet/references/web-plugins.md#wrap-the-composer-without-a-build-step) and try it on a test daemon:
 
 ```bash
-kodelet web-plugin install --trust ./draft-meter
+kodelet web-plugin install ./draft-meter
 kodelet web-plugin list
 # Reload a chat and type to see the character count.
 kodelet web-plugin disable draft-meter
@@ -305,9 +305,9 @@ kodelet web-plugin enable draft-meter
 kodelet web-plugin uninstall draft-meter
 ```
 
-Use `--server` to target another daemon. Without `--trust`, `install` only shows what the plugin would run. Reinstall the same name to update it; a disabled plugin stays disabled. Replacing one that came from somewhere else needs `--force`. Administrators can also turn installed plugins on and off under **Web plugins** at the bottom of the sidebar. Reload after changes: disabling or uninstalling doesn't unload JavaScript in open tabs. If the UI breaks, open `/?safe-mode=1` to skip plugins on that page, then turn off the one at fault. Saved chat instructions and permissions still apply.
+Use `--server` to target another daemon. `install` shows what the plugin would run and asks first; without a terminal, it installs nothing unless given `--trust`. Reinstall the same name to update it; a disabled plugin stays disabled. Replacing one that came from somewhere else needs `--force`. Administrators can also turn installed plugins on and off under **Web plugins** at the bottom of the sidebar. Reload after changes: disabling or uninstalling doesn't unload JavaScript in open tabs. If the UI breaks, open `/?safe-mode=1` to skip plugins on that page, then turn off the one at fault. Saved chat instructions and permissions still apply.
 
-To install [plugins shared on GitHub](web-plugins/README.md#share-plugins-on-github), use `kodelet plugin add owner/repo[@ref]`, which also installs the repository's skills, recipes and extensions, or `kodelet web-plugin install --trust owner/repo[@ref]` for only its web plugins. `plugin add` asks before building or installing web plugins; pass `--trust` to skip the question. Without a terminal it skips them. Building them needs Bun, or Node.js with npm. `kodelet plugin remove owner/repo` offers to uninstall them too, keeping their services' data.
+To install [plugins shared on GitHub](web-plugins/README.md#share-plugins-on-github), use `kodelet plugin add owner/repo[@ref]`, which also installs the repository's skills, recipes and extensions, or `kodelet web-plugin install owner/repo[@ref]` for only its web plugins. Both ask before building or installing web plugins, unless given `--trust`. Without it or a terminal, neither installs anything. Building them needs Bun, or Node.js with npm. `kodelet plugin remove owner/repo` offers to uninstall them too, keeping their services' data.
 
 [Plugin services](web-plugins/README.md#add-a-plugin-service) are off by default. They can run commands **as the daemon OS user** or call an [external HTTP service](web-plugins/README.md#external-http-service). To opt in, add this to the trusted daemon configuration and restart with token or OIDC web authentication:
 
@@ -317,7 +317,7 @@ serve:
     enabled: true
 ```
 
-Review a plugin's service as well as its JavaScript: `--trust` covers both. Installing one needs an administrator bearer credential. Safe mode doesn't stop services; disabling or uninstalling the plugin blocks calls but keeps its data. Use `uninstall --purge` to also delete what a local service saved, permanently and for every user.
+Review a plugin's service as well as its JavaScript: approving it covers both. Installing one needs an administrator bearer credential. Safe mode doesn't stop services; disabling or uninstalling the plugin blocks calls but keeps its data. Use `uninstall --purge` to also delete what a local service saved, permanently and for every user.
 
 #### Web UI authentication
 

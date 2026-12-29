@@ -36,6 +36,7 @@ func webPluginCLI(t *testing.T, server, token string, handle http.HandlerFunc) f
 		var out bytes.Buffer
 		cmd.SetOut(&out)
 		cmd.SetErr(io.Discard)
+		cmd.SetIn(strings.NewReader(""))
 		cmd.SetArgs(append(args, "--server", server, "--auth-token", token))
 		err := cmd.ExecuteContext(t.Context())
 		return out.String(), err
@@ -152,7 +153,7 @@ func TestWebPluginCommandService(t *testing.T) {
 	})
 	help, err := run("install", "--help")
 	require.NoError(t, err)
-	for _, warning := range []string{"--trust also covers any service", "serve.web_plugin_services.enabled: true", "admin bearer token", "authenticated web mode"} {
+	for _, warning := range []string{"Approval also covers any service", "serve.web_plugin_services.enabled: true", "admin bearer token", "authenticated web mode"} {
 		assert.Contains(t, help, warning)
 	}
 	assert.NotContains(t, help, "--trust-service")

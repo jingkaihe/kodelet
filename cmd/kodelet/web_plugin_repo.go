@@ -64,9 +64,8 @@ func installWebPlugins(cmd *cobra.Command, arg string) error {
 			return errors.Errorf("no web plugins found in %s (expected web-plugins/<name>/plugin.json)", repo)
 		}
 	}
-	if trust, _ := cmd.Flags().GetBool("trust"); !trust {
-		printWebPluginReview(cmd, found)
-		return errors.New("not installed: review the plugin, then pass --trust")
+	if approved, err := approveWebPlugins(cmd, found, arg); err != nil || !approved {
+		return err
 	}
 	if err := prepareWebPlugins(cmd, found); err != nil {
 		return err
@@ -124,23 +123,26 @@ func describeWebPlugin(cmd *cobra.Command, manifest webplugins.Manifest, source 
 	}
 }
 
-// approveWebPlugins asks whether plugin add may install a repository's web plugins.
-// They run for everyone on a server, so unlike the rest they need approval.
-func approveWebPlugins(cmd *cobra.Command, found []*webplugins.Package, repo string) bool {
+// approveWebPlugins asks whether to install web plugins, since they run for everyone
+// on a server. It fails if there is no terminal to ask on, unless given --trust.
+func approveWebPlugins(cmd *cobra.Command, found []*webplugins.Package, arg string) (bool, error) {
 	if trust, _ := cmd.Flags().GetBool("trust"); trust {
-		return true
+		return true, nil
 	}
 	printWebPluginReview(cmd, found)
+	if !isInteractive(cmd.InOrStdin()) {
+		return false, errors.New("nothing was installed: review the web plugins above, then pass --trust")
+	}
 	var names []string
 	for _, plugin := range found {
 		names = append(names, plugin.Manifest.Name)
 	}
 	list := strings.Join(names, ", ")
 	if confirm(cmd, "Install "+list+"?") {
-		return true
+		return true, nil
 	}
-	fmt.Fprintf(cmd.OutOrStdout(), "Skipped %s. To install later: kodelet web-plugin install %s --trust\n", list, repo)
-	return false
+	fmt.Fprintf(cmd.OutOrStdout(), "Skipped %s. To install later: kodelet web-plugin install %s\n", list, arg)
+	return false, nil
 }
 
 // prepareWebPlugins builds plugins that the user has approved, before anything is
@@ -171,6 +173,7 @@ func uploadWebPlugins(cmd *cobra.Command, found []*webplugins.Package) error {
 	}
 	ctx, cancel := context.WithTimeout(cmd.Context(), time.Duration(len(found))*webPluginRequestTimeout)
 	defer cancel()
+	fmt.Fprintln(cmd.OutOrStdout())
 	for _, plugin := range found {
 		plugin.Approve()
 		plugin.Force, _ = cmd.Flags().GetBool("force")
