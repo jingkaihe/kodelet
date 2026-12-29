@@ -28,8 +28,9 @@ func (s *Server) setupWebPluginRoutes(api *mux.Router) {
 	api.HandleFunc("/web-plugins/{name}/{digest}.js", s.requireRole(RoleUser, s.handleWebPluginBundle)).Methods("GET")
 	api.HandleFunc("/web-plugins/{name}/{digest}/rpc", s.requireRole(RoleUser, s.handleWebPluginRPC)).Methods("POST")
 	api.HandleFunc("/admin/web-plugins", s.requireRole(RoleAdmin, s.listWebPlugins(true))).Methods("GET")
-	api.HandleFunc("/admin/web-plugins", s.requireRole(RoleAdmin, s.handleWebPluginChange)).Methods("POST")
-	api.HandleFunc("/admin/web-plugins/{name}/disable", s.requireRole(RoleAdmin, s.handleWebPluginChange)).Methods("POST")
+	api.HandleFunc("/admin/web-plugins", s.requireRole(RoleAdmin, s.handleWebPluginInstall)).Methods("POST")
+	api.HandleFunc("/admin/web-plugins/{name}/enable", s.requireRole(RoleAdmin, s.setWebPluginEnabled(true))).Methods("POST")
+	api.HandleFunc("/admin/web-plugins/{name}/disable", s.requireRole(RoleAdmin, s.setWebPluginEnabled(false))).Methods("POST")
 	api.HandleFunc("/admin/web-plugins/{name}/uninstall", s.requireRole(RoleAdmin, s.handleWebPluginUninstall)).Methods("POST")
 }
 
@@ -88,7 +89,7 @@ func (s *Server) handleWebPluginBundle(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(data)
 }
 
-// Require JSON even for disable, which has no payload, to exclude HTML forms.
+// Require JSON even for requests without a payload, to exclude HTML forms.
 func (s *Server) requireWebPluginJSON(w http.ResponseWriter, r *http.Request) bool {
 	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || mediaType != "application/json" {
@@ -113,35 +114,37 @@ func (s *Server) readWebPluginJSON(w http.ResponseWriter, r *http.Request, dst a
 	return false
 }
 
-func (s *Server) handleWebPluginChange(w http.ResponseWriter, r *http.Request) {
+// requireWebPluginService checks that the daemon can run a plugin's service, if any.
+func (s *Server) requireWebPluginService(w http.ResponseWriter, m webplugins.Manifest) bool {
+	switch {
+	case m.Service == nil:
+		return true
+	case !s.webPluginServicesAllowed():
+		s.writeErrorResponse(w, http.StatusForbidden, "plugin services require authenticated web access and serve.web_plugin_services.enabled: true on the daemon", nil)
+		return false
+	case !s.hasServiceEndpoint(m):
+		s.writeErrorResponse(w, http.StatusBadRequest, "configure the plugin under serve.web_plugin_services.http first", nil)
+		return false
+	}
+	return true
+}
+
+func (s *Server) handleWebPluginInstall(w http.ResponseWriter, r *http.Request) {
 	if !s.requireWebPluginJSON(w, r) {
 		return
 	}
-	var plugin webplugins.Installation
-	var err error
-	if name, disable := mux.Vars(r)["name"]; disable {
-		plugin, err = s.webPlugins.Disable(name)
-	} else {
-		var request webplugins.InstallRequest
-		if !s.readWebPluginJSON(w, r, &request, maxWebPluginRequestBytes, "invalid web plugin upload", "web plugin request exceeds 12 MiB") {
-			return
-		}
-		if request.Manifest.Service != nil {
-			if !s.webPluginServicesAllowed() {
-				s.writeErrorResponse(w, http.StatusForbidden, "plugin services require authenticated web access and serve.web_plugin_services.enabled: true on the daemon", nil)
-				return
-			}
-			if !serviceInstallAuthorized(r) {
-				s.writeErrorResponse(w, http.StatusForbidden, "install services with the CLI and an administrator bearer credential", nil)
-				return
-			}
-			if !s.hasServiceEndpoint(request.Manifest) {
-				s.writeErrorResponse(w, http.StatusBadRequest, "configure the plugin under serve.web_plugin_services.http before installing", nil)
-				return
-			}
-		}
-		plugin, err = s.webPlugins.Install(request)
+	var request webplugins.InstallRequest
+	if !s.readWebPluginJSON(w, r, &request, maxWebPluginRequestBytes, "invalid web plugin upload", "web plugin request exceeds 12 MiB") {
+		return
 	}
+	if !s.requireWebPluginService(w, request.Manifest) {
+		return
+	}
+	if request.Manifest.Service != nil && !serviceInstallAuthorized(r) {
+		s.writeErrorResponse(w, http.StatusForbidden, "install services with the CLI and an administrator bearer credential", nil)
+		return
+	}
+	plugin, err := s.webPlugins.Install(request)
 	if err != nil {
 		s.writeWebPluginError(w, err)
 		return
@@ -149,6 +152,38 @@ func (s *Server) handleWebPluginChange(w http.ResponseWriter, r *http.Request) {
 	// Reap the previous generation only after the registry change commits.
 	s.webPluginServices.Stop(plugin.Name)
 	s.writeJSONResponse(w, plugin)
+}
+
+// A browser session may enable a service, unlike installing one: an administrator
+// already approved this exact version with a bearer credential.
+func (s *Server) setWebPluginEnabled(enabled bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !s.requireWebPluginJSON(w, r) {
+			return
+		}
+		name := mux.Vars(r)["name"]
+		if enabled {
+			installed, err := s.webPlugins.List()
+			if err != nil {
+				s.writeWebPluginError(w, err)
+				return
+			}
+			for _, p := range installed {
+				if p.Name == name && !s.requireWebPluginService(w, p.Manifest) {
+					return
+				}
+			}
+		}
+		plugin, err := s.webPlugins.SetEnabled(name, enabled)
+		if err != nil {
+			s.writeWebPluginError(w, err)
+			return
+		}
+		if !enabled {
+			s.webPluginServices.Stop(name)
+		}
+		s.writeJSONResponse(w, plugin)
+	}
 }
 
 func (s *Server) handleWebPluginUninstall(w http.ResponseWriter, r *http.Request) {

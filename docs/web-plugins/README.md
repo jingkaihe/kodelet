@@ -109,7 +109,7 @@ Use Node.js 22.13+ and a daemon with [services enabled](../MANUAL.md#trusted-web
 (cd sdk/typescript && npm ci)
 (cd pkg/webui/frontend && npm ci)
 mise run jeeves-test
-kodelet web-plugin install --trust --trust-service ./docs/web-plugins/jeeves/dist
+kodelet web-plugin install --trust ./docs/web-plugins/jeeves/dist
 ```
 
 Reload and press `Cmd+J` (`Ctrl+J` elsewhere). The runner must allow extensions. Click the portrait to change the name or choose one of eight avatars. Its [service](jeeves/server.js) saves them per identity in `web-plugins/data/jeeves/kv.sqlite` under the daemon base directory, so they apply on every device.

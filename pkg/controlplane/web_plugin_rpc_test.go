@@ -51,8 +51,24 @@ func TestWebPluginServiceAdmission(t *testing.T) {
 	assert.Contains(t, public, `"service":true`)
 	assert.NotContains(t, public, "example-program")
 	assert.NotContains(t, public, "private-argument")
+
+	// A browser session may switch an approved service off and on again, but not
+	// while the daemon refuses services.
+	set := func(action string, status int) {
+		t.Helper()
+		r := httptest.NewRequest("POST", adminPluginAPI+"/worker/"+action, strings.NewReader("{}"))
+		r.Header.Set("Content-Type", "application/json")
+		r.AddCookie(&http.Cookie{Name: webUIAuthCookieName, Value: "admin"})
+		servePluginRequest(t, server, r, status)
+	}
+	set("disable", http.StatusOK)
+	assert.JSONEq(t, `{"plugins":[]}`, list())
+	set("enable", http.StatusOK)
+	assert.Equal(t, public, list())
 	server.config.WebPluginServicesEnabled = false
 	assert.JSONEq(t, `{"plugins":[]}`, list())
+	set("enable", http.StatusForbidden)
+	set("disable", http.StatusOK)
 }
 
 func TestWebPluginHTTPRequiresConfiguredEndpoint(t *testing.T) {
@@ -170,7 +186,7 @@ func TestWebPluginServiceCalls(t *testing.T) {
 	require.NoError(t, err)
 	call("anne", body, http.StatusNotFound)
 	path = pluginAPI + "/echo/" + next.Digest + "/rpc"
-	_, err = s.webPlugins.Disable("echo")
+	_, err = s.webPlugins.SetEnabled("echo", false)
 	require.NoError(t, err)
 	call("anne", body, http.StatusNotFound)
 	assert.Equal(t, int32(4), calls.Load())

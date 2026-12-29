@@ -63,9 +63,20 @@ func TestWebPluginStoreFiles(t *testing.T) {
 	files, err := os.ReadDir(dir)
 	require.NoError(t, err)
 	assert.Len(t, files, 2)
-	_, err = restarted.Disable("budget")
+	_, err = restarted.SetEnabled("budget", false)
 	require.NoError(t, err)
 	_, err = store.Bundle("budget", digest(next.Bundle))
+	assert.ErrorIs(t, err, ErrNotFound)
+
+	updated, err := store.Install(request)
+	require.NoError(t, err)
+	assert.False(t, updated.Enabled, "an update must not re-enable a plugin")
+	updated, err = store.SetEnabled("budget", true)
+	require.NoError(t, err)
+	assert.Equal(t, installed, updated)
+	_, err = store.Bundle("budget", installed.Digest)
+	require.NoError(t, err)
+	_, err = store.SetEnabled("unknown", true)
 	assert.ErrorIs(t, err, ErrNotFound)
 }
 
@@ -218,11 +229,11 @@ func TestWebPluginServiceLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, r.Bundle, bundle)
 
-	_, err = restarted.Disable(p.Name)
+	_, err = restarted.SetEnabled(p.Name, false)
 	require.NoError(t, err)
 	_, _, _, err = store.ResolveService(p.Name, p.Digest)
 	require.ErrorIs(t, err, ErrNotFound)
-	reenabled, err := store.Install(r)
+	reenabled, err := store.SetEnabled(p.Name, true)
 	require.NoError(t, err)
 	assert.Equal(t, p, reenabled)
 

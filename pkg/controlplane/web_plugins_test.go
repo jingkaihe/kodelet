@@ -79,10 +79,12 @@ func TestWebPluginRoutes(t *testing.T) {
 	url := pluginAPI + "/budget/" + digest + ".js"
 	upload := pluginUpload("budget", source)
 	disable := adminPluginAPI + "/budget/disable"
+	enable := adminPluginAPI + "/budget/enable"
 	for _, route := range []struct{ method, path, body string }{
 		{"GET", adminPluginAPI, ""},
 		{"POST", adminPluginAPI, upload},
 		{"POST", disable, "{}"},
+		{"POST", enable, "{}"},
 		{"POST", adminPluginAPI + "/budget/uninstall", "{}"},
 	} {
 		request("", route.method, route.path, route.body, http.StatusUnauthorized)
@@ -94,6 +96,7 @@ func TestWebPluginRoutes(t *testing.T) {
 	request("runner-only", "GET", pluginAPI, "", http.StatusForbidden)
 	request("runner-only", "GET", url, "", http.StatusForbidden)
 	request("admin", "POST", disable, "{}", http.StatusNotFound)
+	request("admin", "POST", enable, "{}", http.StatusNotFound)
 	list := request("user", "GET", pluginAPI, "", http.StatusOK)
 	assert.JSONEq(t, `{"plugins":[]}`, list.Body.String())
 	assert.Contains(t, list.Header().Get("Cache-Control"), "no-cache")
@@ -124,8 +127,11 @@ func TestWebPluginRoutes(t *testing.T) {
 		{"name":"a-1","apiVersion":1,"digest":%[1]q,"enabled":true},
 		{"name":"budget","apiVersion":1,"digest":%[1]q,"enabled":false}]}`, digest), adminList.Body.String())
 
-	// Reinstall enables the same name, then a live update invalidates its old URL.
+	// Reinstalling keeps a plugin disabled. Once enabled, a live update invalidates its old URL.
 	request("admin", "POST", adminPluginAPI, upload, http.StatusOK)
+	request("user", "GET", url, "", http.StatusNotFound)
+	enabled := request("admin", "POST", enable, "{}", http.StatusOK)
+	assert.JSONEq(t, installed.Body.String(), enabled.Body.String())
 	request("user", "GET", url, "", http.StatusOK)
 	const updated = "export default 42;"
 	request("admin", "POST", adminPluginAPI, pluginUpload("budget", updated), http.StatusOK)

@@ -42,10 +42,14 @@ func (r *Client) UninstallWebPlugin(ctx context.Context, name string, purge bool
 	return r.conversationAPIBodyRequest(ctx, http.MethodPost, path, nil, body, nil)
 }
 
-func (r *Client) DisableWebPlugin(ctx context.Context, name string) error {
+func (r *Client) SetWebPluginEnabled(ctx context.Context, name string, enabled bool) error {
 	if err := webplugins.ValidateName(name); err != nil {
 		return err
 	}
-	path := []string{"api", "admin", "web-plugins", name, "disable"}
+	action := "disable"
+	if enabled {
+		action = "enable"
+	}
+	path := []string{"api", "admin", "web-plugins", name, action}
 	return r.conversationAPIBodyRequest(ctx, http.MethodPost, path, nil, bytes.NewBufferString("{}"), nil)
 }

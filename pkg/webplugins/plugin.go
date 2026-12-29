@@ -10,6 +10,7 @@ import (
 	stderrors "errors"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -25,6 +26,7 @@ const (
 
 var (
 	pluginName        = regexp.MustCompile(`^[a-z][a-z0-9-]{0,63}$`)
+	plainWord         = regexp.MustCompile(`^[A-Za-z0-9_./:=@%+,-]+$`)
 	ErrBundleTooLarge = errors.New("index.js exceeds 4 MiB")
 	ErrServerTooLarge = errors.New("server.mjs exceeds 4 MiB")
 
@@ -206,17 +208,34 @@ func (m Manifest) versionDigest(bundle, server []byte) (string, error) {
 	return digest([]byte("\xffkodelet-service-v1:" + digest(bundle) + digest(server) + string(config))), nil
 }
 
-// ReadDirectory reads a UI-only plugin on the installing client.
-func ReadDirectory(path string, trust bool) (InstallRequest, error) {
-	return ReadDirectoryWithService(path, trust, false)
+// Approve records that an administrator trusts the plugin, including any service.
+func (r *InstallRequest) Approve() {
+	r.Trust = true
+	r.TrustService = r.Manifest.Service != nil
 }
 
-// ReadDirectoryWithService reads only fixed filenames, never arbitrary paths
-// from the command or its arguments.
-func ReadDirectoryWithService(path string, trust, trustService bool) (InstallRequest, error) {
-	if !trust {
-		return InstallRequest{}, errors.New("review the plugin and pass --trust: it runs with every signed-in user's privileges")
+// ServiceSummary says what a plugin's service does on the server, or is empty
+// without one. The manifest is untrusted, so it quotes anything unusual.
+func (m Manifest) ServiceSummary() string {
+	if m.Service == nil {
+		return ""
 	}
+	if m.Service.Transport == "http" {
+		return "sends calls to the HTTP service configured on the server"
+	}
+	command := []string{}
+	for _, word := range append([]string{m.Service.Command}, m.Service.Args...) {
+		if !plainWord.MatchString(word) {
+			word = strconv.QuoteToASCII(word)
+		}
+		command = append(command, word)
+	}
+	return "runs on the server as the Kodelet user: " + strings.Join(command, " ")
+}
+
+// ReadDirectory reads a plugin on the installing client for review. It reads only
+// fixed filenames, never arbitrary paths from the command or its arguments.
+func ReadDirectory(path string) (InstallRequest, error) {
 	if path == "" {
 		return InstallRequest{}, errors.New("web plugin directory is required")
 	}
@@ -229,15 +248,12 @@ func ReadDirectoryWithService(path string, trust, trustService bool) (InstallReq
 	if err != nil {
 		return InstallRequest{}, errors.Wrap(err, "cannot read plugin.json")
 	}
-	request := InstallRequest{Trust: trust, TrustService: trustService}
+	var request InstallRequest
 	if err := json.Unmarshal(data, &request.Manifest, strictPluginJSON); err != nil {
 		return InstallRequest{}, errors.Wrap(err, "invalid plugin.json")
 	}
 	if err := request.Manifest.validate(); err != nil {
 		return InstallRequest{}, err
-	}
-	if request.Manifest.Service != nil && !trustService {
-		return InstallRequest{}, errors.New("review the service and pass --trust-service in addition to --trust")
 	}
 	request.Bundle, err = readFile(dir, "index.js", MaxBundleBytes)
 	if err != nil {

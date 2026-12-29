@@ -180,7 +180,7 @@ func TestServicesStdio(t *testing.T) {
 	services.Stop(p.Name)
 	assert.ErrorIs(t, unix.Kill(changed.PID, 0), unix.ESRCH)
 	restarted := callHelper(t, services, store, replacement, Call{Method: "bots.list"})
-	_, err = store.Disable(p.Name)
+	_, err = store.SetEnabled(p.Name, false)
 	require.NoError(t, err)
 	_, err = services.Call(t.Context(), store, p.Name, replacement.Digest, Call{Method: "bots.list"})
 	require.ErrorIs(t, err, ErrNotFound)

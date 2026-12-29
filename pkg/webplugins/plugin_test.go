@@ -27,9 +27,7 @@ func TestWebPluginReadDirectory(t *testing.T) {
 	dir := t.TempDir()
 	manifest := filepath.Join(dir, "plugin.json")
 	bundle := filepath.Join(dir, "index.js")
-	_, err := ReadDirectory("does-not-exist", false)
-	require.ErrorContains(t, err, "--trust")
-	_, err = ReadDirectory("", true)
+	_, err := ReadDirectory("")
 	require.ErrorContains(t, err, "directory is required")
 	require.NoError(t, os.WriteFile(bundle, []byte("// bundle"), 0o600))
 	for _, bad := range []string{
@@ -42,33 +40,36 @@ func TestWebPluginReadDirectory(t *testing.T) {
 		`{"name":"../bad","apiVersion":1}`,
 	} {
 		require.NoError(t, os.WriteFile(manifest, []byte(bad), 0o600))
-		_, err := ReadDirectory(dir, true)
+		_, err := ReadDirectory(dir)
 		assert.Error(t, err)
 	}
 	require.NoError(t, os.WriteFile(manifest, []byte(valid), 0o600))
-	request, err := ReadDirectory(dir, true)
+	request, err := ReadDirectory(dir)
 	require.NoError(t, err)
-	assert.True(t, request.Trust)
+	assert.Error(t, request.validate(), "reading a plugin must not approve it")
+	request.Approve()
+	assert.NoError(t, request.validate())
+	assert.False(t, request.TrustService)
 	assert.Equal(t, "budget", request.Manifest.Name)
 	assert.Equal(t, "// bundle", string(request.Bundle))
 
 	link := filepath.Join(t.TempDir(), "linked")
 	require.NoError(t, os.Symlink(dir, link))
-	_, err = ReadDirectory(link+"/", true)
+	_, err = ReadDirectory(link + "/")
 	assert.Error(t, err)
 	for _, file := range []string{manifest, bundle} {
 		require.NoError(t, os.Rename(file, file+".real"))
 		require.NoError(t, os.Symlink(filepath.Base(file)+".real", file))
-		_, err := ReadDirectory(dir, true)
+		_, err := ReadDirectory(dir)
 		assert.Error(t, err)
 		require.NoError(t, os.Rename(file+".real", file))
 	}
 	require.NoError(t, os.WriteFile(bundle, make([]byte, MaxBundleBytes+1), 0o600))
-	_, err = ReadDirectory(dir, true)
+	_, err = ReadDirectory(dir)
 	assert.ErrorContains(t, err, "exceeds")
 	require.NoError(t, os.Remove(bundle))
 	require.NoError(t, unix.Mkfifo(bundle, 0o600))
-	_, err = ReadDirectory(dir, true)
+	_, err = ReadDirectory(dir)
 	assert.ErrorContains(t, err, "regular file")
 }
 
@@ -96,7 +97,7 @@ func TestWebPluginServiceManifest(t *testing.T) {
 	} {
 		manifest := fmt.Sprintf(`{"name":"budget","apiVersion":1,"service":%s}`, service)
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "plugin.json"), []byte(manifest), 0o600))
-		_, err := ReadDirectoryWithService(dir, true, true)
+		_, err := ReadDirectory(dir)
 		assert.Error(t, err, "local: %s", service)
 
 		body := fmt.Sprintf(`{"manifest":%s,"bundle":"eA==","trust":true,"trustService":true}`, manifest)
@@ -119,37 +120,36 @@ func TestWebPluginReadServiceDirectory(t *testing.T) {
 		require.NoError(t, os.WriteFile(manifest, []byte(data), 0o600))
 	}
 	writeManifest(`{"transport":"stdio","command":"node","args":["--no-warnings","server.mjs"]}`)
-	_, err := ReadDirectory(dir, true)
-	require.ErrorContains(t, err, "--trust-service")
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "index.js"), []byte("// UI"), 0o600))
-	_, err = ReadDirectoryWithService(dir, true, true)
+	_, err := ReadDirectory(dir)
 	require.ErrorContains(t, err, "server.mjs")
 	for _, bad := range [][]byte{nil, {0xff}, make([]byte, MaxServerBytes+1)} {
 		require.NoError(t, os.WriteFile(script, bad, 0o600))
-		_, err = ReadDirectoryWithService(dir, true, true)
+		_, err = ReadDirectory(dir)
 		assert.ErrorContains(t, err, "server.mjs")
 	}
 	content := []byte("// service £\r\n")
 	require.NoError(t, os.WriteFile(script, content, 0o600))
-	upload, err := ReadDirectoryWithService(dir, true, true)
+	upload, err := ReadDirectory(dir)
 	require.NoError(t, err)
-	assert.True(t, upload.TrustService)
+	upload.Approve()
+	assert.NoError(t, upload.validate())
 	assert.Equal(t, content, upload.Server)
+	assert.Equal(t, "runs on the server as the Kodelet user: node --no-warnings server.mjs", upload.Manifest.ServiceSummary())
 	require.NoError(t, os.Rename(script, script+".real"))
 	require.NoError(t, os.Symlink(script+".real", script))
-	_, err = ReadDirectoryWithService(dir, true, true)
+	_, err = ReadDirectory(dir)
 	assert.ErrorContains(t, err, "server.mjs")
 
 	// Never open the script for a daemon-provided command or HTTP endpoint.
-	for _, service := range []string{
-		`{"transport":"stdio","command":"helper","args":["--file=server.mjs","$HOME","a b"]}`,
-		`{"transport":"http"}`,
+	for service, summary := range map[string]string{
+		`{"transport":"stdio","command":"helper","args":["--file=server.mjs","$HOME","a b\u001b[2K"]}`: `helper --file=server.mjs "$HOME" "a b\x1b[2K"`,
+		`{"transport":"http"}`: "HTTP service configured on the server",
 	} {
 		writeManifest(service)
-		_, err := ReadDirectory(dir, true)
-		require.ErrorContains(t, err, "--trust-service")
-		upload, err := ReadDirectoryWithService(dir, true, true)
+		upload, err := ReadDirectory(dir)
 		require.NoError(t, err)
 		assert.Nil(t, upload.Server)
+		assert.Contains(t, upload.Manifest.ServiceSummary(), summary)
 	}
 }

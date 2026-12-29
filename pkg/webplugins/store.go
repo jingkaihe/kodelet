@@ -137,6 +137,8 @@ func (s *Store) List() ([]Installation, error) {
 	return r.Plugins, nil
 }
 
+// Install adds a plugin, enabled, or updates one without changing whether it is
+// enabled.
 func (s *Store) Install(request InstallRequest) (Installation, error) {
 	if err := request.validate(); err != nil {
 		return Installation{}, err
@@ -159,6 +161,7 @@ func (s *Store) Install(request InstallRequest) (Installation, error) {
 	var old Installation
 	if i, found := r.lookup(p.Name); found {
 		old = r.Plugins[i]
+		p.Enabled = old.Enabled
 		r.Plugins[i] = p
 	} else {
 		r.Plugins = slices.Insert(r.Plugins, i, p)
@@ -206,7 +209,7 @@ func openInstalled(name string) (*registry, int, error) {
 	return r, i, nil
 }
 
-func (s *Store) Disable(name string) (Installation, error) {
+func (s *Store) SetEnabled(name string, enabled bool) (Installation, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	r, i, err := openInstalled(name)
@@ -214,7 +217,7 @@ func (s *Store) Disable(name string) (Installation, error) {
 		return Installation{}, err
 	}
 	defer r.dir.Close()
-	r.Plugins[i].Enabled = false
+	r.Plugins[i].Enabled = enabled
 	return r.Plugins[i], r.save()
 }
 

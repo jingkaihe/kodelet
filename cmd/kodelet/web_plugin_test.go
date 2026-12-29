@@ -71,6 +71,8 @@ func TestWebPluginCommand(t *testing.T) {
 			fmt.Fprint(w, plugin)
 		case "GET " + api:
 			fmt.Fprintf(w, `{"plugins":[%s,{"name":"other","apiVersion":1,"enabled":false,"digest":%q}]}`, plugin, digest)
+		case "POST " + api + "/budget/enable":
+			fmt.Fprint(w, plugin)
 		case "POST " + api + "/budget/disable":
 			fmt.Fprint(w, strings.Replace(plugin, "true", "false", 1))
 		case "POST " + api + "/budget/uninstall":
@@ -84,8 +86,9 @@ func TestWebPluginCommand(t *testing.T) {
 		}
 	})
 	for _, args := range [][]string{{"install", dir}, {"install", "--trust=false", dir}} {
-		_, err = run(args...)
+		out, err := run(args...)
 		require.ErrorContains(t, err, "--trust")
+		assert.Contains(t, out, "budget")
 	}
 	_, err = run("disable", "../budget")
 	require.ErrorContains(t, err, "name")
@@ -106,6 +109,9 @@ func TestWebPluginCommand(t *testing.T) {
 	out, err = run("disable", "budget")
 	require.NoError(t, err)
 	assert.Contains(t, out, "Disabled budget")
+	out, err = run("enable", "budget")
+	require.NoError(t, err)
+	assert.Contains(t, out, "Enabled budget")
 	out, err = run("uninstall", "budget")
 	require.NoError(t, err)
 	assert.Contains(t, out, "kept; add --purge")
@@ -115,7 +121,7 @@ func TestWebPluginCommand(t *testing.T) {
 	_, err = run("disable", "denied")
 	require.ErrorContains(t, err, "insufficient permissions")
 	assert.Equal(t, []string{
-		"POST " + api, "GET " + api, "POST " + api + "/budget/disable",
+		"POST " + api, "GET " + api, "POST " + api + "/budget/disable", "POST " + api + "/budget/enable",
 		"POST " + api + "/budget/uninstall", `{"purge":false}`,
 		"POST " + api + "/budget/uninstall", `{"purge":true}`,
 		"POST " + api + "/denied/disable",
@@ -133,7 +139,7 @@ func TestWebPluginCommandService(t *testing.T) {
 	run := webPluginCLI(t, "https://example.test", "admin-token", func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "/api/admin/web-plugins", r.URL.Path)
 		requests = append(requests, r.Method)
-		plugin := fmt.Sprintf(`{"name":"budget","apiVersion":1,"service":{"transport":"stdio","command":"private-command"},"enabled":true,"digest":%q}`, strings.Repeat("a", 64))
+		plugin := fmt.Sprintf(`{"name":"budget","apiVersion":1,"service":{"transport":"stdio","command":"private-command"},"enabled":false,"digest":%q}`, strings.Repeat("a", 64))
 		if r.Method == http.MethodPost {
 			body, err := io.ReadAll(r.Body)
 			require.NoError(t, err)
@@ -146,17 +152,19 @@ func TestWebPluginCommandService(t *testing.T) {
 	})
 	help, err := run("install", "--help")
 	require.NoError(t, err)
-	for _, warning := range []string{"--trust-service", "serve.web_plugin_services.enabled: true", "admin bearer token", "authenticated web mode"} {
+	for _, warning := range []string{"--trust also covers any service", "serve.web_plugin_services.enabled: true", "admin bearer token", "authenticated web mode"} {
 		assert.Contains(t, help, warning)
 	}
-	_, err = run("install", "--trust-service", dir)
-	require.ErrorContains(t, err, "--trust:")
-	_, err = run("install", "--trust", "--trust-service=false", dir)
-	require.ErrorContains(t, err, "--trust-service")
+	assert.NotContains(t, help, "--trust-service")
+	out, err := run("install", "--trust-service", dir)
+	require.ErrorContains(t, err, "--trust")
+	assert.Contains(t, out, "node server.mjs")
 	assert.Empty(t, requests)
-	_, err = run("install", "--trust", "--trust-service", dir)
+	out, err = run("install", "--trust", dir)
 	require.NoError(t, err)
-	out, err := run("list")
+	assert.Contains(t, out, "still disabled")
+	assert.Contains(t, out, "private-command")
+	out, err = run("list")
 	require.NoError(t, err)
 	assert.Contains(t, out, "stdio")
 	assert.NotContains(t, out, "private-command")

@@ -301,10 +301,11 @@ kodelet web-plugin install --trust ./draft-meter
 kodelet web-plugin list
 # Reload a chat and type to see the character count.
 kodelet web-plugin disable draft-meter
+kodelet web-plugin enable draft-meter
 kodelet web-plugin uninstall draft-meter
 ```
 
-Use `--server` to target another daemon. Reinstall the same name to update or re-enable it. Reload after changes: disabling or uninstalling doesn't unload JavaScript in open tabs. If the UI breaks, open `/?safe-mode=1` to skip plugins on that page. Saved chat instructions and permissions still apply.
+Use `--server` to target another daemon. Without `--trust`, `install` only shows what the plugin would run. Reinstall the same name to update it; a disabled plugin stays disabled. Reload after changes: disabling or uninstalling doesn't unload JavaScript in open tabs. If the UI breaks, open `/?safe-mode=1` to skip plugins on that page. Saved chat instructions and permissions still apply.
 
 [Plugin services](web-plugins/README.md#add-a-plugin-service) are off by default. They can run commands **as the daemon OS user** or call an [external HTTP service](web-plugins/README.md#external-http-service). To opt in, add this to the trusted daemon configuration and restart with token or OIDC web authentication:
 
@@ -314,7 +315,7 @@ serve:
     enabled: true
 ```
 
-Install each reviewed service with `--trust --trust-service` and an administrator bearer credential. Safe mode doesn't stop services; disabling or uninstalling the plugin blocks calls but keeps its data. Use `uninstall --purge` to also delete what a local service saved, permanently and for every user.
+Review a plugin's service as well as its JavaScript: `--trust` covers both. Installing one needs an administrator bearer credential. Safe mode doesn't stop services; disabling or uninstalling the plugin blocks calls but keeps its data. Use `uninstall --purge` to also delete what a local service saved, permanently and for every user.
 
 #### Web UI authentication
 
