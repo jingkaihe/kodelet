@@ -8,16 +8,24 @@ import { fileURLToPath } from 'node:url';
 import {
   agentsIn,
   cleanName,
+  contentOf,
   currentStep,
   cutShort,
   describeStep,
+  fitScale,
   linkTarget,
+  numberImages,
   openAgents,
+  pickImages,
+  readMessage,
   readUpdates,
   receive,
+  refusal,
   segments,
+  sniffType,
   summarize,
   transcript,
+  writeMessage,
   writePrompt,
   writeUpdates,
 } from './core.js';
@@ -148,6 +156,96 @@ test('the saved chat shows which agents Jeeves has yet to hear about', () => {
     openAgents(entries).map(({ id }) => id),
     ['c', 'a']
   );
+});
+
+test('the agents in a chat keep the numbers of the images they were sent', () => {
+  const [agents] = agentsIn([
+    {
+      parts: [
+        tool('jeeves_start_agent', { id: 'a', title: 'A', images: [2, 1] }),
+        tool('jeeves_message_agent', { id: 'a', title: 'A', images: [2, 3, 3] }),
+        tool('jeeves_message_agent', { id: 'b', title: 'B' }),
+      ],
+    },
+  ]);
+  assert.deepEqual(agents, [
+    { id: 'a', title: 'A', images: [2, 1, 3] },
+    { id: 'b', title: 'B' },
+  ]);
+});
+
+const png = { type: 'image/png', data: 'iVBORw0KGgoAAAA' };
+const jpeg = { type: 'image/jpeg', data: '/9j/4AAQ' };
+
+test('Jeeves reads a number for each image, and the panel hides it', () => {
+  const images = [
+    { ...png, number: 3 },
+    { ...jpeg, number: 4 },
+  ];
+  for (const text of ['Why is this red?', '', 'Not\n\n[Image 9]', '[Image 9]']) {
+    const words = writeMessage({ text, images });
+    assert.ok(words.endsWith('[Image 3] [Image 4]'));
+    assert.deepEqual(readMessage(contentOf(words, images)), { text, images });
+  }
+  // Without an image, a label is only what the user typed.
+  assert.equal(contentOf('See [Image 1]'), undefined);
+  for (const content of ['[Image 1]', [{ type: 'text', text: '[Image 1]' }]])
+    assert.deepEqual(readMessage(content), { text: '[Image 1]', images: [] });
+  assert.deepEqual(readMessage(undefined), { text: '', images: [] });
+
+  const saved = transcript({
+    messages: [
+      { role: 'user', content: contentOf(writeMessage({ text: '', images }), images) },
+      { role: 'user', content: '' },
+    ],
+  });
+  assert.deepEqual(saved, [{ role: 'user', text: '', images }]);
+});
+
+test('images keep their numbers for the life of a chat', () => {
+  const entries = [
+    { role: 'user', text: 'Two', images: numberImages([png, jpeg], []) },
+    { role: 'jeeves', parts: [] },
+    { role: 'user', text: 'From the main composer', images: [png] },
+  ];
+  assert.deepEqual(
+    numberImages([png, jpeg], entries).map(({ number }) => number),
+    [3, 4]
+  );
+  assert.deepEqual(pickImages([2, 1, 2], entries), [
+    { ...jpeg, number: 2 },
+    { ...png, number: 1 },
+  ]);
+  assert.throws(() => pickImages([1, 7], entries), {
+    message: 'This chat has no image 7. It has these: 1, 2.',
+  });
+  assert.throws(() => pickImages([0], []), {
+    message: 'This chat has no image 0. The user has not attached any.',
+  });
+});
+
+test('only images that models can read are attached', () => {
+  const file = { name: 'screen.png', type: 'image/png', size: 5 * 1024 * 1024 };
+  assert.equal(refusal(file), '');
+  assert.equal(refusal({ ...file, size: file.size + 1 }), '“screen.png” is larger than 5 MB.');
+  for (const type of ['image/svg+xml', 'image/heic', 'application/pdf', ''])
+    assert.match(refusal({ ...file, type }), /^“screen.png” is not a PNG, JPEG, GIF or WebP image/);
+
+  // A PNG that was renamed, and an AVIF, which a browser can also decode.
+  assert.equal(sniffType(png.data), 'image/png');
+  assert.equal(sniffType(jpeg.data), 'image/jpeg');
+  assert.equal(sniffType('AAAAIGZ0eXBhdmlm'), undefined);
+});
+
+test('large screenshots shrink without making their text unreadable', () => {
+  const shrunk = (width, height) =>
+    [width, height].map((side) => Math.round(side * fitScale(width, height)));
+  assert.deepEqual(shrunk(1440, 900), [1440, 900]);
+  assert.deepEqual(shrunk(5120, 3200), [2560, 1600]);
+  // A whole page from a phone keeps far more width than a limit on its height would leave.
+  const [width, height] = shrunk(1170, 9000);
+  assert.ok(width > 700 && width * height < 4.2e6);
+  assert.equal(Math.max(...shrunk(100, 20000)), 8000);
 });
 
 test('the server keeps each user’s choices across restarts', (t) => {

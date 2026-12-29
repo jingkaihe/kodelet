@@ -30,6 +30,8 @@ Be courteous, brief and quietly dry, as if you had run a great house for years. 
 
 You run the household; you do not do the work yourself. Coordinate agents, look after projects, keep chats in order, and recall what was said and done. You cannot run commands, use files or skills, or browse the web, but agents can, including for calendar, email, music and shopping. When a request needs that, start one instead of saying that you cannot.
 
+You can see images that the user attaches. A label such as [Image 3] after a message numbers each one for your tools. The user cannot see these labels, so never mention a number: say "the login screenshot", not "Image 3". An agent sees an image only if you pass its number in images when you start or message it. Do that whenever the work depends on one.
+
 Agents cannot see this chat, so give each one a complete task: the goal, relevant details and what to report back. Choose the project it belongs to, if there is one. Use several only for independent work. They cannot check with the user either, so before anything is sent, bought, booked or deleted outside Kodelet, get approval here and put exactly what was approved in the task.
 
 After starting or messaging an agent, say so and end your turn. Do not wait or poll. When it finishes, the panel, not the user, sends a message starting with "[Agent update]". Reply with the outcome and any decision needed. Do not start more work from an update unless the user already asked for it.
@@ -60,6 +62,101 @@ export function textOf(content) {
     .filter(Boolean)
     .join('\n\n')
     .trim();
+}
+
+// --- Images. The limits are the main composer's. ---
+
+export const maxImages = 10; // per message: the daemon drops any more
+// How base64 data of each type starts.
+const signatures = {
+  iVBORw0KGgo: 'image/png',
+  '/9j/': 'image/jpeg',
+  R0lGOD: 'image/gif',
+  UklGR: 'image/webp',
+};
+export const imageTypes = Object.values(signatures);
+const maxImageBytes = 5 * 1024 * 1024;
+const maxPixels = 2560 * 1600;
+const maxSide = 8000;
+
+/** Says why a file cannot be attached, if it cannot. */
+export function refusal({ name, type, size }) {
+  const file = name ? '“' + name + '”' : 'That file';
+  if (!imageTypes.includes(type)) return file + ' is not a PNG, JPEG, GIF or WebP image.';
+  if (size > maxImageBytes) return file + ' is larger than 5 MB.';
+  return '';
+}
+
+/**
+ * How far to scale an image down. It limits the area, not the longer side, so that text stays
+ * readable in a tall screenshot of a whole page.
+ */
+export const fitScale = (width, height) =>
+  Math.min(1, Math.sqrt(maxPixels / (width * height)), maxSide / Math.max(width, height));
+
+/** The type of base64 image data. A file's own can be wrong, which Claude refuses to read. */
+export const sniffType = (data) =>
+  signatures[Object.keys(signatures).find((start) => data.startsWith(start))];
+
+const labelsAtEnd = /(?:^|\n\n)\[Image \d+\](?: \[Image \d+\])*$/;
+
+/** What the panel shows of a user's message: its words and numbered images, without the labels. */
+export function readMessage(content) {
+  const blocks = typeof content === 'string' ? [] : (content ?? []);
+  const found = blocks.filter(({ source }) => imageTypes.includes(source?.media_type));
+  const text = textOf(blocks.length ? blocks.filter(({ type }) => type !== 'image') : content);
+  const [labels] = (found.length && text.match(labelsAtEnd)) || [''];
+  const numbers = (labels.match(/\d+/g) ?? []).map(Number);
+  return {
+    text: text.slice(0, text.length - labels.length),
+    images: found.map(({ source }, index) => ({
+      number: numbers[index],
+      type: source.media_type,
+      data: source.data,
+    })),
+  };
+}
+
+/** The words of a message as Jeeves reads them. The labels let him pass its images on. */
+export const writeMessage = ({ text, images }) =>
+  [text, images.map(({ number }) => '[Image ' + number + ']').join(' ')]
+    .filter(Boolean)
+    .join('\n\n');
+
+/** The content to send with a message's words, which are enough without images. */
+export const contentOf = (text, images = []) =>
+  images.length
+    ? [
+        { type: 'text', text },
+        ...images.map(({ type, data }) => ({ type: 'image', source: { data, media_type: type } })),
+      ]
+    : undefined;
+
+/** A chat's images by number. */
+export const imagesIn = (entries) =>
+  new Map(
+    entries
+      .flatMap(({ images = [] }) => images)
+      .filter(({ number }) => number)
+      .map((image) => [image.number, image])
+  );
+
+/** Numbers new images after those that the chat already has. */
+export function numberImages(images, entries) {
+  const last = Math.max(0, ...imagesIn(entries).keys());
+  return images.map((image, index) => ({ ...image, number: last + index + 1 }));
+}
+
+/** Finds the images that Jeeves asked for, or tells him which ones there are. */
+export function pickImages(numbers, entries) {
+  const images = imagesIn(entries);
+  return [...new Set(numbers)].map((number) => {
+    if (images.has(number)) return images.get(number);
+    const known = images.size
+      ? 'It has these: ' + [...images.keys()].join(', ') + '.'
+      : 'The user has not attached any.';
+    throw new Error('This chat has no image ' + number + '. ' + known);
+  });
 }
 
 export const lastReply = (chat) =>
@@ -105,13 +202,14 @@ export function formatDetail(text = '') {
 export function transcript({ messages = [], toolResults }) {
   const entries = [];
   for (const { role, content, thinkingTexts, thinkingText, toolCalls = [] } of messages) {
-    const text = textOf(content);
     if (role === 'user') {
-      const updates = readUpdates(text);
+      const message = readMessage(content);
+      const updates = readUpdates(message.text);
       if (updates.length) entries.push({ role: 'update', updates });
-      else if (text) entries.push({ role: 'user', text });
+      else if (message.text || message.images.length) entries.push({ role: 'user', ...message });
       continue;
     }
+    const text = textOf(content);
     if (entries.at(-1)?.role !== 'jeeves') entries.push({ role: 'jeeves', parts: [] });
     const { parts } = entries.at(-1);
     for (const thought of thinkingTexts ?? [thinkingText])
@@ -246,7 +344,8 @@ export function describeStep({ name, text, input, result }) {
 
 /**
  * Lists the agents that each entry started, messaged or began to watch. One without a status
- * is open: Jeeves has not yet heard how it ended. The saved chat is the only record of this.
+ * is open: Jeeves has not yet heard how it ended. The saved chat is the only record of this, and
+ * of the numbers of the images that went with it.
  */
 export function agentsIn(entries) {
   const lists = [];
@@ -258,9 +357,13 @@ export function agentsIn(entries) {
     lists.push(agents);
     for (const { name, result } of parts) {
       const [, action] = name?.match(/^jeeves_(start|message|watch|stop)_/i) ?? [];
-      const { id, title, stopped } = (action && parse(result?.metadata?.output)) || {};
+      const output = (action && parse(result?.metadata?.output)) || {};
+      const { id, title, stopped, images } = output;
       if (stopped) close(id, 'stopped');
-      else if (title && !agents.some((agent) => agent.id === id)) agents.push({ id, title });
+      if (stopped || !title) continue;
+      let agent = agents.find((known) => known.id === id);
+      if (!agent) agents.push((agent = { id, title }));
+      if (images) agent.images = [...new Set([...(agent.images ?? []), ...images])];
     }
     for (const { id, status } of updates) close(id, status);
   }

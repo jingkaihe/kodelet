@@ -5,10 +5,12 @@ import {
   decode,
   describeStep,
   formatDetail,
+  imagesIn,
   linkTarget,
   segments,
   summarize,
 } from './core.js';
+import { createImages } from './images.jsx';
 
 /**
  * Draws messages with the main transcript's own classes, so that type, code, tables and tool
@@ -19,6 +21,7 @@ export function createTranscript(React, look, openChat) {
     back: 'M19 12H5m6-6-6 6 6 6',
     check: 'M5 12.5 10 17 19 7.5',
     chevron: 'm9 6 6 6-6 6',
+    clip: 'm21.4 11.1-9.2 9.2a6 6 0 0 1-8.5-8.5l8.6-8.6A4 4 0 1 1 18 8.8l-8.6 8.6a2 2 0 0 1-2.8-2.8l8.5-8.5',
     clock: 'M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z',
     close: 'M6 6l12 12M18 6 6 18',
     copy: 'M9 9h10v11H9ZM5 15V4h10',
@@ -42,6 +45,8 @@ export function createTranscript(React, look, openChat) {
       <path d={icons[name]} />
     </svg>
   );
+  const { AddImages, Attached, Pictures } = createImages(React, Icon);
+
   /** Turns while something works, then closes around the outcome. */
   const Ring = ({ working, children }) => (
     <span className={'jeeves-ring' + (working ? ' is-turning' : '')}>
@@ -283,11 +288,21 @@ export function createTranscript(React, look, openChat) {
     </ChatLink>
   );
 
-  function Entry({ entry, agents, asking }) {
+  /** Shows which images went to the agent above. */
+  const Sent = ({ images }) =>
+    images.length > 0 && (
+      <div className="jeeves-sent">
+        <small>{images.length === 1 ? 'Sent this image' : 'Sent these images'}</small>
+        <Pictures images={images} />
+      </div>
+    );
+
+  function Entry({ entry, agents, images, asking }) {
     if (entry.role === 'user')
       return (
         <div className={'jeeves-turn is-own' + (entry.pending ? ' is-pending' : '')}>
-          <Bubble own text={entry.text} />
+          <Pictures images={entry.images} />
+          {entry.text && <Bubble own text={entry.text} />}
         </div>
       );
     if (entry.role === 'update')
@@ -314,8 +329,11 @@ export function createTranscript(React, look, openChat) {
               <Bubble key={index} text={segment.text} />
             )
           )}
-          {agents.map((agent) => (
-            <AgentCard key={agent.id} {...agent} />
+          {agents.map(({ images: numbers = [], ...agent }) => (
+            <React.Fragment key={agent.id}>
+              <AgentCard {...agent} />
+              <Sent images={numbers.map((number) => images.get(number)).filter(Boolean)} />
+            </React.Fragment>
           ))}
           {entry.live && !last?.work && !last?.open && (
             <output
@@ -334,10 +352,11 @@ export function createTranscript(React, look, openChat) {
 
   function Transcript({ entries, asking }) {
     const agents = agentsIn(entries);
+    const images = imagesIn(entries);
     return entries.map((entry, index) => (
-      <Entry key={index} entry={entry} agents={agents[index]} asking={asking} />
+      <Entry key={index} entry={entry} agents={agents[index]} images={images} asking={asking} />
     ));
   }
 
-  return { Icon, Portrait, Transcript };
+  return { AddImages, Attached, Icon, Portrait, Transcript };
 }

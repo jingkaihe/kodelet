@@ -105,6 +105,8 @@ kodelet web-plugin install --trust --trust-service ./docs/web-plugins/jeeves/dis
 
 Reload and press `Cmd+J` (`Ctrl+J` elsewhere). The runner must allow extensions. Click the portrait to change the name or choose one of eight avatars. Its [service](jeeves/server.js) saves them per identity in `web-plugins/data/jeeves/kv.sqlite` under the daemon base directory, so they apply on every device.
 
+Paste, drop or choose up to 10 PNG, JPEG, GIF or WebP images per message, each 5 MB or smaller. This also works over plain HTTP. The browser shrinks large ones before sending them. Jeeves can pass them to the agents it starts or messages, and the panel shows which ones it sent.
+
 Jeeves asks before deleting anything or stopping a chat it didn't start. Agents keep running if you close the browser; it reports back when you reopen the chat that started them. Continue its chats in the panel, since they [need its live tools](#use-the-browser-sdk-in-a-plugin). It wraps `conversation.tabs` and uses some host methods and CSS classes outside the v1 contract.
 
 ## Theme options

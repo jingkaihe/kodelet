@@ -2,24 +2,32 @@ import { avatars } from './avatars.js';
 import {
   cleanName,
   clip,
+  contentOf,
   cutShort,
   lastReply,
+  maxImages,
   maxName,
   metadataOf,
+  numberImages,
   openAgents,
+  pickImages,
+  readMessage,
   readOnlyTools,
   readUpdates,
   receive,
   textOf,
   titleOf,
   transcript,
+  writeMessage,
   writePrompt,
   writeUpdates,
 } from './core.js';
+import { pastedImages, prepareImage } from './images.jsx';
 import css from './jeeves.css';
 import { createTranscript } from './transcript.jsx';
 
 const maxAgents = 8;
+const tooMany = 'A message can have up to ' + maxImages + ' images.';
 const isMac = /Mac|iPhone|iPad/.test(navigator.userAgent);
 const shortcut = isMac ? '⌘J' : 'Ctrl+J';
 
@@ -33,7 +41,11 @@ const newChat = (id = null) => ({
   watched: new Set(), // IDs of running agents
   telling: Promise.resolve(),
   session: null, // resolves to the turn's session, when this tab runs it
+  sending: false, // whether that session can still take a message
   draft: '',
+  images: [], // attached to the draft
+  attaching: null, // resolves when files have become images
+  refused: '', // why some did not
   error: '',
   loading: null, // resolves when the saved chat has been read
   running: false,
@@ -49,7 +61,7 @@ export default function activate({ React, replace, client, defineExtension, z, s
   let page = null; // the tab strip's latest data and actions
   let current = newChat();
   const chats = new Map();
-  const ui = { open: false, view: 'chat', confirm: null };
+  const ui = { open: false, view: 'chat', confirm: null, dragging: false };
 
   let version = 0;
   let frame = 0;
@@ -142,7 +154,7 @@ export default function activate({ React, replace, client, defineExtension, z, s
     try {
       const saved = await api.getConversation(chat.id);
       // One that came too late for its turn waits on the daemon for the next.
-      const steered = (saved.pendingSteer ?? []).map(({ content }) => textOf(content));
+      const steered = (saved.pendingSteer ?? []).map(({ content }) => readMessage(content));
       Object.assign(chat, { entries: transcript(saved), live: [], steered });
       if (saved.isRunning) {
         // Another tab owns this turn, or a reload interrupted it.
@@ -173,8 +185,9 @@ export default function activate({ React, replace, client, defineExtension, z, s
   }
 
   async function takeTurn(chat, message) {
-    const updates = readUpdates(message);
-    const first = updates.length ? { role: 'update', updates } : { role: 'user', text: message };
+    const text = writeMessage(message);
+    const updates = readUpdates(text);
+    const first = updates.length ? { role: 'update', updates } : { role: 'user', ...message };
     const abort = new AbortController();
     const { signal } = abort;
     Object.assign(chat, { running: true, error: '', abort, live: [first, newReply()] });
@@ -187,6 +200,9 @@ export default function activate({ React, replace, client, defineExtension, z, s
         'jeeves.role': 'butler',
         'composer.placeholder': 'Press ' + shortcut + ' to continue this chat in its own panel',
       };
+      // Kodelet names a chat after its first block, which for Claude is an image if there is one.
+      if (message.images.length)
+        metadata['jeeves.title'] = titleOf({ summary: message.text || 'Image' });
       chat.session = client.createSession(
         chat.id
           ? { resume: chat.id, extensions, signal }
@@ -196,13 +212,17 @@ export default function activate({ React, replace, client, defineExtension, z, s
       chat.id = session.id;
       chats.set(chat.id, chat);
       remember();
-      await session.send(message, {
+      chat.sending = true;
+      await session.send(text, {
+        content: contentOf(text, message.images),
         signal,
         onEvent(event) {
           const reply = chat.live.at(-1);
-          if (event.kind === 'user-message' && textOf(event.content) === chat.steered[0]) {
+          const [next] = chat.steered;
+          const heard = next && event.kind === 'user-message' && readMessage(event.content);
+          if (heard && writeMessage(heard) === writeMessage(next)) {
             reply.live = false;
-            chat.live.push({ role: 'user', text: chat.steered.shift() }, newReply());
+            chat.live.push({ role: 'user', ...chat.steered.shift() }, newReply());
           } else if (!receive(reply.parts, event)) return;
           changedSoon();
         },
@@ -210,41 +230,85 @@ export default function activate({ React, replace, client, defineExtension, z, s
     } catch (error) {
       if (error.name !== 'AbortError') chat.error = error.message;
     }
+    chat.sending = false;
+    chat.live.at(-1).live = false; // Reading the chat back takes longer with images.
     await session?.close().catch(() => {});
     const unread = !ui.open || chat !== current;
     Object.assign(chat, { running: false, abort: null, session: null, unread });
     if (chat.id) await load(chat);
     if (!chat.id) chat.live = [];
     // Return a message that was never saved, so that the user can try again.
-    const saved = chat.entries.some(({ text }) => text === message);
+    const saved = chat.entries.some(
+      (entry) => entry.role === 'user' && writeMessage(entry) === text
+    );
     if (chat.error && !saved && !updates.length) putBack(chat, message);
     changed();
   }
 
   /** Returns an unsent message to the box, above anything typed since. */
-  function putBack(chat, text) {
+  function putBack(chat, { text, images }) {
     chat.draft = [text, chat.draft].filter(Boolean).join('\n\n');
+    chat.images = [...images, ...chat.images];
+  }
+
+  /** Attaches files to the draft in order, and says why any were left out. */
+  function attach(chat, files) {
+    if (!files.length) return;
+    if (!chat.attaching) chat.refused = '';
+    const attaching = Promise.resolve(chat.attaching).then(async () => {
+      const problems = new Set(chat.refused ? [chat.refused] : []);
+      for (const file of files) {
+        try {
+          if (chat.images.length >= maxImages) throw new Error(tooMany);
+          const image = await prepareImage(file);
+          chat.images = [...chat.images, image];
+        } catch (error) {
+          problems.add(error.message);
+        }
+      }
+      chat.refused = [...problems].join(' ');
+      if (chat.attaching === attaching) chat.attaching = null;
+      changed();
+    });
+    chat.attaching = attaching;
+    changed();
   }
 
   /** Another tab's turn cannot take a message: it might end first, and lose it. */
   const canSend = (chat) => !chat.running || chat.session;
 
-  function submit(chat) {
+  function submit(chat, isFresh = false) {
     const text = chat.draft.trim();
-    if (!text || !canSend(chat)) return;
-    if (chat.loading) return void chat.loading.then(() => submit(chat));
-    chat.draft = '';
-    if (!chat.running) return void send(chat, text);
-    chat.steered.push(text);
+    const { images, attaching } = chat;
+    if (!(text || images.length || attaching) || !canSend(chat)) return;
+    if (attaching) return void attaching.then(() => chat.refused || submit(chat));
+    // Another device may have added images, and each needs a number of its own.
+    const isStale = images.length && chat.id && !chat.running && !isFresh;
+    const loading = chat.loading ?? (isStale ? load(chat) : null);
+    if (loading) return void loading.then(() => submit(chat, true));
+    chat.refused = images.length > maxImages ? tooMany : '';
+    if (chat.refused) return changed();
+    const known = [...chat.entries, ...chat.live, ...chat.steered];
+    const message = { text, images: numberImages(images, known) };
+    Object.assign(chat, { draft: '', images: [] });
+    if (!chat.running) return void send(chat, message);
+    chat.steered.push(message);
     changed();
-    const steered = chat.session.then((session) => session.steer(text));
+    const steered = chat.session.then((session) => {
+      // session.steer() has this check, but takes only text.
+      if (!chat.sending) throw new Error('The turn has ended.');
+      const words = writeMessage(message);
+      return api.steerConversation(session.id, words, contentOf(words, message.images));
+    });
     steered.catch(async () => {
       // The turn ended first, so send this as the next one unless the user adds to it.
-      chat.steered = chat.steered.filter((item) => item !== text);
-      putBack(chat, text);
+      chat.steered = chat.steered.filter((item) => item !== message);
+      putBack(chat, message);
       changed();
+      const { draft, images: waiting } = chat;
       await chat.turn;
-      if (chat.draft === text) submit(chat);
+      const isAlone = draft === text && waiting.length === message.images.length;
+      if (isAlone && chat.draft === draft && chat.images === waiting) submit(chat);
     });
   }
 
@@ -325,17 +389,28 @@ export default function activate({ React, replace, client, defineExtension, z, s
     const open = new Set(openAgents(chat.entries).map(({ id }) => id));
     const updates = [...chat.updates.values()].filter(({ id }) => open.has(id));
     chat.updates.clear();
-    if (updates.length) await send(chat, writeUpdates(updates));
+    if (updates.length) await send(chat, { text: writeUpdates(updates), images: [] });
   }
 
   /** Sends a message and resolves once the daemon accepts it, without waiting for the reply. */
-  const begin = (session, message) =>
+  const begin = (session, message, images) =>
     new Promise((resolve, reject) => {
       session
-        .send(message, { onEvent: resolve })
+        .send(message, { content: contentOf(message, images), onEvent: resolve })
         .then(resolve, reject)
         .finally(() => session.close());
     });
+
+  /** Finds images in this chat by number, for an agent. */
+  async function findImages(chat, numbers = []) {
+    try {
+      return pickImages(numbers, [...chat.entries, ...chat.live]);
+    } catch {
+      // The user may have attached one on another device since this one last read the chat.
+      const saved = transcript(await api.getConversation(chat.id));
+      return pickImages(numbers, [...saved, ...chat.live]);
+    }
+  }
 
   // --- What Jeeves can do on this page ---
 
@@ -397,6 +472,11 @@ export default function activate({ React, replace, client, defineExtension, z, s
   const chatIds = z.array(chatId).min(1).max(25);
   const projectId = z.string().min(1).describe('The exact project ID');
   const projectName = z.string().min(1).max(80);
+  const imageNumbers = z
+    .array(z.number().int())
+    .max(maxImages)
+    .optional()
+    .describe('Images from this chat to send too, by number: [3] sends [Image 3]');
   const projectSettings = {
     folder: optional.describe('An existing absolute path on the runner'),
     runner_id: optional,
@@ -527,36 +607,42 @@ export default function activate({ React, replace, client, defineExtension, z, s
       'Start an agent in its own chat. Its result arrives later as an [Agent update]. Choose a project, or a folder, or neither for the default workspace.',
       {
         title: z.string().min(1).max(80).describe('A short name for the work'),
-        task: z.string().min(1).describe('Complete instructions; the agent sees nothing else'),
+        task: z
+          .string()
+          .min(1)
+          .describe('Complete instructions; the agent sees only this and the images'),
+        images: imageNumbers,
         project_id: optional,
         folder: optional.describe('An absolute path on the runner'),
         runner_id: optional.describe('Only without a project'),
       },
-      async ({ title, task, project_id: projectId, folder: cwd, runner_id: runnerId }) => {
+      async ({ title, task, images, project_id: projectId, folder: cwd, runner_id: runnerId }) => {
+        const pictures = await findImages(chat, images);
         const running = [...chats.values()].flatMap(({ watched }) => [...watched]);
         if (running.length >= maxAgents)
           throw new Error(maxAgents + ' agents are already running. Wait for one to finish.');
         const metadata = { 'jeeves.title': title.replace(/\s+/g, ' '), 'jeeves.chat': chat.id };
         const runner = projectId ? undefined : runnerId; // The project has its own.
         const session = await client.createSession({ projectId, cwd, runner, metadata });
-        await begin(session, task);
+        await begin(session, task, pictures);
         void watch(chat, { id: session.id, title });
-        return { id: session.id, title, status: 'running' };
+        return { id: session.id, title, status: 'running', images };
       }
     );
 
     tool(
       'message_agent',
       'Send a message to another chat, whether it is working or idle. The outcome arrives later as an [Agent update].',
-      { id: chatId, message: z.string().min(1) },
-      async ({ id, message }) => {
+      { id: chatId, message: z.string().min(1), images: imageNumbers },
+      async ({ id, message, images }) => {
+        const pictures = await findImages(chat, images);
         const saved = await getOther(id);
         if (metadataOf(saved)['jeeves.role']) throw new Error('That is with you, not an agent.');
-        if (saved.isRunning) await api.steerConversation(id, message);
-        else await begin(await client.createSession({ resume: id }), message);
+        if (saved.isRunning) await api.steerConversation(id, message, contentOf(message, pictures));
+        else await begin(await client.createSession({ resume: id }), message, pictures);
         const title = titleOf(saved);
         void watch(chat, { id, title });
-        return { id, title, status: 'running' };
+        return { id, title, status: 'running', images };
       }
     );
 
@@ -690,11 +776,15 @@ export default function activate({ React, replace, client, defineExtension, z, s
     else changed();
   }
 
-  const { Icon, Portrait, Transcript } = createTranscript(React, look, (id) => {
-    page.actions.select(id);
-    // The panel covers the chat on a small screen.
-    if (window.matchMedia('(max-width: 767px)').matches) toggle(false);
-  });
+  const { AddImages, Attached, Icon, Portrait, Transcript } = createTranscript(
+    React,
+    look,
+    (id) => {
+      page.actions.select(id);
+      // The panel covers the chat on a small screen.
+      if (window.matchMedia('(max-width: 767px)').matches) toggle(false);
+    }
+  );
 
   const IconButton = ({ label, icon, className = '', ...props }) => (
     <button
@@ -755,7 +845,7 @@ export default function activate({ React, replace, client, defineExtension, z, s
     const scroller = useRef(null);
     const pinned = useRef(true);
     const { draft, error, loading, running } = chat;
-    const waiting = chat.steered.map((text) => ({ role: 'user', text, pending: true }));
+    const waiting = chat.steered.map((message) => ({ role: 'user', ...message, pending: true }));
     const entries = [...chat.entries, ...chat.live, ...waiting];
     const idle = !running && !loading && !error;
     useEffect(() => {
@@ -773,6 +863,15 @@ export default function activate({ React, replace, client, defineExtension, z, s
     });
     function edit(text) {
       chat.draft = text;
+      changed();
+    }
+    function add(files) {
+      attach(chat, files);
+      input.current.focus();
+    }
+    function remove(image) {
+      Object.assign(chat, { images: chat.images.filter((item) => item !== image), refused: '' });
+      input.current.focus();
       changed();
     }
     function post(event) {
@@ -811,7 +910,12 @@ export default function activate({ React, replace, client, defineExtension, z, s
         </div>
         {ui.confirm?.chat === chat && <Confirm key={ui.confirm.question} {...ui.confirm} />}
         {/* The main composer's classes, so that the two match. */}
-        <form className="jeeves-composer composer-surface" onSubmit={post}>
+        <form
+          className={'jeeves-composer composer-surface' + (ui.dragging ? ' is-drag-active' : '')}
+          onSubmit={post}
+        >
+          <Attached images={chat.images} refused={chat.refused} remove={remove} />
+          <AddImages add={add} />
           <textarea
             ref={input}
             className="composer-editor"
@@ -820,6 +924,12 @@ export default function activate({ React, replace, client, defineExtension, z, s
             aria-label={'Message ' + look.name}
             placeholder={running ? 'Add something...' : 'Ask ' + look.name + '...'}
             onChange={(event) => edit(event.target.value)}
+            onPaste={(event) => {
+              const files = pastedImages(event);
+              if (!files.length) return;
+              event.preventDefault();
+              add(files);
+            }}
             onKeyDown={(event) => {
               if (event.key === 'Enter' && event.shiftKey && !event.nativeEvent.isComposing)
                 post(event);
@@ -841,7 +951,7 @@ export default function activate({ React, replace, client, defineExtension, z, s
             className="composer-action-icon-button composer-action-icon-button-submit"
             aria-label={'Send to ' + look.name}
             title={'Send to ' + look.name + ' (Shift+Enter)'}
-            disabled={!draft.trim() || !canSend(chat)}
+            disabled={!(draft.trim() || chat.images.length) || !canSend(chat)}
           >
             <Icon name="send" />
           </button>
@@ -938,6 +1048,31 @@ export default function activate({ React, replace, client, defineExtension, z, s
 
   const titles = { history: 'Earlier chats', look: 'Name and avatar' };
 
+  /** Takes files dropped anywhere on a chat, so that a near miss does not leave the page. */
+  function dropTarget(chat) {
+    function drag(dragging) {
+      if (ui.dragging === dragging) return;
+      ui.dragging = dragging;
+      changed();
+    }
+    const withFiles = (act) => (event) => {
+      if (!event.dataTransfer.types.includes('Files')) return;
+      event.preventDefault();
+      act(event);
+    };
+    return {
+      onDragOver: withFiles(() => drag(true)),
+      onDragLeave({ currentTarget, relatedTarget }) {
+        if (!currentTarget.contains(relatedTarget)) drag(false);
+      },
+      onDrop: withFiles(({ currentTarget, dataTransfer }) => {
+        drag(false);
+        attach(chat, [...dataTransfer.files]);
+        currentTarget.querySelector('textarea').focus();
+      }),
+    };
+  }
+
   function Panel() {
     const title = titles[ui.view];
     const working = current.watched.size;
@@ -950,6 +1085,7 @@ export default function activate({ React, replace, client, defineExtension, z, s
       <section
         className="jeeves-panel"
         aria-label={look.name}
+        {...(title ? {} : dropTarget(current))}
         onKeyDown={(event) => {
           if (event.key !== 'Escape' || event.nativeEvent.isComposing) return;
           event.stopPropagation();
