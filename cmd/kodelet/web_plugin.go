@@ -27,13 +27,11 @@ func newWebPluginCommand() *cobra.Command {
 	install := &cobra.Command{
 		Use:   "install --trust <dir | owner/repo[@ref]>",
 		Short: "Install or update trusted Web UI plugins for all users",
-		Long: `Upload plugin.json (for example, {"name":"budget","apiVersion":1}) and index.js (up to 4 MiB) from a local directory. Requires admin access. The server never builds or runs index.js.
+		Long: `Upload plugin.json (for example, {"name":"budget","apiVersion":1}) and index.js (up to 4 MiB) from a local directory, or every plugin in a GitHub repository's web-plugins/<name>/ directories. Requires admin access. The server never builds or runs index.js.
 
-If plugin.json has "build":{"index":"main.jsx"}, this bundles that source file on this machine first. Add "server" to build a service's server.mjs. Building needs Bun, or Node.js with npm. Packages must be listed in package-lock.json, and their install scripts don't run.
+If plugin.json has "build":{"index":"main.jsx"}, this first bundles that source file on this machine, using Bun or Node.js. Add "server" to build a service's server.mjs.
 
-If there is no such directory, owner/repo names a GitHub repository, and every plugin in its web-plugins/<name>/ directories is installed. This clones it with the GitHub CLI (gh). @ref selects a branch or tag.
-
-Review the plugin before passing --trust; without it, this only shows what would be installed. The bundle runs unsandboxed on every user's page and can read data and act with that user's signed-in privileges, including an admin's. Installing the same name replaces it, and a disabled plugin stays disabled. Replacing a plugin from another repository, or from a directory, needs --force.
+Review the plugin before passing --trust; without it, this only shows what would be installed. The bundle runs unsandboxed on every user's page and can read data and act with that user's signed-in privileges, including an admin's. Installing the same name replaces it, and a disabled plugin stays disabled. Replacing one that came from somewhere else needs --force.
 
 --trust also covers any service in plugin.json. A stdio command runs unsandboxed as the daemon user. An exact server.mjs argument uploads that self-contained script (up to 4 MiB). HTTP service endpoints and tokens are configured only on the daemon.
 Service installs require an admin bearer token, authenticated web mode and serve.web_plugin_services.enabled: true on the daemon.`,
@@ -88,17 +86,16 @@ func runWebPluginCommand(cmd *cobra.Command, args []string) error {
 	defer cancel()
 	out := cmd.OutOrStdout()
 	switch cmd.Name() {
-	case "enable":
-		if err := client.SetWebPluginEnabled(ctx, args[0], true); err != nil {
-			return errors.Wrap(err, "could not enable web plugin")
+	case "enable", "disable":
+		enable := cmd.Name() == "enable"
+		if err := client.SetWebPluginEnabled(ctx, args[0], enable); err != nil {
+			return errors.Wrapf(err, "could not %s web plugin", cmd.Name())
 		}
-		_, err = fmt.Fprintf(out, "Enabled %s. Reload the Web UI to use it.\n", args[0])
-		return err
-	case "disable":
-		if err := client.SetWebPluginEnabled(ctx, args[0], false); err != nil {
-			return errors.Wrap(err, "could not disable web plugin")
+		done := "Disabled %s. Reload any open pages to stop running it.\n"
+		if enable {
+			done = "Enabled %s. Reload the Web UI to use it.\n"
 		}
-		_, err = fmt.Fprintf(out, "Disabled %s. Reload any open pages to stop running it.\n", args[0])
+		_, err = fmt.Fprintf(out, done, args[0])
 		return err
 	case "uninstall":
 		purge, _ := cmd.Flags().GetBool("purge")
@@ -148,11 +145,7 @@ func printWebPlugins(out io.Writer, plugins []webplugins.Installation) error {
 		if p.Service != nil {
 			service = p.Service.Transport
 		}
-		source := "folder"
-		if p.Source != nil {
-			source = p.Source.String()
-		}
-		fmt.Fprintf(output, "%s\t%d\t%s\t%s\t%s\t%s\n", p.Name, p.APIVersion, status, service, source, p.Digest)
+		fmt.Fprintf(output, "%s\t%d\t%s\t%s\t%s\t%s\n", p.Name, p.APIVersion, status, service, p.Source, p.Digest)
 	}
 	return output.Flush()
 }

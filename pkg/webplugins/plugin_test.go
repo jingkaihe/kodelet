@@ -135,7 +135,7 @@ func TestWebPluginReadServiceDirectory(t *testing.T) {
 	upload.Approve()
 	assert.NoError(t, upload.validate())
 	assert.Equal(t, content, upload.Server)
-	assert.Equal(t, "runs on the server as the Kodelet user: node --no-warnings server.mjs", upload.Manifest.ServiceSummary())
+	assert.Equal(t, `runs "node --no-warnings server.mjs" on the server as the Kodelet user`, upload.Manifest.ServiceSummary())
 	require.NoError(t, os.Rename(script, script+".real"))
 	require.NoError(t, os.Symlink(script+".real", script))
 	_, err = ReadDirectory(dir)
@@ -143,7 +143,7 @@ func TestWebPluginReadServiceDirectory(t *testing.T) {
 
 	// Never open the script for a daemon-provided command or HTTP endpoint.
 	for service, summary := range map[string]string{
-		`{"transport":"stdio","command":"helper","args":["--file=server.mjs","$HOME","a b\u001b[2K"]}`: `helper --file=server.mjs "$HOME" "a b\x1b[2K"`,
+		`{"transport":"stdio","command":"helper","args":["--file=server.mjs","$HOME","a b\u001b[2K"]}`: `"helper --file=server.mjs $HOME a b\x1b[2K"`,
 		`{"transport":"http"}`: "HTTP service configured on the server",
 	} {
 		writeManifest(service)

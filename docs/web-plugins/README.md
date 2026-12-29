@@ -25,18 +25,18 @@ Name your source files in `plugin.json`, and Kodelet bundles them into `index.js
 }
 ```
 
-Paths are relative to the plugin's folder. Leave out `server` unless the service uses `server.mjs`. Building needs [Bun](https://bun.sh), or Node.js with npm; Kodelet uses Bun if it finds both, and runs the same esbuild version with either.
+Leave out `server` unless the service uses `server.mjs`. Building needs [Bun](https://bun.sh), or Node.js with npm. Both run the same esbuild version.
 
 - **JSX and TypeScript** work without settings; Kodelet ignores `tsconfig.json`. JSX uses the `React` passed to `activate`, so keep that name in scope.
 - **Assets:** CSS is imported as text, and AVIF, GIF, JPEG, PNG, SVG, WebP and WOFF2 files as data URLs.
-- **Packages:** list them in `package.json` and commit `package-lock.json`, even if you use Bun. Every package must come from an `https://` address, and install scripts don't run.
-- **Limits:** files and folders whose names start with a dot, links, and files outside the plugin's folder can't be used. Browser code can't import from other sites. A build stops after 5 minutes.
+- **Packages:** commit `package-lock.json`, even if you use Bun. Every package must come from an `https://` address, and install scripts don't run.
+- **Files:** a plugin can't import links, files outside its folder, or files and folders whose names start with a dot.
 
-Kodelet builds in a temporary copy, so your folder doesn't change. Without `build`, it uploads `index.js` and any `server.mjs` as they are, and warns if `index.js` still imports other files. For other build tools, commit their output and leave out `build`. Kodelet 0.10.0 and older reject `build`.
+Kodelet builds in a temporary copy, so your folder doesn't change. Without `build`, it uploads `index.js` and any `server.mjs` as they are. For other build tools, commit their output and leave out `build`. Kodelet 0.10.0 and older reject `build`.
 
 ### Share plugins on GitHub
 
-Put each plugin in its own `web-plugins/<name>/` folder. Commit its source with `build`, or its built `index.js` and any `server.mjs`. Folders without a `plugin.json` are ignored, as are links. Users install every plugin in the repository with `kodelet plugin add owner/repo[@ref]`. The daemon records the repository and commit, which `kodelet web-plugin list` and the **Web plugins** dialog show.
+Put each plugin in its own `web-plugins/<name>/` folder. Commit its source with `build`, or its built `index.js` and any `server.mjs`. Folders without a `plugin.json` are ignored. Users install every plugin in the repository with `kodelet plugin add owner/repo[@ref]`. The daemon records the repository and commit, which `kodelet web-plugin list` and the **Web plugins** dialog show.
 
 ## Lifecycle and slots
 

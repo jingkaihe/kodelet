@@ -163,7 +163,7 @@ func (s *Store) Install(request InstallRequest) (Installation, error) {
 	if i, found := r.lookup(p.Name); found {
 		old = r.Plugins[i]
 		if !request.Force && !p.Source.from(old.Source) {
-			return Installation{}, ConflictError(p.Name + " is already installed from " + old.Source.String() + "; use --force to replace it")
+			return Installation{}, InvalidError(p.Name + " is already installed from " + old.Source.String() + "; use --force to replace it")
 		}
 		p.Enabled = old.Enabled
 		r.Plugins[i] = p

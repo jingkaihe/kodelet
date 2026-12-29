@@ -178,7 +178,6 @@ export interface AuthPrincipal {
 /** An installed web plugin as administrators see it. */
 export interface InstalledWebPlugin {
   name: string;
-  digest: string;
   enabled: boolean;
   service?: { transport: 'stdio' | 'http' };
   /** The GitHub repository it came from; absent if it was installed from a folder. */

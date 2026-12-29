@@ -8,9 +8,9 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	stderrors "errors"
+	"fmt"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -28,7 +28,6 @@ var (
 	pluginName        = regexp.MustCompile(`^[a-z][a-z0-9-]{0,63}$`)
 	repoName          = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9.-]*/)?[A-Za-z0-9][A-Za-z0-9_-]*/[A-Za-z0-9._-]+$`)
 	commitID          = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
-	plainWord         = regexp.MustCompile(`^[A-Za-z0-9_./:=@%+,-]+$`)
 	ErrBundleTooLarge = errors.New("index.js exceeds 4 MiB")
 	ErrServerTooLarge = errors.New("server.mjs exceeds 4 MiB")
 
@@ -48,11 +47,6 @@ var (
 type InvalidError string
 
 func (e InvalidError) Error() string { return string(e) }
-
-// ConflictError refuses to replace a plugin that came from somewhere else.
-type ConflictError string
-
-func (e ConflictError) Error() string { return string(e) }
 
 // ServiceConfig describes a separately trusted plugin service. HTTP connection
 // details are configured on the daemon, never in the manifest.
@@ -263,22 +257,16 @@ func (r *InstallRequest) Approve() {
 }
 
 // ServiceSummary says what a plugin's service does on the server, or is empty
-// without one. The manifest is untrusted, so it quotes anything unusual.
+// without one. It quotes the command, since the manifest is untrusted.
 func (m Manifest) ServiceSummary() string {
-	if m.Service == nil {
+	switch {
+	case m.Service == nil:
 		return ""
-	}
-	if m.Service.Transport == "http" {
+	case m.Service.Transport == "http":
 		return "sends calls to the HTTP service configured on the server"
 	}
-	command := []string{}
-	for _, word := range append([]string{m.Service.Command}, m.Service.Args...) {
-		if !plainWord.MatchString(word) {
-			word = strconv.QuoteToASCII(word)
-		}
-		command = append(command, word)
-	}
-	return "runs on the server as the Kodelet user: " + strings.Join(command, " ")
+	command := strings.Join(append([]string{m.Service.Command}, m.Service.Args...), " ")
+	return fmt.Sprintf("runs %+q on the server as the Kodelet user", command)
 }
 
 // ReadDirectory reads a plugin on the installing client for review, without
@@ -309,17 +297,25 @@ func ReadDirectory(path string) (*Package, error) {
 	}
 	p := &Package{InstallRequest: InstallRequest{Manifest: file.Manifest}, Build: file.Build, dir: path}
 	if p.Build != nil {
-		return p, p.Build.validate(dir, p.Manifest)
+		return p, p.Build.validate(path, p.Manifest)
 	}
-	p.Bundle, err = readFile(dir, "index.js", MaxBundleBytes)
+	return p, p.readBundles(path)
+}
+
+// readBundles reads the built index.js and any server.mjs.
+func (r *InstallRequest) readBundles(path string) error {
+	dir, err := openDirectory(path)
 	if err != nil {
-		return nil, errors.Wrap(err, "cannot read index.js")
+		return err
 	}
-	if p.Manifest.hasServerScript() {
-		p.Server, err = readFile(dir, serverScript, MaxServerBytes)
-		if err != nil {
-			return nil, errors.Wrap(err, "cannot read server.mjs")
+	defer dir.Close()
+	if r.Bundle, err = readFile(dir, "index.js", MaxBundleBytes); err != nil {
+		return errors.Wrap(err, "cannot read index.js")
+	}
+	if r.Manifest.hasServerScript() {
+		if r.Server, err = readFile(dir, serverScript, MaxServerBytes); err != nil {
+			return errors.Wrap(err, "cannot read server.mjs")
 		}
 	}
-	return p, p.Manifest.validateFiles(p.Bundle, p.Server)
+	return r.Manifest.validateFiles(r.Bundle, r.Server)
 }

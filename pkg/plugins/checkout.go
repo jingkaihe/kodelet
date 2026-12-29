@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 
 	"github.com/jingkaihe/kodelet/pkg/osutil"
@@ -57,33 +56,4 @@ func (c *Checkout) Commit(ctx context.Context) (string, error) {
 		return "", errors.Wrap(err, "failed to read the cloned commit")
 	}
 	return strings.TrimSpace(string(output)), nil
-}
-
-// WebPluginDirs lists the prebuilt web plugins in the repository, which are the
-// folders in web-plugins/ with a plugin.json. It doesn't follow links, so a
-// repository can't offer other files on this machine.
-func (c *Checkout) WebPluginDirs() ([]string, error) {
-	root := filepath.Join(c.Dir, webPluginsSubdir)
-	info, err := os.Lstat(root)
-	if errors.Is(err, os.ErrNotExist) || err == nil && !info.IsDir() {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to read web plugins")
-	}
-	entries, err := os.ReadDir(root)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to read web plugins")
-	}
-	var dirs []string
-	for _, entry := range entries {
-		dir := filepath.Join(root, entry.Name())
-		if !entry.IsDir() {
-			continue
-		}
-		if _, err := os.Lstat(filepath.Join(dir, "plugin.json")); err == nil {
-			dirs = append(dirs, dir)
-		}
-	}
-	return dirs, nil
 }

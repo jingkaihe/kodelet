@@ -105,7 +105,7 @@ type InstallResult struct {
 var ErrNoPlugins = errors.New("no plugins found in repository (expected skills/, recipes/, extensions/ or web-plugins/ directories)")
 
 // Install installs the skills, recipes and extensions in a repository. Web plugins
-// belong to a server instead; see Checkout.WebPluginDirs.
+// belong to a server instead.
 func (i *Installer) Install(checkout *Checkout) (*InstallResult, error) {
 	tempDir := checkout.Dir
 

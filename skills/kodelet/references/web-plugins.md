@@ -46,7 +46,7 @@ Use a name matching `[a-z][a-z0-9-]{0,63}`. A plugin is `plugin.json` (≤16 KiB
 {"name":"draft-meter","apiVersion":1,"build":{"index":"index.jsx"}}
 ```
 
-This needs Bun, or Node.js with npm. For JSX, keep the injected React in lexical scope; don't bundle a second one. List packages in `package.json` and include `package-lock.json`. Add `"server":"server.js"` to `build` for a service's `server.mjs`. Without `build`, the CLI uploads `index.js` as it is, so never leave `build` out of a plugin whose `index.js` imports other files. See [the build rules](https://github.com/jingkaihe/kodelet/blob/main/docs/web-plugins/README.md#build-from-source).
+This needs Bun, or Node.js with npm. For JSX, keep the injected React in lexical scope; don't bundle a second one. Include `package-lock.json` for packages. Without `build`, the CLI uploads `index.js` as it is, so don't leave it out if `index.js` imports other files. See [the build rules](https://github.com/jingkaihe/kodelet/blob/main/docs/web-plugins/README.md#build-from-source).
 
 Import CSS as text and images as data URLs; interpolate the URLs into that CSS. A relative `url(./meadow.webp)` in a text import won't be bundled. The 4 MiB limit applies after inlining images.
 

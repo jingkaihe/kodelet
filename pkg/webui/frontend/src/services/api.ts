@@ -164,11 +164,12 @@ class ApiService extends DaemonAPI {
       .plugins;
   }
 
-  async setWebPluginEnabled(name: string, enabled: boolean): Promise<InstalledWebPlugin> {
-    return this.request<InstalledWebPlugin>(
-      this.url('admin', 'web-plugins', name, enabled ? 'enable' : 'disable'),
-      { method: 'POST', body: '{}' }
-    );
+  async setWebPluginEnabled(name: string, enabled: boolean): Promise<void> {
+    const action = enabled ? 'enable' : 'disable';
+    await this.request(this.url('admin', 'web-plugins', name, action), {
+      method: 'POST',
+      body: '{}',
+    });
   }
 
   async createProject(request: CreateProjectRequest): Promise<Project> {

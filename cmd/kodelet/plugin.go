@@ -41,7 +41,7 @@ The repository should contain:
   - extensions/<name>/kodelet-extension-<name> or extensions/kodelet-extension-<name> for extensions
   - web-plugins/<name>/plugin.json and its code for web plugins
 
-Skills, recipes and extensions are installed on this machine. Web plugins are uploaded to the server and run for everyone who uses it, so they need admin access and your approval: this command asks first, unless you pass --trust. Without a terminal to ask on, it skips them. If a web plugin needs building, that happens on this machine after you approve it, using Bun or Node.js.
+Skills, recipes and extensions are installed on this machine. Web plugins run for everyone on the server, so they need admin access and your approval: this command asks before building or uploading them, and skips them if there is no terminal to ask on.
 
 Examples:
   kodelet plugin add user/repo              # Install all plugins from repo
@@ -96,6 +96,9 @@ Examples:
 
 func addPluginRepo(cmd *cobra.Command, installer *plugins.Installer, arg string, global bool) error {
 	repo, ref := parseRepoRef(arg)
+	if err := installer.CheckExisting(repo); err != nil {
+		return err
+	}
 	presenter.Info(fmt.Sprintf("Installing plugins from %s...", repo))
 	checkout, err := plugins.CloneRepo(cmd.Context(), repo, ref)
 	if err != nil {
@@ -103,53 +106,48 @@ func addPluginRepo(cmd *cobra.Command, installer *plugins.Installer, arg string,
 	}
 	defer checkout.Close()
 
-	if err := installer.CheckExisting(repo); err != nil {
-		return err
-	}
 	// Check and build the web plugins first, so that a broken one doesn't leave half a repository installed.
 	webPlugins, err := readRepoWebPlugins(cmd.Context(), checkout)
 	if err != nil {
 		return err
 	}
-	approved := len(webPlugins) > 0 && approveWebPlugins(cmd, arg, webPlugins)
+	approved := len(webPlugins) > 0 && approveWebPlugins(cmd, webPlugins)
 	if approved {
 		if err := prepareWebPlugins(cmd, webPlugins); err != nil {
 			return err
 		}
 	}
 	result, err := installer.Install(checkout)
-	onlyWebPlugins := errors.Is(err, plugins.ErrNoPlugins) && len(webPlugins) > 0
-	if err != nil && !onlyWebPlugins {
+	switch {
+	case err == nil:
+		printInstalledPlugin(result, global)
+	case !errors.Is(err, plugins.ErrNoPlugins) || len(webPlugins) == 0:
 		return err
-	}
-	if !onlyWebPlugins {
-		if len(result.Skills) > 0 {
-			presenter.Success(fmt.Sprintf("Installed skills: %s", strings.Join(result.Skills, ", ")))
-		}
-		if len(result.Recipes) > 0 {
-			presenter.Success(fmt.Sprintf("Installed recipes: %s", strings.Join(result.Recipes, ", ")))
-		}
-		if len(result.Extensions) > 0 {
-			presenter.Success(fmt.Sprintf("Installed extensions: %s", strings.Join(result.Extensions, ", ")))
-		}
-
-		location := "local (.kodelet/plugins/)"
-		if global {
-			location = "global (~/.kodelet/plugins/)"
-		}
-		presenter.Info(fmt.Sprintf("Plugin '%s' installed to %s", result.PluginName, location))
+	case !approved:
+		return errors.New("nothing was installed")
 	}
 	if !approved {
-		if onlyWebPlugins && !isInteractive(cmd.InOrStdin()) {
-			return errors.New("nothing installed: the repository has only web plugins")
-		}
 		return nil
 	}
-	if err := uploadWebPlugins(cmd, webPlugins); err != nil {
-		fmt.Fprintf(cmd.OutOrStdout(), "To try the web plugins again, run: %s\n", webPluginInstallCommand(cmd, arg))
-		return err
+	return errors.Wrap(uploadWebPlugins(cmd, webPlugins), "to try again, use kodelet web-plugin install --trust")
+}
+
+func printInstalledPlugin(result *plugins.InstallResult, global bool) {
+	if len(result.Skills) > 0 {
+		presenter.Success(fmt.Sprintf("Installed skills: %s", strings.Join(result.Skills, ", ")))
 	}
-	return nil
+	if len(result.Recipes) > 0 {
+		presenter.Success(fmt.Sprintf("Installed recipes: %s", strings.Join(result.Recipes, ", ")))
+	}
+	if len(result.Extensions) > 0 {
+		presenter.Success(fmt.Sprintf("Installed extensions: %s", strings.Join(result.Extensions, ", ")))
+	}
+
+	location := "local (.kodelet/plugins/)"
+	if global {
+		location = "global (~/.kodelet/plugins/)"
+	}
+	presenter.Info(fmt.Sprintf("Plugin '%s' installed to %s", result.PluginName, location))
 }
 
 // PluginListOutput represents the JSON output structure for plugin list
@@ -537,13 +535,9 @@ Examples:
 
 func removePlugin(cmd *cobra.Command, remover *plugins.Remover, name string) error {
 	removeErr := remover.Remove(name)
-	if removeErr != nil && !errors.Is(removeErr, plugins.ErrNotInstalled) {
-		return removeErr
-	}
 	if removeErr == nil {
 		presenter.Success(fmt.Sprintf("Removed plugin: %s", name))
-	}
-	if !knowsServer(cmd) {
+	} else if !errors.Is(removeErr, plugins.ErrNotInstalled) {
 		return removeErr
 	}
 	found, err := removeRepoWebPlugins(cmd, plugins.PluginNameToUserFacing(name))
@@ -551,7 +545,7 @@ func removePlugin(cmd *cobra.Command, remover *plugins.Remover, name string) err
 		return err
 	}
 	if err != nil {
-		// Not everyone who removes the local parts is an administrator.
+		// Not everyone who removes the local parts has a server, or administers it.
 		presenter.Warning(fmt.Sprintf("Could not check the server for web plugins from %s: %v", name, err))
 	}
 	return removeErr
