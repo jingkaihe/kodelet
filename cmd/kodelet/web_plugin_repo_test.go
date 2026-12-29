@@ -94,6 +94,30 @@ func webPluginRepo() map[string]string {
 	}
 }
 
+// addSourcePlugin makes forest in webPluginRepo a plugin that has to be built, by
+// a stand-in for Bun that exits with the given status. It returns Bun's log.
+func addSourcePlugin(t *testing.T, files map[string]string, status int) string {
+	t.Helper()
+	files["web-plugins/forest/plugin.json"] = `{"name":"forest","apiVersion":1,"build":{"index":"main.jsx"}}`
+	files["web-plugins/forest/main.jsx"] = "// source"
+	delete(files, "web-plugins/forest/index.js")
+	bin := t.TempDir()
+	log := filepath.Join(bin, "log")
+	script := fmt.Sprintf(`#!/bin/sh
+echo "bun $*" >> %q
+for arg; do
+  case "$arg" in
+    --outfile=*) echo "// built forest" > "${arg#--outfile=}" ;;
+    --metafile=*) echo '{"inputs":{},"outputs":{}}' > "${arg#--metafile=}" ;;
+  esac
+done
+exit %d
+`, log, status)
+	require.NoError(t, os.WriteFile(filepath.Join(bin, "bun"), []byte(script), 0o755))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return log
+}
+
 func installedNames(t *testing.T, store *webplugins.Store) []string {
 	t.Helper()
 	installed, err := store.List()
@@ -259,4 +283,108 @@ func TestPluginAddRepositoryWithOnlyWebPlugins(t *testing.T) {
 	require.NoError(t, addPluginRepo(cmd, installer, "owner/repo", false))
 	assert.Len(t, installedNames(t, store), 2)
 	assert.NoDirExists(t, ".kodelet")
+}
+
+func TestWebPluginInstallBuildsAfterApproval(t *testing.T) {
+	files := webPluginRepo()
+	log := addSourcePlugin(t, files, 0)
+	fakeGitHub(t, files)
+	store, run := fakePluginServer(t)
+	t.Chdir(t.TempDir())
+
+	out, err := run("install", "owner/repo")
+	require.ErrorContains(t, err, "--trust")
+	assert.Contains(t, out, "main.jsx")
+	assert.NoFileExists(t, log, "nothing may be built before approval")
+
+	_, err = run("install", "--trust", "owner/repo")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"budget", "forest"}, installedNames(t, store))
+	installed, err := store.List()
+	require.NoError(t, err)
+	bundle, err := store.Bundle("forest", installed[1].Digest)
+	require.NoError(t, err)
+	assert.Equal(t, "// built forest\n", string(bundle))
+
+	require.NoError(t, os.WriteFile("plugin.json", []byte(`{"name":"local","apiVersion":1,"build":{"index":"main.jsx"}}`), 0o644))
+	require.NoError(t, os.WriteFile("main.jsx", []byte("// source"), 0o644))
+	_, err = run("install", "--trust", ".")
+	require.NoError(t, err)
+	assert.Contains(t, installedNames(t, store), "local")
+}
+
+func TestPluginAddBuildsAfterApproval(t *testing.T) {
+	for name, test := range map[string]struct {
+		answer    string
+		args      []string
+		status    int
+		wantErr   string
+		wantBuild bool
+		wantSkill bool
+		want      []string
+	}{
+		"no terminal":  {wantSkill: true, want: []string{}},
+		"no":           {answer: "n", wantSkill: true, want: []string{}},
+		"yes":          {answer: "y", wantBuild: true, wantSkill: true, want: []string{"budget", "forest"}},
+		"trusted":      {args: []string{"--trust"}, wantBuild: true, wantSkill: true, want: []string{"budget", "forest"}},
+		"failed build": {args: []string{"--trust"}, status: 1, wantErr: "could not build forest", wantBuild: true, want: []string{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			files := webPluginRepo()
+			files["skills/helper/SKILL.md"] = "---\nname: helper\ndescription: Helper\n---\n"
+			log := addSourcePlugin(t, files, test.status)
+			fakeGitHub(t, files)
+			store, _ := fakePluginServer(t)
+			t.Chdir(t.TempDir())
+			installer, err := plugins.NewInstaller()
+			require.NoError(t, err)
+
+			cmd, out := pluginCommand(t, test.answer, test.args...)
+			err = addPluginRepo(cmd, installer, "owner/repo", false)
+			if test.wantErr == "" {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, test.wantErr)
+			}
+			if len(test.args) == 0 {
+				assert.Contains(t, out.String(), "main.jsx")
+			}
+			_, err = os.Stat(log)
+			assert.Equal(t, test.wantBuild, err == nil)
+			_, err = os.Stat(".kodelet/plugins/owner@repo/skills/helper/SKILL.md")
+			assert.Equal(t, test.wantSkill, err == nil)
+			assert.Equal(t, test.want, installedNames(t, store))
+		})
+	}
+}
+
+func TestPluginAddChecksForAnInstalledCopyFirst(t *testing.T) {
+	files := webPluginRepo()
+	files["skills/helper/SKILL.md"] = "---\nname: helper\ndescription: Helper\n---\n"
+	log := addSourcePlugin(t, files, 0)
+	fakeGitHub(t, files)
+	fakePluginServer(t)
+	t.Chdir(t.TempDir())
+	require.NoError(t, os.MkdirAll(".kodelet/plugins/owner@repo", 0o755))
+	installer, err := plugins.NewInstaller()
+	require.NoError(t, err)
+	cmd, _ := pluginCommand(t, "", "--trust")
+	require.ErrorContains(t, addPluginRepo(cmd, installer, "owner/repo", false), "--force")
+	assert.NoFileExists(t, log)
+}
+
+func TestWebPluginInstallWarnsAboutSourceCode(t *testing.T) {
+	files := map[string]string{
+		"web-plugins/forest/plugin.json": forestManifest,
+		"web-plugins/forest/index.js":    "import css from './forest.css';",
+	}
+	fakeGitHub(t, files)
+	store, _ := fakePluginServer(t)
+	t.Chdir(t.TempDir())
+	installer, err := plugins.NewInstaller()
+	require.NoError(t, err)
+	cmd, out := pluginCommand(t, "", "--trust")
+	require.NoError(t, addPluginRepo(cmd, installer, "owner/repo", false))
+	assert.Contains(t, out.String(), "forest: index.js imports other files")
+	assert.Equal(t, []string{"forest"}, installedNames(t, store))
 }

@@ -1,6 +1,6 @@
 # Build a web plugin
 
-Install a local build with `kodelet web-plugin install`, or prebuilt plugins from GitHub with `kodelet plugin add owner/repo`. An administrator installs one version for **every user and project on a daemon**. Its JavaScript runs unsandboxed in signed-in chat, with the current user's privileges. Review the built files and dependencies, confirm the target and get approval before installing.
+Install a local folder with `kodelet web-plugin install`, or plugins from GitHub with `kodelet plugin add owner/repo`. An administrator installs one version for **every user and project on a daemon**. Its JavaScript runs unsandboxed in signed-in chat, with the current user's privileges. Review the code and its packages, confirm the target and get approval before installing.
 
 ## Pick the smallest change
 
@@ -40,16 +40,17 @@ Register during activation. Plugins activate in name order; the first successful
 
 ### Bundle only when needed
 
-Use a name matching `[a-z][a-z0-9-]{0,63}`. Ship `plugin.json` (≤16 KiB) and one self-contained UTF-8 ESM `index.js` (≤4 MiB). The daemon doesn't build source or serve sibling assets. For JSX, use the injected React in lexical scope, not a second React or an automatic JSX runtime. With esbuild on PATH, from your plugin directory:
+Use a name matching `[a-z][a-z0-9-]{0,63}`. A plugin is `plugin.json` (≤16 KiB) and one self-contained UTF-8 ESM `index.js` (≤4 MiB). For JSX, TypeScript, packages or assets, name the source file and let the CLI bundle it when installing:
 
-```bash
-esbuild src.jsx --bundle --format=esm --jsx=transform --loader:.css=text --loader:.webp=dataurl --outfile=dist/index.js
-cp plugin.json dist/
+```json
+{"name":"draft-meter","apiVersion":1,"build":{"index":"index.jsx"}}
 ```
 
-Import CSS as text and images as data URLs; interpolate the URLs into that CSS. A relative `url(./meadow.webp)` in a text import won't be bundled. Install `dist/`, not the source directory. Check the **final** size after inlining images.
+This needs Bun, or Node.js with npm. For JSX, keep the injected React in lexical scope; don't bundle a second one. List packages in `package.json` and include `package-lock.json`. Add `"server":"server.js"` to `build` for a service's `server.mjs`. Without `build`, the CLI uploads `index.js` as it is, so never leave `build` out of a plugin whose `index.js` imports other files. See [the build rules](https://github.com/jingkaihe/kodelet/blob/main/docs/web-plugins/README.md#build-from-source).
 
-To share plugins on GitHub, commit each built plugin to `web-plugins/<name>/`. `kodelet plugin add owner/repo[@ref]` installs them with the repository's skills, recipes and extensions; it asks first, and without a terminal it skips them unless given `--trust`. Get the user's approval before passing that. `kodelet web-plugin install --trust owner/repo[@ref]` installs only the web plugins.
+Import CSS as text and images as data URLs; interpolate the URLs into that CSS. A relative `url(./meadow.webp)` in a text import won't be bundled. The 4 MiB limit applies after inlining images.
+
+To share plugins on GitHub, commit each one to `web-plugins/<name>/`, as source with `build` or already built. `kodelet plugin add owner/repo[@ref]` installs them with the repository's skills, recipes and extensions; it asks first, and without a terminal it skips them unless given `--trust`. Get the user's approval before passing that. `kodelet web-plugin install --trust owner/repo[@ref]` installs only the web plugins.
 
 ## Make a selectable theme
 

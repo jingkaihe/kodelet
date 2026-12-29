@@ -114,8 +114,11 @@ func (i *Installer) Install(checkout *Checkout) (*InstallResult, error) {
 	pluginName := repoToPluginName(checkout.Repo)
 
 	pluginDir := filepath.Join(i.targetDir, pluginsSubdir, pluginName)
-	if err := i.checkExisting(pluginDir); err != nil {
+	if err := i.CheckExisting(checkout.Repo); err != nil {
 		return nil, err
+	}
+	if err := os.RemoveAll(pluginDir); err != nil {
+		return nil, errors.Wrap(err, "failed to remove existing plugin")
 	}
 
 	result := &InstallResult{
@@ -265,14 +268,12 @@ func (i *Installer) installRecipe(srcPath, recipesRoot, destRecipesDir string) e
 	return i.copyFile(srcPath, destPath)
 }
 
-func (i *Installer) checkExisting(path string) error {
-	if _, err := os.Stat(path); err == nil {
-		if !i.force {
-			return errors.Errorf("plugin already exists at %s (use --force to overwrite)", path)
-		}
-		if err := os.RemoveAll(path); err != nil {
-			return errors.Wrap(err, "failed to remove existing plugin")
-		}
+// CheckExisting reports a repository that is already installed, unless the
+// installer may overwrite it.
+func (i *Installer) CheckExisting(repo string) error {
+	path := filepath.Join(i.targetDir, pluginsSubdir, repoToPluginName(repo))
+	if _, err := os.Stat(path); err == nil && !i.force {
+		return errors.Errorf("plugin already exists at %s (use --force to overwrite)", path)
 	}
 	return nil
 }

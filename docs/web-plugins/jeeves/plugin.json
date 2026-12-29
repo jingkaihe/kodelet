@@ -1,5 +1,6 @@
 {
   "name": "jeeves",
   "apiVersion": 1,
+  "build": { "index": "index.jsx", "server": "server.js" },
   "service": { "transport": "stdio", "command": "node", "args": ["server.mjs"] }
 }

@@ -256,24 +256,14 @@ run = [
   "cd pkg/webui/frontend && npm run test:coverage",
 ]
 
-[tasks.hedgerow-build]
-description = "Bundle the Hedgerow theme and its illustrations"
-run = '''
-set -eu
-hedgerow="$PWD/docs/web-plugins/hedgerow"
-sdk/typescript/node_modules/.bin/esbuild "$hedgerow/index.js" --bundle --format=esm --loader:.webp=dataurl --loader:.css=text --outfile="$hedgerow/dist/index.js"
-cp "$hedgerow/plugin.json" "$hedgerow/dist/"
-'''
-
 [tasks.jeeves-build]
-description = "Bundle the Jeeves assistant panel and its service"
+description = "Bundle Jeeves for its tests, with this checkout's SDK"
 run = '''
 set -eu
 jeeves="$PWD/docs/web-plugins/jeeves"
 export NODE_PATH="$PWD/pkg/webui/frontend/node_modules"
 sdk/typescript/node_modules/.bin/esbuild "$jeeves/index.jsx" --bundle --format=esm --jsx=transform --loader:.webp=dataurl --loader:.css=text --outfile="$jeeves/dist/index.js"
 sdk/typescript/node_modules/.bin/esbuild "$jeeves/server.js" --bundle --platform=node --format=esm --target=node22 --alias:kodelet/service="$PWD/sdk/typescript/src/service.ts" --outfile="$jeeves/dist/server.mjs"
-cp "$jeeves/plugin.json" "$jeeves/dist/"
 '''
 
 [tasks.jeeves-test]

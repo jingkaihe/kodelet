@@ -2,7 +2,7 @@
 
 Kodelet is an agentic coding CLI: Go backend in `cmd/kodelet/` and `pkg/`, React/TypeScript UI in `pkg/webui/frontend/`.
 
-Repositories share prebuilt web plugins in `web-plugins/<name>/`; `plugin add` uploads them to the daemon after approval. Only explicitly installed daemon web plugins supply themes and components in signed-in chat. Cache palette values, never plugin CSS or code. Keep runner extensions limited to sandboxed result cards and host-drawn controls. See [the web plugin guide](docs/web-plugins/README.md), `pkg/webplugins/` for storage and `pkg/webui/frontend/src/plugins/api.ts` for the versioned contract.
+Repositories share web plugins in `web-plugins/<name>/`; after approval, `plugin add` builds any that name source files (`pkg/webplugins/build.go`) and uploads them to the daemon, which never builds. Only explicitly installed daemon web plugins supply themes and components in signed-in chat. Cache palette values, never plugin CSS or code. Keep runner extensions limited to sandboxed result cards and host-drawn controls. See [the web plugin guide](docs/web-plugins/README.md), `pkg/webplugins/` for storage and `pkg/webui/frontend/src/plugins/api.ts` for the versioned contract.
 
 Optional web plugin services require a separate daemon opt-in, and an administrator install with a bearer credential and `--trust`. Keep identity and service resolution on the daemon, and plugin state in the service, not the core database. Keep Node-only `kodelet/service` out of the browser graph. Run `mise run jeeves-test` to build and test the [Jeeves example](docs/web-plugins/jeeves/) (Node 22.13+).
 

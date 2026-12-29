@@ -281,40 +281,45 @@ func (m Manifest) ServiceSummary() string {
 	return "runs on the server as the Kodelet user: " + strings.Join(command, " ")
 }
 
-// ReadDirectory reads a plugin on the installing client for review. It reads only
-// fixed filenames, never arbitrary paths from the command or its arguments.
-func ReadDirectory(path string) (InstallRequest, error) {
+// ReadDirectory reads a plugin on the installing client for review, without
+// building it or running any of it. It never reads paths from the service's command
+// or its arguments.
+func ReadDirectory(path string) (*Package, error) {
 	if path == "" {
-		return InstallRequest{}, errors.New("web plugin directory is required")
+		return nil, errors.New("web plugin directory is required")
 	}
 	dir, err := openDirectory(path)
 	if err != nil {
-		return InstallRequest{}, errors.Wrap(err, "cannot open web plugin directory")
+		return nil, errors.Wrap(err, "cannot open web plugin directory")
 	}
 	defer dir.Close()
 	data, err := readFile(dir, "plugin.json", maxManifestBytes)
 	if err != nil {
-		return InstallRequest{}, errors.Wrap(err, "cannot read plugin.json")
+		return nil, errors.Wrap(err, "cannot read plugin.json")
 	}
-	var request InstallRequest
-	if err := json.Unmarshal(data, &request.Manifest, strictPluginJSON); err != nil {
-		return InstallRequest{}, errors.Wrap(err, "invalid plugin.json")
+	var file struct {
+		Manifest
+		Build *Build `json:"build"`
 	}
-	if err := request.Manifest.validate(); err != nil {
-		return InstallRequest{}, err
+	if err := json.Unmarshal(data, &file, strictPluginJSON); err != nil {
+		return nil, errors.Wrap(err, "invalid plugin.json")
 	}
-	request.Bundle, err = readFile(dir, "index.js", MaxBundleBytes)
+	if err := file.validate(); err != nil {
+		return nil, err
+	}
+	p := &Package{InstallRequest: InstallRequest{Manifest: file.Manifest}, Build: file.Build, dir: path}
+	if p.Build != nil {
+		return p, p.Build.validate(dir, p.Manifest)
+	}
+	p.Bundle, err = readFile(dir, "index.js", MaxBundleBytes)
 	if err != nil {
-		return InstallRequest{}, errors.Wrap(err, "cannot read index.js")
+		return nil, errors.Wrap(err, "cannot read index.js")
 	}
-	if request.Manifest.hasServerScript() {
-		request.Server, err = readFile(dir, serverScript, MaxServerBytes)
+	if p.Manifest.hasServerScript() {
+		p.Server, err = readFile(dir, serverScript, MaxServerBytes)
 		if err != nil {
-			return InstallRequest{}, errors.Wrap(err, "cannot read server.mjs")
+			return nil, errors.Wrap(err, "cannot read server.mjs")
 		}
 	}
-	if err := request.Manifest.validateFiles(request.Bundle, request.Server); err != nil {
-		return InstallRequest{}, err
-	}
-	return request, nil
+	return p, p.Manifest.validateFiles(p.Bundle, p.Server)
 }

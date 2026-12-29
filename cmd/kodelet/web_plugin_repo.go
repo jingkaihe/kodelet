@@ -5,8 +5,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/jingkaihe/kodelet/pkg/plugins"
@@ -24,28 +27,44 @@ var isInteractive = func(input io.Reader) bool {
 	return ok && term.IsTerminal(int(file.Fd()))
 }
 
-// readWebPlugins reads the plugin in a folder or, if there is no such folder,
+// installWebPlugins installs the plugin in a folder or, if there is no such folder,
 // every plugin in a GitHub repository.
-func readWebPlugins(ctx context.Context, arg string) ([]webplugins.InstallRequest, error) {
+func installWebPlugins(cmd *cobra.Command, arg string) error {
+	var found []*webplugins.Package
 	repo, ref := parseRepoRef(arg)
 	if _, err := os.Stat(arg); err == nil || !webplugins.IsRepo(repo) {
-		request, err := webplugins.ReadDirectory(arg)
-		return []webplugins.InstallRequest{request}, err
+		plugin, err := webplugins.ReadDirectory(arg)
+		if err != nil {
+			return err
+		}
+		found = append(found, plugin)
+	} else {
+		checkout, err := plugins.CloneRepo(cmd.Context(), repo, ref)
+		if err != nil {
+			return err
+		}
+		defer checkout.Close()
+		found, err = readRepoWebPlugins(cmd.Context(), checkout)
+		if err != nil {
+			return err
+		}
+		if len(found) == 0 {
+			return errors.Errorf("no web plugins found in %s (expected web-plugins/<name>/plugin.json)", repo)
+		}
 	}
-	checkout, err := plugins.CloneRepo(ctx, repo, ref)
-	if err != nil {
-		return nil, err
+	if trust, _ := cmd.Flags().GetBool("trust"); !trust {
+		printWebPluginReview(cmd.OutOrStdout(), found)
+		return errors.New("not installed: review the plugin, then pass --trust")
 	}
-	defer checkout.Close()
-	requests, err := readRepoWebPlugins(ctx, checkout)
-	if err == nil && len(requests) == 0 {
-		err = errors.Errorf("no web plugins found in %s (expected web-plugins/<name>/plugin.json)", repo)
+	if err := prepareWebPlugins(cmd, found); err != nil {
+		return err
 	}
-	return requests, err
+	return uploadWebPlugins(cmd, found)
 }
 
-// readRepoWebPlugins reads and checks every web plugin in a repository.
-func readRepoWebPlugins(ctx context.Context, checkout *plugins.Checkout) ([]webplugins.InstallRequest, error) {
+// readRepoWebPlugins reads and checks every web plugin in a repository, without
+// building any.
+func readRepoWebPlugins(ctx context.Context, checkout *plugins.Checkout) ([]*webplugins.Package, error) {
 	dirs, err := checkout.WebPluginDirs()
 	if err != nil || len(dirs) == 0 {
 		return nil, err
@@ -57,45 +76,77 @@ func readRepoWebPlugins(ctx context.Context, checkout *plugins.Checkout) ([]webp
 	if err != nil {
 		return nil, err
 	}
-	requests := make([]webplugins.InstallRequest, 0, len(dirs))
+	found := make([]*webplugins.Package, 0, len(dirs))
 	seen := map[string]bool{}
 	for _, dir := range dirs {
-		request, err := webplugins.ReadDirectory(dir)
+		plugin, err := webplugins.ReadDirectory(dir)
 		if err != nil {
 			return nil, errors.Wrapf(err, "invalid web plugin in web-plugins/%q", filepath.Base(dir))
 		}
-		name := request.Manifest.Name
+		name := plugin.Manifest.Name
 		if seen[name] {
 			return nil, errors.Errorf("the repository has more than one web plugin named %s", name)
 		}
 		seen[name] = true
-		request.Source = &webplugins.Source{Repo: checkout.Repo, Commit: commit}
-		requests = append(requests, request)
+		plugin.Source = &webplugins.Source{Repo: checkout.Repo, Commit: commit}
+		found = append(found, plugin)
 	}
-	return requests, nil
+	return found, nil
 }
 
 // printWebPluginReview shows what installing plugins would let them do.
-func printWebPluginReview(out io.Writer, requests []webplugins.InstallRequest) {
-	if source := requests[0].Source; source != nil {
+func printWebPluginReview(out io.Writer, found []*webplugins.Package) {
+	if source := found[0].Source; source != nil {
 		fmt.Fprintf(out, "Web plugins in %s at commit %s:\n", source.Repo, source.Commit)
 	}
-	for _, request := range requests {
-		fmt.Fprintf(out, "%s\n  Browser: runs for everyone on the server, with each user's access\n", request.Manifest.Name)
-		if service := request.Manifest.ServiceSummary(); service != "" {
+	for _, plugin := range found {
+		fmt.Fprintf(out, "%s\n  Browser: runs for everyone on the server, with each user's access\n", plugin.Manifest.Name)
+		if service := plugin.Manifest.ServiceSummary(); service != "" {
 			fmt.Fprintf(out, "  Service: %s\n", service)
+		}
+		if build := plugin.Build; build != nil {
+			sources := strconv.QuoteToASCII(build.Index)
+			if build.Server != "" {
+				sources += " and " + strconv.QuoteToASCII(build.Server)
+			}
+			fmt.Fprintf(out, "  Build: bundles %s on this machine, after downloading any packages it uses\n", sources)
+		}
+		if warning := plugin.Warning(); warning != "" {
+			fmt.Fprintf(out, "  Warning: %s\n", warning)
 		}
 	}
 }
 
+// prepareWebPlugins builds plugins that the user has approved, before anything is
+// installed.
+func prepareWebPlugins(cmd *cobra.Command, found []*webplugins.Package) error {
+	// Builds run in their own process group, which Ctrl+C doesn't reach.
+	ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	out := cmd.OutOrStdout()
+	for _, plugin := range found {
+		if warning := plugin.Warning(); warning != "" {
+			fmt.Fprintf(out, "Warning: %s: %s\n", plugin.Manifest.Name, warning)
+		}
+		if plugin.Build != nil {
+			fmt.Fprintf(out, "Building %s...\n", plugin.Manifest.Name)
+		}
+		if err := plugin.Prepare(ctx, cmd.ErrOrStderr()); err != nil {
+			return errors.Wrap(err, "nothing was installed")
+		}
+	}
+	return nil
+}
+
 // uploadWebPlugins installs plugins that the user has approved.
-func uploadWebPlugins(cmd *cobra.Command, requests []webplugins.InstallRequest) error {
+func uploadWebPlugins(cmd *cobra.Command, found []*webplugins.Package) error {
 	client, err := remoteAdministrationClient(cmd)
 	if err != nil {
 		return err
 	}
 	force, _ := cmd.Flags().GetBool("force")
-	for _, request := range requests {
+	for _, plugin := range found {
+		request := plugin.InstallRequest
 		request.Approve()
 		request.Force = force
 		ctx, cancel := context.WithTimeout(cmd.Context(), webPluginRequestTimeout)
@@ -109,10 +160,8 @@ func uploadWebPlugins(cmd *cobra.Command, requests []webplugins.InstallRequest) 
 	return nil
 }
 
-// addRepoWebPlugins installs a repository's web plugins as part of plugin add. They
-// run for everyone on a server, so unlike the rest they need approval.
-func addRepoWebPlugins(cmd *cobra.Command, arg string, requests []webplugins.InstallRequest, installedOthers bool) error {
-	out := cmd.OutOrStdout()
+// webPluginInstallCommand is what installs only a repository's web plugins later.
+func webPluginInstallCommand(cmd *cobra.Command, arg string) string {
 	later := "kodelet web-plugin install --trust " + arg
 	if cmd.Flags().Changed("server") {
 		later += " --server " + cmd.Flag("server").Value.String()
@@ -120,27 +169,28 @@ func addRepoWebPlugins(cmd *cobra.Command, arg string, requests []webplugins.Ins
 	if force, _ := cmd.Flags().GetBool("force"); force {
 		later += " --force"
 	}
-	if trust, _ := cmd.Flags().GetBool("trust"); !trust {
-		printWebPluginReview(out, requests)
-		if !isInteractive(cmd.InOrStdin()) {
-			if !installedOthers {
-				return errors.Errorf("nothing installed: review the web plugins, then run: %s", later)
-			}
-			fmt.Fprintf(out, "Skipped the web plugins. To install them after reviewing them, run: %s\n", later)
-			return nil
-		}
-		server, _ := serverFlagOrConfig(cmd)
-		fmt.Fprintf(out, "Install for everyone on %s? [y/N]: ", server)
-		if !readConfirmation(cmd.InOrStdin()) {
-			fmt.Fprintln(out, "Skipped the web plugins.")
-			return nil
-		}
+	return later
+}
+
+// approveWebPlugins asks whether plugin add may install a repository's web plugins.
+// They run for everyone on a server, so unlike the rest they need approval.
+func approveWebPlugins(cmd *cobra.Command, arg string, found []*webplugins.Package) bool {
+	if trust, _ := cmd.Flags().GetBool("trust"); trust {
+		return true
 	}
-	if err := uploadWebPlugins(cmd, requests); err != nil {
-		fmt.Fprintf(out, "To try the web plugins again, run: %s\n", later)
-		return err
+	out := cmd.OutOrStdout()
+	printWebPluginReview(out, found)
+	if !isInteractive(cmd.InOrStdin()) {
+		fmt.Fprintf(out, "Skipped the web plugins. To install them after reviewing them, run: %s\n", webPluginInstallCommand(cmd, arg))
+		return false
 	}
-	return nil
+	server, _ := serverFlagOrConfig(cmd)
+	fmt.Fprintf(out, "Install for everyone on %s? [y/N]: ", server)
+	if !readConfirmation(cmd.InOrStdin()) {
+		fmt.Fprintln(out, "Skipped the web plugins.")
+		return false
+	}
+	return true
 }
 
 // removeRepoWebPlugins offers to uninstall the web plugins that came from a

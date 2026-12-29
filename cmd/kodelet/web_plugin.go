@@ -27,7 +27,9 @@ func newWebPluginCommand() *cobra.Command {
 	install := &cobra.Command{
 		Use:   "install --trust <dir | owner/repo[@ref]>",
 		Short: "Install or update trusted Web UI plugins for all users",
-		Long: `Upload plugin.json (for example, {"name":"budget","apiVersion":1}) and a prebuilt index.js (up to 4 MiB) from a local directory. Requires admin access. The server never builds or runs index.js.
+		Long: `Upload plugin.json (for example, {"name":"budget","apiVersion":1}) and index.js (up to 4 MiB) from a local directory. Requires admin access. The server never builds or runs index.js.
+
+If plugin.json has "build":{"index":"main.jsx"}, this bundles that source file on this machine first. Add "server" to build a service's server.mjs. Building needs Bun, or Node.js with npm. Packages must be listed in package-lock.json, and their install scripts don't run.
 
 If there is no such directory, owner/repo names a GitHub repository, and every plugin in its web-plugins/<name>/ directories is installed. This clones it with the GitHub CLI (gh). @ref selects a branch or tag.
 
@@ -76,15 +78,7 @@ A local service's data stays on the server for a later install of the same name.
 
 func runWebPluginCommand(cmd *cobra.Command, args []string) error {
 	if cmd.Name() == "install" {
-		requests, err := readWebPlugins(cmd.Context(), args[0])
-		if err != nil {
-			return err
-		}
-		if trust, _ := cmd.Flags().GetBool("trust"); !trust {
-			printWebPluginReview(cmd.OutOrStdout(), requests)
-			return errors.New("not installed: review the plugin, then pass --trust")
-		}
-		return uploadWebPlugins(cmd, requests)
+		return installWebPlugins(cmd, args[0])
 	}
 	client, err := remoteAdministrationClient(cmd)
 	if err != nil {

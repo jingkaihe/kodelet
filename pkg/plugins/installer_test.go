@@ -263,32 +263,24 @@ func TestInstallerCopyFile(t *testing.T) {
 }
 
 func TestInstallerCheckExisting(t *testing.T) {
-	tmpDir := t.TempDir()
+	targetDir := t.TempDir()
+	installer := &Installer{targetDir: targetDir}
+	require.NoError(t, installer.CheckExisting("owner/repo"))
 
-	existingPath := filepath.Join(tmpDir, "existing")
-	require.NoError(t, os.MkdirAll(existingPath, 0o755))
+	stale := filepath.Join(targetDir, pluginsSubdir, "owner@repo", "stale")
+	require.NoError(t, os.MkdirAll(stale, 0o755))
+	require.ErrorContains(t, installer.CheckExisting("owner/repo"), "already exists")
+	checkout := &Checkout{Repo: "owner/repo", Dir: t.TempDir()}
+	writePluginFixture(t, checkout.Dir, true)
+	_, err := installer.Install(checkout)
+	require.ErrorContains(t, err, "already exists")
+	assert.DirExists(t, stale)
 
-	installer := &Installer{force: false}
-	err := installer.checkExisting(existingPath)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "already exists")
-
-	installerForce := &Installer{force: true}
-	err = installerForce.checkExisting(existingPath)
+	installer.force = true
+	require.NoError(t, installer.CheckExisting("owner/repo"))
+	_, err = installer.Install(checkout)
 	require.NoError(t, err)
-
-	_, err = os.Stat(existingPath)
-	assert.True(t, os.IsNotExist(err))
-}
-
-func TestInstallerCheckExistingNonExistent(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	nonExistentPath := filepath.Join(tmpDir, "non-existent")
-
-	installer := &Installer{force: false}
-	err := installer.checkExisting(nonExistentPath)
-	require.NoError(t, err)
+	assert.NoDirExists(t, stale)
 }
 
 func TestInstallerInstallRecipe(t *testing.T) {

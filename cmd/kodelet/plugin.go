@@ -39,9 +39,9 @@ The repository should contain:
   - skills/<name>/SKILL.md for skills
   - recipes/<name>.md for recipes
   - extensions/<name>/kodelet-extension-<name> or extensions/kodelet-extension-<name> for extensions
-  - web-plugins/<name>/plugin.json and a prebuilt index.js for web plugins
+  - web-plugins/<name>/plugin.json and its code for web plugins
 
-Skills, recipes and extensions are installed on this machine. Web plugins are uploaded to the server and run for everyone who uses it, so they need admin access and your approval: this command asks first, unless you pass --trust. Without a terminal to ask on, it skips them.
+Skills, recipes and extensions are installed on this machine. Web plugins are uploaded to the server and run for everyone who uses it, so they need admin access and your approval: this command asks first, unless you pass --trust. Without a terminal to ask on, it skips them. If a web plugin needs building, that happens on this machine after you approve it, using Bun or Node.js.
 
 Examples:
   kodelet plugin add user/repo              # Install all plugins from repo
@@ -103,10 +103,19 @@ func addPluginRepo(cmd *cobra.Command, installer *plugins.Installer, arg string,
 	}
 	defer checkout.Close()
 
-	// Check the web plugins first, so that a broken one doesn't leave half a repository installed.
+	if err := installer.CheckExisting(repo); err != nil {
+		return err
+	}
+	// Check and build the web plugins first, so that a broken one doesn't leave half a repository installed.
 	webPlugins, err := readRepoWebPlugins(cmd.Context(), checkout)
 	if err != nil {
 		return err
+	}
+	approved := len(webPlugins) > 0 && approveWebPlugins(cmd, arg, webPlugins)
+	if approved {
+		if err := prepareWebPlugins(cmd, webPlugins); err != nil {
+			return err
+		}
 	}
 	result, err := installer.Install(checkout)
 	onlyWebPlugins := errors.Is(err, plugins.ErrNoPlugins) && len(webPlugins) > 0
@@ -130,10 +139,17 @@ func addPluginRepo(cmd *cobra.Command, installer *plugins.Installer, arg string,
 		}
 		presenter.Info(fmt.Sprintf("Plugin '%s' installed to %s", result.PluginName, location))
 	}
-	if len(webPlugins) == 0 {
+	if !approved {
+		if onlyWebPlugins && !isInteractive(cmd.InOrStdin()) {
+			return errors.New("nothing installed: the repository has only web plugins")
+		}
 		return nil
 	}
-	return addRepoWebPlugins(cmd, arg, webPlugins, !onlyWebPlugins)
+	if err := uploadWebPlugins(cmd, webPlugins); err != nil {
+		fmt.Fprintf(cmd.OutOrStdout(), "To try the web plugins again, run: %s\n", webPluginInstallCommand(cmd, arg))
+		return err
+	}
+	return nil
 }
 
 // PluginListOutput represents the JSON output structure for plugin list

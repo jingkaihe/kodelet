@@ -10,11 +10,33 @@ A plugin runs as **each signed-in user** on the daemon's chat page. Read [instal
 | `index.js` | One self-contained UTF-8 ES module up to 4 MiB. Default export: `function activate({ React, replace, theme, client, defineExtension, z, service, voice })`. |
 | `server.mjs` | Optional, for a [local process](#local-process) only. Never served to the browser. |
 
-Bundle dependencies and assets yourself. Use the supplied React, including for classic JSX. Don't import another runtime, fetch executable code or rely on sibling files. The [v1 types and optional `definePlugin` helper](../../pkg/webui/frontend/src/plugins/api.ts) describe the full API.
+These are the built files. Kodelet can [build them from source](#build-from-source) when it installs the plugin. Use the supplied React, including for classic JSX. Don't import another runtime, fetch executable code or rely on sibling files. The [v1 types and optional `definePlugin` helper](../../pkg/webui/frontend/src/plugins/api.ts) describe the full API.
+
+### Build from source
+
+Name your source files in `plugin.json`, and Kodelet bundles them into `index.js` and `server.mjs` on the installing machine:
+
+```json
+{
+  "name": "notebook",
+  "apiVersion": 1,
+  "build": { "index": "index.jsx", "server": "server.js" },
+  "service": { "transport": "stdio", "command": "node", "args": ["server.mjs"] }
+}
+```
+
+Paths are relative to the plugin's folder. Leave out `server` unless the service uses `server.mjs`. Building needs [Bun](https://bun.sh), or Node.js with npm; Kodelet uses Bun if it finds both, and runs the same esbuild version with either.
+
+- **JSX and TypeScript** work without settings; Kodelet ignores `tsconfig.json`. JSX uses the `React` passed to `activate`, so keep that name in scope.
+- **Assets:** CSS is imported as text, and AVIF, GIF, JPEG, PNG, SVG, WebP and WOFF2 files as data URLs.
+- **Packages:** list them in `package.json` and commit `package-lock.json`, even if you use Bun. Every package must come from an `https://` address, and install scripts don't run.
+- **Limits:** files and folders whose names start with a dot, links, and files outside the plugin's folder can't be used. Browser code can't import from other sites. A build stops after 5 minutes.
+
+Kodelet builds in a temporary copy, so your folder doesn't change. Without `build`, it uploads `index.js` and any `server.mjs` as they are, and warns if `index.js` still imports other files. For other build tools, commit their output and leave out `build`. Kodelet 0.10.0 and older reject `build`.
 
 ### Share plugins on GitHub
 
-Put each **built** plugin in its own `web-plugins/<name>/` folder and commit `index.js` and any `server.mjs`: Kodelet never builds them, and a `.gitignore` for `dist/` often hides build output. Folders without a `plugin.json` are ignored, as are links. Users install every plugin in the repository with `kodelet plugin add owner/repo[@ref]`. The daemon records the repository and commit, which `kodelet web-plugin list` and the **Web plugins** dialog show.
+Put each plugin in its own `web-plugins/<name>/` folder. Commit its source with `build`, or its built `index.js` and any `server.mjs`. Folders without a `plugin.json` are ignored, as are links. Users install every plugin in the repository with `kodelet plugin add owner/repo[@ref]`. The daemon records the repository and commit, which `kodelet web-plugin list` and the **Web plugins** dialog show.
 
 ## Lifecycle and slots
 
@@ -110,10 +132,7 @@ Calls run serially per plugin: 30 seconds including queue time, 1 MiB per messag
 Use Node.js 22.13+ and a daemon with [services enabled](../MANUAL.md#trusted-web-plugins).
 
 ```bash
-(cd sdk/typescript && npm ci)
-(cd pkg/webui/frontend && npm ci)
-mise run jeeves-test
-kodelet web-plugin install --trust ./docs/web-plugins/jeeves/dist
+kodelet web-plugin install --trust ./docs/web-plugins/jeeves
 ```
 
 Reload and press `Cmd+J` (`Ctrl+J` elsewhere). The runner must allow extensions. Click the portrait to change the name or choose one of eight avatars. Its [service](jeeves/server.js) saves them per identity in `web-plugins/data/jeeves/kv.sqlite` under the daemon base directory, so they apply on every device.
@@ -150,12 +169,10 @@ Pass optional `css` as a string. Chat mounts it only while selected, so don't ad
 
 ## Try Hedgerow, an illustrated theme
 
-[Hedgerow](hedgerow/index.js) bundles its palette, paintings and [stylesheet](hedgerow/hedgerow.css) in one plugin. It keeps the native controls, but claims `composer.footer` to name the assistant, so it can't be enabled alongside another plugin that replaces that slot.
+[Hedgerow](https://github.com/jingkaihe/skills/tree/main/web-plugins/hedgerow) builds its palette, paintings and stylesheet into one plugin, with no packages. It keeps the native controls, but claims `composer.footer` to name the assistant, so it can't be enabled alongside another plugin that replaces that slot.
 
 ```bash
-(cd sdk/typescript && npm ci)
-mise run hedgerow-build
-kodelet web-plugin install --trust ./docs/web-plugins/hedgerow/dist
+kodelet web-plugin install --trust jingkaihe/skills
 ```
 
 Reload and choose **Hedgerow** in the sidebar. While it is selected, the page shows the name Wren from `--assistant`, and new chats save instructions telling the model to use it. Hedgerow hides that text above the composer, but not other conversation instructions. Existing chats keep their settings. Its CSS targets internal classes outside the v1 contract.

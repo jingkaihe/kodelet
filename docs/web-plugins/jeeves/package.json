@@ -1,0 +1,8 @@
+{
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "kodelet": "0.10.0",
+    "marked": "9.1.6"
+  }
+}
