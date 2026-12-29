@@ -21,7 +21,7 @@ service.method('look.set', look, (input, ctx) => {
 service.method('project.get', z.strictObject({}), (_, ctx) => {
   return db.scope(ctx).user.get('project') ?? {};
 });
-// Two tabs can each create a project. This keeps the first, and tells both which that was.
+// If two tabs each create a project, this keeps the first.
 service.method('project.set', project, ({ id, name, replaces }, ctx) => {
   const { user } = db.scope(ctx);
   const kept = user.get('project');

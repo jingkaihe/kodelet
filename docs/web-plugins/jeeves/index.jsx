@@ -129,7 +129,7 @@ export default function activate({ React, replace, client, defineExtension, z, s
   function choose(change) {
     wear({ ...look.chosen, ...change });
     clearTimeout(naming);
-    naming = setTimeout(nameProject, 1000); // once the user stops typing
+    naming = setTimeout(() => ownProject.find(look.name).catch(() => {}), 1000);
     syncing = syncing
       .then(() => service.call('look.set', look.chosen))
       .then(
@@ -151,10 +151,7 @@ export default function activate({ React, replace, client, defineExtension, z, s
   }
 
   const ownProject = keepProject(api, service);
-  function nameProject() {
-    syncing = syncing.then(() => ownProject.find(look.name)).catch(() => {});
-  }
-  /** Finds the project for a new chat, which can also start without one. */
+  /** Finds the project for a new chat, which can start without one. */
   async function placeNewChat() {
     refresh(); // Another device may have changed the name.
     await syncing;
