@@ -17,6 +17,7 @@ import PendingSteerList from '../components/chat/PendingSteerList';
 import ProjectDialogs from '../components/chat/ProjectDialogs';
 import ProviderSettingsDialog from '../components/chat/ProviderSettingsDialog';
 import UIInputDialog from '../components/chat/UIInputDialog';
+import WebPluginsDialog from '../components/chat/WebPluginsDialog';
 import { useChatComposer } from '../features/chat/useChatComposer';
 import { useChatConversations } from '../features/chat/useChatConversations';
 import { MAX_SIDEBAR_WIDTH, MIN_SIDEBAR_WIDTH } from '../features/chat/useChatLayout';
@@ -326,6 +327,10 @@ const ChatPage: React.FC = () => {
         <KeyboardShortcutsDialog onClose={() => setInfoDialog(null)} />
       ) : null}
 
+      {infoDialog === 'web-plugins' && !uiRequestDialog ? (
+        <WebPluginsDialog onClose={() => setInfoDialog(null)} />
+      ) : null}
+
       {infoDialog === 'about' && !uiRequestDialog ? (
         <AboutKodeletDialog
           onClose={() => setInfoDialog(null)}
@@ -438,6 +443,7 @@ const ChatPage: React.FC = () => {
               onNewChatWith={startNewChat}
               onOpenAbout={() => setInfoDialog('about')}
               onOpenShortcuts={() => setInfoDialog('shortcuts')}
+              onOpenWebPlugins={() => setInfoDialog('web-plugins')}
               onOpenProviderSettings={() => setProviderSettingsOpen(true)}
               onProjectDialog={setProjectDialog}
               onSelectPanel={(id, item) => {

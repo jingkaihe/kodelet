@@ -20,6 +20,7 @@ interface SettingsDialogProps {
   returnFocusSelector: string;
   /** Buttons after Cancel. Without any there is nothing to cancel, only to close. */
   actions?: React.ReactNode;
+  dismissLabel?: string;
   children: React.ReactNode;
   onClose: () => void;
 }
@@ -39,6 +40,7 @@ export const SettingsDialog = ({
   returnFocusRef,
   returnFocusSelector,
   actions,
+  dismissLabel = actions ? 'Cancel' : 'Close',
   children,
   onClose,
 }: SettingsDialogProps) => {
@@ -133,7 +135,7 @@ export const SettingsDialog = ({
         <div className="new-chat-context-actions">
           <div className="new-chat-context-action-buttons">
             <button className="new-chat-secondary-button" onClick={onClose} type="button">
-              {actions ? 'Cancel' : 'Close'}
+              {dismissLabel}
             </button>
             {actions}
           </div>

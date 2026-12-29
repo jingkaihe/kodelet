@@ -394,6 +394,25 @@ describe('ChatSidebar account menu', () => {
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
   });
 
+  it('offers web plugins only to administrators', () => {
+    const onOpenWebPlugins = vi.fn();
+    const { rerender } = renderSidebar({
+      authPrincipal: { id: 'token', roles: ['user'] },
+      onOpenWebPlugins,
+    });
+    expect(screen.queryByRole('button', { name: 'Web plugins' })).not.toBeInTheDocument();
+
+    rerender(
+      <ChatSidebar
+        {...sidebarProps()}
+        authPrincipal={{ id: 'token', roles: ['admin'] }}
+        onOpenWebPlugins={onOpenWebPlugins}
+      />
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Web plugins' }));
+    expect(onOpenWebPlugins).toHaveBeenCalledOnce();
+  });
+
   it('only renders the account control for an OIDC principal', () => {
     const { rerender } = renderSidebar();
 

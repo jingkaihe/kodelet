@@ -20,7 +20,7 @@ export function useChatConversations(conversationId: string | null) {
   const navigate = useNavigate();
   const [providerSettingsOpen, setProviderSettingsOpen] = useState(false);
   const [projectDialog, setProjectDialog] = useState<ProjectDialogRequest | null>(null);
-  const [infoDialog, setInfoDialog] = useState<'about' | 'shortcuts' | null>(null);
+  const [infoDialog, setInfoDialog] = useState<'about' | 'shortcuts' | 'web-plugins' | null>(null);
   const runStreams = useRunStreams();
   const isSending = useCallback((id: string) => Boolean(runStreams.sends[id]), []);
   const viewedConversationIdRef = useRef<string | null>(conversationId);

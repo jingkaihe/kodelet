@@ -53,6 +53,7 @@ const meta = {
     onOpenAbout: fn(),
     onOpenShortcuts: fn(),
     onOpenProviderSettings: fn(),
+    onOpenWebPlugins: fn(),
     onSearch: fn(),
     onSelectConversation: fn(),
     searchActive: false,

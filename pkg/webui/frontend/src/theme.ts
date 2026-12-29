@@ -227,6 +227,17 @@ export function setPluginThemes(themes: RegisteredTheme[]) {
 export const isSafeMode = () =>
   new URLSearchParams(window.location.search).get('safe-mode') === '1';
 
+/** Reloads the page with web plugins, leaving safe mode if it is on. */
+export const reloadWithPlugins = () => {
+  if (!isSafeMode()) {
+    window.location.reload();
+    return;
+  }
+  const url = new URL(window.location.href);
+  url.searchParams.delete('safe-mode');
+  window.location.assign(url);
+};
+
 export const initializeTheme = () => {
   const safeMode = isSafeMode();
   let storage: Storage | undefined;

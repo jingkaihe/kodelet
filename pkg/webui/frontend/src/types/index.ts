@@ -175,6 +175,14 @@ export interface AuthPrincipal {
   roles: string[];
 }
 
+/** An installed web plugin as administrators see it. */
+export interface InstalledWebPlugin {
+  name: string;
+  digest: string;
+  enabled: boolean;
+  service?: { transport: 'stdio' | 'http' };
+}
+
 export interface ServerStatus {
   version: string;
   gitCommit?: string;

@@ -11,6 +11,7 @@ import {
   LogOut,
   PanelLeft,
   Plus,
+  Puzzle,
   Search,
   Settings,
   Settings2,
@@ -47,6 +48,7 @@ interface ChatSidebarProps {
   onOpenAbout?: () => void;
   onOpenProviderSettings?: () => void;
   onOpenShortcuts?: () => void;
+  onOpenWebPlugins?: () => void;
   onSearch: () => void;
   onSelectConversation: (conversationId: string) => void;
   onForkConversation: (conversationId: string) => void;
@@ -671,6 +673,7 @@ const ChatSidebar: React.FC<ChatSidebarProps> = ({
   onOpenAbout,
   onOpenProviderSettings,
   onOpenShortcuts,
+  onOpenWebPlugins,
   onSearch,
   onSelectConversation,
   onForkConversation,
@@ -794,10 +797,15 @@ const ChatSidebar: React.FC<ChatSidebarProps> = ({
   }, [activeConversationId, groupedConversations]);
   const showLoadingState = loading && conversations.length === 0;
   const account = isOIDCPrincipal(authPrincipal) ? getAccountPresentation(authPrincipal) : null;
-  const canManageProviders = Boolean(
-    account && onOpenProviderSettings && authPrincipal?.roles.includes('admin')
-  );
+  const isAdmin = Boolean(authPrincipal?.roles.includes('admin'));
+  const canManageProviders = Boolean(account && onOpenProviderSettings && isAdmin);
   const infoActions = [
+    {
+      label: 'Web plugins',
+      Icon: Puzzle,
+      onOpen: isAdmin ? onOpenWebPlugins : undefined,
+      id: 'web-plugins',
+    },
     {
       label: 'Keyboard shortcuts',
       Icon: Keyboard,
@@ -1292,7 +1300,7 @@ const ChatSidebar: React.FC<ChatSidebarProps> = ({
             />
           </button>
         </div>
-      ) : onOpenAbout || onOpenShortcuts ? (
+      ) : infoActions.some(Boolean) ? (
         <div className="sidebar-account">{infoActions}</div>
       ) : null}
     </aside>

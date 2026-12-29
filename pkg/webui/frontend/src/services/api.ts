@@ -13,6 +13,7 @@ import type {
   CWDHintsResponse,
   DeviceLogin,
   GitDiffResponse,
+  InstalledWebPlugin,
   PanelTemplate,
   Project,
   ProjectChange,
@@ -155,6 +156,19 @@ class ApiService extends DaemonAPI {
   /** Escapes each part of an address below /api. */
   private url(...path: (string | number)[]): string {
     return `/api/${path.map(encodeURIComponent).join('/')}`;
+  }
+
+  /** Lists every installed web plugin, including disabled ones. Administrators only. */
+  async getInstalledWebPlugins(): Promise<InstalledWebPlugin[]> {
+    return (await this.request<{ plugins: InstalledWebPlugin[] }>('/api/admin/web-plugins'))
+      .plugins;
+  }
+
+  async setWebPluginEnabled(name: string, enabled: boolean): Promise<InstalledWebPlugin> {
+    return this.request<InstalledWebPlugin>(
+      this.url('admin', 'web-plugins', name, enabled ? 'enable' : 'disable'),
+      { method: 'POST', body: '{}' }
+    );
   }
 
   async createProject(request: CreateProjectRequest): Promise<Project> {

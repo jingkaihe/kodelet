@@ -305,7 +305,7 @@ kodelet web-plugin enable draft-meter
 kodelet web-plugin uninstall draft-meter
 ```
 
-Use `--server` to target another daemon. Without `--trust`, `install` only shows what the plugin would run. Reinstall the same name to update it; a disabled plugin stays disabled. Reload after changes: disabling or uninstalling doesn't unload JavaScript in open tabs. If the UI breaks, open `/?safe-mode=1` to skip plugins on that page. Saved chat instructions and permissions still apply.
+Use `--server` to target another daemon. Without `--trust`, `install` only shows what the plugin would run. Reinstall the same name to update it; a disabled plugin stays disabled. Administrators can also turn installed plugins on and off under **Web plugins** at the bottom of the sidebar. Reload after changes: disabling or uninstalling doesn't unload JavaScript in open tabs. If the UI breaks, open `/?safe-mode=1` to skip plugins on that page, then turn off the one at fault. Saved chat instructions and permissions still apply.
 
 [Plugin services](web-plugins/README.md#add-a-plugin-service) are off by default. They can run commands **as the daemon OS user** or call an [external HTTP service](web-plugins/README.md#external-http-service). To opt in, add this to the trusted daemon configuration and restart with token or OIDC web authentication:
 
