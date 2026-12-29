@@ -25,6 +25,8 @@ export function createTranscript(React, look, openChat) {
     clock: 'M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z',
     close: 'M6 6l12 12M18 6 6 18',
     copy: 'M9 9h10v11H9ZM5 15V4h10',
+    dock: 'M3 4h18v16H3ZM14 4v16',
+    float: 'M14 7V4H3v12h4M9 9h12v11H9Z',
     mic: 'M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3ZM5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21',
     plus: 'M12 5v14M5 12h14',
     prompt: 'm6 8 4 4-4 4M13 16h5',

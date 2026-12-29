@@ -114,7 +114,9 @@ kodelet web-plugin install --trust --trust-service ./docs/web-plugins/jeeves/dis
 
 Reload and press `Cmd+J` (`Ctrl+J` elsewhere). The runner must allow extensions. Click the portrait to change the name or choose one of eight avatars. Its [service](jeeves/server.js) saves them per identity in `web-plugins/data/jeeves/kv.sqlite` under the daemon base directory, so they apply on every device.
 
-On desktop, drag the header to move the chat or drag any edge or corner to resize it. You can also tab to the header or an edge and use the arrow keys. On an edge, `Home` and `End` select the smallest and largest size. On the header, `Home` resets the layout. The browser remembers the position and size. On phones the chat still fills the screen.
+Jeeves opens on the right. Drag its left edge to resize it. Choose **Float chat** to move it by the header and resize it by any edge or corner, or **Dock chat on the right** to put it back. The browser remembers the mode, dock width and floating layout separately. On phones the chat still fills the screen.
+
+You can also tab to a resize handle or the floating header and use the arrow keys. On an edge, `Home` and `End` select the smallest and largest size. On the floating header, `Home` resets the layout.
 
 Paste, drop or choose up to 10 PNG, JPEG, GIF or WebP images per message. This also works over plain HTTP. The browser opens files of up to 100 MB and 67 megapixels, and shrinks large ones to send at most 5 MB each. An animation over 5 MB becomes a still of its first frame. Jeeves can pass images to the agents it starts or messages, and the panel shows which ones it sent.
 

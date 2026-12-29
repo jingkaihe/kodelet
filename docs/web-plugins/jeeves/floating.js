@@ -3,6 +3,15 @@ const minWidth = 360;
 const minHeight = 360;
 const clamp = (value, min, max) => Math.min(Math.max(value, min), max);
 
+/** Leave 400px for the main chat when both fit. Otherwise slide over it. */
+export function fitDock(saved, available) {
+  const overlay = available < 400 + minWidth;
+  const max = overlay ? available : available - 400;
+  const min = Math.min(minWidth, max);
+  const width = clamp(Number.isFinite(saved) ? saved : 440, min, max);
+  return { width, min, max, overlay };
+}
+
 /** Fit the preference to this viewport without replacing it when the window shrinks. */
 export function fitBox(saved, { innerWidth, innerHeight }) {
   const right = innerWidth - margin;

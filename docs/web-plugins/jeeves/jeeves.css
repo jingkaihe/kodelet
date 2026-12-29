@@ -722,13 +722,26 @@ main:has(> .jeeves-launcher) {
 }
 
 @media (min-width: 768px) {
-  .jeeves-header,
+  main:has(> .jeeves-panel.is-docked) {
+    padding-right: var(--jeeves-width, 0px);
+  }
+  main:has(> .jeeves-panel.is-docked) > .jeeves-launcher {
+    display: none;
+  }
+  .jeeves-panel.is-docked {
+    position: absolute;
+    inset: 0 0 0 auto;
+    border-width: 0 0 0 1px;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  .jeeves-panel:not(.is-docked) > .jeeves-header,
   .jeeves-resize {
     touch-action: none;
     user-select: none;
     cursor: grab;
   }
-  .jeeves-header:active {
+  .jeeves-panel:not(.is-docked) > .jeeves-header:active {
     cursor: grabbing;
   }
   .jeeves-header:focus-visible,
@@ -745,7 +758,7 @@ main:has(> .jeeves-launcher) {
     border-radius: 0.25rem;
     background: transparent;
   }
-  .jeeves-resize:is(:hover, :focus-visible, :active) {
+  .is-docked > .jeeves-resize:is(:hover, :focus-visible, :active) {
     background: color-mix(in srgb, var(--kodelet-link) 20%, transparent);
   }
   .jeeves-resize:is(.e, .w) {
@@ -772,6 +785,10 @@ main:has(> .jeeves-launcher) {
   }
   .jeeves-resize:is(.w, .nw, .sw) {
     left: -0.5rem;
+  }
+  .is-docked > .jeeves-resize.w {
+    inset: 0 auto 0 -0.25rem;
+    border-radius: 0;
   }
   .jeeves-resize:is(.n, .ne, .nw) {
     top: -0.5rem;

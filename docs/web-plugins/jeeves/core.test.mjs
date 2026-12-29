@@ -5,7 +5,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { voiceFor, voices } from './voices.js';
 import {
   addCaption,
   agentsIn,
@@ -36,7 +35,17 @@ import {
   writePrompt,
   writeUpdates,
 } from './core.js';
-import { adjustBox, edgeRange, fitBox } from './floating.js';
+import { adjustBox, edgeRange, fitBox, fitDock } from './floating.js';
+import { voiceFor, voices } from './voices.js';
+
+test('the right dock reserves space for chat and fits the available column, not the whole window', () => {
+  assert.deepEqual(fitDock(null, 1000), { width: 440, min: 360, max: 600, overlay: false });
+  assert.equal(fitDock(700, 1000).width, 600);
+  assert.equal(fitDock(200, 1000).width, 360);
+  assert.equal(fitDock(500, 760).width, 360);
+  assert.deepEqual(fitDock(500, 650), { width: 500, min: 360, max: 650, overlay: true });
+  assert.deepEqual(fitDock(500, 320), { width: 320, min: 320, max: 320, overlay: true });
+});
 
 test('a missing or invalid layout opens near the top right', () => {
   const screen = { innerWidth: 1440, innerHeight: 900 };

@@ -24,7 +24,7 @@ import {
   writePrompt,
   writeUpdates,
 } from './core.js';
-import { adjustBox, edgeRange, fitBox } from './floating.js';
+import { adjustBox, edgeRange, fitBox, fitDock } from './floating.js';
 import { pastedImages, prepareImage } from './images.jsx';
 import css from './jeeves.css';
 import { createTranscript } from './transcript.jsx';
@@ -1202,12 +1202,36 @@ export default function activate({ React, replace, client, defineExtension, z, s
   const edges = { e: 'right', w: 'left', n: 'top', s: 'bottom' };
   const corners = ['ne', 'nw', 'se', 'sw'];
   let layout = stored('layout');
-  const visibleBox = () => (desktop.matches ? fitBox(layout, window) : null);
+  let dockWidth = stored('dockWidth');
+  let floating = stored('floating') === true;
 
   // Keep the transcript out of the render path while the frame moves.
   function Frame({ children }) {
-    const [box, setBox] = useState(visibleBox);
+    const panel = useRef(null);
     const drag = useRef(null);
+    function visibleBox() {
+      if (!desktop.matches) return null;
+      if (floating) return fitBox(layout, window);
+      return fitDock(dockWidth, panel.current?.parentElement.clientWidth ?? window.innerWidth);
+    }
+    const [box, setBox] = useState(visibleBox);
+    const docked = box && !floating;
+    const movable = box && floating;
+
+    // The sidebar and workspace can change the available width without a window resize.
+    useLayoutEffect(() => {
+      const main = panel.current.parentElement;
+      const observer = new ResizeObserver(cancel);
+      observer.observe(main, { box: 'border-box' });
+      cancel();
+      return () => observer.disconnect();
+    }, []);
+    useLayoutEffect(() => {
+      if (!docked || box.overlay) return;
+      const main = panel.current.parentElement;
+      main.style.setProperty('--jeeves-width', box.width + 'px');
+      return () => main.style.removeProperty('--jeeves-width');
+    }, [docked, box]);
 
     function cancel() {
       const start = drag.current;
@@ -1226,9 +1250,19 @@ export default function activate({ React, replace, client, defineExtension, z, s
     }, []);
 
     function save(next) {
-      layout = next;
-      store('layout', next);
+      if (docked) {
+        dockWidth = next.width;
+        store('dockWidth', dockWidth);
+      } else {
+        layout = next;
+        store('layout', layout);
+      }
       setBox(visibleBox());
+    }
+
+    function adjust(start, edge, dx, dy) {
+      if (docked) return fitDock(start.width - dx, panel.current.parentElement.clientWidth);
+      return adjustBox(start, edge, dx, dy, window);
     }
 
     function handle(edge) {
@@ -1238,7 +1272,7 @@ export default function activate({ React, replace, client, defineExtension, z, s
           if (event.button !== 0 || drag.current || event.target.closest('button')) return;
           event.preventDefault();
           const { currentTarget: target, pointerId, clientX, clientY } = event;
-          target.focus({ preventScroll: true });
+          panel.current.focus({ preventScroll: true });
           target.setPointerCapture(pointerId);
           drag.current = { pointerId, target, clientX, clientY, box };
         },
@@ -1247,7 +1281,7 @@ export default function activate({ React, replace, client, defineExtension, z, s
           if (event.pointerId !== start?.pointerId) return;
           const dx = event.clientX - start.clientX;
           const dy = event.clientY - start.clientY;
-          start.next = adjustBox(start.box, edge, dx, dy, window);
+          start.next = adjust(start.box, edge, dx, dy);
           setBox(start.next);
         },
         onPointerUp(event) {
@@ -1273,7 +1307,9 @@ export default function activate({ React, replace, client, defineExtension, z, s
     }
 
     function separator(edge) {
-      const { vertical, min, max, value } = edgeRange(box, edge, window);
+      const { vertical, min, max, value } = docked
+        ? { vertical: true, min: box.min, max: box.max, value: box.width }
+        : edgeRange(box, edge, window);
       function resize(event) {
         if (drag.current) return;
         const { key } = event;
@@ -1285,14 +1321,14 @@ export default function activate({ React, replace, client, defineExtension, z, s
         else if (key === (vertical ? 'ArrowLeft' : 'ArrowUp')) delta = -10;
         else return;
         event.preventDefault();
-        save(adjustBox(box, edge, delta, delta, window));
+        save(adjust(box, edge, delta, delta));
       }
       return (
         <hr
           key={edge}
           className={'jeeves-resize ' + edge}
           tabIndex={0}
-          aria-label={'Resize chat from ' + edges[edge]}
+          aria-label={docked ? 'Resize chat panel' : 'Resize chat from ' + edges[edge]}
           aria-orientation={vertical ? 'vertical' : 'horizontal'}
           aria-valuemin={min}
           aria-valuemax={max}
@@ -1314,8 +1350,10 @@ export default function activate({ React, replace, client, defineExtension, z, s
     }
     return (
       <section
-        className="jeeves-panel"
-        style={box}
+        ref={panel}
+        tabIndex={-1}
+        className={'jeeves-panel' + (docked ? ' is-docked' : '')}
+        style={docked ? { width: box.width } : box}
         aria-label={look.name}
         data-voice-shortcuts=""
         {...(title ? {} : dropTarget(current))}
@@ -1331,10 +1369,10 @@ export default function activate({ React, replace, client, defineExtension, z, s
       >
         <fieldset
           className="jeeves-header"
-          tabIndex={box ? 0 : undefined}
-          aria-label={box ? 'Move chat with arrow keys. Home resets the layout.' : undefined}
-          onKeyDown={box ? move : undefined}
-          {...handle('move')}
+          tabIndex={movable ? 0 : undefined}
+          aria-label={movable ? 'Move chat with arrow keys. Home resets the layout.' : undefined}
+          onKeyDown={movable ? move : undefined}
+          {...(movable ? handle('move') : {})}
         >
           {title && <IconButton label="Back to chat" icon="back" onClick={() => view('chat')} />}
           <h2>
@@ -1362,11 +1400,23 @@ export default function activate({ React, replace, client, defineExtension, z, s
             icon="plus"
             onClick={() => show(newChat())}
           />
+          {box && (
+            <IconButton
+              label={docked ? 'Float chat' : 'Dock chat on the right'}
+              icon={docked ? 'float' : 'dock'}
+              onClick={() => {
+                floating = !floating;
+                store('floating', floating);
+                cancel();
+              }}
+            />
+          )}
           <IconButton label={'Close ' + look.name} icon="close" onClick={() => toggle(false)} />
         </fieldset>
         {children}
-        {box && Object.keys(edges).map(separator)}
-        {box &&
+        {docked && separator('w')}
+        {movable && Object.keys(edges).map(separator)}
+        {movable &&
           corners.map((corner) => (
             <div
               key={corner}
