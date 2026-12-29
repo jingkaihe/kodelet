@@ -7,7 +7,7 @@ import earrings from './avatars/earrings.webp';
 import glasses from './avatars/glasses.webp';
 import moustache from './avatars/moustache.webp';
 
-/** The first is the default. */
+/** The first is the default. Each needs a voice in voices.js. */
 export const avatars = [
   { id: 'bow-tie', label: 'Side parting and bow tie', src: bowTie },
   { id: 'brooch', label: 'Silver bun and brooch', src: brooch },

@@ -150,5 +150,7 @@ export function createVoice({ React, Icon, voice, changed, converse }) {
     </>
   );
 
-  return { CallBar, VoiceButtons, onKeyDown, open };
+  const hasCalls = () => Boolean(offered?.calls.enabled);
+
+  return { CallBar, VoiceButtons, hasCalls, onKeyDown, open };
 }

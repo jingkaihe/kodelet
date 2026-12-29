@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { voiceFor, voices } from './voices.js';
 import {
   addCaption,
   agentsIn,
@@ -195,6 +196,28 @@ test('captions replace themselves, and a call can end with the user', () => {
   const goodbye = { role: 'user', content: 'Goodbye.' };
   assert.equal(cutShort(transcript({ messages: [{ ...goodbye, id: 'c' }] })), false);
   assert.equal(cutShort(transcript({ messages: [goodbye] })), true);
+});
+
+test('each avatar has its own voice, whichever set the server offers', () => {
+  // VoiceOptions() in pkg/llm/openai/realtime.go
+  const codex = 'juniper maple spruce ember vale breeze arbor sol cove'.split(' ');
+  const openai = 'alloy ash ballad coral echo sage shimmer verse marin cedar'.split(' ');
+  const images = readdirSync(new URL('avatars', import.meta.url));
+  const avatars = images.map((file) => file.replace('.webp', ''));
+  assert.deepEqual(Object.keys(voices).sort(), avatars.sort());
+  for (const offered of [codex, openai]) {
+    const chosen = avatars.map((avatar) => voiceFor(avatar, offered));
+    assert.ok(chosen.every((voice) => offered.includes(voice)));
+    assert.equal(new Set(chosen).size, avatars.length);
+  }
+  assert.equal(voiceFor('bow-tie', codex), 'arbor');
+  assert.equal(voiceFor('bow-tie', openai), 'ballad');
+});
+
+test('a call uses the default voice unless the server offers the avatar’s', () => {
+  assert.equal(voiceFor('bow-tie', ['vale', 'custom']), undefined);
+  assert.equal(voiceFor('bow-tie', undefined), undefined); // The server didn't say.
+  assert.equal(voiceFor('unknown', ['arbor']), undefined);
 });
 
 const png = { type: 'image/png', data: 'iVBORw0KGgoAAAA' };

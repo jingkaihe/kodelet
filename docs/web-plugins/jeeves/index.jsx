@@ -28,6 +28,7 @@ import { pastedImages, prepareImage } from './images.jsx';
 import css from './jeeves.css';
 import { createTranscript } from './transcript.jsx';
 import { createVoice } from './voice.jsx';
+import { voiceFor } from './voices.js';
 
 const maxAgents = 8;
 const tooMany = 'A message can have up to ' + maxImages + ' images.';
@@ -290,11 +291,14 @@ export default function activate({ React, replace, client, defineExtension, z, s
     const mine = {};
     Object.assign(chat, { call: mine, error: '' });
     try {
+      // Ask each time, as the server refuses a voice it no longer offers.
+      const offered = await api.getRealtimeCapabilities(options.signal).catch(() => null);
       await chat.loading;
       const session = await (chat.session ??= createSession(chat));
       const call = session.call({
         ...options,
         instructions: writePersona(look.name),
+        voice: voiceFor(look.avatar.id, offered?.voices),
         onEvent(event) {
           if (event.kind === 'transcript') addCaption(chat.live, event);
           if (event.kind === 'warning') chat.refused = event.text;
@@ -1143,6 +1147,9 @@ export default function activate({ React, replace, client, defineExtension, z, s
             />
           ))}
         </fieldset>
+        {speech.hasCalls() && (
+          <p className="jeeves-note">The avatar also sets the voice in new calls.</p>
+        )}
         {look.error && (
           <p className="jeeves-note is-error" role="alert">
             {look.error}
