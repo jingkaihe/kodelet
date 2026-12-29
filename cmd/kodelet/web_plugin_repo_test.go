@@ -196,13 +196,15 @@ func TestPluginAddAndRemoveWebPlugins(t *testing.T) {
 		return out.String(), err
 	}
 
-	out, err := pluginAdd(t, "n")
-	require.NoError(t, err)
-	assert.Contains(t, out, "Skipped budget, forest.")
-	assert.FileExists(t, skill)
-	assert.NoFileExists(t, built)
-	assert.Empty(t, installedNames(t, store))
-	out, err = pluginAdd(t, "y", "--force")
+	for _, answer := range []string{"", "n"} {
+		out, err := pluginAdd(t, answer, "--force")
+		require.NoError(t, err)
+		assert.Contains(t, out, "Skipped budget, forest.")
+		assert.FileExists(t, skill)
+		assert.NoFileExists(t, built)
+		assert.Empty(t, installedNames(t, store))
+	}
+	out, err := pluginAdd(t, "y", "--force")
 	require.NoError(t, err)
 	assert.Equal(t, strings.ReplaceAll(`Fetching owner/repo@v1...
 
@@ -262,7 +264,7 @@ func TestPluginAddInstallsNothingOnFailure(t *testing.T) {
 	}{
 		"failed build":   {status: 1, args: []string{"--trust"}, want: "could not build forest"},
 		"invalid plugin": {remove: "web-plugins/budget/index.js", args: []string{"--trust"}, want: `invalid web plugin in "web-plugins/budget"`},
-		"nobody to ask":  {want: "pass --trust"},
+		"all skipped":    {remove: "skills/helper/SKILL.md", want: "nothing was installed"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			files := webPluginRepo()

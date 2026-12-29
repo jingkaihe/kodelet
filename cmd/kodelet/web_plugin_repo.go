@@ -23,6 +23,8 @@ import (
 
 const webPluginRequestTimeout = 30 * time.Second
 
+var errNeedsTrust = errors.New("nothing was installed: review the web plugins above, then pass --trust")
+
 // isInteractive reports whether someone can answer a prompt. Tests replace it.
 var isInteractive = func(input io.Reader) bool {
 	file, ok := input.(*os.File)
@@ -64,8 +66,12 @@ func installWebPlugins(cmd *cobra.Command, arg string) error {
 			return errors.Errorf("no web plugins found in %s (expected web-plugins/<name>/plugin.json)", repo)
 		}
 	}
-	if approved, err := approveWebPlugins(cmd, found, arg); err != nil || !approved {
-		return err
+	if trust, _ := cmd.Flags().GetBool("trust"); !trust && !isInteractive(cmd.InOrStdin()) {
+		printWebPluginReview(cmd, found)
+		return errNeedsTrust
+	}
+	if !approveWebPlugins(cmd, found, arg) {
+		return nil
 	}
 	if err := prepareWebPlugins(cmd, found); err != nil {
 		return err
@@ -124,25 +130,22 @@ func describeWebPlugin(cmd *cobra.Command, manifest webplugins.Manifest, source 
 }
 
 // approveWebPlugins asks whether to install web plugins, since they run for everyone
-// on a server. It fails if there is no terminal to ask on, unless given --trust.
-func approveWebPlugins(cmd *cobra.Command, found []*webplugins.Package, arg string) (bool, error) {
+// on a server. Without a terminal to ask on, it skips them unless given --trust.
+func approveWebPlugins(cmd *cobra.Command, found []*webplugins.Package, arg string) bool {
 	if trust, _ := cmd.Flags().GetBool("trust"); trust {
-		return true, nil
+		return true
 	}
 	printWebPluginReview(cmd, found)
-	if !isInteractive(cmd.InOrStdin()) {
-		return false, errors.New("nothing was installed: review the web plugins above, then pass --trust")
-	}
 	var names []string
 	for _, plugin := range found {
 		names = append(names, plugin.Manifest.Name)
 	}
 	list := strings.Join(names, ", ")
 	if confirm(cmd, "Install "+list+"?") {
-		return true, nil
+		return true
 	}
 	fmt.Fprintf(cmd.OutOrStdout(), "Skipped %s. To install later: kodelet web-plugin install %s\n", list, arg)
-	return false, nil
+	return false
 }
 
 // prepareWebPlugins builds plugins that the user has approved, before anything is
