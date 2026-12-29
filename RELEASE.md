@@ -1,5 +1,17 @@
 # Kodelet
 
+## 0.10.0
+
+Added [projects](docs/MANUAL.md#projects), which group conversations and give new ones a default runner, folder, model profile, and runner profile. Manage them with `kodelet project` or in the Web UI, and start in one with `--project`. Agents in a project can keep [shared data](docs/MANUAL.md#project-data) and build sandboxed [panels](docs/MANUAL.md#panels), such as a task board, that open beside your chats.
+
+Added [trusted web plugins](docs/MANUAL.md#trusted-web-plugins), which let administrators add themes, change chat controls, and connect optional services for everyone on a daemon. The TypeScript SDK adds `kodelet/web` for browsers and `kodelet/service` for plugin services.
+
+Memory and schedules now [run in the server](docs/MANUAL.md#extensions-in-the-server) by default, so schedules no longer need a separate service. `/reload` restarts the server's extensions too.
+
+The TUI adds a `copy` button when you hover over a message, and fast scrolling no longer delays input. The Web UI sidebar can load older chats, and switching chats quickly no longer lets a late response from the previous chat interfere.
+
+**Upgrade:** Update the daemon and runners together; code mode is off while their versions differ. If you installed the schedule service or keep schedules on a separate runner, see the [schedule upgrade notes](extensions/schedule/README.md#upgrading-from-097-or-earlier).
+
 ## 0.9.7
 
 macOS release binaries are now signed with a Developer ID certificate and notarized by Apple, so macOS no longer blocks browser downloads as unverified software. This covers `kodelet`, the MCP, schedule, and memory extensions, `kodelet-clipboard`, and the Apple silicon `kodelet-audio` helper.
