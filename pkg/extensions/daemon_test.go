@@ -22,7 +22,7 @@ import (
 
 // TestDaemonExtensionProcess is an extension whose registrations come from its
 // config. Its tool "query" asks the host, "context" echoes its call context,
-// and "exit" crashes.
+// and "exit" crashes. With a profile, it refuses some hosts, as the SDKs do.
 func TestDaemonExtensionProcess(_ *testing.T) {
 	if os.Getenv("KODELET_TEST_DAEMON_EXTENSION") != "1" {
 		return
@@ -54,6 +54,14 @@ func TestDaemonExtensionProcess(_ *testing.T) {
 			if params.Extension.Config["hook"] == true {
 				result.Subscriptions = []Subscription{{Event: EventToolCall}}
 				result.Commands = []CommandRegistration{{Name: "x", Description: "x"}}
+			}
+			if params.Extension.Config["profile"] == true {
+				supported, _ := params.Capabilities["profiles"].(map[string]any)
+				if supported["remote"] != true {
+					writeHelperResponse(message.ID, nil, &rpcError{Code: -32000, Message: "profiles are not supported"})
+					continue
+				}
+				result.Profiles = []ProfileRegistration{{Name: params.Extension.ID}}
 			}
 			prefix, _ := params.Extension.Config["prefix"].(string)
 			for _, name := range []string{"query", "context", "fork", "exit"} {
@@ -194,7 +202,9 @@ func TestDaemonRuntimeRefusesWhatItCannotHost(t *testing.T) {
 		"unknown":  {"host": "cloud", "prefix": "u_"},
 		"unstated": {"prefix": "r_"},
 		"stated":   {"host": "runner", "prefix": "s_"},
-	}, "first", "second", "hooks", "unknown", "unstated", "stated")
+		"profile":  {"host": "daemon", "profile": true, "prefix": "p_"},
+		"rush":     {"profile": true},
+	}, "first", "second", "hooks", "unknown", "unstated", "stated", "profile", "rush")
 	found := map[string]string{}
 	for _, status := range runtime.ExtensionStatuses() {
 		found[status.Extension.ID] = string(status.Host)
@@ -207,6 +217,8 @@ func TestDaemonRuntimeRefusesWhatItCannotHost(t *testing.T) {
 	assert.Contains(t, found["unknown"], `unknown extension host "cloud"`)
 	assert.Equal(t, "runner", found["unstated"])
 	assert.Equal(t, "runner", found["stated"])
+	assert.Contains(t, found["profile"], "can register only tools")
+	assert.Equal(t, "runner", found["rush"], "an extension with a profile can say that it belongs to a runner")
 	assert.Len(t, runtime.Tools(), 4, "one bad extension does not stop the others")
 }
 

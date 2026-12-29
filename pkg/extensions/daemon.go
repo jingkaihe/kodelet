@@ -296,6 +296,7 @@ func daemonCapabilities() map[string]any {
 		"tools":         true,
 		"toolUpdates":   true,
 		"commands":      false,
+		"profiles":      map[string]any{"remote": true}, // SDKs refuse to answer without it; checkHost still rejects profiles.
 		"conversations": map[string]any{"query": true},
 		"events":        []string{},
 	}

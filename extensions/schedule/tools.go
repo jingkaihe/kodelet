@@ -112,12 +112,12 @@ func configureExtension(ext *extension.Extension, stores *storeOpener, now func(
 			return errors.Wrap(err, "invalid schedule extension config")
 		}
 		if defined := profiles.defined(); len(defined) > 0 {
-			if remoteProfilesSupported(params.Capabilities) {
+			if canRegisterProfiles(params) {
 				for _, registration := range defined {
 					ext.RegisterProfile(registration)
 				}
 			} else {
-				slog.Warn("this Kodelet cannot register extension profiles, so schedules cannot use the profiles the config defines", "profiles", len(defined))
+				slog.Warn("extension profiles cannot be registered here, so schedules cannot use the profiles the config defines", "profiles", len(defined))
 				profiles = profiles.withoutDefinitions()
 			}
 		}
@@ -128,8 +128,12 @@ func configureExtension(ext *extension.Extension, stores *storeOpener, now func(
 	})
 }
 
-func remoteProfilesSupported(capabilities map[string]any) bool {
-	profiles, _ := capabilities["profiles"].(map[string]any)
+func canRegisterProfiles(params extension.InitializeParams) bool {
+	host, _ := extension.ConfiguredHost(params.Extension.Config, extension.HostRunner) // configureHost reports errors.
+	if host == extension.HostDaemon && params.Extension.Host == extension.HostDaemon {
+		return false // The server accepts profiles only from runners.
+	}
+	profiles, _ := params.Capabilities["profiles"].(map[string]any)
 	supported, _ := profiles["remote"].(bool)
 	return supported
 }

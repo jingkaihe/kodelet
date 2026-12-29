@@ -58,6 +58,24 @@ func TestExtensionDeclaresItsHost(t *testing.T) {
 	}
 }
 
+func TestServerLeavesOutDefinedProfiles(t *testing.T) {
+	ext := extension.New(extension.Metadata{Name: "schedule"})
+	configureExtension(ext, &storeOpener{}, time.Now, true)
+	host := extensiontest.New(ext, nil)
+	defer host.Close()
+	params := extensiontest.DefaultInitializeParams()
+	params.Extension.Host = extension.HostDaemon
+	params.Extension.Config = map[string]any{
+		"host":     "daemon",
+		"profiles": map[string]any{"cheap": map[string]any{"description": "Cheap.", "provider": "openai", "model": "small"}},
+	}
+	params.Capabilities["profiles"] = map[string]any{"remote": true}
+	result, err := host.Initialize(t.Context(), &params)
+	require.NoError(t, err)
+	assert.Empty(t, result.Profiles, "the server refuses an extension that registers one")
+	assert.NotEmpty(t, result.Tools)
+}
+
 func TestHostedSchedulerWaitsForTheLock(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "schedule.db")
 	installed, err := acquireDaemonLock(path)
