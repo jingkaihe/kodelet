@@ -8,7 +8,9 @@ import { fileURLToPath } from 'node:url';
 import {
   agentsIn,
   cleanName,
+  currentStep,
   cutShort,
+  describeStep,
   linkTarget,
   openAgents,
   readUpdates,
@@ -88,13 +90,38 @@ test('a streamed reply looks like the saved one', () => {
     toolResults: { 1: result, 2: { success: false } },
   });
   const shown = (parts) => segments(parts).map(({ text, work }) => text ?? summarize(work));
-  const expected = ['Thought', 'One moment.', 'Read chat · Read chat (failed)', 'Done.'];
+  const expected = ['Had 1 thought', 'One moment.', 'Used 2 tools', 'Done.'];
   assert.deepEqual(shown(live), expected);
   assert.deepEqual(shown(saved[1].parts), expected);
 
   assert.equal(cutShort(saved), false);
   assert.equal(cutShort(saved.slice(0, 1)), true);
   assert.equal(cutShort([{ role: 'jeeves', parts: saved[1].parts.slice(0, -1) }]), true);
+});
+
+test('a run of steps is counted, and names only the one in progress', () => {
+  const thought = { type: 'thought', text: '**Look for an earlier audit**\nIt may exist.' };
+  const search = { type: 'tool', name: 'Memory_search', input: '{"query":"sdk\\n parity"}' };
+  assert.equal(summarize([thought, search, thought]), 'Used 1 tool · had 2 thoughts');
+
+  const doing = (name, ...later) => currentStep([thought, { name, running: true }, ...later]);
+  assert.equal(currentStep([search, thought]), 'Thinking…');
+  assert.equal(currentStep([thought, search]), 'Searching memory…');
+  assert.equal(doing('jeeves_read_chat', search), 'Reading chat…');
+  assert.equal(doing('jeeves_stop_agent'), 'Stopping agent…');
+  assert.equal(doing('jeeves_message_agent'), 'Messaging agent…');
+  assert.equal(doing('schedule_history'), 'Checking schedule history…');
+
+  assert.deepEqual(
+    [thought, search, tool('jeeves_read_chat', { title: 'Audit' })].map(describeStep),
+    [
+      { label: 'Thought', subject: 'Look for an earlier audit' },
+      { label: 'Search memory', subject: 'sdk parity' },
+      { label: 'Read chat', subject: 'Audit' },
+    ]
+  );
+  for (const input of [undefined, '', '{"title":7}', '{"que'])
+    assert.equal(describeStep({ name: 'jeeves_page', input }).subject, '');
 });
 
 test('the saved chat shows which agents Jeeves has yet to hear about', () => {

@@ -258,16 +258,45 @@ main:has(> .jeeves-launcher) {
 }
 .jeeves-panel .tool-summary-text {
   display: block;
-  white-space: normal;
 }
-.jeeves-panel .activity-detail-content .chat-prose {
+.jeeves-failures,
+.jeeves-steps em {
+  flex: none;
+  color: var(--kodelet-error);
+  font-style: normal;
+}
+
+.jeeves-panel .jeeves-steps {
+  margin: 0.2rem 0 0.6rem 0.45rem;
+  padding-left: 1rem;
+  border-left: 1px solid var(--jeeves-line);
+}
+.jeeves-steps summary {
+  display: flex;
+  gap: 0.5rem;
+  padding: 0.14rem 0;
+  font-size: 0.8rem;
+  list-style: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.jeeves-steps summary::-webkit-details-marker {
+  display: none;
+}
+.jeeves-steps summary:hover {
+  color: var(--kodelet-link);
+}
+.jeeves-steps summary span {
+  overflow: hidden;
+  color: var(--kodelet-muted);
+  text-overflow: ellipsis;
+}
+.jeeves-panel .jeeves-steps .chat-prose {
+  padding: 0.3rem 0 0.7rem;
   color: var(--kodelet-muted);
   font-size: 0.78rem;
 }
-.jeeves-panel .activity-detail-content > * + * {
-  margin-top: 0.8rem;
-}
-.jeeves-panel .activity-detail-content pre {
+.jeeves-panel .jeeves-steps pre {
   max-height: 14rem;
   overflow: auto;
 }
@@ -291,13 +320,47 @@ main:has(> .jeeves-launcher) {
   opacity: 1;
 }
 
-.jeeves-spinner {
-  width: 0.8rem;
-  height: 0.8rem;
-  border: 2px solid;
-  border-top-color: transparent;
-  border-radius: 50%;
-  animation: jeeves-spin 0.8s linear infinite;
+.jeeves-ring {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+}
+.jeeves-ring > svg:first-child {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  transform: rotate(-90deg);
+}
+.jeeves-ring circle:first-child {
+  opacity: 0.2;
+}
+/* It pauses instead of ending, so that the ring closes from wherever it had turned to. */
+.jeeves-ring circle:last-child {
+  stroke-dasharray: 100 0;
+  stroke-linecap: round;
+  transform-origin: center;
+  transition: stroke-dasharray 0.5s ease;
+  animation: jeeves-spin 1.8s linear infinite paused;
+}
+.jeeves-ring.is-turning circle:last-child {
+  stroke-dasharray: 22 78;
+  animation-play-state: running;
+}
+.activity-marker .jeeves-ring {
+  width: 0.85rem;
+  height: 0.85rem;
+  color: var(--kodelet-link);
+}
+.activity-marker .jeeves-ring > svg {
+  stroke-width: 3.4;
 }
 @keyframes jeeves-spin {
   to {
@@ -316,7 +379,7 @@ main:has(> .jeeves-launcher) {
   border-radius: 1.15rem;
 }
 .jeeves-agent.is-working {
-  --status: var(--kodelet-orange);
+  --status: var(--kodelet-link);
 }
 .jeeves-agent.is-finished {
   --status: var(--kodelet-success);
@@ -324,14 +387,7 @@ main:has(> .jeeves-launcher) {
 .jeeves-agent:hover {
   background: var(--jeeves-tint);
 }
-.jeeves-agent-mark {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 2rem;
-  height: 2rem;
-  border-radius: 50%;
-  background: color-mix(in srgb, var(--status) 16%, transparent);
+.jeeves-agent > .jeeves-ring {
   color: var(--status);
 }
 .jeeves-agent > :nth-child(2) {
@@ -554,7 +610,8 @@ main:has(> .jeeves-launcher) {
   .jeeves-typing span {
     animation: none;
   }
-  .jeeves-spinner {
-    animation-duration: 3s;
+  .jeeves-ring circle:last-child {
+    animation-duration: 6s;
+    transition: none;
   }
 }

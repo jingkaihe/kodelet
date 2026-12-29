@@ -789,7 +789,7 @@ export default function activate({ React, replace, client, defineExtension, z, s
             pinned.current = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
           }}
         >
-          <Transcript entries={entries} />
+          <Transcript entries={entries} asking={ui.confirm?.chat === chat} />
           {idle && !entries.length && (
             <Welcome
               suggest={(text) => {

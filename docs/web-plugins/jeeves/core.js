@@ -187,23 +187,61 @@ export function segments(parts) {
   return list;
 }
 
+// Each starts with a verb. The other tools' names already do.
 const labels = {
   jeeves_page: 'look at page',
   jeeves_chats: 'check chats',
   jeeves_projects: 'check projects',
+  memory_search: 'search memory',
+  memory_query: 'query memory',
+  schedule_list: 'check schedules',
+  schedule_history: 'check schedule history',
+  schedule_run_details: 'read scheduled run',
 };
 
-/** Names a run of thoughts and tool calls in one line, counting repeats. */
+function labelOf(name) {
+  const key = name.toLowerCase(); // Claude subscriptions capitalize tool names.
+  return labels[key] ?? key.replace('jeeves_', '').replaceAll('_', ' ');
+}
+
+const capitalize = (text) => text[0].toUpperCase() + text.slice(1);
+
+/** Counts a run of thoughts and tool calls, in the main transcript's words. */
 export function summarize(work) {
-  const counts = new Map();
-  for (const { name = 'thought', result } of work) {
-    const key = name.toLowerCase(); // Claude subscriptions capitalize tool names.
-    const words = labels[key] ?? key.replace('jeeves_', '').replaceAll('_', ' ');
-    const label =
-      words[0].toUpperCase() + words.slice(1) + (result?.success === false ? ' (failed)' : '');
-    counts.set(label, (counts.get(label) ?? 0) + 1);
+  const count = (n, noun) => n + ' ' + noun + (n === 1 ? '' : 's');
+  const tools = work.filter(({ name }) => name).length;
+  const thoughts = work.length - tools;
+  if (!tools) return 'Had ' + count(thoughts, 'thought');
+  return 'Used ' + count(tools, 'tool') + (thoughts ? ' · had ' + count(thoughts, 'thought') : '');
+}
+
+/** Says what is happening now in a run that has not ended. */
+export function currentStep(work) {
+  const { name } = work.findLast(({ running }) => running) ?? work.at(-1);
+  if (!name) return 'Thinking…';
+  const [verb, ...rest] = labelOf(name).split(' ');
+  const doing = verb === 'stop' ? 'stopping' : verb.replace(/e$/, '') + 'ing';
+  return capitalize([doing, ...rest].join(' ')) + '…';
+}
+
+/** Names one step, and its subject if it has one: what tells it from others like it. */
+export function describeStep({ name, text, input, result }) {
+  if (!name) {
+    const [line] = text.trim().split('\n');
+    return { label: 'Thought', subject: line.replace(/[*#`]/g, '').trim() };
   }
-  return [...counts].map(([label, n]) => (n > 1 ? label + ' ×' + n : label)).join(' · ');
+  const asked = parse(input) ?? {};
+  const subject =
+    asked.title ??
+    asked.name ??
+    asked.search ??
+    asked.query ??
+    asked.sql ??
+    parse(result?.metadata?.output)?.title;
+  return {
+    label: capitalize(labelOf(name)),
+    subject: typeof subject === 'string' ? subject.replace(/\s+/g, ' ').trim() : '',
+  };
 }
 
 /**

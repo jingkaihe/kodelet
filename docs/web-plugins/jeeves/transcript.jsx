@@ -1,5 +1,14 @@
 import { lexer } from 'marked';
-import { agentsIn, decode, formatDetail, linkTarget, segments, summarize } from './core.js';
+import {
+  agentsIn,
+  currentStep,
+  decode,
+  describeStep,
+  formatDetail,
+  linkTarget,
+  segments,
+  summarize,
+} from './core.js';
 
 /**
  * Draws messages with the main transcript's own classes, so that type, code, tables and tool
@@ -14,6 +23,7 @@ export function createTranscript(React, look, openChat) {
     close: 'M6 6l12 12M18 6 6 18',
     copy: 'M9 9h10v11H9ZM5 15V4h10',
     plus: 'M12 5v14M5 12h14',
+    prompt: 'm6 8 4 4-4 4M13 16h5',
     send: 'M12 19V5m-6 6 6-6 6 6',
     stop: 'M7 7h10v10H7Z',
   };
@@ -32,12 +42,16 @@ export function createTranscript(React, look, openChat) {
       <path d={icons[name]} />
     </svg>
   );
-  const Mark = ({ running, failed }) =>
-    running ? (
-      <span className="jeeves-spinner" />
-    ) : (
-      <Icon name={failed ? 'close' : 'check'} size={14} />
-    );
+  /** Turns while something works, then closes around the outcome. */
+  const Ring = ({ working, children }) => (
+    <span className={'jeeves-ring' + (working ? ' is-turning' : '')}>
+      <svg viewBox="0 0 32 32" aria-hidden="true">
+        <circle cx="16" cy="16" r="15" />
+        <circle cx="16" cy="16" r="15" pathLength="100" />
+      </svg>
+      {children}
+    </span>
+  );
 
   // Decorative: the name or a label is always beside it.
   const Portrait = () => (
@@ -194,36 +208,59 @@ export function createTranscript(React, look, openChat) {
     </div>
   );
 
-  /** Thoughts and tool calls, in a row like the main transcript's that opens to show them. */
-  function Work({ items }) {
-    const failed = items.every(({ result }) => result?.success === false);
+  const hasFailed = ({ result }) => result?.success === false;
+
+  /** One thought or tool call, which opens to show it in full. */
+  function Step({ item }) {
+    const { name, text, input, result } = item;
+    const { label, subject } = describeStep(item);
+    return (
+      <details>
+        <summary>
+          {label}
+          {hasFailed(item) && <em>failed</em>}
+          <span>{subject}</span>
+        </summary>
+        {name ? (
+          <div className="chat-prose">
+            {[input, result?.metadata?.output || result?.error]
+              .map(formatDetail)
+              .filter((detail) => detail && detail !== '{}')
+              .map((detail, index) => (
+                <Code key={index} text={detail} language="json" />
+              ))}
+          </div>
+        ) : (
+          <Markdown text={text} />
+        )}
+      </details>
+    );
+  }
+
+  /**
+   * Thoughts and tool calls, in a row like the main transcript's that opens to list them. It
+   * names only the current step and then counts them, so that it stays on one line.
+   */
+  function Work({ items, live, asking }) {
+    const failures = live ? 0 : items.filter(hasFailed).length;
+    const failed = failures === items.length;
+    const doing = asking ? 'Waiting for your answer…' : currentStep(items);
     return (
       <details className={'activity-card' + (failed ? ' activity-card-error' : '')}>
         <summary className="tool-summary">
           <span className="activity-marker">
-            <Mark running={items.some(({ running }) => running)} failed={failed} />
+            {live ? <Ring working /> : <Icon name={failed ? 'close' : 'check'} size={14} />}
           </span>
-          <span className="tool-summary-text">{summarize(items)}</span>
+          <span className="tool-summary-text">{live ? doing : summarize(items)}</span>
           <span className="tool-summary-chevron">
             <Icon name="chevron" size={12} />
           </span>
+          {failures > 0 && <span className="jeeves-failures">{failures} failed</span>}
         </summary>
-        <div className="activity-detail-content">
-          {items.map(({ id, name, text, input, result }, index) =>
-            name ? (
-              <div className="chat-prose" key={id}>
-                <code>{name.toLowerCase()}</code>
-                {[input, result?.metadata?.output || result?.error]
-                  .map(formatDetail)
-                  .filter((detail) => detail && detail !== '{}')
-                  .map((detail, at) => (
-                    <Code key={at} text={detail} language="json" />
-                  ))}
-              </div>
-            ) : (
-              <Markdown key={index} text={text} />
-            )
-          )}
+        <div className="activity-detail-content jeeves-steps">
+          {items.map((item, index) => (
+            <Step key={index} item={item} />
+          ))}
         </div>
       </details>
     );
@@ -231,9 +268,13 @@ export function createTranscript(React, look, openChat) {
 
   const AgentCard = ({ id, title, status }) => (
     <ChatLink id={id} className={'jeeves-agent is-' + (status ?? 'working')}>
-      <span className="jeeves-agent-mark">
-        <Mark running={!status} failed={status !== 'finished'} />
-      </span>
+      <Ring working={!status}>
+        {status ? (
+          <Icon name={status === 'finished' ? 'check' : 'close'} size={14} />
+        ) : (
+          <Icon name="prompt" size={18} />
+        )}
+      </Ring>
       <span>
         <strong>{title}</strong>
         <small>{status ?? 'working…'}</small>
@@ -242,7 +283,7 @@ export function createTranscript(React, look, openChat) {
     </ChatLink>
   );
 
-  function Entry({ entry, agents }) {
+  function Entry({ entry, agents, asking }) {
     if (entry.role === 'user')
       return (
         <div className={'jeeves-turn is-own' + (entry.pending ? ' is-pending' : '')}>
@@ -255,18 +296,28 @@ export function createTranscript(React, look, openChat) {
           <ChatLink id={id}>{title}</ChatLink> {status}
         </p>
       ));
-    const last = entry.parts.at(-1);
+    const list = segments(entry.parts);
+    const last = list.at(-1);
     return (
       <div className="jeeves-turn">
         <Portrait />
         <div className="jeeves-messages">
-          {segments(entry.parts).map(({ work, text }, index) =>
-            work ? <Work key={index} items={work} /> : <Bubble key={index} text={text} />
+          {list.map((segment, index) =>
+            segment.work ? (
+              <Work
+                key={index}
+                items={segment.work}
+                live={entry.live && segment === last}
+                asking={asking}
+              />
+            ) : (
+              <Bubble key={index} text={segment.text} />
+            )
           )}
           {agents.map((agent) => (
             <AgentCard key={agent.id} {...agent} />
           ))}
-          {entry.live && !(last?.open && last.type === 'text') && (
+          {entry.live && !last?.work && !last?.open && (
             <output
               className="jeeves-bubble is-reply jeeves-typing"
               aria-label={look.name + ' is working'}
@@ -281,10 +332,10 @@ export function createTranscript(React, look, openChat) {
     );
   }
 
-  function Transcript({ entries }) {
+  function Transcript({ entries, asking }) {
     const agents = agentsIn(entries);
     return entries.map((entry, index) => (
-      <Entry key={index} entry={entry} agents={agents[index]} />
+      <Entry key={index} entry={entry} agents={agents[index]} asking={asking} />
     ));
   }
 
