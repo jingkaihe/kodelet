@@ -107,7 +107,7 @@ Standalone skills use simple names without prefix:
 
 ## Managing Skills with Plugins
 
-Kodelet provides a unified plugin system to manage both skills and recipes from GitHub repositories.
+Kodelet provides a unified plugin system to manage skills, recipes, extensions and [web plugins](MANUAL.md#trusted-web-plugins) from GitHub repositories.
 
 ### Installing Plugins
 

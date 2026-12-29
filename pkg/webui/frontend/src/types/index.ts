@@ -181,6 +181,8 @@ export interface InstalledWebPlugin {
   digest: string;
   enabled: boolean;
   service?: { transport: 'stdio' | 'http' };
+  /** The GitHub repository it came from; absent if it was installed from a folder. */
+  source?: { repo: string; commit: string };
 }
 
 export interface ServerStatus {

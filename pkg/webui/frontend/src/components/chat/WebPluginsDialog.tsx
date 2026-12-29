@@ -75,6 +75,11 @@ const WebPluginsDialog = ({ onClose }: { onClose: () => void }) => {
           <span className="web-plugins-copy">
             <span className="web-plugins-name">{plugin.name}</span>
             <span className="web-plugins-note">{describe(plugin)}</span>
+            <span className="web-plugins-note">
+              {plugin.source
+                ? `From ${plugin.source.repo} at ${plugin.source.commit.slice(0, 7)}`
+                : 'From a folder'}
+            </span>
           </span>
           <input
             aria-label={plugin.name}
@@ -90,7 +95,7 @@ const WebPluginsDialog = ({ onClose }: { onClose: () => void }) => {
       ))}
       {plugins?.length === 0 ? (
         <p className="web-plugins-empty">
-          None installed. Add one with <code>kodelet web-plugin install</code>.
+          None installed. Add them with <code>kodelet plugin add owner/repo</code>.
         </p>
       ) : null}
       {!plugins && busy ? <p className="web-plugins-empty">Loading…</p> : null}

@@ -138,7 +138,7 @@ func (s *Store) List() ([]Installation, error) {
 }
 
 // Install adds a plugin, enabled, or updates one without changing whether it is
-// enabled.
+// enabled. Replacing one from another source needs force.
 func (s *Store) Install(request InstallRequest) (Installation, error) {
 	if err := request.validate(); err != nil {
 		return Installation{}, err
@@ -150,6 +150,7 @@ func (s *Store) Install(request InstallRequest) (Installation, error) {
 	p := Installation{
 		Plugin:  Plugin{Manifest: request.Manifest, Digest: version},
 		Enabled: true,
+		Source:  request.Source,
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -161,6 +162,9 @@ func (s *Store) Install(request InstallRequest) (Installation, error) {
 	var old Installation
 	if i, found := r.lookup(p.Name); found {
 		old = r.Plugins[i]
+		if !request.Force && !p.Source.from(old.Source) {
+			return Installation{}, ConflictError(p.Name + " is already installed from " + old.Source.String() + "; use --force to replace it")
+		}
 		p.Enabled = old.Enabled
 		r.Plugins[i] = p
 	} else {

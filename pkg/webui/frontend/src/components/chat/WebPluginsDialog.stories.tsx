@@ -6,7 +6,13 @@ import WebPluginsDialog from './WebPluginsDialog';
 
 const installed: InstalledWebPlugin[] = [
   { name: 'hedgerow', digest: 'a'.repeat(64), enabled: false },
-  { name: 'jeeves', digest: 'b'.repeat(64), enabled: true, service: { transport: 'stdio' } },
+  {
+    name: 'jeeves',
+    digest: 'b'.repeat(64),
+    enabled: true,
+    service: { transport: 'stdio' },
+    source: { repo: 'jingkaihe/web-plugins', commit: 'c'.repeat(40) },
+  },
 ];
 
 const meta = {

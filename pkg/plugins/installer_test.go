@@ -1,7 +1,6 @@
 package plugins
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -476,7 +475,11 @@ func TestInstallerInstallCopiesPluginContentsViaGH(t *testing.T) {
 	targetDir := filepath.Join(t.TempDir(), ".kodelet")
 	installer := &Installer{targetDir: targetDir}
 
-	result, err := installer.Install(context.Background(), "owner/repo", "v1.2.3")
+	checkout, err := CloneRepo(t.Context(), "owner/repo", "v1.2.3")
+	require.NoError(t, err)
+	result, err := installer.Install(checkout)
+	checkout.Close()
+	assert.NoDirExists(t, checkout.Dir)
 
 	require.NoError(t, err)
 	require.NotNil(t, result)
@@ -504,11 +507,42 @@ func TestInstallerInstallErrorsWhenRepositoryHasNoPlugins(t *testing.T) {
 	targetDir := filepath.Join(t.TempDir(), ".kodelet")
 	installer := &Installer{targetDir: targetDir}
 
-	result, err := installer.Install(context.Background(), "owner/empty", "")
+	checkout, err := CloneRepo(t.Context(), "owner/empty", "")
+	require.NoError(t, err)
+	defer checkout.Close()
+	result, err := installer.Install(checkout)
 
-	require.ErrorContains(t, err, "no plugins found")
+	require.ErrorIs(t, err, ErrNoPlugins)
 	assert.Nil(t, result)
 	assert.NoDirExists(t, filepath.Join(targetDir, pluginsSubdir, "owner@empty"))
+}
+
+func TestCheckoutWebPluginDirs(t *testing.T) {
+	checkout := &Checkout{Repo: "owner/repo", Dir: t.TempDir()}
+	list := func() []string {
+		t.Helper()
+		dirs, err := checkout.WebPluginDirs()
+		require.NoError(t, err)
+		return dirs
+	}
+	assert.Empty(t, list())
+
+	elsewhere := t.TempDir()
+	plugin := filepath.Join(elsewhere, "outside")
+	require.NoError(t, os.Mkdir(plugin, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(plugin, "plugin.json"), []byte("{}"), 0o644))
+	root := filepath.Join(checkout.Dir, webPluginsSubdir)
+	require.NoError(t, os.Symlink(elsewhere, root))
+	assert.Empty(t, list(), "a linked web-plugins folder must be ignored")
+
+	require.NoError(t, os.Remove(root))
+	for _, dir := range []string{"budget", "shared"} {
+		require.NoError(t, os.MkdirAll(filepath.Join(root, dir), 0o755))
+	}
+	budget := filepath.Join(root, "budget")
+	require.NoError(t, os.WriteFile(filepath.Join(budget, "plugin.json"), []byte("{}"), 0o644))
+	require.NoError(t, os.Symlink(plugin, filepath.Join(root, "linked")))
+	assert.Equal(t, []string{budget}, list())
 }
 
 func writePluginFixture(t *testing.T, root string, includeExecutable bool) {

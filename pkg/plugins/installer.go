@@ -1,15 +1,12 @@
 package plugins
 
 import (
-	"context"
 	"io"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
-	"github.com/jingkaihe/kodelet/pkg/osutil"
 	"github.com/pkg/errors"
 )
 
@@ -104,25 +101,17 @@ type InstallResult struct {
 	Extensions []string
 }
 
-// Install installs plugins from a GitHub repository
-func (i *Installer) Install(ctx context.Context, repo string, ref string) (*InstallResult, error) {
-	if err := ValidateRepoName(repo); err != nil {
-		return nil, err
-	}
+// ErrNoPlugins means that a repository has nothing to install on this machine.
+var ErrNoPlugins = errors.New("no plugins found in repository (expected skills/, recipes/, extensions/ or web-plugins/ directories)")
 
-	if err := i.validateGHCLI(); err != nil {
-		return nil, err
-	}
-
-	tempDir, err := i.cloneRepo(ctx, repo, ref)
-	if err != nil {
-		return nil, err
-	}
-	defer os.RemoveAll(tempDir)
+// Install installs the skills, recipes and extensions in a repository. Web plugins
+// belong to a server instead; see Checkout.WebPluginDirs.
+func (i *Installer) Install(checkout *Checkout) (*InstallResult, error) {
+	tempDir := checkout.Dir
 
 	// Use org@repo format to avoid collisions and nested directories
 	// e.g., "jingkaihe/skills" becomes "jingkaihe@skills"
-	pluginName := repoToPluginName(repo)
+	pluginName := repoToPluginName(checkout.Repo)
 
 	pluginDir := filepath.Join(i.targetDir, pluginsSubdir, pluginName)
 	if err := i.checkExisting(pluginDir); err != nil {
@@ -182,36 +171,10 @@ func (i *Installer) Install(ctx context.Context, repo string, ref string) (*Inst
 
 	if len(result.Skills) == 0 && len(result.Recipes) == 0 && len(result.Extensions) == 0 {
 		os.RemoveAll(pluginDir)
-		return nil, errors.New("no plugins found in repository (expected skills/, recipes/, or extensions/ directories)")
+		return nil, ErrNoPlugins
 	}
 
 	return result, nil
-}
-
-func (i *Installer) validateGHCLI() error {
-	return osutil.ValidateGHCLI()
-}
-
-func (i *Installer) cloneRepo(ctx context.Context, repo, ref string) (string, error) {
-	tempDir, err := os.MkdirTemp("", "kodelet-plugin-*")
-	if err != nil {
-		return "", errors.Wrap(err, "failed to create temp directory")
-	}
-
-	args := []string{"repo", "clone", repo, tempDir}
-	if ref != "" {
-		args = append(args, "--", "--branch", ref, "--depth", "1")
-	} else {
-		args = append(args, "--", "--depth", "1")
-	}
-
-	cmd := exec.CommandContext(ctx, "gh", args...)
-	if output, err := cmd.CombinedOutput(); err != nil {
-		os.RemoveAll(tempDir)
-		return "", errors.Wrapf(err, "failed to clone repository: %s", string(output))
-	}
-
-	return tempDir, nil
 }
 
 func (i *Installer) findSkills(dir string) ([]string, error) {
@@ -403,6 +366,9 @@ func NewRemover(opts ...InstallerOption) (*Remover, error) {
 	return r, nil
 }
 
+// ErrNotInstalled means that a plugin is not in the directory it was looked for in.
+var ErrNotInstalled = errors.New("plugin not found")
+
 // Remove removes a plugin by name
 // Accepts both "org/repo" format (converted to "org@repo") and direct "org@repo" format
 func (r *Remover) Remove(name string) error {
@@ -415,7 +381,7 @@ func (r *Remover) Remove(name string) error {
 	pluginPath := filepath.Join(r.baseDir, pluginsSubdir, pluginName)
 
 	if _, err := os.Stat(pluginPath); os.IsNotExist(err) {
-		return errors.Errorf("plugin '%s' not found", name)
+		return errors.WithStack(ErrNotInstalled)
 	}
 
 	if err := os.RemoveAll(pluginPath); err != nil {

@@ -217,9 +217,12 @@ func (s *Server) handleWebPluginUninstall(w http.ResponseWriter, r *http.Request
 
 func (s *Server) writeWebPluginError(w http.ResponseWriter, err error) {
 	var invalid webplugins.InvalidError
+	var conflict webplugins.ConflictError
 	switch {
 	case errors.As(err, &invalid):
 		s.writeErrorResponse(w, http.StatusBadRequest, invalid.Error(), nil)
+	case errors.As(err, &conflict):
+		s.writeErrorResponse(w, http.StatusConflict, conflict.Error(), nil)
 	case errors.Is(err, webplugins.ErrBundleTooLarge), errors.Is(err, webplugins.ErrServerTooLarge):
 		s.writeErrorResponse(w, http.StatusRequestEntityTooLarge, err.Error(), nil)
 	case errors.Is(err, webplugins.ErrNotFound), errors.Is(err, os.ErrNotExist):

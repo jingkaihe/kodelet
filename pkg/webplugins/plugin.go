@@ -26,6 +26,8 @@ const (
 
 var (
 	pluginName        = regexp.MustCompile(`^[a-z][a-z0-9-]{0,63}$`)
+	repoName          = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9.-]*/)?[A-Za-z0-9][A-Za-z0-9_-]*/[A-Za-z0-9._-]+$`)
+	commitID          = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
 	plainWord         = regexp.MustCompile(`^[A-Za-z0-9_./:=@%+,-]+$`)
 	ErrBundleTooLarge = errors.New("index.js exceeds 4 MiB")
 	ErrServerTooLarge = errors.New("server.mjs exceeds 4 MiB")
@@ -46,6 +48,11 @@ var (
 type InvalidError string
 
 func (e InvalidError) Error() string { return string(e) }
+
+// ConflictError refuses to replace a plugin that came from somewhere else.
+type ConflictError string
+
+func (e ConflictError) Error() string { return string(e) }
 
 // ServiceConfig describes a separately trusted plugin service. HTTP connection
 // details are configured on the daemon, never in the manifest.
@@ -86,12 +93,48 @@ type Manifest struct {
 	Service    *ServiceConfig `json:"service,omitempty"`
 }
 
+// Source records the GitHub repository that a plugin was installed from.
+type Source struct {
+	Repo   string `json:"repo"`
+	Commit string `json:"commit"`
+}
+
+// IsRepo reports whether a name has the form owner/repo or host/owner/repo.
+func IsRepo(name string) bool {
+	return repoName.MatchString(name)
+}
+
+func (s *Source) validate() error {
+	if s != nil && (!IsRepo(s.Repo) || !commitID.MatchString(s.Commit)) {
+		return InvalidError("web plugin source must have an owner/repo name and a full commit ID")
+	}
+	return nil
+}
+
+// from ignores the commit: a newer one is an update. GitHub ignores case.
+func (s *Source) from(other *Source) bool {
+	if s == nil || other == nil {
+		return s == other
+	}
+	return strings.EqualFold(s.Repo, other.Repo)
+}
+
+func (s *Source) String() string {
+	if s == nil {
+		return "a folder"
+	}
+	return s.Repo + "@" + s.Commit[:min(7, len(s.Commit))]
+}
+
 type InstallRequest struct {
 	Trust        bool     `json:"trust"`
 	TrustService bool     `json:"trustService,omitempty"`
 	Manifest     Manifest `json:"manifest"`
 	Bundle       []byte   `json:"bundle"`
 	Server       []byte   `json:"server,omitempty"`
+	Source       *Source  `json:"source,omitempty"`
+	// Force replaces a plugin of the same name from another source.
+	Force bool `json:"force,omitempty"`
 }
 
 func (r *InstallRequest) UnmarshalJSONFrom(d *jsontext.Decoder) error {
@@ -105,9 +148,11 @@ type Plugin struct {
 	Digest string `json:"digest"`
 }
 
+// Installation is a registered plugin. Its source is nil if it came from a folder.
 type Installation struct {
 	Plugin
-	Enabled bool `json:"enabled"`
+	Enabled bool    `json:"enabled"`
+	Source  *Source `json:"source,omitempty"`
 }
 
 func ValidateName(name string) error {
@@ -166,6 +211,9 @@ func (r InstallRequest) validate() error {
 	}
 	if r.Manifest.Service != nil && !r.TrustService {
 		return InvalidError("trustService must be true: web plugin services require separate approval")
+	}
+	if err := r.Source.validate(); err != nil {
+		return err
 	}
 	return r.Manifest.validateFiles(r.Bundle, r.Server)
 }

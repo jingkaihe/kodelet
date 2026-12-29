@@ -80,6 +80,45 @@ func TestWebPluginStoreFiles(t *testing.T) {
 	assert.ErrorIs(t, err, ErrNotFound)
 }
 
+func TestWebPluginSource(t *testing.T) {
+	store, _ := newTestStore(t)
+	install := func(repo, commit string, force bool) (Installation, error) {
+		request := testUpload("budget", "// "+commit)
+		request.Force = force
+		if repo != "" {
+			request.Source = &Source{Repo: repo, Commit: commit}
+		}
+		return store.Install(request)
+	}
+	first, second := strings.Repeat("a", 40), strings.Repeat("b", 40)
+	var invalid InvalidError
+	for _, bad := range [][2]string{{"repo", first}, {"../a/b", first}, {"owner/re po", first}, {"owner/repo", "main"}, {"owner/repo", "\x1b" + first[1:]}} {
+		_, err := install(bad[0], bad[1], false)
+		assert.ErrorAs(t, err, &invalid, "%q", bad)
+	}
+
+	installed, err := install("owner/repo", first, false)
+	require.NoError(t, err)
+	assert.Equal(t, "owner/repo@aaaaaaa", installed.Source.String())
+	_, err = install("Owner/Repo", second, false) // GitHub ignores case
+	require.NoError(t, err)
+	var conflict ConflictError
+	for _, other := range []string{"someone/repo", ""} {
+		_, err = install(other, first, false)
+		require.ErrorAs(t, err, &conflict)
+		assert.Contains(t, err.Error(), "installed from Owner/Repo@bbbbbbb")
+	}
+	list, err := (&Store{}).List()
+	require.NoError(t, err)
+	assert.Equal(t, second, list[0].Source.Commit)
+
+	replaced, err := install("", first, true)
+	require.NoError(t, err)
+	assert.Nil(t, replaced.Source)
+	_, err = install("owner/repo", first, false)
+	assert.ErrorContains(t, err, "installed from a folder")
+}
+
 func TestWebPluginStoreRejectsSymlinksAndModifiedBytes(t *testing.T) {
 	store, dir := newTestStore(t)
 	outside := t.TempDir()

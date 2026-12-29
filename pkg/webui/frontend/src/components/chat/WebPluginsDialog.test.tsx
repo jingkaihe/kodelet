@@ -16,6 +16,7 @@ const jeeves: InstalledWebPlugin = {
   digest: 'b',
   enabled: true,
   service: { transport: 'stdio' },
+  source: { repo: 'jingkaihe/web-plugins', commit: `abcdef1${'0'.repeat(33)}` },
 };
 
 const open = async () => {
@@ -42,6 +43,8 @@ describe('WebPluginsDialog', () => {
     expect(toggle('hedgerow')).not.toBeChecked();
     expect(toggle('jeeves')).toBeChecked();
     expect(screen.getByText('Runs a service on the server')).toBeVisible();
+    expect(screen.getByText('From jingkaihe/web-plugins at abcdef1')).toBeVisible();
+    expect(screen.getByText('From a folder')).toBeVisible();
     expect(button('Save')).toBeDisabled();
 
     await user.click(toggle('jeeves'));

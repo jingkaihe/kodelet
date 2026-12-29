@@ -20,6 +20,7 @@ const (
 	skillsSubdir     = "skills"
 	recipesSubdir    = "recipes"
 	extensionsSubdir = "extensions"
+	webPluginsSubdir = "web-plugins"
 	kodeletDir       = ".kodelet"
 	agentsDir        = ".agents"
 )

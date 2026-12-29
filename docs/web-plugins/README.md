@@ -12,6 +12,10 @@ A plugin runs as **each signed-in user** on the daemon's chat page. Read [instal
 
 Bundle dependencies and assets yourself. Use the supplied React, including for classic JSX. Don't import another runtime, fetch executable code or rely on sibling files. The [v1 types and optional `definePlugin` helper](../../pkg/webui/frontend/src/plugins/api.ts) describe the full API.
 
+### Share plugins on GitHub
+
+Put each **built** plugin in its own `web-plugins/<name>/` folder and commit `index.js` and any `server.mjs`: Kodelet never builds them, and a `.gitignore` for `dist/` often hides build output. Folders without a `plugin.json` are ignored, as are links. Users install every plugin in the repository with `kodelet plugin add owner/repo[@ref]`. The daemon records the repository and commit, which `kodelet web-plugin list` and the **Web plugins** dialog show.
+
 ## Lifecycle and slots
 
 Call `replace(slot, Component)` or [`theme(options)`](#theme-options) during activation. Plugins activate in name order. The first successful claim wins. An invalid registration, duplicate slot or theme name, or activation error discards that plugin's registrations. Reload to pick up changes.

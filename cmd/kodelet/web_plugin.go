@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"text/tabwriter"
-	"time"
 
 	"github.com/jingkaihe/kodelet/pkg/webplugins"
 	"github.com/pkg/errors"
@@ -26,11 +25,13 @@ func newWebPluginCommand() *cobra.Command {
 	}
 	addRemoteAdministrationFlags(cmd)
 	install := &cobra.Command{
-		Use:   "install --trust <dir>",
-		Short: "Install or update a trusted Web UI plugin for all users",
+		Use:   "install --trust <dir | owner/repo[@ref]>",
+		Short: "Install or update trusted Web UI plugins for all users",
 		Long: `Upload plugin.json (for example, {"name":"budget","apiVersion":1}) and a prebuilt index.js (up to 4 MiB) from a local directory. Requires admin access. The server never builds or runs index.js.
 
-Review the plugin before passing --trust; without it, this only shows what would be installed. The bundle runs unsandboxed on every user's page and can read data and act with that user's signed-in privileges, including an admin's. Installing the same name replaces it, and a disabled plugin stays disabled.
+If there is no such directory, owner/repo names a GitHub repository, and every plugin in its web-plugins/<name>/ directories is installed. This clones it with the GitHub CLI (gh). @ref selects a branch or tag.
+
+Review the plugin before passing --trust; without it, this only shows what would be installed. The bundle runs unsandboxed on every user's page and can read data and act with that user's signed-in privileges, including an admin's. Installing the same name replaces it, and a disabled plugin stays disabled. Replacing a plugin from another repository, or from a directory, needs --force.
 
 --trust also covers any service in plugin.json. A stdio command runs unsandboxed as the daemon user. An exact server.mjs argument uploads that self-contained script (up to 4 MiB). HTTP service endpoints and tokens are configured only on the daemon.
 Service installs require an admin bearer token, authenticated web mode and serve.web_plugin_services.enabled: true on the daemon.`,
@@ -38,6 +39,7 @@ Service installs require an admin bearer token, authenticated web mode and serve
 		RunE: runWebPluginCommand,
 	}
 	install.Flags().Bool("trust", false, "Trust the plugin to run with every signed-in user's privileges, and its service on the server (required)")
+	install.Flags().Bool("force", false, "Replace a plugin of the same name that came from somewhere else")
 	install.Flags().Bool("trust-service", false, "")
 	_ = install.Flags().MarkDeprecated("trust-service", "--trust covers services too")
 	list := &cobra.Command{
@@ -73,34 +75,25 @@ A local service's data stays on the server for a later install of the same name.
 }
 
 func runWebPluginCommand(cmd *cobra.Command, args []string) error {
-	var request webplugins.InstallRequest
-	var err error
 	if cmd.Name() == "install" {
-		request, err = webplugins.ReadDirectory(args[0])
+		requests, err := readWebPlugins(cmd.Context(), args[0])
 		if err != nil {
 			return err
 		}
 		if trust, _ := cmd.Flags().GetBool("trust"); !trust {
-			printWebPluginReview(cmd.OutOrStdout(), request.Manifest)
+			printWebPluginReview(cmd.OutOrStdout(), requests)
 			return errors.New("not installed: review the plugin, then pass --trust")
 		}
-		request.Approve()
+		return uploadWebPlugins(cmd, requests)
 	}
 	client, err := remoteAdministrationClient(cmd)
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(cmd.Context(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(cmd.Context(), webPluginRequestTimeout)
 	defer cancel()
 	out := cmd.OutOrStdout()
 	switch cmd.Name() {
-	case "install":
-		p, err := client.InstallWebPlugin(ctx, request)
-		if err != nil {
-			return errors.Wrap(err, "could not install web plugin")
-		}
-		printInstalledWebPlugin(out, p)
-		return nil
 	case "enable":
 		if err := client.SetWebPluginEnabled(ctx, args[0], true); err != nil {
 			return errors.Wrap(err, "could not enable web plugin")
@@ -134,14 +127,6 @@ func runWebPluginCommand(cmd *cobra.Command, args []string) error {
 	return errors.Errorf("unknown web plugin command %q", cmd.Name())
 }
 
-// printWebPluginReview shows what installing a plugin would let it do.
-func printWebPluginReview(out io.Writer, m webplugins.Manifest) {
-	fmt.Fprintf(out, "%s\n  Browser: runs for everyone on the server, with each user's access\n", m.Name)
-	if service := m.ServiceSummary(); service != "" {
-		fmt.Fprintf(out, "  Service: %s\n", service)
-	}
-}
-
 func printInstalledWebPlugin(out io.Writer, p webplugins.Installation) {
 	if p.Enabled {
 		fmt.Fprintf(out, "Installed and enabled %s (%s). Reload the Web UI to use it.\n", p.Name, p.Digest)
@@ -159,7 +144,7 @@ func printWebPlugins(out io.Writer, plugins []webplugins.Installation) error {
 		return err
 	}
 	output := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(output, "Name\tAPI version\tStatus\tService\tSHA-256")
+	fmt.Fprintln(output, "Name\tAPI version\tStatus\tService\tSource\tSHA-256")
 	for _, p := range plugins {
 		status := "disabled"
 		if p.Enabled {
@@ -169,7 +154,11 @@ func printWebPlugins(out io.Writer, plugins []webplugins.Installation) error {
 		if p.Service != nil {
 			service = p.Service.Transport
 		}
-		fmt.Fprintf(output, "%s\t%d\t%s\t%s\t%s\n", p.Name, p.APIVersion, status, service, p.Digest)
+		source := "folder"
+		if p.Source != nil {
+			source = p.Source.String()
+		}
+		fmt.Fprintf(output, "%s\t%d\t%s\t%s\t%s\t%s\n", p.Name, p.APIVersion, status, service, source, p.Digest)
 	}
 	return output.Flush()
 }

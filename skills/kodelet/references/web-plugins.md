@@ -1,6 +1,6 @@
 # Build a web plugin
 
-Use `kodelet web-plugin`, not `kodelet plugin`. An administrator installs one version for **every user and project on a daemon**. Its JavaScript runs unsandboxed in signed-in chat, with the current user's privileges. Review the built files and dependencies, confirm the target and get approval before installing.
+Install a local build with `kodelet web-plugin install`, or prebuilt plugins from GitHub with `kodelet plugin add owner/repo`. An administrator installs one version for **every user and project on a daemon**. Its JavaScript runs unsandboxed in signed-in chat, with the current user's privileges. Review the built files and dependencies, confirm the target and get approval before installing.
 
 ## Pick the smallest change
 
@@ -48,6 +48,8 @@ cp plugin.json dist/
 ```
 
 Import CSS as text and images as data URLs; interpolate the URLs into that CSS. A relative `url(./meadow.webp)` in a text import won't be bundled. Install `dist/`, not the source directory. Check the **final** size after inlining images.
+
+To share plugins on GitHub, commit each built plugin to `web-plugins/<name>/`. `kodelet plugin add owner/repo[@ref]` installs them with the repository's skills, recipes and extensions; it asks first, and without a terminal it skips them unless given `--trust`. Get the user's approval before passing that. `kodelet web-plugin install --trust owner/repo[@ref]` installs only the web plugins.
 
 ## Make a selectable theme
 

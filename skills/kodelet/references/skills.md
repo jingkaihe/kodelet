@@ -66,7 +66,7 @@ kodelet acp --no-skills
 
 ## Skill plugins
 
-Plugins can bundle skills from GitHub repositories:
+Plugins can bundle skills from GitHub repositories. If one also has [web plugins](web-plugins.md), `plugin add` and `plugin remove` ask before changing them on the server:
 
 ```bash
 kodelet plugin add orgname/repo

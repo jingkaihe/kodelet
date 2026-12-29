@@ -305,7 +305,9 @@ kodelet web-plugin enable draft-meter
 kodelet web-plugin uninstall draft-meter
 ```
 
-Use `--server` to target another daemon. Without `--trust`, `install` only shows what the plugin would run. Reinstall the same name to update it; a disabled plugin stays disabled. Administrators can also turn installed plugins on and off under **Web plugins** at the bottom of the sidebar. Reload after changes: disabling or uninstalling doesn't unload JavaScript in open tabs. If the UI breaks, open `/?safe-mode=1` to skip plugins on that page, then turn off the one at fault. Saved chat instructions and permissions still apply.
+Use `--server` to target another daemon. Without `--trust`, `install` only shows what the plugin would run. Reinstall the same name to update it; a disabled plugin stays disabled. Replacing one that came from somewhere else needs `--force`. Administrators can also turn installed plugins on and off under **Web plugins** at the bottom of the sidebar. Reload after changes: disabling or uninstalling doesn't unload JavaScript in open tabs. If the UI breaks, open `/?safe-mode=1` to skip plugins on that page, then turn off the one at fault. Saved chat instructions and permissions still apply.
+
+To install from GitHub, use `kodelet plugin add owner/repo[@ref]`, which also installs the repository's skills, recipes and extensions on your machine, or `kodelet web-plugin install --trust owner/repo[@ref]` for only its web plugins. Both use the GitHub CLI and read prebuilt plugins from [`web-plugins/<name>/`](web-plugins/README.md#share-plugins-on-github). `plugin add` asks before installing web plugins; pass `--trust` to skip the question. Without a terminal it skips them and prints the command to run. `kodelet plugin remove owner/repo` offers to uninstall them too, keeping their services' data.
 
 [Plugin services](web-plugins/README.md#add-a-plugin-service) are off by default. They can run commands **as the daemon OS user** or call an [external HTTP service](web-plugins/README.md#external-http-service). To opt in, add this to the trusted daemon configuration and restart with token or OIDC web authentication:
 
@@ -2165,7 +2167,7 @@ kodelet plugin list
 kodelet plugin show orgname/skills
 ```
 
-Plugins can also provide extension executables under `extensions/`. Use the normal plugin commands to install and inspect them:
+Plugins can also provide [web plugins](#trusted-web-plugins) under `web-plugins/`, which `plugin add` installs on the server after asking, and extension executables under `extensions/`. Use the normal plugin commands to install and inspect extensions:
 
 ```bash
 kodelet plugin add orgname/extensions
