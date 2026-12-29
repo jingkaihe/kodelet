@@ -217,7 +217,7 @@ type bundler struct {
 func (b bundler) run(ctx context.Context, dir string, command []string) error {
 	cmd := exec.CommandContext(ctx, command[0], command[1:]...)
 	cmd.Dir = dir
-	cmd.Env = append(cmd.Environ(), "NODE_PATH=")
+	cmd.Env = append(cmd.Environ(), "NODE_PATH=", "npm_config_update_notifier=false", "npm_config_progress=false")
 	cmd.Stdout, cmd.Stderr = b.out, b.out
 	cmd.WaitDelay = time.Second
 	osutil.SetProcessGroup(cmd)
