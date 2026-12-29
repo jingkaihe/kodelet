@@ -221,7 +221,10 @@ func (s *Server) convertRealtimeSegment(raw json.RawMessage, provider string, me
 		})
 }
 
-const maxRealtimePersona = 4 << 10 // bytes
+const (
+	maxRealtimePersona = 4 << 10 // bytes
+	maxRealtimeHistory = 16 << 10
+)
 
 // A persona replaces only the introduction, never the rules after it.
 func (s *Server) realtimeInstructions(ctx context.Context, conversationID string, session *convtypes.Session, persona string) string {
@@ -248,7 +251,7 @@ When a result arrives, briefly summarize the key takeaway, status, or next step.
 		return instructions
 	}
 	var lines []string
-	budget := 16 << 10
+	budget := maxRealtimeHistory
 	for i := len(messages) - 1; i >= 0 && budget > 0; i-- {
 		text := webContentText(messages[i].Content)
 		if strings.TrimSpace(text) == "" {
@@ -268,7 +271,7 @@ When a result arrives, briefly summarize the key takeaway, status, or next step.
 			}
 			break
 		}
-		budget -= len(prefix) + len(text)
+		budget -= len(prefix) + len(text) + len("\n")
 		lines = append(lines, prefix+text)
 	}
 	var out strings.Builder

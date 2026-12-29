@@ -131,6 +131,9 @@ func TestRealtimePersonaReplacesOnlyTheIntroduction(t *testing.T) {
 	assert.True(t, strings.HasPrefix(instructions, "You are Ada.\n\nThe rules below always apply"))
 	assert.True(t, strings.HasSuffix(instructions, rules))
 	assert.NotContains(t, instructions, "You are Kodelet")
+	longest := s.realtimeInstructions(t.Context(), "saved", &convtypes.Session{Instructions: strings.Repeat("x", 8192)},
+		strings.Repeat("x", maxRealtimePersona))
+	assert.LessOrEqual(t, len(longest)+maxRealtimeHistory+1, 8192*4, "Codex accepts 8,192 tokens, estimated at 4 bytes each")
 
 	body := `{"offer":"sdp","persona":"` + strings.Repeat("x", maxRealtimePersona+1) + `","chat":{"conversationId":"saved"}}`
 	w := httptest.NewRecorder()

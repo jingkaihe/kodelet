@@ -145,6 +145,12 @@ func (p *RealtimeProvider) sessionConfig(offer llmtypes.RealtimeOffer) map[strin
 			"model": p.model, "instructions": offer.Instructions,
 			"audio":      map[string]any{"output": map[string]any{"voice": voice}},
 			"delegation": map[string]any{"type": "client", "ack_filler": true},
+			// Codex's voice service has ignored instructions and called itself
+			// ChatGPT. It follows a developer message, of up to 8,192 tokens.
+			"initial_items": []any{map[string]any{
+				"type": "message", "role": "developer",
+				"content": []any{map[string]any{"type": "input_text", "text": offer.Instructions}},
+			}},
 		}
 	}
 	return map[string]any{

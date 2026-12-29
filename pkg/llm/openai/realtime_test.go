@@ -113,12 +113,17 @@ func openRealtimeFixture(t *testing.T, platform string) *realtimeFixture {
 				assert.Equal(t, map[string]any{"type": "client", "ack_filler": true}, session["delegation"])
 				assert.NotContains(t, session, "tools")
 				assert.NotContains(t, session, "type")
+				assert.Equal(t, []any{map[string]any{
+					"type": "message", "role": "developer",
+					"content": []any{map[string]any{"type": "input_text", "text": session["instructions"]}},
+				}}, session["initial_items"])
 			} else {
 				assert.NoError(t, r.ParseMultipartForm(realtimeMaxSDP))
 				defer r.MultipartForm.RemoveAll()
 				assert.Equal(t, "v=0\r\n", r.FormValue("sdp"))
 				assert.NoError(t, json.Unmarshal([]byte(r.FormValue("session")), &session))
 				assert.Equal(t, "realtime", session["type"])
+				assert.NotContains(t, session, "initial_items")
 				tools, ok := session["tools"].([]any)
 				if assert.True(t, ok) && assert.Len(t, tools, 1) {
 					assert.Equal(t, realtimeDelegateTool, tools[0].(map[string]any)["name"])
