@@ -95,7 +95,6 @@ export function useChatComposer({
           : !conversationId && !contextSettings.loaded
             ? 'Wait for the chat settings to load.'
             : undefined,
-    isCaptureBusy: dictation.isBusy,
     ...current.realtimeHandlers,
   });
 

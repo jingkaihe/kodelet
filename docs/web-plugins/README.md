@@ -7,7 +7,7 @@ A plugin runs as **each signed-in user** on the daemon's chat page. Read [instal
 | File | Contract |
 | --- | --- |
 | `plugin.json` | Up to 16 KiB. Example: `{"name":"draft-meter","apiVersion":1}`. Names match `[a-z][a-z0-9-]{0,63}`. |
-| `index.js` | One self-contained UTF-8 ES module up to 4 MiB. Default export: `function activate({ React, replace, theme, client, defineExtension, z, service })`. |
+| `index.js` | One self-contained UTF-8 ES module up to 4 MiB. Default export: `function activate({ React, replace, theme, client, defineExtension, z, service, voice })`. |
 | `server.mjs` | Optional, for a [local process](#local-process) only. Never served to the browser. |
 
 Bundle dependencies and assets yourself. Use the supplied React, including for classic JSX. Don't import another runtime, fetch executable code or rely on sibling files. The [v1 types and optional `definePlugin` helper](../../pkg/webui/frontend/src/plugins/api.ts) describe the full API.
@@ -42,6 +42,15 @@ actions.setSession?.({
 Pass `null` to clear. The first send saves `data.session` separately from the transcript. Instructions are inspectable, not secret. The sidebar receives only metadata hints. Omit tool settings to inherit permissions; restrictions can only narrow them. Start another chat to change a saved session.
 
 For an **independent chat**, use the [browser SDK](../../sdk/typescript/README.md#browser-sdk) with the injected `client`. It shares authentication, not the current draft or project. Live hooks apply only to sessions that attach them. Close your session, not the host client. Use `client.api` for direct daemon requests.
+
+## Let users dictate
+
+```js
+const { dictation } = await voice.status(); // { enabled, available, reason? }
+const text = await voice.dictate({ signal }); // null if cancelled
+```
+
+`voice` is missing on older servers. Hide your control unless `enabled`, and disable it with the `reason` unless `available`. Call `dictate` from a click; it rejects with a message to show. To handle `Alt+Shift+V` yourself, put `data-voice-shortcuts` on your container.
 
 ## Add a plugin service
 
@@ -106,6 +115,8 @@ kodelet web-plugin install --trust --trust-service ./docs/web-plugins/jeeves/dis
 Reload and press `Cmd+J` (`Ctrl+J` elsewhere). The runner must allow extensions. Click the portrait to change the name or choose one of eight avatars. Its [service](jeeves/server.js) saves them per identity in `web-plugins/data/jeeves/kv.sqlite` under the daemon base directory, so they apply on every device.
 
 Paste, drop or choose up to 10 PNG, JPEG, GIF or WebP images per message, each 5 MB or smaller. This also works over plain HTTP. The browser shrinks large ones before sending them. Jeeves can pass them to the agents it starts or messages, and the panel shows which ones it sent.
+
+With [dictation](../MANUAL.md#microphone-dictation) enabled, the microphone button or `Alt+Shift+V` fills the message box.
 
 Jeeves asks before deleting anything or stopping a chat it didn't start. Agents keep running if you close the browser; it reports back when you reopen the chat that started them. Continue its chats in the panel, since they [need its live tools](#use-the-browser-sdk-in-a-plugin). It wraps `conversation.tabs` and uses some host methods and CSS classes outside the v1 contract.
 

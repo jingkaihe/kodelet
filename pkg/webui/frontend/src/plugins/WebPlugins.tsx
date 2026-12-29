@@ -4,6 +4,7 @@ import { isSafeMode, setPluginThemes } from '../theme';
 import { showToast } from '../utils';
 import type { SlotName, WebPluginSlots } from './api';
 import { loadPlugins, pluginRevision, type Replacements } from './loader';
+import { PluginDictation } from './voice';
 
 const Slots = createContext<Replacements>({});
 const NativeControls = createContext<React.ReactNode>(null);
@@ -117,6 +118,7 @@ export function WebPlugins({ children }: { children: React.ReactNode }) {
   return (
     <Slots.Provider value={slots}>
       {children}
+      <PluginDictation />
       {!dismissed && (changed || safeMode) ? (
         <output className="web-plugin-notice">
           {safeMode ? 'Safe mode: web plugins are off.' : 'Web plugins changed.'}

@@ -25,6 +25,7 @@ import {
 import { pastedImages, prepareImage } from './images.jsx';
 import css from './jeeves.css';
 import { createTranscript } from './transcript.jsx';
+import { createVoice } from './voice.jsx';
 
 const maxAgents = 8;
 const tooMany = 'A message can have up to ' + maxImages + ' images.';
@@ -45,7 +46,7 @@ const newChat = (id = null) => ({
   draft: '',
   images: [], // attached to the draft
   attaching: null, // resolves when files have become images
-  refused: '', // why some did not
+  refused: '', // why some did not, or why the user could not speak
   error: '',
   loading: null, // resolves when the saved chat has been read
   running: false,
@@ -53,7 +54,7 @@ const newChat = (id = null) => ({
 });
 const newReply = () => ({ role: 'jeeves', parts: [], live: true });
 
-export default function activate({ React, replace, client, defineExtension, z, service }) {
+export default function activate({ React, replace, client, defineExtension, z, service, voice }) {
   const { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } = React;
   const { api } = client;
 
@@ -786,6 +787,8 @@ export default function activate({ React, replace, client, defineExtension, z, s
     }
   );
 
+  const speech = createVoice({ React, Icon, voice, changed });
+
   const IconButton = ({ label, icon, className = '', ...props }) => (
     <button
       type="button"
@@ -915,6 +918,7 @@ export default function activate({ React, replace, client, defineExtension, z, s
           onSubmit={post}
         >
           <Attached images={chat.images} refused={chat.refused} remove={remove} />
+          <speech.DictateButton chat={chat} input={input} />
           <AddImages add={add} />
           <textarea
             ref={input}
@@ -1077,6 +1081,7 @@ export default function activate({ React, replace, client, defineExtension, z, s
     const title = titles[ui.view];
     const working = current.watched.size;
     const unread = [...chats.values()].some((chat) => chat.unread && chat !== current);
+    useEffect(() => speech.open(), []);
     function view(name) {
       ui.view = name;
       changed();
@@ -1085,8 +1090,10 @@ export default function activate({ React, replace, client, defineExtension, z, s
       <section
         className="jeeves-panel"
         aria-label={look.name}
+        data-voice-shortcuts=""
         {...(title ? {} : dropTarget(current))}
         onKeyDown={(event) => {
+          if (!title) speech.onKeyDown(event, current);
           if (event.key !== 'Escape' || event.nativeEvent.isComposing) return;
           event.stopPropagation();
           if (ui.confirm) answer(false);

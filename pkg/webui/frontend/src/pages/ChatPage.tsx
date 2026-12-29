@@ -25,8 +25,10 @@ import { useChatSettings } from '../features/chat/useChatSettings';
 import { useWorkspacePanels } from '../features/chat/useChatWorkspace';
 import { useComposerDraft, useComposerFocus } from '../features/chat/useComposerDraft';
 import { useCurrentChat } from '../features/chat/useCurrentChat';
+import { useMicrophoneUse } from '../features/chat/useDictation';
 import { useWorkspaceSession } from '../features/chat/useWorkspaceSession';
 import { SidebarSlot, TabsSlot } from '../plugins/NavigationSlots';
+import { cancelPluginDictation } from '../plugins/voice';
 import { cn } from '../utils';
 
 const conversationTabStep = (event: KeyboardEvent): number => {
@@ -146,7 +148,11 @@ const ChatPage: React.FC = () => {
     contextSettings,
     higherPriorityDialogOpen,
   });
-  const modalOpen = higherPriorityDialogOpen || dictation.busy;
+  // A plugin's dictation dialog covers the page like this chat's.
+  const modalOpen = useMicrophoneUse() === 'dictation' || higherPriorityDialogOpen;
+  useEffect(() => {
+    if (higherPriorityDialogOpen) cancelPluginDictation();
+  }, [higherPriorityDialogOpen]);
   const {
     layout,
     workspaceResize,
@@ -197,7 +203,7 @@ const ChatPage: React.FC = () => {
   } = useChatNavigation({ index, current, composer, session, contextSettings, closeMobileSidebar });
 
   const handleShortcut = useEffectEvent((event: KeyboardEvent) => {
-    if (event.defaultPrevented || event.isComposing || higherPriorityDialogOpen || dictation.busy) {
+    if (event.defaultPrevented || event.isComposing || modalOpen) {
       return;
     }
 
@@ -225,7 +231,9 @@ const ChatPage: React.FC = () => {
         event.metaKey ||
         steering ||
         !isRemoteConversation ||
-        (event.target instanceof Element && event.target.closest('.workspace-terminal-host'))
+        // Shells and plugins with their own voice input take these keys themselves.
+        (event.target instanceof Element &&
+          event.target.closest('.workspace-terminal-host, [data-voice-shortcuts]'))
       ) {
         return;
       }

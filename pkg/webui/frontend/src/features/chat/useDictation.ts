@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { claimMicrophone, microphoneUse, watchMicrophone } from 'kodelet/web';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import apiService from '../../services/api';
 import type { TranscriptionCapabilities } from '../../types';
 import { createDictationRecorder, type DictationRecorderOptions } from './dictationAudio';
@@ -10,7 +18,10 @@ const uploadTimeoutMs = 120_000;
 export const waveformLength = 32;
 const capabilityErrorMessage = 'Could not check dictation availability. Try again.';
 
-function mediaSupportReason(): string | null {
+/** What this page uses its microphone for: the main chat or a plugin, dictating or in a call. */
+export const useMicrophoneUse = () => useSyncExternalStore(watchMicrophone, microphoneUse);
+
+export function mediaSupportReason(): string | null {
   if (!globalThis.isSecureContext) return 'Microphone dictation requires HTTPS or localhost.';
   if (
     !navigator.mediaDevices?.getUserMedia ||
@@ -46,6 +57,7 @@ const idleState: DictationState = {
 interface Capture {
   targetKey: string;
   state: DictationState;
+  releaseMicrophone: () => void;
   recorder?: ReturnType<typeof createDictationRecorder>;
   pendingSnapshot?: File;
   finish: (commit: boolean) => void;
@@ -59,6 +71,7 @@ function release(capture: Capture) {
   capture.state.upload?.abort();
   capture.recorder?.cancel();
   capture.pendingSnapshot = undefined;
+  capture.releaseMicrophone();
 }
 
 export function useDictation({
@@ -155,7 +168,7 @@ export function useDictation({
 
   const start = async (fromCommand = false) => {
     if (captureRef.current) return;
-    if (!capabilities?.enabled) {
+    if (capabilities && !capabilities.enabled) {
       update({ error: reason });
       return;
     }
@@ -164,8 +177,16 @@ export function useDictation({
       update({ error: unsupported });
       return;
     }
+    let releaseMicrophone: () => void;
+    try {
+      releaseMicrophone = claimMicrophone('dictation');
+    } catch (cause) {
+      update({ error: (cause as Error).message });
+      return;
+    }
     const capture: Capture = {
       targetKey,
+      releaseMicrophone,
       state: { ...idleState, phase: 'requesting' },
       finish: () => {},
     };
@@ -269,8 +290,8 @@ export function useDictation({
 
     try {
       const recorderOptions: DictationRecorderOptions = {
-        maxAudioBytes: capabilities.maxAudioBytes,
-        maxDurationSeconds: capabilities.maxDurationSeconds,
+        maxAudioBytes: capabilities?.maxAudioBytes ?? 0,
+        maxDurationSeconds: capabilities?.maxDurationSeconds ?? 0,
         onLevel: (level) => {
           if (current() && recording()) levelsRef.current = [...levelsRef.current.slice(1), level];
         },

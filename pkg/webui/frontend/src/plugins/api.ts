@@ -147,12 +147,38 @@ export interface PluginTheme {
   css?: string;
 }
 
+export interface VoiceStatus {
+  /** Whether the server offers this. Hide its controls if not. */
+  enabled: boolean;
+  /** Whether it can start now. If not, show its controls disabled, with the reason. */
+  available: boolean;
+  reason?: string;
+}
+
+/**
+ * Kodelet's own voice input. The page has one microphone, shared with the main chat.
+ *
+ * To handle Alt+Shift+V while the user is in your own controls, put a `data-voice-shortcuts`
+ * attribute on their container and listen there. Otherwise the main composer takes it.
+ */
+export interface PluginVoice {
+  status: () => Promise<{ dictation: VoiceStatus }>;
+  /**
+   * Opens the dictation dialog. Resolves to the text, or null if the user or the signal cancelled.
+   * Rejects with a message to show if dictation failed or the microphone is in use. Call it
+   * directly from a click or key press, which some browsers require.
+   */
+  dictate: (options?: { signal?: AbortSignal }) => Promise<string | null>;
+}
+
 export interface WebPluginAPI {
   apiVersion: 1;
   /** Shares the host's authenticated browser transport, not its active conversation. */
   client: Client;
   /** Available only for a separately approved service. Bound to this installation. */
   service?: PluginService;
+  /** Missing from older servers, so check for it. */
+  voice?: PluginVoice;
   defineExtension: typeof defineExtension;
   z: typeof z;
   React: typeof React;

@@ -1,4 +1,5 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
+import { claimMicrophone, microphoneUse } from 'kodelet/web';
 import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest';
 import apiService from '../../services/api';
 import type { RealtimeEvent, RealtimeSession } from '../../types';
@@ -42,13 +43,12 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-function renderCall(conversationId = 'saved-chat', captureBusy = false) {
+function renderCall(conversationId = 'saved-chat') {
   return renderHook(
     ({ targetKey, onEvent }) =>
       useRealtime({
         targetKey,
         chat: { message: '', conversationId },
-        isCaptureBusy: () => captureBusy,
         onEvent,
       }),
     { initialProps: { targetKey: conversationId, onEvent } }
@@ -237,13 +237,21 @@ describe('useRealtime', () => {
     hook.unmount();
   });
 
-  it('refuses a second capture during dictation', async () => {
-    const dictating = renderCall('saved-chat', true);
+  it('shares one microphone with dictation and other calls on the page', async () => {
+    const endDictation = claimMicrophone('dictation');
+    const hook = renderCall();
     await act(async () => {
-      await dictating.result.current.start();
+      expect(await hook.result.current.start()).toBe(false);
     });
-    expect(dictating.result.current.error).toContain('Finish dictation');
+    expect(hook.result.current.error).toContain('Finish dictation');
     expect(getUserMedia).not.toHaveBeenCalled();
+    endDictation();
+    await act(async () => {
+      expect(await hook.result.current.start()).toBe(true);
+    });
+    expect(microphoneUse()).toBe('call');
+    act(() => hook.result.current.end());
+    expect(microphoneUse()).toBeNull();
   });
 
   it('releases media when negotiation fails', async () => {

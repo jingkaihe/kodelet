@@ -1,9 +1,11 @@
+import { claimMicrophone } from 'kodelet/web';
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import apiService from '../../services/api';
 import type { ChatRequest, RealtimeCapabilities, RealtimeEvent } from '../../types';
 
 interface Call {
   abort: AbortController;
+  releaseMicrophone: () => void;
   peer?: RTCPeerConnection;
   stream?: MediaStream;
   audio?: HTMLAudioElement;
@@ -23,6 +25,7 @@ function release(call: Call) {
     call.audio.srcObject = null;
     call.audio.remove();
   }
+  call.releaseMicrophone();
   if (call.id) void apiService.endRealtime(call.id).catch(() => {});
 }
 
@@ -53,7 +56,6 @@ export function useRealtime({
   chat,
   isDraft = false,
   blockedReason,
-  isCaptureBusy,
   onStarted,
   onEvent,
 }: {
@@ -61,7 +63,6 @@ export function useRealtime({
   chat: ChatRequest;
   isDraft?: boolean;
   blockedReason?: string;
-  isCaptureBusy: () => boolean;
   onStarted?: (conversationId: string, signal: AbortSignal) => Promise<void>;
   onEvent: (event: RealtimeEvent) => void;
 }) {
@@ -114,8 +115,8 @@ export function useRealtime({
 
   const start = async (): Promise<boolean> => {
     if (callRef.current) return false;
-    if (blockedReason || isCaptureBusy()) {
-      setError(blockedReason || 'Finish dictation before starting a call.');
+    if (blockedReason) {
+      setError(blockedReason);
       return false;
     }
     if (
@@ -128,7 +129,14 @@ export function useRealtime({
       );
       return false;
     }
-    const call: Call = { abort: new AbortController() };
+    let releaseMicrophone: () => void;
+    try {
+      releaseMicrophone = claimMicrophone('call');
+    } catch (cause) {
+      setError((cause as Error).message);
+      return false;
+    }
+    const call: Call = { abort: new AbortController(), releaseMicrophone };
     callRef.current = call;
     const current = () => callRef.current === call;
     const fail = (message: string) => {

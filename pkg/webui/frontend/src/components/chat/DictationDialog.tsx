@@ -15,7 +15,7 @@ interface DictationDialogProps {
   transcribing: boolean;
   stop: () => void;
   cancel: () => void;
-  onReturnFocus: () => void;
+  onReturnFocus: Parameters<typeof useDialogFocus>[1];
 }
 
 const DictationDialog = ({

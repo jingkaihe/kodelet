@@ -13,6 +13,7 @@ export {
   type PluginService,
   type WebPluginManifest,
 } from './web/transport.js';
+export * from './web/microphone.js';
 export * from './web/types.js';
 export * from './web/chatEvents.js';
 export * from './web/chatEventDelivery.js';

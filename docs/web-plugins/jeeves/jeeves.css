@@ -595,6 +595,10 @@ main:has(> .jeeves-launcher) {
 .jeeves-composer .composer-action-icon-button-stop path {
   fill: currentColor;
 }
+.jeeves-composer [aria-disabled="true"] {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
 .jeeves-composer > :is(.jeeves-attached, .jeeves-note) {
   flex: 1 0 100%;
   margin: 0;

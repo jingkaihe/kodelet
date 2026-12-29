@@ -3,6 +3,7 @@ import React from 'react';
 import apiService from '../services/api';
 import { compileTheme, type RegisteredTheme } from '../theme';
 import type { SlotName, SlotProps, WebPlugin } from './api';
+import { pluginVoice } from './voice';
 
 export type { WebPluginManifest } from 'kodelet/web';
 
@@ -48,6 +49,7 @@ export async function loadPlugins(plugins: WebPluginManifest[], load = importBun
         apiVersion,
         client,
         service: plugin.service ? apiService.pluginService(plugin) : undefined,
+        voice: pluginVoice,
         defineExtension,
         z,
         React,

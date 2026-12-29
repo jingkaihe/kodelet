@@ -9,6 +9,7 @@ import {
   within,
 } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { claimMicrophone } from 'kodelet/web';
 import { describe, expect, it, vi } from 'vitest';
 import type { ChatRequest, RealtimeEvent } from '../types';
 import {
@@ -474,9 +475,35 @@ describe('ChatPage composer, attachments, and slash commands', () => {
     fireEvent.keyDown(textarea, { key: '`', ctrlKey: true });
     const terminal = await screen.findByTestId('terminal-host');
     expect(fireEvent.keyDown(terminal, shortcut)).toBe(true);
+    // A plugin's own controls take the keys, so the main composer leaves them alone.
+    const plugin = document.createElement('div');
+    plugin.dataset.voiceShortcuts = '';
+    const pluginInput = plugin.appendChild(document.createElement('textarea'));
+    document.body.append(plugin);
+    expect(fireEvent.keyDown(pluginInput, shortcut)).toBe(true);
+    plugin.remove();
     expect(createDictationRecorder).not.toHaveBeenCalled();
     expect(mockStartRealtime).not.toHaveBeenCalled();
     expect(screen.queryByRole('dialog', { name: 'Dictation' })).not.toBeInTheDocument();
+  });
+
+  it('shares the microphone with plugins', async () => {
+    prepareDictation();
+    mockGetRealtimeCapabilities.mockResolvedValue({ enabled: true, available: true });
+    await renderChatWithRunner();
+    const talk = screen.getByRole('button', { name: 'Talk' });
+    for (const use of ['call', 'dictation'] as const) {
+      let release!: () => void;
+      act(() => {
+        release = claimMicrophone(use);
+      });
+      expect(screen.getByRole('button', { name: 'Dictate text', hidden: true })).toBeDisabled();
+      expect(talk).toBeDisabled();
+      // The dictation dialog covers the page, so nothing behind it can be used.
+      expect(Boolean(talk.closest('[inert]'))).toBe(use === 'dictation');
+      act(release);
+      expect(talk).toBeEnabled();
+    }
   });
 
   it('returns to the unchanged draft when Done is clicked without any speech', async () => {

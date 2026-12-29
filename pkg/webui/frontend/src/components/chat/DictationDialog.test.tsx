@@ -16,7 +16,7 @@ const makeProps = (
   transcribing: false,
   stop: vi.fn(),
   cancel: vi.fn(),
-  onReturnFocus: vi.fn(),
+  onReturnFocus: vi.fn<() => void>(),
   ...overrides,
 });
 

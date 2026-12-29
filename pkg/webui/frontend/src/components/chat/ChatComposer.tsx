@@ -18,7 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import React from 'react';
-import type { useDictation } from '../../features/chat/useDictation';
+import { type useDictation, useMicrophoneUse } from '../../features/chat/useDictation';
 import type { useRealtime } from '../../features/chat/useRealtime';
 import { WebSlot } from '../../plugins/WebPlugins';
 import type {
@@ -185,6 +185,7 @@ const ChatComposer: React.FC<ChatComposerProps> = ({
   const localTextareaRef = React.useRef<HTMLTextAreaElement | null>(null);
   const textareaRef = editorRef ?? localTextareaRef;
   const [multiline, setMultiline] = React.useState(() => draft.includes('\n'));
+  const microphone = useMicrophoneUse(); // A plugin can be using it too.
 
   // biome-ignore lint/correctness/useExhaustiveDependencies(contextText): Context text changes the available editor width and must trigger layout measurement.
   // biome-ignore lint/correctness/useExhaustiveDependencies(placeholder): The empty editor must resize when its placeholder changes or wraps.
@@ -542,13 +543,11 @@ const ChatComposer: React.FC<ChatComposerProps> = ({
                     aria-keyshortcuts="Alt+Shift+V"
                     aria-label="Dictate text"
                     className="composer-icon-button"
-                    disabled={textareaDisabled || dictation.busy || realtime?.busy}
-                    onClick={() => {
-                      if (!realtime?.isBusy()) dictation.start();
-                    }}
+                    disabled={textareaDisabled || microphone !== null}
+                    onClick={dictation.start}
                     onMouseDown={(event) => event.preventDefault()}
                     title={
-                      realtime?.busy
+                      microphone === 'call'
                         ? 'End the call before dictating.'
                         : dictation.reason || 'Dictate text (Alt/⌥+Shift+V)'
                     }
@@ -562,13 +561,13 @@ const ChatComposer: React.FC<ChatComposerProps> = ({
                     aria-label="Talk"
                     aria-keyshortcuts="Alt+Shift+R"
                     className="composer-icon-button"
-                    disabled={realtime.busy || Boolean(realtime.blockedReason) || dictation?.busy}
+                    disabled={microphone !== null || Boolean(realtime.blockedReason)}
                     onClick={() => {
                       void realtime.start();
                     }}
                     onMouseDown={(event) => event.preventDefault()}
                     title={
-                      dictation?.busy
+                      microphone === 'dictation'
                         ? 'Finish dictation before starting a call.'
                         : realtime.reason || 'Chat to Kodelet (Alt/⌥+Shift+R or /talk)'
                     }
