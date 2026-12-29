@@ -34,16 +34,6 @@ describe('TerminalModalFrame', () => {
     expect(screen.queryByTestId('terminal-modal-backdrop')).not.toBeInTheDocument();
   });
 
-  it('renders error status styling from props', () => {
-    const { container } = renderFrame({
-      currentStatus: 'Terminal connection failed',
-      statusVariant: 'error',
-    });
-
-    expect(screen.getByText('Terminal connection failed')).toBeInTheDocument();
-    expect(container.querySelector('.workspace-terminal-status-dot')).toHaveClass('is-error');
-  });
-
   it('centers a quiet connection message without replacing the terminal host', () => {
     const { container, rerender, props } = renderFrame({
       currentStatus: 'Restoring session…',

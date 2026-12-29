@@ -22,10 +22,9 @@ function options(overrides: Partial<DictationRecorderOptions> = {}) {
 }
 
 function pcm(seconds: number, amplitude = 0.1) {
-  return Float32Array.from(
-    { length: Math.round(seconds * sampleRate) },
-    (_, i) => (i % 2 ? -1 : 1) * amplitude
-  );
+  const samples = new Float32Array(Math.round(seconds * sampleRate));
+  for (let i = 0; i < samples.length; i++) samples[i] = i % 2 ? -amplitude : amplitude;
+  return samples;
 }
 
 function readWAV(file: File): Promise<DataView> {
@@ -35,6 +34,12 @@ function readWAV(file: File): Promise<DataView> {
     reader.onerror = reject;
     reader.readAsArrayBuffer(file);
   });
+}
+
+// Compares megabytes of samples at once; toEqual checks them one by one.
+function startsWithAudio(wav: DataView, prefix: DataView) {
+  const audio = Buffer.from(prefix.buffer, 44);
+  return audio.length > 0 && audio.equals(Buffer.from(wav.buffer, 44, audio.length));
 }
 
 describe('cumulative dictation audio', () => {
@@ -89,9 +94,7 @@ describe('cumulative dictation audio', () => {
     const [first, last] = views;
     expect(first.getInt16(44, true)).toBe(33); // Original input, not synthesized pre-roll.
     expect(first.getInt16(44 + sampleRate * 2 * 2, true)).toBe(3277);
-    expect(new Uint8Array(last.buffer, 44, first.byteLength - 44)).toEqual(
-      new Uint8Array(first.buffer, 44)
-    );
+    expect(startsWithAudio(last, first)).toBe(true);
     expect(last.getInt16(44 + sampleRate * 5 * 2, true)).toBe(0); // Intervening pause.
     expect(last.getInt16(44 + sampleRate * 5.4 * 2, true)).toBe(6553);
     expect(callbacks.onLimit).not.toHaveBeenCalled();
@@ -144,9 +147,7 @@ describe('cumulative dictation audio', () => {
     expect(file.size).toBeLessThanOrEqual(limits.maxAudioBytes);
     const view = await readWAV(file);
     expect(view.getUint32(40, true)).toBe(file.size - 44);
-    expect(new Uint8Array(view.buffer, 44, first.byteLength - 44)).toEqual(
-      new Uint8Array(first.buffer, 44)
-    );
+    expect(startsWithAudio(view, first)).toBe(true);
     const speechOffset = 44 + sampleRate * 3 * 2;
     expect(view.getInt16(speechOffset, true)).toBe(32767);
     expect(view.getInt16(speechOffset + 2, true)).toBe(-32768);

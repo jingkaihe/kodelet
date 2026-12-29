@@ -131,7 +131,7 @@ describe('ChatPage extension widgets and UI requests', () => {
     expect(screen.queryByText(/Inspect authentication/)).not.toBeInTheDocument();
     fireEvent.click(widgetToggle);
     expect(widgetToggle).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByText(/Inspect authentication/)).toHaveStyle({ color: 'var(--tui-teal)' });
+    expect(screen.getByText(/Inspect authentication/).style.color).toBe('var(--tui-teal)');
     expect(screen.getByText('running')).toHaveStyle({ color: '#179299', fontStyle: 'italic' });
     expect(document.getElementById(widgetToggle.getAttribute('aria-controls') || '')).toHaveClass(
       'extension-widget-content'

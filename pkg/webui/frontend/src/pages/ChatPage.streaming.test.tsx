@@ -25,6 +25,7 @@ import {
   setRouteParams,
   setupChatPageTests,
   stubImageFileReader,
+  waitForComposer,
 } from './ChatPage.testSupport';
 
 const realtimeEvents = vi.hoisted(() => ({ emit: (_event: RealtimeEvent) => {} }));
@@ -468,6 +469,7 @@ describe('ChatPage streaming, steering, and navigation', () => {
     const streams = captureSubmittedStreams();
     render(<ChatPage />);
     await waitFor(() => expect(mockGetConversation).toHaveBeenCalledWith('conv-123'));
+    await waitForComposer();
     sendChatMessage('continue');
     await waitFor(() => expect(streams).toHaveLength(1));
     const [stream] = streams;

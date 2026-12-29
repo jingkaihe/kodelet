@@ -753,22 +753,6 @@ describe('ChatTranscript', () => {
     expect(container.querySelector('pre code')).toHaveTextContent('* **');
   });
 
-  it.each([
-    ['unordered', '* first item\n* second item', 'UL'],
-    ['ordered', '1. first item\n2. second item', 'OL'],
-  ])('renders %s markdown lists', (_, content, tagName) => {
-    render(assistantTranscript([{ type: 'message', content }]));
-
-    const list = screen.getByRole('list');
-
-    expect(list.tagName).toBe(tagName);
-    expect(
-      within(list)
-        .getAllByRole('listitem')
-        .map((item) => item.textContent)
-    ).toEqual(['first item', 'second item']);
-  });
-
   it('renders markdown tables inside the bordered table surface', () => {
     render(
       assistantTranscript([

@@ -19,6 +19,7 @@ import {
   sendChatMessage,
   setRouteParams,
   setupChatPageTests,
+  waitForComposer,
 } from './ChatPage.testSupport';
 
 const saved = makeConversation('conv-123', { summary: 'Saved task' });
@@ -371,7 +372,7 @@ describe('ChatPage sidebar polling and conversation management', () => {
     render(<ChatPage />);
 
     await waitFor(() => expect(mockGetConversation).toHaveBeenCalledWith(saved.id));
-    fireEvent.click(screen.getByRole('button', { name: 'More actions for Saved task' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'More actions for Saved task' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Delete' }));
 
     await waitFor(() => expect(mockDeleteConversation).toHaveBeenCalledWith('conv-123'));
@@ -520,6 +521,7 @@ describe('ChatPage sidebar polling and conversation management', () => {
 
     render(<ChatPage />);
     await waitFor(() => expect(mockGetConversation).toHaveBeenCalledWith(saved.id));
+    await waitForComposer();
     sendChatMessage('continue');
     await waitFor(() => expect(streams).toHaveLength(1));
     await act(async () => streams[0].onEvent({ kind: 'conversation', conversation_id: saved.id }));

@@ -76,42 +76,16 @@ afterEach(() => {
 });
 
 describe('App', () => {
-  it('renders without crashing', async () => {
-    const { container } = render(<App />);
-
-    await waitFor(() => {
-      expect(container.querySelector('.h-full')).toBeInTheDocument();
-    });
-  });
-
-  it('provides base application structure', async () => {
-    const { container } = render(<App />);
-
-    await waitFor(() => {
-      const wrapper = container.firstElementChild;
-      expect(wrapper).toHaveClass('h-full', 'min-h-0', 'overflow-hidden');
-    });
-  });
-
-  it('routes the device sign-in approval page', async () => {
-    window.history.replaceState({}, '', '/auth/device');
+  it.each([
+    ['/', 'chat-page'],
+    ['/auth/device', 'user-login-page'],
+    ['/runner/enroll', 'runner-enrollment-page'],
+    ['/auth/signed-out', 'signed-out-page'],
+  ])('opens %s on its own page', async (path, page) => {
+    window.history.replaceState({}, '', path);
     render(<App />);
 
-    expect(await screen.findByTestId('user-login-page')).toBeInTheDocument();
-  });
-
-  it('routes the runner enrollment approval page', async () => {
-    window.history.replaceState({}, '', '/runner/enroll');
-    render(<App />);
-
-    expect(await screen.findByTestId('runner-enrollment-page')).toBeInTheDocument();
-  });
-
-  it('routes the public signed-out page', async () => {
-    window.history.replaceState({}, '', '/auth/signed-out');
-    render(<App />);
-
-    expect(await screen.findByTestId('signed-out-page')).toBeInTheDocument();
+    expect(await screen.findByTestId(page)).toBeInTheDocument();
   });
 
   it('tracks the mobile visual viewport', async () => {

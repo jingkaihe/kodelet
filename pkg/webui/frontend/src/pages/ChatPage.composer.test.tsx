@@ -40,6 +40,7 @@ import {
   setRouteParams,
   setupChatPageTests,
   stubImageFileReader,
+  waitForComposer,
 } from './ChatPage.testSupport';
 
 const { createDictationRecorder } = vi.hoisted(() => ({ createDictationRecorder: vi.fn() }));
@@ -1022,6 +1023,7 @@ describe('ChatPage composer, attachments, and slash commands', () => {
     render(<ChatPage />);
 
     await waitFor(() => expect(mockGetConversation).toHaveBeenCalledWith('conv-123'));
+    await waitForComposer();
 
     sendChatMessage('continue');
 

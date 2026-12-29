@@ -273,6 +273,9 @@ export const getActiveTab = () => screen.getByRole('tab', { selected: true });
 export const openActiveTabMenu = () =>
   fireEvent.click(screen.getByRole('button', { name: 'Current tab actions' }));
 
+/** Waits for a saved chat to finish loading; its composer is only shown after that. */
+export const waitForComposer = () => screen.findByPlaceholderText('Ask kodelet...');
+
 export const sendChatMessage = (message: string) => {
   fireEvent.change(screen.getByPlaceholderText('Ask kodelet...'), { target: { value: message } });
   fireEvent.click(screen.getByRole('button', { name: 'Send' }));

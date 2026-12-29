@@ -118,6 +118,8 @@ beforeEach(() => {
       disconnect = disconnectObserver;
     }
   );
+  // jsdom has no pressed pointers, so capturing one always throws.
+  vi.spyOn(HTMLElement.prototype, 'setPointerCapture').mockReturnValue(undefined);
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(400);
   vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(300);
   vi.spyOn(HTMLImageElement.prototype, 'complete', 'get').mockReturnValue(true);

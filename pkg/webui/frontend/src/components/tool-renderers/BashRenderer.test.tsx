@@ -120,10 +120,10 @@ describe('ReferenceTerminal ANSI output', () => {
       />
     );
 
-    expect(screen.getByText('Passed')).toHaveStyle({ color: 'var(--ansi-green)' });
-    expect(screen.getByText('Failed')).toHaveStyle({ color: 'var(--ansi-red)' });
-    expect(screen.getByText('Bright failure')).toHaveStyle({ color: 'var(--ansi-bright-red)' });
-    expect(screen.getByText('RUN')).toHaveStyle({
+    expect(screen.getByText('Passed').style.color).toBe('var(--ansi-green)');
+    expect(screen.getByText('Failed').style.color).toBe('var(--ansi-red)');
+    expect(screen.getByText('Bright failure').style.color).toBe('var(--ansi-bright-red)');
+    expect(screen.getByText('RUN').style).toMatchObject({
       color: 'var(--ansi-black)',
       backgroundColor: 'var(--ansi-cyan)',
     });
@@ -167,10 +167,10 @@ describe('ReferenceTerminal ANSI output', () => {
     );
 
     const decorated = screen.getByText('Decorated');
-    expect(decorated).toHaveStyle({
+    expect(decorated.style).toMatchObject({
       color: 'var(--ansi-green)',
-      fontWeight: 700,
-      opacity: 0.7,
+      fontWeight: '700',
+      opacity: '0.7',
       fontStyle: 'italic',
     });
     const decoration = (node: HTMLElement) =>
@@ -181,7 +181,10 @@ describe('ReferenceTerminal ANSI output', () => {
     const normalIntensity = screen.getByText('Normal intensity');
     expect(normalIntensity.style.fontWeight).toBe('');
     expect(normalIntensity.style.opacity).toBe('');
-    expect(normalIntensity).toHaveStyle({ color: 'var(--ansi-green)', fontStyle: 'italic' });
+    expect(normalIntensity.style).toMatchObject({
+      color: 'var(--ansi-green)',
+      fontStyle: 'italic',
+    });
     expect(decoration(normalIntensity)).toContain('underline');
     expect(decoration(normalIntensity)).toContain('line-through');
 
@@ -190,7 +193,7 @@ describe('ReferenceTerminal ANSI output', () => {
     expect(decoration(strikeOnly)).toBe('line-through');
 
     const colorOnly = screen.getByText('Color only');
-    expect(colorOnly).toHaveStyle({ color: 'var(--ansi-green)' });
+    expect(colorOnly.style.color).toBe('var(--ansi-green)');
     expect(decoration(colorOnly)).toBe('');
   });
 
@@ -210,7 +213,10 @@ describe('ReferenceTerminal ANSI output', () => {
 
     const foregroundReset = screen.getByText('Default foreground');
     expect(foregroundReset.style.color).toBe('');
-    expect(foregroundReset).toHaveStyle({ backgroundColor: 'var(--ansi-cyan)', fontWeight: 700 });
+    expect(foregroundReset.style).toMatchObject({
+      backgroundColor: 'var(--ansi-cyan)',
+      fontWeight: '700',
+    });
 
     const backgroundReset = screen.getByText('Default background');
     expect(backgroundReset.style.color).toBe('');
@@ -237,8 +243,8 @@ describe('ReferenceTerminal ANSI output', () => {
       '  Second line',
       'Plain line',
     ]);
-    expect(screen.getByText('First line')).toHaveStyle({ color: 'var(--ansi-green)' });
-    expect(screen.getByText('Second line')).toHaveStyle({ color: 'var(--ansi-green)' });
+    expect(screen.getByText('First line').style.color).toBe('var(--ansi-green)');
+    expect(screen.getByText('Second line').style.color).toBe('var(--ansi-green)');
     expect(screen.getByText('Plain line').style.color).toBe('');
   });
 
@@ -250,9 +256,9 @@ describe('ReferenceTerminal ANSI output', () => {
       </>
     );
 
-    expect(screen.getByText('First terminal')).toHaveStyle({
+    expect(screen.getByText('First terminal').style).toMatchObject({
       color: 'var(--ansi-red)',
-      fontWeight: 700,
+      fontWeight: '700',
     });
     const independent = screen.getByText('Independent terminal');
     expect(independent.style.color).toBe('');
@@ -267,7 +273,7 @@ describe('ReferenceTerminal ANSI output', () => {
     expect(screen.queryByText('Old failure')).not.toBeInTheDocument();
     expect(screen.getByText('Plain prefix').style.color).toBe('');
     expect(screen.getByText('Plain prefix').style.fontWeight).toBe('');
-    expect(screen.getByText('New success')).toHaveStyle({ color: 'var(--ansi-green)' });
+    expect(screen.getByText('New success').style.color).toBe('var(--ansi-green)');
     expect(screen.getByText('New success').style.fontWeight).toBe('');
   });
 
@@ -279,13 +285,13 @@ describe('ReferenceTerminal ANSI output', () => {
       rerender(<ReferenceTerminal output={prefix + suffix} />);
 
       expect(container.querySelector('.tool-terminal-body')?.textContent).toBe('Working');
-      expect(screen.getByText('Working')).toHaveStyle({ color: 'var(--ansi-green)' });
+      expect(screen.getByText('Working').style.color).toBe('var(--ansi-green)');
     }
 
     rerender(<ReferenceTerminal output={`${prefix}\x1b[31mFailed\x1b[0m`} />);
 
-    expect(screen.getByText('Working')).toHaveStyle({ color: 'var(--ansi-green)' });
-    expect(screen.getByText('Failed')).toHaveStyle({ color: 'var(--ansi-red)' });
+    expect(screen.getByText('Working').style.color).toBe('var(--ansi-green)');
+    expect(screen.getByText('Failed').style.color).toBe('var(--ansi-red)');
     expect(container.querySelector('.tool-terminal-body')?.textContent).toBe('WorkingFailed');
   });
 
@@ -302,7 +308,7 @@ describe('ReferenceTerminal ANSI output', () => {
     const { container, rerender } = render(<ReferenceTerminal output={output} />);
 
     expect(container.querySelector('.tool-terminal-body')?.textContent).toBe('Safe link label');
-    expect(screen.getByText('Safe link label')).toHaveStyle({ color: 'var(--ansi-green)' });
+    expect(screen.getByText('Safe link label').style.color).toBe('var(--ansi-green)');
     expect(container.querySelector('a, [href]')).not.toBeInTheDocument();
 
     rerender(<ReferenceTerminal output={`${output}\x1b]52;c;unfinished clipboard payload`} />);
@@ -321,7 +327,7 @@ describe('ReferenceTerminal ANSI output', () => {
     expect(container.querySelector('.tool-terminal-body')?.textContent).toBe(
       'Progress [32m is literal'
     );
-    expect(screen.getByText('Progress')).toHaveStyle({ color: 'var(--ansi-green)' });
+    expect(screen.getByText('Progress').style.color).toBe('var(--ansi-green)');
     expect(screen.getByText('[32m is literal').style.color).toBe('');
   });
 
@@ -332,7 +338,7 @@ describe('ReferenceTerminal ANSI output', () => {
       <ReferenceTerminal output={`\x1b[31m${html}\x1b[0m${attributes}`} />
     );
 
-    expect(screen.getByText(html)).toHaveStyle({ color: 'var(--ansi-red)' });
+    expect(screen.getByText(html).style.color).toBe('var(--ansi-red)');
     expect(screen.getByText(attributes)).toBeInTheDocument();
     expect(container.querySelector('.tool-terminal-body')?.textContent).toBe(html + attributes);
     expect(
@@ -351,7 +357,7 @@ describe('ReferenceTerminal ANSI output', () => {
     const { container } = render(<ReferenceTerminal output={output} />);
 
     expect(container.querySelectorAll('.tool-terminal-line')).toHaveLength(121);
-    expect(screen.getByText('Line 120')).toHaveStyle({ color: 'var(--ansi-green)' });
+    expect(screen.getByText('Line 120').style.color).toBe('var(--ansi-green)');
     expect(screen.queryByText('Line 121', { exact: true })).not.toBeInTheDocument();
     expect(screen.queryByText('Line 123', { exact: true })).not.toBeInTheDocument();
     expect(screen.getByText('... (3 more lines)')).toBeInTheDocument();

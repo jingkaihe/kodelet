@@ -235,18 +235,6 @@ describe('TerminalModal', () => {
       stylesheet = document.createElement('style');
       stylesheet.textContent = foundationCSS;
       document.head.append(stylesheet);
-      // JSDOM exposes custom properties but does not resolve var() references.
-      const getComputedStyle = window.getComputedStyle.bind(window);
-      vi.spyOn(window, 'getComputedStyle').mockImplementation((element) => {
-        const styles = getComputedStyle(element);
-        if (element === document.documentElement) {
-          const getPropertyValue = styles.getPropertyValue.bind(styles);
-          const resolve = (token: string): string =>
-            getPropertyValue(token).replace(/var\((--[\w-]+)\)/g, (_, name) => resolve(name));
-          styles.getPropertyValue = resolve;
-        }
-        return styles;
-      });
       systemAppearance = Object.assign(new EventTarget(), {
         matches: false,
         media: '(prefers-color-scheme: dark)',
@@ -727,14 +715,14 @@ describe('TerminalModal', () => {
     firstSocket.message({ type: 'replay-complete' });
     const interrupt = screen.getByRole('button', { name: /^Ctrl\+C/ });
     expect(interrupt).toBeEnabled();
+    vi.useFakeTimers();
     firstSocket.emit(new Event('close'));
 
     expect(interrupt).toBeDisabled();
     fireEvent.click(interrupt);
     expect(screen.getByRole('status')).toHaveTextContent(/^Connecting$/);
-    await waitFor(() => expect(createTerminalWebSocketMock).toHaveBeenCalledTimes(2), {
-      timeout: 1500,
-    });
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    expect(createTerminalWebSocketMock).toHaveBeenCalledTimes(2);
     expect(createTerminalWebSocketMock).toHaveBeenLastCalledWith({
       target: runner,
       rows: 23,
@@ -750,7 +738,6 @@ describe('TerminalModal', () => {
       JSON.stringify({ type: 'input', data: '\x03' })
     );
 
-    vi.useFakeTimers();
     secondSocket.emit(new CloseEvent('close', { code: 1008, reason: 'Workspace session ended' }));
     expect(onStopped).toHaveBeenCalledExactlyOnceWith('Workspace session ended');
     expect(screen.getByText('Workspace session ended')).toBeInTheDocument();
