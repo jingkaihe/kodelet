@@ -462,17 +462,14 @@ main:has(> .jeeves-launcher) {
 .jeeves-ring circle:first-child {
   opacity: 0.2;
 }
-/* It pauses instead of ending, so that the ring closes from wherever it had turned to. */
 .jeeves-ring circle:last-child {
   stroke-dasharray: 100 0;
   stroke-linecap: round;
   transform-origin: center;
   transition: stroke-dasharray 0.5s ease;
-  animation: jeeves-spin 1.8s linear infinite paused;
 }
 .jeeves-ring.is-turning circle:last-child {
   stroke-dasharray: 22 78;
-  animation-play-state: running;
 }
 .activity-marker .jeeves-ring {
   width: 0.85rem;
@@ -481,11 +478,6 @@ main:has(> .jeeves-launcher) {
 }
 .activity-marker .jeeves-ring > svg {
   stroke-width: 3.4;
-}
-@keyframes jeeves-spin {
-  to {
-    transform: rotate(1turn);
-  }
 }
 
 .jeeves-agent {
@@ -853,7 +845,6 @@ main:has(> .jeeves-launcher) {
     animation: none;
   }
   .jeeves-ring circle:last-child {
-    animation-duration: 6s;
     transition: none;
   }
 }

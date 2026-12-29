@@ -49,16 +49,35 @@ export function createTranscript(React, look, openChat) {
       <path d={icons[name]} />
     </svg>
   );
-  /** Turns while something works, then closes around the outcome. */
-  const Ring = ({ working, children }) => (
-    <span className={'jeeves-ring' + (working ? ' is-turning' : '')}>
-      <svg viewBox="0 0 32 32" aria-hidden="true">
-        <circle cx="16" cy="16" r="15" />
-        <circle cx="16" cy="16" r="15" pathLength="100" />
-      </svg>
-      {children}
-    </span>
-  );
+  /**
+   * Turns while something works, then closes around the outcome from wherever it had turned to.
+   * It steps at the pace of Kodelet's own spinner, because a CSS animation would have the browser
+   * repaint at every screen refresh for as long as an agent works.
+   */
+  function Ring({ working, children }) {
+    const [angle, setAngle] = React.useState(0);
+    React.useEffect(() => {
+      if (!working) return undefined;
+      const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const timer = setInterval(() => setAngle((last) => (last + 24) % 360), calm ? 400 : 125);
+      return () => clearInterval(timer);
+    }, [working]);
+    return (
+      <span className={'jeeves-ring' + (working ? ' is-turning' : '')}>
+        <svg viewBox="0 0 32 32" aria-hidden="true">
+          <circle cx="16" cy="16" r="15" />
+          <circle
+            cx="16"
+            cy="16"
+            r="15"
+            pathLength="100"
+            style={{ transform: 'rotate(' + angle + 'deg)' }}
+          />
+        </svg>
+        {children}
+      </span>
+    );
+  }
   const { AddImages, Attached, Pictures } = createImages(React, Icon, Ring);
 
   // Decorative: the name or a label is always beside it.
