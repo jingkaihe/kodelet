@@ -114,7 +114,7 @@ kodelet web-plugin install --trust --trust-service ./docs/web-plugins/jeeves/dis
 
 Reload and press `Cmd+J` (`Ctrl+J` elsewhere). The runner must allow extensions. Click the portrait to change the name or choose one of eight avatars. Its [service](jeeves/server.js) saves them per identity in `web-plugins/data/jeeves/kv.sqlite` under the daemon base directory, so they apply on every device.
 
-Paste, drop or choose up to 10 PNG, JPEG, GIF or WebP images per message, each 5 MB or smaller. This also works over plain HTTP. The browser shrinks large ones before sending them. Jeeves can pass them to the agents it starts or messages, and the panel shows which ones it sent.
+Paste, drop or choose up to 10 PNG, JPEG, GIF or WebP images per message. This also works over plain HTTP. The browser opens files of up to 100 MB and 67 megapixels, and shrinks large ones to send at most 5 MB each. An animation over 5 MB becomes a still of its first frame. Jeeves can pass images to the agents it starts or messages, and the panel shows which ones it sent.
 
 With [dictation](../MANUAL.md#microphone-dictation) or [live voice](../MANUAL.md#live-voice) enabled, use the microphone and waveform buttons, or `Alt+Shift+V` and `Alt+Shift+R`. Closing the panel ends a call. Agents' reports aren't read out, and confirmations always need a click.
 

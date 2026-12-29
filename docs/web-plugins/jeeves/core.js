@@ -74,9 +74,9 @@ export function textOf(content) {
     .trim();
 }
 
-// --- Images. The limits are the main composer's. ---
+// --- Images. A message can have as many, and each can be as large, as in the main composer. ---
 
-export const maxImages = 10; // per message: the daemon drops any more
+export const maxImages = 10; // The daemon drops any more.
 // How base64 data of each type starts.
 const signatures = {
   iVBORw0KGgo: 'image/png',
@@ -85,16 +85,34 @@ const signatures = {
   UklGR: 'image/webp',
 };
 export const imageTypes = Object.values(signatures);
-const maxImageBytes = 5 * 1024 * 1024;
+export const maxImageBytes = 5 * 1024 * 1024; // as sent, not as chosen
+const quickBytes = 1024 * 1024; // A screenshot of plain text is well below this.
+// Opening a file takes memory for every pixel, and a phone has little to spare.
+const maxFileBytes = 100 * 1024 * 1024;
+const maxFilePixels = 8192 * 8192;
 const maxPixels = 2560 * 1600;
 const maxSide = 8000;
 
-/** Says why a file cannot be attached, if it cannot. */
-export function refusal({ name, type, size }) {
+/** Says why a file cannot be attached, if it cannot. Its width and height are known later. */
+export function refusal({ name, type, size, width = 0, height = 0 }) {
   const file = name ? '“' + name + '”' : 'That file';
   if (!imageTypes.includes(type)) return file + ' is not a PNG, JPEG, GIF or WebP image.';
-  if (size > maxImageBytes) return file + ' is larger than 5 MB.';
+  const risk = ', and opening it could crash this page. The limit is ';
+  if (size > maxFileBytes) return file + ' is too large' + risk + '100 MB.';
+  if (width * height > maxFilePixels)
+    return file + ' is ' + width + ' × ' + height + ' pixels' + risk + '67 megapixels.';
   return '';
+}
+
+/** Whether GIF or WebP data moves. */
+export function isAnimated(bytes) {
+  const textAt = (start, end) => String.fromCharCode(...bytes.subarray(start, end));
+  if (textAt(0, 3) !== 'GIF') return textAt(12, 16) === 'VP8X' && (bytes[20] & 2) > 0;
+  let frames = 0;
+  // A block that starts 21 F9 04, and ends five bytes later with 00, comes before each frame.
+  for (let at = bytes.indexOf(0x21); at >= 0 && frames < 2; at = bytes.indexOf(0x21, at + 1))
+    if (bytes[at + 1] === 0xf9 && bytes[at + 2] === 4 && bytes[at + 7] === 0) frames += 1;
+  return frames > 1;
 }
 
 /**
@@ -103,6 +121,24 @@ export function refusal({ name, type, size }) {
  */
 export const fitScale = (width, height) =>
   Math.min(1, Math.sqrt(maxPixels / (width * height)), maxSide / Math.max(width, height));
+
+/**
+ * Encodes an image to load quickly, and always within what can be sent. PNG keeps text sharpest.
+ * After that, a lower quality blurs small text less than fewer pixels do.
+ */
+export function encodeToFit(encode, scale = 1) {
+  const png = encode(scale, 'image/png');
+  if (png.size <= quickBytes) return png;
+  for (const quality of [0.9, 0.8, 0.7]) {
+    const jpeg = encode(scale, 'image/jpeg', quality);
+    if (jpeg.size <= maxImageBytes) return jpeg;
+  }
+  return encodeToFit(encode, scale * 0.8);
+}
+
+/** Whether an image can go as it is, which is the only way to keep an animation. */
+export const isReady = ({ size, width, height }, moves) =>
+  moves ? size <= maxImageBytes : size <= quickBytes && fitScale(width, height) === 1;
 
 /** The type of base64 image data. A file's own can be wrong, which Claude refuses to read. */
 export const sniffType = (data) =>

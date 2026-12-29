@@ -50,6 +50,7 @@ const newChat = (id = null) => ({
   spoken: null, // ends the turn that its voice started
   draft: '',
   images: [], // attached to the draft
+  preparing: 0, // how many more will be
   attaching: null, // resolves when files have become images
   refused: '', // why some did not, or why the user could not speak
   error: '',
@@ -349,6 +350,7 @@ export default function activate({ React, replace, client, defineExtension, z, s
   function attach(chat, files) {
     if (!files.length) return;
     if (!chat.attaching) chat.refused = '';
+    chat.preparing += files.length;
     const attaching = Promise.resolve(chat.attaching).then(async () => {
       const problems = new Set(chat.refused ? [chat.refused] : []);
       for (const file of files) {
@@ -359,6 +361,8 @@ export default function activate({ React, replace, client, defineExtension, z, s
         } catch (error) {
           problems.add(error.message);
         }
+        chat.preparing -= 1;
+        changed();
       }
       chat.refused = [...problems].join(' ');
       if (chat.attaching === attaching) chat.attaching = null;
@@ -1010,7 +1014,12 @@ export default function activate({ React, replace, client, defineExtension, z, s
           className={'jeeves-composer composer-surface' + (ui.dragging ? ' is-drag-active' : '')}
           onSubmit={post}
         >
-          <Attached images={chat.images} refused={chat.refused} remove={remove} />
+          <Attached
+            images={chat.images}
+            preparing={chat.preparing}
+            refused={chat.refused}
+            remove={remove}
+          />
           <speech.VoiceButtons chat={chat} input={input} />
           <AddImages add={add} />
           <textarea
@@ -1048,7 +1057,7 @@ export default function activate({ React, replace, client, defineExtension, z, s
             className="composer-action-icon-button composer-action-icon-button-submit"
             aria-label={'Send to ' + look.name}
             title={'Send to ' + look.name + ' (Shift+Enter)'}
-            disabled={!(draft.trim() || chat.images.length) || !canSend(chat)}
+            disabled={!(draft.trim() || chat.images.length || chat.attaching) || !canSend(chat)}
           >
             <Icon name="send" />
           </button>

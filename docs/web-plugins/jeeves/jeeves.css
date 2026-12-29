@@ -639,6 +639,15 @@ main:has(> .jeeves-launcher) {
   width: 4rem;
   height: 4rem;
 }
+.jeeves-preparing {
+  display: grid;
+  place-items: center;
+  width: 4rem;
+  height: 4rem;
+  border: 1px solid var(--jeeves-line);
+  border-radius: 0.6rem;
+  color: var(--kodelet-link);
+}
 .jeeves-attached .composer-attachment-remove {
   top: 0.2rem;
   right: 0.2rem;

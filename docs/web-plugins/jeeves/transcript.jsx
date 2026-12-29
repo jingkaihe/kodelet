@@ -47,8 +47,6 @@ export function createTranscript(React, look, openChat) {
       <path d={icons[name]} />
     </svg>
   );
-  const { AddImages, Attached, Pictures } = createImages(React, Icon);
-
   /** Turns while something works, then closes around the outcome. */
   const Ring = ({ working, children }) => (
     <span className={'jeeves-ring' + (working ? ' is-turning' : '')}>
@@ -59,6 +57,7 @@ export function createTranscript(React, look, openChat) {
       {children}
     </span>
   );
+  const { AddImages, Attached, Pictures } = createImages(React, Icon, Ring);
 
   // Decorative: the name or a label is always beside it.
   const Portrait = () => (

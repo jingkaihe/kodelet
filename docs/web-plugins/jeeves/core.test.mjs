@@ -13,8 +13,12 @@ import {
   currentStep,
   cutShort,
   describeStep,
+  encodeToFit,
   fitScale,
+  isAnimated,
+  isReady,
   linkTarget,
+  maxImageBytes,
   numberImages,
   openAgents,
   pickImages,
@@ -244,9 +248,17 @@ test('images keep their numbers for the life of a chat', () => {
 });
 
 test('only images that models can read are attached', () => {
-  const file = { name: 'screen.png', type: 'image/png', size: 5 * 1024 * 1024 };
+  // A 6K display's screenshot, which is far over what can be sent until it shrinks.
+  const file = { name: 'screen.png', type: 'image/png', size: 40e6, width: 6016, height: 3384 };
   assert.equal(refusal(file), '');
-  assert.equal(refusal({ ...file, size: file.size + 1 }), '“screen.png” is larger than 5 MB.');
+  assert.equal(
+    refusal({ ...file, size: 101 * 1024 * 1024 }),
+    '“screen.png” is too large, and opening it could crash this page. The limit is 100 MB.'
+  );
+  assert.equal(
+    refusal({ ...file, size: 1e5, width: 30000, height: 30000 }),
+    '“screen.png” is 30000 × 30000 pixels, and opening it could crash this page. The limit is 67 megapixels.'
+  );
   for (const type of ['image/svg+xml', 'image/heic', 'application/pdf', ''])
     assert.match(refusal({ ...file, type }), /^“screen.png” is not a PNG, JPEG, GIF or WebP image/);
 
@@ -265,6 +277,45 @@ test('large screenshots shrink without making their text unreadable', () => {
   const [width, height] = shrunk(1170, 9000);
   assert.ok(width > 700 && width * height < 4.2e6);
   assert.equal(Math.max(...shrunk(100, 20000)), 8000);
+});
+
+test('what is sent always fits, and keeps its resolution for as long as it can', () => {
+  /** Encodes a picture of 2,560 × 1,600 whose size depends on how much detail it has. */
+  function run(detail) {
+    const tries = [];
+    const sent = encodeToFit((scale, type, quality = 1) => {
+      const size = 2560 * 1600 * scale ** 2 * detail * (type === 'image/png' ? 3 : quality);
+      tries.push([Number(scale.toFixed(2)), type.slice(6), quality]);
+      return { size };
+    });
+    assert.ok(sent.size <= maxImageBytes);
+    return tries.at(-1);
+  }
+  assert.deepEqual(run(0.05), [1, 'png', 1]);
+  assert.deepEqual(run(0.5), [1, 'jpeg', 0.9]);
+  assert.deepEqual(run(1.5), [1, 'jpeg', 0.8]);
+  assert.deepEqual(run(1.8), [1, 'jpeg', 0.7]);
+  assert.deepEqual(run(2.2), [0.8, 'jpeg', 0.9]);
+  assert.deepEqual(run(40), [0.21, 'jpeg', 0.7]);
+});
+
+test('an animation is only redrawn when it is too large to send', () => {
+  const block = [0x21, 0xf9, 4, 0, 10, 0, 0, 0];
+  const gif = (...blocks) => Uint8Array.from([...Buffer.from('GIF89a'), 0x21, ...blocks.flat()]);
+  assert.equal(isAnimated(gif(block)), false);
+  assert.equal(isAnimated(gif(block, [0x2c, 0x21, 0xf9], block)), true);
+  const webp = (kind, flags) =>
+    Uint8Array.from(Buffer.from('RIFF....WEBP' + kind + '....' + flags));
+  assert.equal(isAnimated(webp('VP8X', '\x02')), true);
+  assert.equal(isAnimated(webp('VP8X', '\x10')), false);
+  assert.equal(isAnimated(webp('VP8L', '\x02')), false);
+
+  const image = { size: maxImageBytes, width: 800, height: 600 };
+  assert.equal(isReady(image, true), true);
+  assert.equal(isReady({ ...image, size: image.size + 1 }, true), false);
+  assert.equal(isReady(image, false), false);
+  assert.equal(isReady({ ...image, size: 1e5 }, false), true);
+  assert.equal(isReady({ size: 1e5, width: 6016, height: 3384 }, false), false);
 });
 
 test('the server keeps each user’s choices across restarts', (t) => {
