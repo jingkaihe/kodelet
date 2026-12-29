@@ -146,6 +146,32 @@ describe('ProjectDialogs', () => {
     expect(screen.getByRole('button', { name: 'Delete project' })).toBeEnabled();
   });
 
+  it('floats the project list above a short dialog until its field scrolls away', () => {
+    renderDialog({
+      kind: 'assign',
+      conversation: { id: 'chat', createdAt: '', updatedAt: '', messageCount: 1 },
+    });
+    const trigger = screen.getByRole('combobox', { name: 'Project' });
+    const panel = screen.getByTestId('new-chat-context-panel');
+    vi.spyOn(panel, 'getBoundingClientRect').mockReturnValue(new DOMRect(20, 100, 540, 120));
+    const bounds = vi
+      .spyOn(trigger, 'getBoundingClientRect')
+      .mockReturnValue(new DOMRect(40, 140, 500, 44));
+
+    fireEvent.click(trigger);
+    expect(screen.getByRole('listbox', { name: 'Project' })).toHaveStyle({
+      position: 'fixed',
+      top: '188px',
+      left: '40px',
+      width: '500px',
+      maxHeight: '240px',
+    });
+
+    bounds.mockReturnValue(new DOMRect(40, 40, 500, 44));
+    fireEvent.scroll(panel);
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+  });
+
   it.each([
     { from: undefined, choice: 'Webshop', action: 'Add to project', sent: webshop.id },
     { from: webshop.id, choice: 'No project', action: 'Save', sent: null },

@@ -27,8 +27,8 @@ export interface ListboxSelectProps {
   placeholder?: string;
   disabled?: boolean;
   busy?: boolean;
-  /** Selector for the scrolling container that bounds the menu; defaults to the viewport. */
-  boundarySelector?: string;
+  /** Selector for the scrolling container that the menu floats above. */
+  scrollContainerSelector?: string;
   classNames?: ListboxSelectClassNames;
   /** Custom trigger content; defaults to the selected option label. */
   renderValue?: (selected: ListboxOption | undefined) => React.ReactNode;
@@ -54,7 +54,7 @@ const ListboxSelect = ({
   placeholder,
   disabled,
   busy,
-  boundarySelector,
+  scrollContainerSelector,
   classNames,
   renderValue,
   onChange,
@@ -68,10 +68,15 @@ const ListboxSelect = ({
   const searchRef = React.useRef({ text: '', time: 0 });
   const [expanded, setExpanded] = React.useState(false);
   const [activeValue, setActiveValue] = React.useState(value);
-  const [placement, setPlacement] = React.useState({
+  const [placement, setPlacement] = React.useState<{
+    above: boolean;
+    alignEnd: boolean;
+    style: React.CSSProperties;
+  }>({
     above: false,
     alignEnd: false,
-    maxHeight: 240,
+    // Fixed from the start, or revealing the active option scrolls the container.
+    style: { maxHeight: 240, position: scrollContainerSelector ? 'fixed' : undefined },
   });
   const open = expanded && !disabled;
   const enabledOptions = options.filter((option) => !option.disabled);
@@ -83,6 +88,7 @@ const ListboxSelect = ({
   const openMenu = () => {
     // Button clicks do not focus the trigger in every browser.
     buttonRef.current?.focus();
+    buttonRef.current?.scrollIntoView?.({ block: 'nearest' });
     searchRef.current = { text: '', time: 0 };
     setActiveValue(
       enabledOptions.find((option) => option.value === value)?.value ??
@@ -114,25 +120,34 @@ const ListboxSelect = ({
 
   React.useLayoutEffect(() => {
     if (!open) return;
-    // Keep the menu inside the bounding scroll container, including on small screens.
     const positionMenu = () => {
       const button = buttonRef.current?.getBoundingClientRect();
       if (!button) return;
-      const panel = boundarySelector
-        ? rootRef.current?.closest(boundarySelector)?.getBoundingClientRect()
+      const container = scrollContainerSelector
+        ? rootRef.current?.closest(scrollContainerSelector)?.getBoundingClientRect()
         : undefined;
-      const panelBottom = panel ? Math.min(panel.bottom, window.innerHeight) : window.innerHeight;
-      const panelTop = panel ? Math.max(panel.top, 0) : 0;
-      const below = panelBottom - button.bottom - 8;
-      const above = button.top - panelTop - 8;
+      if (container && (button.bottom < container.top || button.top > container.bottom)) {
+        setExpanded(false);
+        return;
+      }
+      const below = window.innerHeight - button.bottom - 8;
+      const above = button.top - 8;
       const placeAbove = below < 160 && above > below;
-      const panelLeft = panel ? Math.max(panel.left, 0) : 0;
-      const panelRight = panel ? Math.min(panel.right, window.innerWidth) : window.innerWidth;
       setPlacement({
         above: placeAbove,
         // Grow the menu toward the side with more room when it is wider than the trigger.
-        alignEnd: button.right - panelLeft > panelRight - button.left,
-        maxHeight: Math.max(0, Math.min(240, placeAbove ? above : below)),
+        alignEnd: button.right > window.innerWidth - button.left,
+        style: {
+          maxHeight: Math.max(0, Math.min(240, placeAbove ? above : below)),
+          ...(container && {
+            position: 'fixed',
+            top: placeAbove ? 'auto' : button.bottom + 4,
+            bottom: placeAbove ? window.innerHeight - button.top + 4 : 'auto',
+            left: button.left,
+            right: 'auto',
+            width: button.width,
+          }),
+        },
       });
     };
     const onPointerDown = (event: PointerEvent) => {
@@ -147,7 +162,7 @@ const ListboxSelect = ({
       window.removeEventListener('scroll', positionMenu, true);
       document.removeEventListener('pointerdown', onPointerDown);
     };
-  }, [open, boundarySelector]);
+  }, [open, scrollContainerSelector]);
 
   React.useEffect(() => {
     if (open) {
@@ -250,7 +265,7 @@ const ListboxSelect = ({
           )}
           id={`${id}-listbox`}
           role="listbox"
-          style={{ maxHeight: placement.maxHeight }}
+          style={placement.style}
         >
           {options.map((option, index) => (
             <button

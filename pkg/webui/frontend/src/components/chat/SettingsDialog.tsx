@@ -164,7 +164,12 @@ export const SettingsSelect = ({ label, wide, note, ...select }: SettingsSelectP
       <label className="new-chat-field-label" htmlFor={id}>
         {label}
       </label>
-      <ListboxSelect boundarySelector=".new-chat-context-panel" id={id} label={label} {...select} />
+      <ListboxSelect
+        id={id}
+        label={label}
+        scrollContainerSelector=".new-chat-context-panel"
+        {...select}
+      />
       {note ? <span className="new-chat-recent-workspace-parent">{note}</span> : null}
     </div>
   );
@@ -244,7 +249,7 @@ export const WorkingDirectoryField = ({
 
   React.useLayoutEffect(() => {
     if (!suggestionsOpen) return;
-    // Match the selects: fit inside the visible panel rather than extending its scroll area.
+    // Fit inside the visible panel rather than extending its scroll area.
     const positionSuggestions = () => {
       const directory = directoryRef.current?.getBoundingClientRect();
       const panel = directoryRef.current
