@@ -71,6 +71,8 @@ func TestHeadlessLaunchSendsNormalChromeUserAgent(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, s.cmd.Args, "--headless")
 	assert.Equal(t, []string{"--user-agent=" + want}, userAgentArgs(s.cmd.Args))
+	// Without this, macOS shows a dialog when HOME is not the user's own.
+	assert.Contains(t, s.cmd.Args, "--use-mock-keychain")
 	assert.Equal(t, "about:blank", s.cmd.Args[len(s.cmd.Args)-1], "the start page must remain the last argument")
 }
 

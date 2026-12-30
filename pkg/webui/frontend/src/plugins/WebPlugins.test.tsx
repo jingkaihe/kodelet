@@ -9,9 +9,10 @@ import { WebPlugins, WebSlot } from './WebPlugins';
 
 const manifest = { name: 'budget', apiVersion: 1, digest: 'a'.repeat(64) };
 const realLoader = loader.loadPlugins;
-function setup(activate = definePlugin(() => {})) {
-  const list = vi.spyOn(apiService, 'getWebPlugins').mockResolvedValue([manifest]);
-  const load = vi.fn(async () => ({ default: activate }));
+function setup(activate = definePlugin(() => {}), plugins = { [manifest.name]: activate }) {
+  const manifests = Object.keys(plugins).map((name) => ({ ...manifest, name }));
+  const list = vi.spyOn(apiService, 'getWebPlugins').mockResolvedValue(manifests);
+  const load = vi.fn(async (path: string) => ({ default: plugins[path.split('/')[3]] }));
   vi.spyOn(loader, 'loadPlugins').mockImplementation((plugins) => realLoader(plugins, load));
   const setDraft = vi.fn();
   function Host({ draft }: { draft: string }) {
@@ -90,7 +91,7 @@ describe('daemon web plugins', () => {
 
   it('discards all claims of a plugin that conflicts with an earlier theme', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    const { slots, themes, failed } = await realLoader(
+    const { slots, themes, statuses } = await realLoader(
       [manifest, { ...manifest, name: 'other' }],
       async (path) => ({
         default: definePlugin(({ theme, replace }) => {
@@ -102,7 +103,11 @@ describe('daemon web plugins', () => {
         }),
       })
     );
-    expect(failed).toEqual(['other']);
+    expect(statuses).toMatchObject([
+      { name: 'budget', themes: ['forest'] },
+      { name: 'other', slots: [], error: expect.stringContaining('already registered: forest') },
+    ]);
+    expect(statuses[0].error).toBeUndefined();
     expect(slots).toEqual({});
     expect(themes.map(({ palette }) => palette.id)).toEqual(['forest']);
   });
@@ -119,7 +124,7 @@ describe('daemon web plugins', () => {
         await service.call('notes.list');
       }),
     }));
-    expect(result.failed).toEqual([]);
+    expect(result.statuses.some(({ error }) => error)).toBe(false);
     expect(activated).toEqual([`/api/web-plugins/notebook/${manifest.digest}.js`]);
     expect(bind).toHaveBeenCalledExactlyOnceWith(withService);
     expect(call).toHaveBeenCalledExactlyOnceWith('notes.list');
@@ -162,32 +167,36 @@ describe('daemon web plugins', () => {
     expect(screen.getByRole('button', { name: 'second 1' })).toBeVisible();
   });
 
-  it('does not import incompatible or malformed modules, rolls back failed activation and rejects conflicting claims', async () => {
+  it('does not import incompatible or malformed modules, and rolls back failed activation', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const load = vi.fn(async (path: string) => ({
       default: definePlugin(({ replace }) => {
         replace('composer.footer', () => null);
         if (path.includes('broken')) throw new Error('stop');
+        if (path.includes('twice')) replace('composer.footer', () => null);
       }),
     }));
-    const { slots, failed } = await realLoader(
+    const { slots, statuses } = await realLoader(
       [
         { ...manifest, name: 'unsupported', apiVersion: 2 },
         { ...manifest, name: '../other' },
         { ...manifest, digest: 'bad' },
         { ...manifest, name: 'broken' },
+        { ...manifest, name: 'twice' },
         manifest,
         { ...manifest, name: 'other' },
       ],
       load
     );
-    expect(load).toHaveBeenCalledTimes(3);
-    expect(slots['composer.footer']?.plugin).toBe('budget');
-    expect(failed).toEqual(['unsupported', '../other', 'budget', 'broken', 'other']);
+    expect(load).toHaveBeenCalledTimes(4);
+    expect(slots['composer.footer']?.map(({ plugin }) => plugin)).toEqual(['budget', 'other']);
+    const failed = statuses.filter(({ error }) => error).map(({ name }) => name);
+    expect(failed).toEqual(['unsupported', '../other', 'budget', 'broken', 'twice']);
   });
 
-  it('restores the native control for a render error and reports the failure', async () => {
+  it('restores the native control for a render error and reports why', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
+    const report = vi.spyOn(apiService, 'reportWebPluginError').mockResolvedValue();
     setup(({ replace }) =>
       replace('composer.footer', () => {
         throw new Error('crash');
@@ -195,6 +204,34 @@ describe('daemon web plugins', () => {
     );
     expect(await screen.findByRole('alert')).toHaveTextContent('“budget” failed');
     expect(screen.getByLabelText('Native control')).toBeVisible();
+    const reason = expect.stringContaining('crash');
+    expect(report).toHaveBeenCalledWith('budget', manifest.digest, reason);
+    expect(window.kodeletWebPlugins).toMatchObject([{ name: 'budget', error: reason }]);
+  });
+
+  it('lets plugins share a slot, and keeps the others when one crashes', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(apiService, 'reportWebPluginError').mockResolvedValue();
+    const label = (text: string) =>
+      definePlugin(({ replace }) =>
+        replace('composer.footer', ({ BuiltIn }) => (
+          <>
+            <BuiltIn />
+            <span>{text}</span>
+          </>
+        ))
+      );
+    const crash = definePlugin(({ replace }) =>
+      replace('composer.footer', () => {
+        throw new Error('crash');
+      })
+    );
+    const { update } = setup(undefined, { a: label('First'), b: crash, c: label('Third') });
+    expect(await screen.findByText('First')).toBeVisible();
+    expect(screen.getByText('Third')).toBeVisible();
+    const input = screen.getByLabelText('Native control');
+    update('second');
+    expect(screen.getByLabelText('Native control')).toBe(input);
   });
 
   it('never loads page code in safe mode, even after in-app navigation', () => {

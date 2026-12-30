@@ -648,6 +648,9 @@ func (s *session) start(ctx context.Context, executable string, launchUserAgent 
 		"--headless", fmt.Sprintf("--force-device-scale-factor=%g", DeviceScaleFactor),
 		"--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0",
 		"--user-data-dir=" + s.profile, "--no-first-run", "--no-default-browser-check",
+		// The profile is temporary, so it needs no key from the user's keychain. Asking
+		// for one shows a dialog on macOS if HOME is not the user's own.
+		"--use-mock-keychain", "--password-store=basic",
 	}
 	if userAgent != "" {
 		// Headless Chrome's default "HeadlessChrome" user agent is rejected by some CDNs.

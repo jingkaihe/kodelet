@@ -81,6 +81,11 @@ const WebPluginsDialog = ({ onClose }: { onClose: () => void }) => {
                   ? `From ${plugin.source.repo} at ${plugin.source.commit.slice(0, 7)}`
                   : 'From a folder'}
               </span>
+              {plugin.errors?.length ? (
+                <span className="truncate text-kodelet-error" title={plugin.errors.at(-1)?.message}>
+                  Failed: {plugin.errors.at(-1)?.message.split('\n')[0]}
+                </span>
+              ) : null}
             </span>
             <input
               aria-label={plugin.name}

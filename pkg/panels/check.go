@@ -20,8 +20,6 @@ import (
 const (
 	defaultCheckWidth = 720
 	checkHeight       = 900
-	// commandTimeout exceeds the longest that check.html waits for a panel.
-	commandTimeout = 45 * time.Second
 )
 
 //go:embed check.html
@@ -137,14 +135,14 @@ func Check(ctx context.Context, chrome Browser, options CheckOptions) (CheckRepo
 	// The viewport lasts as long as this connection. Chrome paints a sandboxed
 	// frame only where it fits the viewport, and lays it out at the wrong width
 	// unless the scale stays the one that the runner's browser starts with.
-	tab := devTools{conn: conn}
-	if err := tab.call("Emulation.setDeviceMetricsOverride", map[string]any{
+	tab := browser.NewPage(conn)
+	if err := tab.Call("Emulation.setDeviceMetricsOverride", map[string]any{
 		"width": options.Width, "height": checkHeight, "deviceScaleFactor": 0, "mobile": false,
 	}, nil); err != nil {
 		return report, nil, err
 	}
 	var navigation struct{ ErrorText string }
-	if err := tab.call("Page.navigate", map[string]any{"url": "http://" + listener.Addr().String() + secret}, &navigation); err != nil {
+	if err := tab.Call("Page.navigate", map[string]any{"url": "http://" + listener.Addr().String() + secret}, &navigation); err != nil {
 		return report, nil, err
 	}
 	if navigation.ErrorText != "" {
@@ -154,7 +152,7 @@ func Check(ctx context.Context, chrome Browser, options CheckOptions) (CheckRepo
 		Result           struct{ Value string }
 		ExceptionDetails json.RawMessage
 	}
-	err = tab.call("Runtime.evaluate", map[string]any{
+	err = tab.Call("Runtime.evaluate", map[string]any{
 		"expression": "(async () => { while (!window.runCheck) await new Promise(done => setTimeout(done, 20)); return window.runCheck(" +
 			strconv.FormatBool(options.Script != "") + "); })()",
 		"awaitPromise": true, "returnByValue": true,
@@ -169,48 +167,13 @@ func Check(ctx context.Context, chrome Browser, options CheckOptions) (CheckRepo
 		return report, nil, errors.Wrap(err, "invalid check report")
 	}
 	var screenshot struct{ Data []byte }
-	if err := tab.call("Page.captureScreenshot", map[string]any{
+	if err := tab.Call("Page.captureScreenshot", map[string]any{
 		"format": "png",
 		"clip":   map[string]any{"x": 0, "y": 0, "width": options.Width, "height": checkHeight, "scale": 1 / browser.DeviceScaleFactor},
 	}, &screenshot); err != nil {
 		return report, nil, err
 	}
 	return report, screenshot.Data, nil
-}
-
-// devTools sends one command at a time to a page.
-type devTools struct {
-	conn *websocket.Conn
-	last int
-}
-
-func (d *devTools) call(method string, params map[string]any, result any) error {
-	d.last++
-	deadline := time.Now().Add(commandTimeout)
-	_ = d.conn.SetWriteDeadline(deadline)
-	_ = d.conn.SetReadDeadline(deadline)
-	if err := d.conn.WriteJSON(map[string]any{"id": d.last, "method": method, "params": params}); err != nil {
-		return errors.Wrap(err, "failed to send a browser command")
-	}
-	for {
-		var response struct {
-			ID     int
-			Result json.RawMessage
-			Error  *struct{ Message string }
-		}
-		if err := d.conn.ReadJSON(&response); err != nil {
-			return errors.Wrap(err, "failed to read a browser response")
-		}
-		switch {
-		case response.ID != d.last:
-			continue
-		case response.Error != nil:
-			return errors.Errorf("browser command %s failed: %s", method, response.Error.Message)
-		case result == nil:
-			return nil
-		}
-		return errors.Wrap(json.Unmarshal(response.Result, result), "invalid browser response")
-	}
 }
 
 // checkScript adds the caller's script to the document, because a panel's

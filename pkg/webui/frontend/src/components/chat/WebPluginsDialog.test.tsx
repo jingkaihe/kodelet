@@ -54,6 +54,12 @@ it('saves only the switches that changed, then offers to reload', async () => {
   expect(api.setWebPluginEnabled.mock.calls).toEqual([['hedgerow', true]]);
 });
 
+it('shows why a plugin failed on a page', async () => {
+  server[0].errors = [{ message: 'Error: boom\n    at x', count: 2, last_seen: '' }];
+  await open();
+  expect(screen.getByText('Failed: Error: boom')).toBeVisible();
+});
+
 it('keeps the changes that failed so that they can be saved again', async () => {
   const user = await open();
   const save = api.setWebPluginEnabled.getMockImplementation();

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/gorilla/mux"
+	"github.com/jingkaihe/kodelet/pkg/pageerrors"
 	"github.com/jingkaihe/kodelet/pkg/projects"
 	"github.com/jingkaihe/kodelet/pkg/webplugins"
 	"github.com/stretchr/testify/assert"
@@ -115,6 +116,18 @@ func TestWebPluginRoutes(t *testing.T) {
 	assert.Equal(t, source, js.Body.String())
 	request("user", "GET", strings.Replace(url, digest, strings.ToUpper(digest), 1), "", http.StatusNotFound)
 	request("user", "GET", strings.Replace(url, "budget", "unknown", 1), "", http.StatusNotFound)
+
+	// Any user's page can say why the installed version failed. Only administrators see it.
+	report := strings.TrimSuffix(url, ".js") + "/errors"
+	request("", "POST", report, `{"message":"boom"}`, http.StatusUnauthorized)
+	request("user", "POST", report, `{"message":"boom"}`, http.StatusNoContent)
+	request("user", "POST", report, `{"message":"boom"}`, http.StatusNoContent)
+	request("user", "POST", report, `{"message":1}`, http.StatusBadRequest)
+	request("user", "POST", strings.Replace(report, digest, strings.Repeat("a", 64), 1), `{"message":"old"}`, http.StatusNotFound)
+	reported := request("admin", "GET", adminPluginAPI, "", http.StatusOK).Body.String()
+	assert.Contains(t, reported, `"errors":[{"message":"boom","count":2,`)
+	assert.NotContains(t, request("user", "GET", pluginAPI, "", http.StatusOK).Body.String(), "boom")
+	server.webPluginErrors = pageerrors.Log{}
 
 	request("admin", "POST", disable, "{}", http.StatusOK)
 	request("admin", "POST", disable, "{}", http.StatusOK)

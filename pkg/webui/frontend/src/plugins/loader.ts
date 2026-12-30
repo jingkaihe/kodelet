@@ -7,9 +7,26 @@ import { pluginVoice } from './voice';
 
 export type { WebPluginManifest } from 'kodelet/web';
 
+/** The plugins that extend each slot, innermost first. */
 export type Replacements = {
-  [K in SlotName]?: { plugin: string; component: React.ComponentType<SlotProps<K>> };
+  [K in SlotName]?: { plugin: string; component: React.ComponentType<SlotProps<K>> }[];
 };
+
+/** What became of a plugin on this page. */
+export interface PluginStatus {
+  name: string;
+  digest: string;
+  slots: SlotName[];
+  themes: string[];
+  error?: string;
+}
+
+declare global {
+  interface Window {
+    /** Set once plugins have loaded, for `kodelet web-plugin check` and the console. */
+    kodeletWebPlugins?: PluginStatus[];
+  }
+}
 
 const supported: Record<SlotName, true> = {
   sidebar: true,
@@ -22,15 +39,19 @@ const supported: Record<SlotName, true> = {
 export const pluginRevision = (plugins: WebPluginManifest[]) =>
   JSON.stringify(plugins.map(({ name, apiVersion, digest }) => [name, apiVersion, digest]));
 
+/** The message and, in Chrome, where in the bundle it came from. */
+export const describeError = (error: unknown): string =>
+  String((error instanceof Error && error.stack) || error).slice(0, 1000);
+
 const importBundle = (url: string): Promise<{ default: WebPlugin }> =>
   import(/* @vite-ignore */ url);
 
 // Only the daemon's authenticated, content-addressed endpoint supplies modules.
-// The manifest is sorted by the daemon. First successful registration wins.
+// The manifest is sorted by the daemon. Each plugin wraps the ones before it.
 export async function loadPlugins(plugins: WebPluginManifest[], load = importBundle) {
-  const slots: Replacements = {};
+  const slots: { [K in SlotName]?: unknown[] } = {};
   const themes: RegisteredTheme[] = [];
-  const failed: string[] = [];
+  const statuses: PluginStatus[] = [];
   for (const plugin of plugins) {
     const { name, apiVersion, digest } = plugin;
     const client = new Client(apiService);
@@ -43,7 +64,7 @@ export async function loadPlugins(plugins: WebPluginManifest[], load = importBun
         throw new Error('Invalid web plugin manifest or unsupported API version');
       }
       const { default: activate } = await load(`/api/web-plugins/${name}/${digest}.js`);
-      const pending: Replacements = {};
+      const pending: { [K in SlotName]?: unknown } = {};
       const pendingThemes: RegisteredTheme[] = [];
       await activate({
         apiVersion,
@@ -62,22 +83,34 @@ export async function loadPlugins(plugins: WebPluginManifest[], load = importBun
           pendingThemes.push(theme);
         },
         replace(key, component) {
-          if (supported[key] !== true || typeof component !== 'function') {
-            throw new Error(`Invalid replacement for ${key}`);
+          if (supported[key] !== true) {
+            throw new Error(
+              `Unknown slot: ${key}. Use one of ${Object.keys(supported).join(', ')}`
+            );
           }
-          if (slots[key] || pending[key]) throw new Error(`Slot already replaced: ${key}`);
-          // The generic replace signature ties this component to this one slot.
-          pending[key] = { plugin: name, component } as Replacements[typeof key];
+          if (typeof component !== 'function') {
+            throw new Error(`The replacement for ${key} must be a component`);
+          }
+          if (pending[key]) throw new Error(`Slot already replaced: ${key}`);
+          pending[key] = { plugin: name, component };
         },
       });
       // A failed activation must not leave a half-installed plugin behind.
-      Object.assign(slots, pending);
+      const claimed = Object.keys(pending) as SlotName[];
+      for (const key of claimed) slots[key] = [...(slots[key] ?? []), pending[key]];
       themes.push(...pendingThemes);
+      statuses.push({
+        name,
+        digest,
+        slots: claimed,
+        themes: pendingThemes.map(({ palette }) => palette.id),
+      });
     } catch (error) {
       await client.close().catch((cause) => console.error('Failed to close plugin session', cause));
       console.error(`Could not load web plugin ${name}`, error);
-      failed.push(name);
+      statuses.push({ name, digest, slots: [], themes: [], error: describeError(error) });
     }
   }
-  return { revision: pluginRevision(plugins), slots, themes, failed };
+  // The generic replace signature tied each component to its slot.
+  return { revision: pluginRevision(plugins), slots: slots as Replacements, themes, statuses };
 }

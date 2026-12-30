@@ -27,6 +27,7 @@ func (s *Server) setupWebPluginRoutes(api *mux.Router) {
 	api.HandleFunc("/web-plugins", s.requireRole(RoleUser, s.listWebPlugins(false))).Methods("GET")
 	api.HandleFunc("/web-plugins/{name}/{digest}.js", s.requireRole(RoleUser, s.handleWebPluginBundle)).Methods("GET")
 	api.HandleFunc("/web-plugins/{name}/{digest}/rpc", s.requireRole(RoleUser, s.handleWebPluginRPC)).Methods("POST")
+	api.HandleFunc("/web-plugins/{name}/{digest}/errors", s.requireRole(RoleUser, s.reportWebPluginError)).Methods("POST")
 	api.HandleFunc("/admin/web-plugins", s.requireRole(RoleAdmin, s.listWebPlugins(true))).Methods("GET")
 	api.HandleFunc("/admin/web-plugins", s.requireRole(RoleAdmin, s.handleWebPluginInstall)).Methods("POST")
 	api.HandleFunc("/admin/web-plugins/{name}/enable", s.requireRole(RoleAdmin, s.setWebPluginEnabled(true))).Methods("POST")
@@ -59,6 +60,9 @@ func (s *Server) listWebPlugins(admin bool) http.HandlerFunc {
 			return
 		}
 		if admin {
+			for i, p := range installed {
+				installed[i].Errors = s.webPluginErrors.List(p.Name, p.Digest)
+			}
 			s.writeJSONResponse(w, map[string]any{"plugins": installed})
 			return
 		}
@@ -87,6 +91,28 @@ func (s *Server) handleWebPluginBundle(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/javascript")
 	_, _ = w.Write(data)
+}
+
+// reportWebPluginError records why a plugin failed on a signed-in user's page.
+func (s *Server) reportWebPluginError(w http.ResponseWriter, r *http.Request) {
+	if !s.requireWebPluginJSON(w, r) {
+		return
+	}
+	var request struct {
+		Message string `json:"message"`
+	}
+	const invalid = "invalid web plugin error report"
+	if !s.readWebPluginJSON(w, r, &request, 8<<10, invalid, invalid) {
+		return
+	}
+	// Only the installed version can be reported, which also bounds the log.
+	vars := mux.Vars(r)
+	if _, err := s.webPlugins.Bundle(vars["name"], vars["digest"]); err != nil {
+		s.writeWebPluginError(w, err)
+		return
+	}
+	s.webPluginErrors.Add(vars["name"], vars["digest"], request.Message)
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // Require JSON even for requests without a payload, to exclude HTML forms.

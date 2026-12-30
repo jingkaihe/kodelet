@@ -7,8 +7,8 @@ import (
 	"net/url"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/gorilla/mux"
@@ -19,11 +19,6 @@ import (
 	runnerregistry "github.com/jingkaihe/kodelet/pkg/runner/registry"
 	"github.com/jingkaihe/kodelet/pkg/tools"
 	"github.com/pkg/errors"
-)
-
-const (
-	maxPanelErrors      = 20
-	maxPanelErrorLength = 1000
 )
 
 func (s *Server) setupProjectPanelRoutes(api *mux.Router) {
@@ -305,59 +300,13 @@ func (s *Server) reportPanelError(w http.ResponseWriter, r *http.Request) (any, 
 	}
 	panel, err := s.projects.GetPanel(r.Context(), mux.Vars(r)["id"])
 	if err == nil && request.Version == panel.Version {
-		s.panelErrors.add(panel, request.Message)
+		s.panelErrors.Add(panel.ID, panelVersion(panel), request.Message)
 	}
 	return nil, err
 }
 
-// panelErrors remembers what panels reported to their users, so that an agent
-// can fix them. A new version starts again.
-type panelErrors struct {
-	mu     sync.Mutex
-	panels map[string]*reportedErrors
-}
-
-type reportedErrors struct {
-	version int64
-	errors  []projects.PanelError
-}
-
-func (e *panelErrors) add(panel projects.Panel, message string) {
-	if len(message) > maxPanelErrorLength {
-		message = strings.ToValidUTF8(message[:maxPanelErrorLength], "")
-	}
-	if message = strings.TrimSpace(message); message == "" {
-		return
-	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if e.panels == nil {
-		e.panels = make(map[string]*reportedErrors)
-	}
-	reported := e.panels[panel.ID]
-	if reported == nil || reported.version != panel.Version {
-		reported = &reportedErrors{version: panel.Version}
-		e.panels[panel.ID] = reported
-	}
-	now := time.Now().UTC()
-	for i := range reported.errors {
-		if reported.errors[i].Message == message {
-			reported.errors[i].Count++
-			reported.errors[i].LastSeen = now
-			return
-		}
-	}
-	reported.errors = append(reported.errors, projects.PanelError{Message: message, Count: 1, LastSeen: now})
-	reported.errors = reported.errors[max(0, len(reported.errors)-maxPanelErrors):]
-}
-
-func (e *panelErrors) list(panel projects.Panel) []projects.PanelError {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if reported := e.panels[panel.ID]; reported != nil && reported.version == panel.Version {
-		return slices.Clone(reported.errors)
-	}
-	return nil
+func panelVersion(panel projects.Panel) string {
+	return strconv.FormatInt(panel.Version, 10)
 }
 
 func (s *Server) getPanelForAgent(ctx context.Context, projectID, _ string, request projects.PanelGetRequest) (projects.PanelGetResult, error) {
@@ -374,7 +323,7 @@ func (s *Server) getPanelForAgent(ctx context.Context, projectID, _ string, requ
 	if err != nil {
 		return result, err
 	}
-	result.Panel, result.Errors = &panel, s.panelErrors.list(panel)
+	result.Panel, result.Errors = &panel, s.panelErrors.List(panel.ID, panelVersion(panel))
 	if request.HTML {
 		if request.Version == 0 {
 			request.Version = panel.Version

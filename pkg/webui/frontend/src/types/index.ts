@@ -182,6 +182,8 @@ export interface InstalledWebPlugin {
   service?: { transport: 'stdio' | 'http' };
   /** The GitHub repository it came from; absent if it was installed from a folder. */
   source?: { repo: string; commit: string };
+  /** Why it failed on someone's page, since it was installed or the server started. */
+  errors?: { message: string; count: number; last_seen: string }[];
 }
 
 export interface ServerStatus {

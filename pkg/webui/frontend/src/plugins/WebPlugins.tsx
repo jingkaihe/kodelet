@@ -3,7 +3,13 @@ import apiService from '../services/api';
 import { isSafeMode, setPluginThemes } from '../theme';
 import { showToast } from '../utils';
 import type { SlotName, WebPluginSlots } from './api';
-import { loadPlugins, pluginRevision, type Replacements } from './loader';
+import {
+  describeError,
+  loadPlugins,
+  type PluginStatus,
+  pluginRevision,
+  type Replacements,
+} from './loader';
 import { PluginDictation } from './voice';
 
 const Slots = createContext<Replacements>({});
@@ -14,8 +20,10 @@ function BuiltIn() {
   return useContext(NativeControls);
 }
 
-function reportFailure(name: string) {
+function reportFailure({ name, digest, error = '' }: PluginStatus) {
   showToast(`Web plugin “${name}” failed. Using built-in controls.`, 'error');
+  // The console has the reason already. This also shows it to administrators.
+  void apiService.reportWebPluginError(name, digest, error).catch(() => {});
 }
 
 class PluginBoundary extends React.Component<{
@@ -29,8 +37,12 @@ class PluginBoundary extends React.Component<{
   }
 
   componentDidCatch(error: Error) {
-    console.error(`Web plugin ${this.props.plugin} failed to render`, error);
-    reportFailure(this.props.plugin);
+    const { plugin } = this.props;
+    console.error(`Web plugin ${plugin} failed to render`, error);
+    const status = window.kodeletWebPlugins?.find(({ name }) => name === plugin);
+    if (!status) return;
+    status.error ??= describeError(error);
+    reportFailure(status);
   }
 
   render() {
@@ -48,18 +60,21 @@ export function WebSlot<K extends SlotName>({
   data,
   actions,
 }: { name: K; children: React.ReactNode } & WebPluginSlots[K]) {
-  const replacement = useContext(Slots)[name];
-  if (!replacement) return children;
-  const { component: Component, plugin } = replacement;
-  return (
-    <NativeControls.Provider value={children}>
-      <PluginBoundary plugin={plugin}>
-        <React.Suspense fallback={<BuiltIn />}>
-          <Component BuiltIn={BuiltIn} data={data} actions={actions} />
-        </React.Suspense>
-      </PluginBoundary>
-    </NativeControls.Provider>
-  );
+  const replacements = useContext(Slots)[name] ?? [];
+  let content = children;
+  // To each plugin, the built-in control is whatever the plugins before it made of it.
+  for (const { component: Component, plugin } of replacements) {
+    content = (
+      <NativeControls.Provider value={content}>
+        <PluginBoundary plugin={plugin}>
+          <React.Suspense fallback={<BuiltIn />}>
+            <Component BuiltIn={BuiltIn} data={data} actions={actions} />
+          </React.Suspense>
+        </PluginBoundary>
+      </NativeControls.Provider>
+    );
+  }
+  return content;
 }
 
 async function startPlugins() {
@@ -89,8 +104,9 @@ export function WebPlugins({ children }: { children: React.ReactNode }) {
     initial.then((result) => {
       if (!active || !result) return;
       removeThemes = setPluginThemes(result.themes);
+      window.kodeletWebPlugins = result.statuses;
       setSlots(result.slots);
-      result.failed.forEach(reportFailure);
+      for (const status of result.statuses) if (status.error) reportFailure(status);
     });
     const check = async () => {
       if (checking || document.hidden) return;

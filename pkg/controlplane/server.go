@@ -34,6 +34,7 @@ import (
 	"github.com/jingkaihe/kodelet/pkg/llm/google"
 	openairesponses "github.com/jingkaihe/kodelet/pkg/llm/openai/responses"
 	"github.com/jingkaihe/kodelet/pkg/logger"
+	"github.com/jingkaihe/kodelet/pkg/pageerrors"
 	"github.com/jingkaihe/kodelet/pkg/presenter"
 	"github.com/jingkaihe/kodelet/pkg/projects"
 	"github.com/jingkaihe/kodelet/pkg/runner/protocol"
@@ -119,7 +120,8 @@ type Server struct {
 	artifactSweepDone     chan struct{}
 	artifactUploads       artifactUploadManager
 	projectWatchers       projectWatchers
-	panelErrors           panelErrors
+	panelErrors           pageerrors.Log
+	webPluginErrors       pageerrors.Log
 	authStore             *authStore
 	oidcFlow              OIDCFlow
 	activeChats           map[string]*activeChatRun

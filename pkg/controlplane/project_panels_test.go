@@ -151,22 +151,6 @@ func TestProjectSidebarAPI(t *testing.T) {
 	assert.JSONEq(t, `{"sections":[]}`, get(user, id, http.StatusOK))
 }
 
-func TestPanelErrorsAreGroupedForTheCurrentVersion(t *testing.T) {
-	var reported panelErrors
-	panel := projects.Panel{ID: "board", Version: 3}
-	reported.add(panel, "draw is not defined")
-	reported.add(panel, " draw is not defined ")
-	reported.add(panel, "")
-	require.Len(t, reported.list(panel), 1)
-	assert.Equal(t, 2, reported.list(panel)[0].Count)
-	for i := range 25 {
-		reported.add(panel, fmt.Sprintf("error %d", i))
-	}
-	assert.Len(t, reported.list(panel), 20)
-	panel.Version++
-	assert.Empty(t, reported.list(panel))
-}
-
 func TestPanelToolsInARun(t *testing.T) {
 	f := newAgentFixture(t, nil)
 	folder := f.server.config.EmbeddedRunner.Workspace
@@ -183,7 +167,7 @@ func TestPanelToolsInARun(t *testing.T) {
 		func(string) (string, string) {
 			panel, err := f.server.projects.FindPanel(t.Context(), f.project, "board")
 			assert.NoError(t, err)
-			f.server.panelErrors.add(panel, "draw is not defined")
+			f.server.panelErrors.Add(panel.ID, panelVersion(panel), "draw is not defined")
 			return "panel_get", `{"name":"board","version":1,"path":"copy.html"}`
 		},
 		calls("panel_get", `{"name":"board","path":"copy.html"}`),

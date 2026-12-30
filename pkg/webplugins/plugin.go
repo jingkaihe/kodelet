@@ -14,6 +14,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/jingkaihe/kodelet/pkg/pageerrors"
 	"github.com/pkg/errors"
 )
 
@@ -147,6 +148,8 @@ type Installation struct {
 	Plugin
 	Enabled bool    `json:"enabled"`
 	Source  *Source `json:"source,omitempty"`
+	// Errors says why this version failed on users' pages since the server started.
+	Errors []pageerrors.Report `json:"errors,omitempty"`
 }
 
 func ValidateName(name string) error {

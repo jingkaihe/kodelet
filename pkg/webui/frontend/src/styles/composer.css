@@ -185,6 +185,12 @@
   min-width: 0;
 }
 
+/* Native buttons are nested, so a direct child comes from a web plugin. */
+.composer-control-grid > :where(button) {
+  justify-self: start;
+  margin: 0 0.5rem 0.4rem;
+}
+
 .composer-footer-divider {
   display: none;
   grid-column: 1 / -1;

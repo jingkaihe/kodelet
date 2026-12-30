@@ -172,6 +172,14 @@ class ApiService extends DaemonAPI {
     });
   }
 
+  /** Tells administrators why a plugin failed on this page. */
+  async reportWebPluginError(name: string, digest: string, message: string): Promise<void> {
+    await this.request(this.url('web-plugins', name, digest, 'errors'), {
+      method: 'POST',
+      body: JSON.stringify({ message }),
+    });
+  }
+
   async createProject(request: CreateProjectRequest): Promise<Project> {
     return this.request<Project>('/api/projects', {
       method: 'POST',

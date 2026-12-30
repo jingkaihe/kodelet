@@ -116,7 +116,7 @@ export type SlotName = keyof WebPluginSlots;
 export type SlotProps<K extends SlotName> = {
   data: WebPluginSlots[K]['data'];
   actions: WebPluginSlots[K]['actions'];
-  /** Renders this slot's native controls with their current props. */
+  /** Renders this slot's native controls, and other plugins' additions, with their current props. */
   BuiltIn: React.ComponentType;
 };
 
@@ -185,6 +185,7 @@ export interface WebPluginAPI {
   z: typeof z;
   React: typeof React;
   theme: (definition: PluginTheme) => void;
+  /** Plugins can share a slot. Each one's `BuiltIn` includes what the plugins before it added. */
   replace: <K extends SlotName>(name: K, component: React.ComponentType<SlotProps<K>>) => void;
 }
 

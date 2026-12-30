@@ -2,8 +2,14 @@ import path from 'node:path';
 import { compile } from '@tailwindcss/node';
 import postcss from 'postcss';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import composer from '../components/chat/ChatComposer.tsx?raw';
+import messageFrame from '../components/chat/ChatMessageFrame.tsx?raw';
+import chatSidebar from '../components/chat/ChatSidebar.tsx?raw';
+import transcript from '../components/chat/ChatTranscript.tsx?raw';
+import chatPage from '../pages/ChatPage.tsx?raw';
 import foundationStyles from './foundation.css?raw';
 import appStyles from './index.css?raw';
+import pluginStyles from './plugins.css?raw';
 import sidebarStyles from './sidebar.css?raw';
 
 describe('Generated component styles', () => {
@@ -33,6 +39,38 @@ describe('Generated component styles', () => {
     expect(selectors).toContain('.btn');
     expect(selectors).toContain('.flex');
     expect(selectors).toContain(':root[data-theme="gruvbox-dark"]');
+  });
+});
+
+describe('Styles promised to web plugins', () => {
+  // Installed plugins and themes use these names. The plugin guide lists them.
+  it.each([
+    ['a theme', 'chat-sidebar-surface', chatSidebar],
+    ['a theme', 'chat-main-panel', chatPage],
+    ['a theme', 'chat-message-panel-user', messageFrame],
+    ['a theme', 'chat-message-panel-assistant', messageFrame],
+    ['a theme', 'chat-prose', transcript],
+    ['a theme', 'composer-surface', composer],
+    ['a theme', 'composer-editor', composer],
+    ['a plugin', '.plugin-button', pluginStyles],
+    ['a plugin', '.plugin-panel', pluginStyles],
+    ['a plugin', '.plugin-input', pluginStyles],
+    ['a plugin', '.plugin-title', pluginStyles],
+    ['a plugin', '.plugin-note', pluginStyles],
+    ...[
+      'dark',
+      'light',
+      'surface',
+      'elevated',
+      'muted',
+      'link',
+      'success',
+      'warning',
+      'error',
+      'on-accent',
+    ].map((name) => ['a plugin', `--kodelet-${name}:`, foundationStyles]),
+  ])('lets %s use %s', (_, name, source) => {
+    expect(source).toContain(name);
   });
 });
 

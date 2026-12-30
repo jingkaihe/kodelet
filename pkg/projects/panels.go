@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/jingkaihe/kodelet/pkg/pageerrors"
 	"github.com/jingkaihe/kodelet/pkg/panels"
 	convtypes "github.com/jingkaihe/kodelet/pkg/types/conversations"
 	"github.com/jmoiron/sqlx"
@@ -91,11 +92,7 @@ func (p Panel) sitesWhere(approved bool) []string {
 }
 
 // PanelError is a problem that a panel's current version reported to its users.
-type PanelError struct {
-	Message  string    `json:"message"`
-	Count    int       `json:"count"`
-	LastSeen time.Time `json:"last_seen"`
-}
+type PanelError = pageerrors.Report
 
 // PanelGetRequest and the types below carry the panel tools between a runner
 // and the daemon. HTML is compressed; see panels.Compress.

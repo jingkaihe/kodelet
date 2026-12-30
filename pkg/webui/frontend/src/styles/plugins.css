@@ -1,0 +1,76 @@
+/* Ready-made styles for web plugins. They follow the user's theme.
+   These names are part of the plugin contract: renaming one breaks installed plugins. */
+@layer components {
+  .plugin-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.35rem;
+    min-height: 1.75rem;
+    border: 1px solid color-mix(in srgb, var(--kodelet-muted) 24%, transparent);
+    border-radius: 0.25rem;
+    background: transparent;
+    padding: 0.2rem 0.55rem;
+    font: 500 0.72rem / 1.2 var(--font-mono);
+    color: var(--kodelet-muted);
+    cursor: pointer;
+  }
+
+  .plugin-button:hover,
+  .plugin-button[aria-pressed="true"],
+  .plugin-button[aria-expanded="true"] {
+    background: color-mix(in srgb, var(--kodelet-dark) 5%, transparent);
+    color: var(--kodelet-dark);
+  }
+
+  .plugin-button:disabled {
+    cursor: not-allowed;
+    opacity: 0.55;
+  }
+
+  .plugin-panel {
+    border: 1px solid color-mix(in srgb, var(--kodelet-muted) 24%, transparent);
+    border-radius: 0.5rem;
+    background: var(--kodelet-elevated);
+    padding: 0.75rem;
+    box-shadow: 0 8px 28px rgb(0 0 0 / 0.16);
+    font: 0.8rem / 1.55 var(--font-mono);
+    color: var(--kodelet-dark);
+  }
+
+  .plugin-input {
+    width: 100%;
+    border: 1px solid color-mix(in srgb, var(--kodelet-muted) 24%, transparent);
+    border-radius: 0.25rem;
+    background: var(--kodelet-light);
+    padding: 0.45rem 0.6rem;
+    font: 0.8rem / 1.55 var(--font-mono);
+    color: var(--kodelet-dark);
+  }
+
+  .plugin-button:focus-visible,
+  .plugin-input:focus-visible {
+    outline: 2px solid var(--kodelet-link);
+    outline-offset: 1px;
+  }
+
+  .plugin-title {
+    font: 600 0.8rem / 1.4 var(--font-heading);
+    color: var(--kodelet-dark);
+  }
+
+  .plugin-note {
+    font: 0.72rem / 1.5 var(--font-mono);
+    color: var(--kodelet-muted);
+  }
+
+  .plugin-note[role="alert"] {
+    color: var(--kodelet-error);
+  }
+
+  @media (any-pointer: coarse) {
+    .plugin-button {
+      min-height: 2.75rem;
+    }
+  }
+}
