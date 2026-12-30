@@ -1,6 +1,6 @@
 # Trusted web plugins
 
-A web plugin changes Kodelet's chat page for **every user and project on a server**. Its JavaScript runs unsandboxed, as **each signed-in user**. The [manual](../MANUAL.md#trusted-web-plugins) covers installing plugins and recovering from a broken one.
+A web plugin changes Kodelet's chat page for **every user and project on a server**. Its JavaScript runs unsandboxed, as **each signed-in user**. Ask before installing it. If a plugin breaks the page, see [how to recover](#when-plugins-load-and-fail).
 
 `kodelet web-plugin source` prints a folder with this guide and the code that it points to, for the version you have. The code is right wherever this guide is vague.
 
@@ -35,8 +35,8 @@ export default function activate({ React, replace }) {
 | Give a chat its own instructions or persona | `actions.setSession` in `composer.footer`, before the first message |
 | Ask the model something outside the user's chat | The injected [`client`](#use-the-browser-sdk-in-a-plugin) |
 | Keep data across devices | A [plugin service](#add-a-plugin-service) |
-| Add a page to one project | Not a plugin: a [project panel](../MANUAL.md#panels) |
-| Give the agent a tool, or show its result as a card | Not a plugin: a [runner extension](../extension-design.md#tool-cards-and-composer-buttons) |
+| Add a page to one project | A project panel, not a web plugin |
+| Give the agent a tool, or show its result as a card | A runner extension, not a web plugin |
 
 ## Try a plugin before you install it
 
@@ -127,7 +127,7 @@ The page reports activation and rendering errors to the server. `kodelet web-plu
 
 ## Use the browser SDK in a plugin
 
-The injected `client` shares the page's sign-in, not its current chat, draft or project. For a chat of your own, use the [browser SDK](../../sdk/typescript/README.md#browser-sdk) with it. Close your sessions, never `client` itself. This asks the model something on the side, and leaves nothing in the sidebar:
+The injected [`client`](../../sdk/typescript/src/web/client.ts) shares the page's sign-in, not its current chat, draft or project. Close your sessions, never `client` itself. This asks the model something on the side, and leaves nothing in the sidebar:
 
 ```js
 const session = await client.createSession({ noTools: true, instructions: 'Rewrite the text for a beginner.' });
@@ -139,7 +139,7 @@ try {
 }
 ```
 
-Replies are Markdown. Saved instructions are inspectable, not secret. Live hooks from `defineExtension` apply only to sessions that attach them. For dictation and calls, see `PluginVoice` in `plugins/api.ts` and [`session.call`](../../sdk/typescript/README.md#talk-with-the-agent).
+Replies are Markdown. Saved instructions are inspectable, not secret. Live hooks from `defineExtension` apply only to sessions that attach them. For dictation and calls, see `PluginVoice` in `plugins/api.ts` and `session.call` in [`client.ts`](../../sdk/typescript/src/web/client.ts).
 
 ## Theme options
 
@@ -163,13 +163,15 @@ export default function activate({ theme }) {
 
 ## Add a plugin service
 
-Browser storage stays in one browser. Use a service for data that follows its user, or for server logic. It owns its data, migrations, backups and retention. Review both bundles. Follow the [daemon opt-in instructions](../MANUAL.md#trusted-web-plugins); installation requires an administrator bearer credential, not a browser cookie. Keep untrusted runners away from the daemon's OS account.
+Browser storage stays in one browser. Use a service for data that follows its user, or for server logic. It owns its data, migrations, backups and retention. Review both bundles. Keep untrusted runners away from the daemon's OS account.
+
+Services are off by default. To enable them, set `serve.web_plugin_services.enabled: true` in the trusted daemon configuration and restart with token or OIDC web authentication. Installation requires an administrator bearer credential, not a browser cookie.
 
 ### Local process
 
 Declare it as in [the manifest above](#build-from-source). The exact argument `server.mjs` uploads that self-contained file (UTF-8, up to 4 MiB) and substitutes its installed path. Otherwise deploy the executable yourself. No shell or dependency installation is implied.
 
-The daemon starts one process per plugin on first use, **with its own environment, secrets and OS permissions**. It sets `KODELET_PLUGIN_NAME` and `KODELET_PLUGIN_DATA_DIR` (`$KODELET_BASE_PATH/web-plugins/data/<name>`). All users and later versions share that directory. Use the [Node service SDK](../../sdk/typescript/README.md#web-plugin-server-nodejs), as [Jeeves's small service](jeeves/server.js) does. With its `sqlite()`, `db.scope(ctx).user` holds one user's data, and `.project` one user's data in one project, which isn't shared.
+The daemon starts one process per plugin on first use, **with its own environment, secrets and OS permissions**. It sets `KODELET_PLUGIN_NAME` and `KODELET_PLUGIN_DATA_DIR` (`$KODELET_BASE_PATH/web-plugins/data/<name>`). All users and later versions share that directory. Use the [Node service SDK](../../sdk/typescript/src/service.ts), as [Jeeves's small service](jeeves/server.js) does. With its `sqlite()`, `db.scope(ctx).user` holds one user's data, and `.project` one user's data in one project, which isn't shared.
 
 ### External HTTP service
 
@@ -204,7 +206,7 @@ Calls run serially per plugin: 30 seconds including queue time, 1 MiB per messag
 
 [Jeeves](jeeves/index.jsx) starts and follows agents, manages projects, organizes chats and searches past ones. It can't use the shell, files or web itself: each chat's saved `allowedTools` list has only its own tools and a few [read-only ones](jeeves/core.js). The agents it starts have your usual tools.
 
-Use Node.js 22.13+ and a daemon with [services enabled](../MANUAL.md#trusted-web-plugins).
+Use Node.js 22.13+ and a daemon with [services enabled](#add-a-plugin-service).
 
 ```bash
 kodelet web-plugin install ./docs/web-plugins/jeeves
@@ -220,7 +222,7 @@ You can also tab to a resize handle or the floating header and use the arrow key
 
 Paste, drop or choose up to 10 PNG, JPEG, GIF or WebP images per message. This also works over plain HTTP. The browser opens files of up to 100 MB and 67 megapixels, and shrinks large ones to send at most 5 MB each. An animation over 5 MB becomes a still of its first frame. Jeeves can pass images to the agents it starts or messages, and the panel shows which ones it sent.
 
-With [dictation](../MANUAL.md#microphone-dictation) or [live voice](../MANUAL.md#live-voice) enabled, use the microphone and waveform buttons, or `Alt+Shift+V` and `Alt+Shift+R`. The avatar sets the [voice](jeeves/voices.js) in new calls; if the server doesn't offer it, they use its default. Closing the panel ends a call. Agents' reports aren't read out, and confirmations always need a click.
+With dictation or live voice enabled, use the microphone and waveform buttons, or `Alt+Shift+V` and `Alt+Shift+R`. The avatar sets the [voice](jeeves/voices.js) in new calls; if the server doesn't offer it, they use its default. Closing the panel ends a call. Agents' reports aren't read out, and confirmations always need a click.
 
 Jeeves asks before deleting anything or stopping a chat it didn't start. Agents keep running if you close the browser; it reports back when you reopen the chat that started them. Continue its chats in the panel, since they [need its live tools](#use-the-browser-sdk-in-a-plugin). It wraps `conversation.tabs` and uses some host methods and CSS classes outside the v1 contract.
 

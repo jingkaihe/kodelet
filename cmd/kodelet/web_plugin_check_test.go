@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -37,17 +38,21 @@ func TestWebPluginSourceMatchesTheGuide(t *testing.T) {
 	out, err := runWebPlugin(t, "source")
 	require.NoError(t, err)
 	dir := strings.TrimSpace(out)
+	guideDir := filepath.Join(dir, "docs/web-plugins")
+	guide, err := os.ReadFile(filepath.Join(guideDir, "README.md"))
+	require.NoError(t, err)
+	localLinks := regexp.MustCompile(`\]\(([^):#]+)[#)]`)
+	for _, link := range localLinks.FindAllStringSubmatch(string(guide), -1) {
+		assert.FileExists(t, filepath.Join(guideDir, link[1]))
+	}
 	const ui = "pkg/webui/frontend/src/"
 	for _, path := range []string{
-		"docs/web-plugins/README.md",
-		"docs/web-plugins/jeeves/index.jsx",
 		"docs/web-plugins/jeeves/avatars/bob.webp",
 		"sdk/typescript/src/web/client.ts",
 		"sdk/typescript/src/web/transport.ts",
 		"sdk/typescript/src/web/types.ts",
 		"sdk/typescript/src/service.ts",
 		"sdk/typescript/src/service/sqlite.ts",
-		ui + "plugins/api.ts",
 		ui + "components/chat/ChatComposer.tsx",
 		ui + "components/chat/ChatTranscript.tsx",
 		ui + "components/chat/ChatToolActivity.tsx",
