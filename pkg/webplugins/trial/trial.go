@@ -99,6 +99,9 @@ func Run(ctx context.Context, options Options) (Report, error) {
 	if err := s.open(view{path: options.SignInURL, width: options.Width}); err != nil {
 		return s.report, err
 	}
+	if err := s.readStatus(); err != nil {
+		return s.report, err
+	}
 	if s.report.Error != "" {
 		return s.report, s.locateSyntaxError()
 	}
@@ -143,7 +146,7 @@ func Run(ctx context.Context, options Options) (Report, error) {
 			return s.report, err
 		}
 	}
-	return s.report, s.readStatus()
+	return s.report, nil
 }
 
 // open loads a page from scratch in a theme and waits for its plugins.
@@ -176,7 +179,7 @@ func (s *session) open(v view) error {
 	if failure != "" {
 		return errors.Errorf("the page did not load: %s", failure)
 	}
-	return s.readStatus()
+	return nil
 }
 
 func (s *session) readStatus() error {
@@ -184,10 +187,12 @@ func (s *session) readStatus() error {
 	if err != nil {
 		return err
 	}
-	if failure != "" || json.Unmarshal([]byte(result), &s.report) != nil {
+	var status Report
+	if failure != "" || json.Unmarshal([]byte(result), &status) != nil {
 		return errors.New("the page did not load the plugin")
 	}
-	s.report.Error = shortenStack(s.report.Error)
+	s.report.Slots, s.report.Themes = status.Slots, status.Themes
+	s.report.Error = cmp.Or(s.report.Error, shortenStack(status.Error))
 	return nil
 }
 
@@ -272,7 +277,7 @@ func (s *session) capture(name string) error {
 		return errors.Wrap(err, "failed to save a screenshot")
 	}
 	s.report.Screenshots = append(s.report.Screenshots, path)
-	return nil
+	return s.readStatus()
 }
 
 func (s *session) findProblems(v view) error {

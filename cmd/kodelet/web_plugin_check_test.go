@@ -138,4 +138,22 @@ func TestWebPluginCheckInChrome(t *testing.T) {
 	require.ErrorContains(t, err, "draft-meter has errors", out)
 	assert.Contains(t, out, "at index.js:2:28: replace('sidebar', () => null;")
 	assert.NotContains(t, out, "Other errors", "the page logs the same failure")
+
+	broken = writeTrialPlugin(t, manifest, `
+export default function activate({ React, replace }) {
+  replace('composer.footer', function Footer({ BuiltIn }) {
+    const [broken, setBroken] = React.useState(false);
+    if (broken) throw new Error('Crash after click');
+    return React.createElement(React.Fragment, null, React.createElement(BuiltIn),
+      React.createElement('button', { type: 'button', onClick: () => setBroken(true) }, 'Try me'));
+  });
+}`)
+	first := filepath.Join(scripts, "click.js")
+	second := filepath.Join(scripts, "reload.js")
+	require.NoError(t, os.WriteFile(first, []byte(`await click('Try me');`), 0o600))
+	require.NoError(t, os.WriteFile(second, []byte(`return controls('Try me').length;`), 0o600))
+	out, err = runWebPlugin(t, "check", broken, "--out", shots, "--script", first, "--script", second)
+	require.ErrorContains(t, err, "draft-meter has errors", out)
+	assert.Contains(t, out, "Failed:\n  Error: Crash after click")
+	assert.Contains(t, out, "reload.js returned:\n  1")
 }
