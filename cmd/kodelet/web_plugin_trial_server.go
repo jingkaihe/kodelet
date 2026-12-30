@@ -22,7 +22,6 @@ import (
 	"github.com/pkg/errors"
 )
 
-// trialServerCommand runs this executable as a server. Tests replace it.
 var trialServerCommand = func() (*exec.Cmd, error) {
 	executable, err := os.Executable()
 	return exec.Command(executable, "serve"), err
@@ -144,7 +143,6 @@ func (s *trialServer) start(ctx context.Context, manifest webplugins.Manifest) e
 			return errors.Errorf("it stopped: %s", output[max(0, len(output)-1000):])
 		case <-ticker.C:
 		}
-		// These fail until the server is ready.
 		if s.connection, err = readLocalServerConnection(directory); err != nil {
 			continue
 		}
@@ -157,8 +155,7 @@ func (s *trialServer) start(ctx context.Context, manifest webplugins.Manifest) e
 	}
 }
 
-// servicePath finds the real Node.js behind a version manager's shim, which looks
-// for its settings in the home folder that the temporary server doesn't have.
+// Resolve Node before switching HOME, where version managers lose their settings.
 func servicePath(ctx context.Context, manifest webplugins.Manifest) string {
 	path := os.Getenv("PATH")
 	if manifest.Service == nil || manifest.Service.Command != "node" {
@@ -175,8 +172,7 @@ type discardChatEvents struct{}
 
 func (discardChatEvents) Send(chat.ChatEvent) error { return nil }
 
-// addSamples installs the plugin and creates two chats, returning the one with
-// every kind of content.
+// addSamples returns the ID of the chat with tool calls.
 func (s *trialServer) addSamples(ctx context.Context, plugin *webplugins.Package) (string, error) {
 	client, err := chat.NewClient(s.connection.URL, s.token, "")
 	if err != nil {

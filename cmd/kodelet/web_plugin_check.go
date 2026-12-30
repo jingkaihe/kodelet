@@ -1,12 +1,13 @@
 package main
 
 import (
-	"cmp"
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"syscall"
@@ -72,7 +73,7 @@ func runWebPluginCheck(cmd *cobra.Command, args []string) error {
 		}
 		options.Scripts = append(options.Scripts, trial.Script{Name: filepath.Base(file), Code: string(code)})
 	}
-	chrome := cmp.Or(viper.GetString("browser.executable"), browser.FindExecutable())
+	chrome := findChrome()
 	if chrome == "" {
 		return errors.New("Chrome was not found; install it, or set KODELET_BROWSER_EXECUTABLE to Chrome or Chromium")
 	}
@@ -88,7 +89,7 @@ func runWebPluginCheck(cmd *cobra.Command, args []string) error {
 		return errors.Wrap(err, "failed to create the screenshot folder")
 	}
 
-	// The temporary server and Chrome run in their own process groups, which Ctrl+C doesn't reach.
+	// Ctrl+C doesn't reach the server and Chrome in their own process groups.
 	ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := prepareWebPlugins(cmd, []*webplugins.Package{plugin}); err != nil {
@@ -117,6 +118,25 @@ func runWebPluginCheck(cmd *cobra.Command, args []string) error {
 		return errors.Errorf("%s has errors", plugin.Manifest.Name)
 	}
 	return nil
+}
+
+func findChrome() string {
+	if path := viper.GetString("browser.executable"); path != "" {
+		return path
+	}
+	names := []string{"google-chrome", "google-chrome-stable", "chromium", "chromium-browser"}
+	if runtime.GOOS == "darwin" {
+		names = append([]string{
+			"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+			"/Applications/Chromium.app/Contents/MacOS/Chromium",
+		}, names...)
+	}
+	for _, name := range names {
+		if path, err := exec.LookPath(name); err == nil {
+			return path
+		}
+	}
+	return ""
 }
 
 func printTrialReport(cmd *cobra.Command, name string, report trial.Report) {

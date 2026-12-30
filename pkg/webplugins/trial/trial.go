@@ -27,23 +27,20 @@ const (
 //go:embed page.js
 var helpers string
 
-// Options describes a server that already has the plugin and a sample chat.
+// Options describes a server with the plugin installed and a sample chat.
 type Options struct {
 	Browser *browser.Manager
-	// URL is the server's address. SignInURL also carries the browser's credential.
+	// Only SignInURL includes the browser credential.
 	URL, SignInURL string
-	// Chat is the sample chat's ID.
-	Chat string
-	// Bundle is the plugin's index.js, to quote where it is wrong.
-	Bundle []byte
-	// Dir receives the screenshots.
-	Dir string
-	// Scripts run on the sample chat in order, each after a fresh load of the page.
+	Chat           string // Sample chat ID.
+	Bundle         []byte // index.js for syntax error excerpts.
+	Dir            string // Screenshot directory.
+	// Each script starts with a fresh page load, but shares browser storage.
 	Scripts []Script
 	Width   int
 }
 
-// Script is JavaScript that does what a user would, and may return a value.
+// Script runs as the body of an async function in the page.
 type Script struct {
 	Name, Code string
 }
@@ -53,21 +50,18 @@ type ScriptResult struct {
 	Name, Result, Error string
 }
 
-// Report says how the plugin did.
+// Report collects plugin failures, diagnostics and screenshots.
 type Report struct {
-	Slots  []string `json:"slots"`
-	Themes []string `json:"themes"`
-	// Error says why the plugin failed to load or render.
-	Error string `json:"error"`
-	// Console has other errors that the page logged.
-	Console []string
-	// Problems are layout mistakes that are easy to miss.
-	Problems    []string
+	Slots       []string `json:"slots"`
+	Themes      []string `json:"themes"`
+	Error       string   `json:"error"` // Activation or render failure.
+	Console     []string
+	Problems    []string // Layout warnings.
 	Scripts     []ScriptResult
 	Screenshots []string
 }
 
-// Failed reports whether the plugin or a script stopped with an error.
+// Failed excludes console errors and layout warnings.
 func (r Report) Failed() bool {
 	return r.Error != "" || slices.ContainsFunc(r.Scripts, func(s ScriptResult) bool { return s.Error != "" })
 }
@@ -83,7 +77,7 @@ type session struct {
 	report Report
 }
 
-// Run opens the page as a user would, and says what happened.
+// Run checks the plugin across themes and screen sizes, then runs any scripts.
 func Run(ctx context.Context, options Options) (Report, error) {
 	scope := browser.Scope{ConversationID: "web-plugin-check", CWD: options.Dir}
 	info, err := options.Browser.Open(ctx, scope)
@@ -185,7 +179,6 @@ func (s *session) open(v view) error {
 	return s.readStatus()
 }
 
-// readStatus copies what the page says about the plugin into the report.
 func (s *session) readStatus() error {
 	result, failure, err := s.run(`return window.kodeletWebPlugins[0]`)
 	if err != nil {
@@ -228,8 +221,7 @@ func shortenStack(message string) string {
 	return strings.TrimSpace(hostFrame.ReplaceAllString(message, ""))
 }
 
-// run evaluates the body of an async function, and returns its value as JSON or
-// the error that stopped it.
+// run separates JavaScript failures from browser connection errors.
 func (s *session) run(body string) (result, failure string, err error) {
 	var evaluation struct {
 		Result           struct{ Value json.RawMessage }
@@ -283,7 +275,6 @@ func (s *session) capture(name string) error {
 	return nil
 }
 
-// findProblems looks for layout mistakes that are easy to miss in a screenshot.
 func (s *session) findProblems(v view) error {
 	result, _, err := s.run(`return layoutProblems()`)
 	if err != nil {
