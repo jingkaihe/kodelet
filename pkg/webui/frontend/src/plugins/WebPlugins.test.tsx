@@ -20,6 +20,13 @@ function setup(activate = definePlugin(() => {}), plugins = { [manifest.name]: a
       <StrictMode>
         <WebPlugins>
           <WebSlot
+            name="message.footer"
+            data={{ conversationId: 'chat', role: 'assistant', text: 'Hello', streaming: false }}
+            actions={{ copy: vi.fn() }}
+          >
+            <span>Native footer</span>
+          </WebSlot>
+          <WebSlot
             name="composer.footer"
             data={{
               conversationId: 'chat',
@@ -194,19 +201,31 @@ describe('daemon web plugins', () => {
     expect(failed).toEqual(['unsupported', '../other', 'budget', 'broken', 'twice']);
   });
 
-  it('restores the native control for a render error and reports why', async () => {
+  it('restores native controls and reports each slot failure while retaining the first on the page', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const report = vi.spyOn(apiService, 'reportWebPluginError').mockResolvedValue();
-    setup(({ replace }) =>
-      replace('composer.footer', () => {
-        throw new Error('crash');
-      })
-    );
+    const { update } = setup(({ replace }) => {
+      replace('message.footer', () => {
+        throw new Error('message crash');
+      });
+      replace('composer.footer', ({ data, BuiltIn }) => {
+        if (data.draft === 'second') throw new Error('composer crash');
+        return <BuiltIn />;
+      });
+    });
     expect(await screen.findByRole('alert')).toHaveTextContent('“budget” failed');
+    expect(screen.getByText('Native footer')).toBeVisible();
+    const first = expect.stringContaining('message crash');
+    expect(report).toHaveBeenCalledWith('budget', manifest.digest, first);
+
+    update('second');
     expect(screen.getByLabelText('Native control')).toBeVisible();
-    const reason = expect.stringContaining('crash');
-    expect(report).toHaveBeenCalledWith('budget', manifest.digest, reason);
-    expect(window.kodeletWebPlugins).toMatchObject([{ name: 'budget', error: reason }]);
+    expect(report).toHaveBeenCalledWith(
+      'budget',
+      manifest.digest,
+      expect.stringContaining('composer crash')
+    );
+    expect(window.kodeletWebPlugins).toMatchObject([{ name: 'budget', error: first }]);
   });
 
   it('loads the css export of plugins that activate, and removes it with the page', async () => {

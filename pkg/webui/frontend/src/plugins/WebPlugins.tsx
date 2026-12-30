@@ -20,7 +20,7 @@ function BuiltIn() {
   return useContext(NativeControls);
 }
 
-function reportFailure({ name, digest, error = '' }: PluginStatus) {
+function reportFailure({ name, digest }: PluginStatus, error: string) {
   showToast(`Web plugin “${name}” failed. Using built-in controls.`, 'error');
   // The console has the reason already. This also shows it to administrators.
   void apiService.reportWebPluginError(name, digest, error).catch(() => {});
@@ -41,8 +41,9 @@ class PluginBoundary extends React.Component<{
     console.error(`Web plugin ${plugin} failed to render`, error);
     const status = window.kodeletWebPlugins?.find(({ name }) => name === plugin);
     if (!status) return;
-    status.error ??= describeError(error);
-    reportFailure(status);
+    const message = describeError(error);
+    status.error ??= message;
+    reportFailure(status, message);
   }
 
   render() {
@@ -108,7 +109,7 @@ export function WebPlugins({ children }: { children: React.ReactNode }) {
       window.kodeletWebPlugins = result.statuses;
       setStyles(result.styles);
       setSlots(result.slots);
-      for (const status of result.statuses) if (status.error) reportFailure(status);
+      for (const status of result.statuses) if (status.error) reportFailure(status, status.error);
     });
     const check = async () => {
       if (checking || document.hidden) return;
