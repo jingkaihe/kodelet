@@ -115,7 +115,7 @@ func (p *Package) build(ctx context.Context, work string, out io.Writer) error {
 		return err
 	}
 	source := filepath.Join(work, "source")
-	links, err := copySource(source, p.dir)
+	links, err := copySource(source, p.dir, p.Manifest.Name)
 	if err != nil {
 		return err
 	}
@@ -134,7 +134,10 @@ func (p *Package) build(ctx context.Context, work string, out io.Writer) error {
 		return err
 	}
 	index := slices.Concat(esbuild, []string{"source/" + p.Build.Index, "--outfile=index.js", "--jsx=transform"})
-	if err := bundle(ctx, work, out, index, links); err != nil || p.Build.Server == "" {
+	if err := bundle(ctx, work, out, index, links); err != nil {
+		return err
+	}
+	if err := attachStyles(work, p.Build.Index); err != nil || p.Build.Server == "" {
 		return err
 	}
 	return bundle(ctx, work, out, slices.Concat(esbuild,
@@ -155,9 +158,48 @@ func buildTools() (install, esbuild []string, err error) {
 	return nil, nil, errors.New("it needs Bun or Node.js; install either one and try again")
 }
 
+// attachStyles adds the stylesheet of the plugin's CSS modules to index.js, which
+// is the only file that the page loads.
+func attachStyles(work, source string) error {
+	css, err := os.ReadFile(filepath.Join(work, "index.css"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	data, err := os.ReadFile(filepath.Join(work, "files.json"))
+	if err != nil {
+		return err
+	}
+	var built struct {
+		Outputs map[string]struct {
+			Exports []string `json:"exports"`
+		} `json:"outputs"`
+	}
+	if err := json.Unmarshal(data, &built); err != nil {
+		return errors.Wrap(err, "invalid list of bundled files")
+	}
+	if slices.Contains(built.Outputs["index.js"].Exports, "css") {
+		return errors.Errorf("%s exports css and also imports a CSS module; move that CSS into a module", source)
+	}
+	literal, err := json.Marshal(string(css))
+	if err != nil {
+		return errors.Wrap(err, "invalid CSS")
+	}
+	index, err := os.OpenFile(filepath.Join(work, "index.js"), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(index, "var kodelet_styles = %s;\nexport { kodelet_styles as css };\n", literal)
+	return cmp.Or(err, index.Close())
+}
+
 // copySource copies regular files, so that a link can't bring in other files. It
 // returns the links that it left out.
-func copySource(dest, dir string) (links []string, err error) {
+func copySource(dest, dir, plugin string) (links []string, err error) {
+	// Names such as draft-meter and draft can't be told apart once files follow them.
+	scope := plugin + "-" + digest([]byte(plugin))[:6] + "-"
 	files := os.DirFS(dir)
 	err = fs.WalkDir(files, ".", func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
@@ -175,6 +217,14 @@ func copySource(dest, dir string) (links []string, err error) {
 			data, err := fs.ReadFile(files, path)
 			if err != nil {
 				return err
+			}
+			// esbuild names the classes of a CSS module after its real file. Imports still
+			// find it through a link, and no other plugin can have the same class.
+			if strings.HasSuffix(entry.Name(), ".module.css") {
+				if err := os.Symlink(scope+entry.Name(), target); err != nil {
+					return err
+				}
+				target = filepath.Join(filepath.Dir(target), scope+entry.Name())
 			}
 			return os.WriteFile(target, data, 0o600)
 		case entry.Type() == fs.ModeSymlink:

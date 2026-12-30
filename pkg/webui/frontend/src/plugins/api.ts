@@ -191,5 +191,15 @@ export interface WebPluginAPI {
 
 export type WebPlugin = (api: WebPluginAPI) => void | Promise<void>;
 
+/** What a plugin's `index.js` exports. */
+export interface WebPluginModule {
+  default: WebPlugin;
+  /**
+   * A stylesheet for the whole page, whichever theme is selected. The build fills it in from
+   * `*.module.css` imports, whose classes no other plugin can share.
+   */
+  css?: string;
+}
+
 /** Optional typed identity helper for authors bundling TypeScript or JSX. */
 export const definePlugin = (activate: WebPlugin): WebPlugin => activate;

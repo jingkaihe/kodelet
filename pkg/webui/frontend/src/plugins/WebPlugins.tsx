@@ -89,6 +89,7 @@ export function WebPlugins({ children }: { children: React.ReactNode }) {
   // Latch safe mode before the router can change the query string.
   const [safeMode] = useState(isSafeMode);
   const [slots, setSlots] = useState<Replacements>({});
+  const [styles, setStyles] = useState<{ plugin: string; css: string }[]>([]);
   const [changed, setChanged] = useState(false);
   const [dismissed, setDismissed] = useState(false);
   const startup = useRef<ReturnType<typeof startPlugins> | null>(null);
@@ -105,6 +106,7 @@ export function WebPlugins({ children }: { children: React.ReactNode }) {
       if (!active || !result) return;
       removeThemes = setPluginThemes(result.themes);
       window.kodeletWebPlugins = result.statuses;
+      setStyles(result.styles);
       setSlots(result.slots);
       for (const status of result.statuses) if (status.error) reportFailure(status);
     });
@@ -133,6 +135,11 @@ export function WebPlugins({ children }: { children: React.ReactNode }) {
 
   return (
     <Slots.Provider value={slots}>
+      {styles.map(({ plugin, css }) => (
+        <style key={plugin} data-web-plugin={plugin}>
+          {css}
+        </style>
+      ))}
       {children}
       <PluginDictation />
       {!dismissed && (changed || safeMode) ? (

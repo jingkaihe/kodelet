@@ -75,6 +75,15 @@ Without a class, text and buttons are 16px and an `h2` is 24px, which is larger 
 
 For anything else, use the theme's variables, never fixed colors: `--kodelet-dark` (text), `--kodelet-light` (page), `--kodelet-surface`, `--kodelet-elevated`, `--kodelet-muted`, `--kodelet-link`, `--kodelet-success`, `--kodelet-warning`, `--kodelet-error` and `--kodelet-on-accent`. The names describe the light theme: in a dark one, `--kodelet-dark` is light. Fonts are `--font-mono` for chats and `--font-heading` for the sidebar and dialogs.
 
+Put larger styles in a CSS module, which needs the [build step](#bundle-only-when-needed):
+
+```jsx
+import styles from './panel.module.css'; // .card { padding: 0.5rem }
+<div className={styles.card} />
+```
+
+The page loads the stylesheet with the plugin, and no other plugin can have the same class. `:global(.chat-prose)` reaches a class of the page, and `url(./art.webp)` works. Without a build, use `export const css = '…'` in `index.js`, and start each class with the plugin's name. Don't add style tags.
+
 A floating element must stay clear of the message box and its Send button, on a phone too. Show an error as one short sentence, not the server's whole message.
 
 ### Bundle only when needed
@@ -87,7 +96,7 @@ Use a name matching `[a-z][a-z0-9-]{0,63}`. A plugin is `plugin.json` (≤16 KiB
 
 This needs Bun, or Node.js with npm. For JSX, keep the injected React in lexical scope; don't bundle a second one. Include `package-lock.json` for packages. Without `build`, the CLI uploads `index.js` as it is, so don't leave it out if `index.js` imports other files.
 
-Import CSS as text and images as data URLs; interpolate the URLs into that CSS. A relative `url(./meadow.webp)` in a text import won't be bundled. The 4 MiB limit applies after inlining images.
+Images import as data URLs. A plain `.css` file imports as text, for `theme({ css })`; there, interpolate image URLs, since a relative `url()` won't be bundled. The 4 MiB limit applies after inlining images.
 
 ## Make a selectable theme
 

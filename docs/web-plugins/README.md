@@ -16,7 +16,7 @@ kodelet web-plugin check ./draft-meter # try a plugin on a temporary server
 | File | Contract |
 | --- | --- |
 | `plugin.json` | Up to 16 KiB. Example: `{"name":"draft-meter","apiVersion":1}`. Names match `[a-z][a-z0-9-]{0,63}`. |
-| `index.js` | One self-contained UTF-8 ES module up to 4 MiB. Default export: `function activate({ React, replace, theme, client, defineExtension, z, service, voice })`. |
+| `index.js` | One self-contained UTF-8 ES module up to 4 MiB. It may also export a stylesheet as `css`. Default export: `function activate({ React, replace, theme, client, defineExtension, z, service, voice })`. |
 | `server.mjs` | Optional, for a [local process](#local-process) only. Never served to the browser. |
 
 These are the built files. Kodelet can [build them from source](#build-from-source) when it installs the plugin. Use the supplied React, including for classic JSX. Don't import another runtime, fetch executable code or rely on sibling files. The [v1 types and optional `definePlugin` helper](../../pkg/webui/frontend/src/plugins/api.ts) describe the full API.
@@ -37,7 +37,8 @@ Name your source files in `plugin.json`, and Kodelet bundles them into `index.js
 Leave out `server` unless the service uses `server.mjs`. Building needs [Bun](https://bun.sh), or Node.js with npm. Both run the same esbuild version.
 
 - **JSX and TypeScript** work without settings; Kodelet ignores `tsconfig.json`. JSX uses the `React` passed to `activate`, so keep that name in scope.
-- **Assets:** CSS is imported as text, and AVIF, GIF, JPEG, PNG, SVG, WebP and WOFF2 files as data URLs.
+- **Styles:** import a `*.module.css` file to get its class names. They are unique to the plugin, and the page loads the stylesheet, with any images in it. `:global(.name)` reaches the page's own classes. Other CSS files are imported as text, for [themes](#theme-options).
+- **Assets:** AVIF, GIF, JPEG, PNG, SVG, WebP and WOFF2 files as data URLs.
 - **Packages:** commit `package-lock.json`, even if you use Bun. Every package must come from an `https://` address, and install scripts don't run.
 - **Files:** a plugin can't import links, files outside its folder, or files and folders whose names start with a dot.
 
@@ -53,7 +54,7 @@ Call `replace(slot, Component)` or [`theme(options)`](#theme-options) during act
 
 Components receive `{ data, actions, BuiltIn }`. Treat data as read-only. Include `<BuiltIn />` to wrap the native UI and other plugins' additions; omit it to replace them all. A rendering error restores them, but doesn't undo side effects. The page reports it to the server, where `kodelet web-plugin list` and the **Web plugins** dialog show administrators why.
 
-To match the page, use the `plugin-button`, `plugin-panel`, `plugin-input`, `plugin-title` and `plugin-note` classes from [plugins.css](../../pkg/webui/frontend/src/styles/plugins.css). Those names, and the [selectors and variables in the recipe](../../skills/kodelet/references/web-plugins.md#match-the-page), are part of the contract.
+To match the page, use the `plugin-button`, `plugin-panel`, `plugin-input`, `plugin-title` and `plugin-note` classes from [plugins.css](../../pkg/webui/frontend/src/styles/plugins.css). For your own, use a [CSS module](#build-from-source), or export a `css` string from `index.js`. The page loads that stylesheet whichever theme is selected. The `plugin-` names, and the [selectors and variables in the recipe](../../skills/kodelet/references/web-plugins.md#match-the-page), are part of the contract.
 
 | Slot | Data | Actions |
 | --- | --- | --- |

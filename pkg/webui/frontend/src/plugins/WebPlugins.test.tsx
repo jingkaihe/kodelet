@@ -209,6 +209,38 @@ describe('daemon web plugins', () => {
     expect(window.kodeletWebPlugins).toMatchObject([{ name: 'budget', error: reason }]);
   });
 
+  it('loads the css export of plugins that activate, and removes it with the page', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(apiService, 'reportWebPluginError').mockResolvedValue();
+    const { load, unmount } = setup(undefined, {
+      a: definePlugin(({ replace }) => replace('composer.footer', () => <span>Loaded</span>)),
+      b: definePlugin(() => {
+        throw new Error('stop');
+      }),
+      c: definePlugin(() => {}),
+    });
+    const activate = load.getMockImplementation();
+    load.mockImplementation(async (path) => ({
+      default: definePlugin(() => {}),
+      ...(await activate?.(path)),
+      css: path.includes('/c/')
+        ? (42 as unknown as string)
+        : `:root{--${path.split('/')[3]}: "<b>"}`,
+    }));
+    await screen.findByText('Loaded');
+    const value = (name: string) =>
+      getComputedStyle(document.documentElement).getPropertyValue(name);
+    expect(value('--a')).toBe('"<b>"');
+    expect(value('--b')).toBe('');
+    expect(window.kodeletWebPlugins?.map(({ error }) => Boolean(error))).toEqual([
+      false,
+      true,
+      true,
+    ]);
+    unmount();
+    expect(value('--a')).toBe('');
+  });
+
   it('lets plugins share a slot, and keeps the others when one crashes', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     vi.spyOn(apiService, 'reportWebPluginError').mockResolvedValue();

@@ -2,7 +2,7 @@ import { Client, defineExtension, type WebPluginManifest, z } from 'kodelet/web'
 import React from 'react';
 import apiService from '../services/api';
 import { compileTheme, type RegisteredTheme } from '../theme';
-import type { SlotName, SlotProps, WebPlugin } from './api';
+import type { SlotName, SlotProps, WebPluginModule } from './api';
 import { pluginVoice } from './voice';
 
 export type { WebPluginManifest } from 'kodelet/web';
@@ -43,14 +43,14 @@ export const pluginRevision = (plugins: WebPluginManifest[]) =>
 export const describeError = (error: unknown): string =>
   String((error instanceof Error && error.stack) || error).slice(0, 1000);
 
-const importBundle = (url: string): Promise<{ default: WebPlugin }> =>
-  import(/* @vite-ignore */ url);
+const importBundle = (url: string): Promise<WebPluginModule> => import(/* @vite-ignore */ url);
 
 // Only the daemon's authenticated, content-addressed endpoint supplies modules.
 // The manifest is sorted by the daemon. Each plugin wraps the ones before it.
 export async function loadPlugins(plugins: WebPluginManifest[], load = importBundle) {
   const slots: { [K in SlotName]?: unknown[] } = {};
   const themes: RegisteredTheme[] = [];
+  const styles: { plugin: string; css: string }[] = [];
   const statuses: PluginStatus[] = [];
   for (const plugin of plugins) {
     const { name, apiVersion, digest } = plugin;
@@ -63,7 +63,10 @@ export async function loadPlugins(plugins: WebPluginManifest[], load = importBun
       ) {
         throw new Error('Invalid web plugin manifest or unsupported API version');
       }
-      const { default: activate } = await load(`/api/web-plugins/${name}/${digest}.js`);
+      const { default: activate, css } = await load(`/api/web-plugins/${name}/${digest}.js`);
+      if (css !== undefined && typeof css !== 'string') {
+        throw new Error('The css export must be a string');
+      }
       const pending: { [K in SlotName]?: unknown } = {};
       const pendingThemes: RegisteredTheme[] = [];
       await activate({
@@ -99,6 +102,7 @@ export async function loadPlugins(plugins: WebPluginManifest[], load = importBun
       const claimed = Object.keys(pending) as SlotName[];
       for (const key of claimed) slots[key] = [...(slots[key] ?? []), pending[key]];
       themes.push(...pendingThemes);
+      if (css) styles.push({ plugin: name, css });
       statuses.push({
         name,
         digest,
@@ -112,5 +116,11 @@ export async function loadPlugins(plugins: WebPluginManifest[], load = importBun
     }
   }
   // The generic replace signature tied each component to its slot.
-  return { revision: pluginRevision(plugins), slots: slots as Replacements, themes, statuses };
+  return {
+    revision: pluginRevision(plugins),
+    slots: slots as Replacements,
+    themes,
+    styles,
+    statuses,
+  };
 }

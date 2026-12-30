@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -186,6 +187,48 @@ func TestWebPluginBundle(t *testing.T) {
 		assert.Contains(t, string(plugin.Bundle), want)
 	}
 	assert.Contains(t, string(plugin.Server), `from "node:path"`)
+}
+
+func TestWebPluginCSSModules(t *testing.T) {
+	useEsbuild(t)
+	build := func(name, index string) (string, error) {
+		plugin, out, err := prepare(t, writePlugin(t, map[string]string{
+			"plugin.json":            strings.Replace(sourceManifest, "budget", name, 1),
+			"index.jsx":              index,
+			"theme.css":              ".chat-main-panel { color: pink }",
+			"panel.module.css":       ".card { background: url(./art.svg); composes: base from './parts/panel.module.css' }\n:global(.chat-prose) .card { margin: 0 }",
+			"parts/panel.module.css": ".base { padding: 0 }\n.card { color: green }",
+			"art.svg":                "<svg/>",
+		}))
+		if err != nil {
+			return "", err
+		}
+		assert.Empty(t, out)
+		return string(plugin.Bundle), nil
+	}
+	const index = "import styles from './panel.module.css';\nexport default ({ React }) => <p className={styles.card} />;"
+	bundle, err := build("budget", index)
+	require.NoError(t, err)
+	class := regexp.MustCompile(`budget_[0-9a-f]{6}_panel_card`).FindString(bundle)
+	require.NotEmpty(t, class, bundle)
+	styles := bundle[strings.Index(bundle, "var kodelet_styles = "):]
+	assert.Contains(t, styles, "."+class+" {")
+	assert.Contains(t, styles, ".chat-prose ."+class)
+	assert.Contains(t, styles, "data:image/svg+xml")
+	assert.Contains(t, styles, "export { kodelet_styles as css };")
+	assert.Regexp(t, `"budget_\w+_panel_base budget_\w+_panel_card"`, bundle)
+
+	// These would share names if the plugin's name alone came before the file's.
+	other, err := build("budget-panel", index)
+	require.NoError(t, err)
+	assert.NotContains(t, other, class)
+
+	plain, err := build("budget", "import css from './theme.css';\nexport { css };\nexport default () => {};")
+	require.NoError(t, err)
+	assert.Contains(t, plain, ".chat-main-panel")
+	assert.NotContains(t, plain, "kodelet_styles")
+	_, err = build("budget", "export { default as css } from './theme.css';\n"+index)
+	require.ErrorContains(t, err, "index.jsx exports css and also imports a CSS module")
 }
 
 func TestWebPluginBundleKeepsOutsideFilesOut(t *testing.T) {

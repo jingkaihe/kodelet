@@ -26,7 +26,6 @@ import {
 } from './core.js';
 import { adjustBox, edgeRange, fitBox, fitDock } from './floating.js';
 import { pastedImages, prepareImage } from './images.jsx';
-import css from './jeeves.css';
 import { keepProject } from './project.js';
 import { createTranscript } from './transcript.jsx';
 import { createVoice } from './voice.jsx';
@@ -62,6 +61,9 @@ const newChat = (id = null) => ({
   unread: false,
 });
 const newReply = () => ({ role: 'jeeves', parts: [], live: true });
+
+// The page loads this with the plugin.
+export { default as css } from './jeeves.css';
 
 export default function activate({ React, replace, client, defineExtension, z, service, voice }) {
   const { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } = React;
@@ -1493,7 +1495,6 @@ export default function activate({ React, replace, client, defineExtension, z, s
     const busy = known.some((chat) => chat.running || chat.watched.size);
     return (
       <>
-        <style>{css}</style>
         <BuiltIn />
         <button
           type="button"
