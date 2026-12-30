@@ -778,6 +778,9 @@ func runServeCommand(ctx context.Context, config *ServeConfig) error {
 	defer debug.close(ctx)
 	// Acquire ownership before migrations or any daemon/runner resources.
 	binaries.EnsureDepsInstalled(ctx)
+	if config.EmbeddedRunner {
+		installKodeletSkill(ctx)
+	}
 	if err := db.RunMigrations(ctx, migrations.All()); err != nil {
 		return errors.Wrap(err, "failed to run database migrations")
 	}

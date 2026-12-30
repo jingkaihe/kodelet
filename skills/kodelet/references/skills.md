@@ -10,7 +10,8 @@ Skills are model-invoked capabilities. Unlike recipes, users normally do not cal
 - `~/.kodelet/skills/<name>/SKILL.md` — user-global standalone.
 - `~/.agents/skills/<name>/SKILL.md` — user-global shared skills, reusable by other compatible agents.
 - `~/.kodelet/plugins/<org@repo>/skills/<name>/SKILL.md` — user-global plugin.
-- `skills/<name>/SKILL.md` — built-in/source-tree skills when packaged or available.
+
+This `kodelet` skill comes with Kodelet. A runner writes it to `~/.kodelet/skills/kodelet` when it starts, and replaces it when the version that it runs has a different one. To keep your own version, delete `.installed-by-kodelet` from that folder. If you also installed it from GitHub, agents see both; remove that copy with `kodelet plugin remove -g jingkaihe/kodelet`.
 
 Repository-local skills take precedence over user-global skills with the same name, and `.kodelet/skills` takes precedence over `.agents/skills` within each scope. Repository-local paths are resolved relative to the selected workspace directory without scanning ancestor directories. Plugin skills are name-prefixed by their plugin, so they do not collide with standalone or shared skills.
 

@@ -15,7 +15,8 @@ Dockerfile
 /sdk/
 !/sdk/typescript/src/
 /skills/
-!/skills/kodelet/references/
+!/skills/kodelet/
+/skills/kodelet/examples/**/node_modules/
 /*.md
 
 # Frontend build artifacts and dependencies (will be built fresh in container)

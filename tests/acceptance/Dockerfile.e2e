@@ -36,7 +36,7 @@ COPY pkg/ ./pkg/
 COPY sdk/typescript/src/ ./sdk/typescript/src/
 COPY source.go ./
 COPY docs/web-plugins/ ./docs/web-plugins/
-COPY skills/kodelet/references/ ./skills/kodelet/references/
+COPY skills/kodelet/ ./skills/kodelet/
 
 # Build the application using mise
 RUN mise run build

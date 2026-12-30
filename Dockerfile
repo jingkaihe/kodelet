@@ -40,11 +40,11 @@ RUN --mount=type=cache,target=/go/pkg/mod go mod download
 
 COPY cmd/ ./cmd/
 COPY pkg/ ./pkg/
-# source.go embeds these for web plugin authors.
+# source.go embeds these for agents to read.
 COPY source.go ./
 COPY docs/web-plugins/ ./docs/web-plugins/
 COPY sdk/typescript/src/ ./sdk/typescript/src/
-COPY skills/kodelet/references/ ./skills/kodelet/references/
+COPY skills/kodelet/ ./skills/kodelet/
 COPY --from=codemode-runtime /src/pkg/codemode/runtime_quickjs.wasm ./pkg/codemode/runtime_quickjs.wasm
 COPY --from=frontend /src/pkg/webui/dist/ ./pkg/webui/dist/
 

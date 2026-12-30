@@ -262,6 +262,7 @@ func runRunnerStart(ctx context.Context, config runnerStartConfig) error {
 		return err
 	}
 
+	installKodeletSkill(ctx)
 	runCtx, cancel := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	presenter.Info(fmt.Sprintf("Binding runner to workspace: %s", workspace))
