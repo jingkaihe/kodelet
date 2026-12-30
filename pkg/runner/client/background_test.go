@@ -88,7 +88,7 @@ func TestBackgroundSessionStartLeaseIsProvisional(t *testing.T) {
 	}()
 	select {
 	case <-environment.started:
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		require.FailNow(t, "environment did not start opening")
 	}
 	state := backgroundState(t, workspace, "opening")

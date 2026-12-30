@@ -439,7 +439,7 @@ func startNativeReleaseRunnerProcess(t *testing.T, server *Server, endpoint, wor
 			}
 		}
 		return false
-	}, 5*time.Second, 10*time.Millisecond)
+	}, 30*time.Second, 10*time.Millisecond)
 	return id
 }
 

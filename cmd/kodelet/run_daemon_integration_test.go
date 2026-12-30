@@ -1407,6 +1407,11 @@ func daemonCLIProcess(ctx context.Context, t *testing.T, cwd string, environment
 	t.Helper()
 	executable, err := os.Executable()
 	require.NoError(t, err)
+	for _, variable := range environment {
+		if home, ok := strings.CutPrefix(variable, "HOME="); ok && startsRunner(home, args) {
+			shareSearchTools(t, home)
+		}
+	}
 	command := exec.CommandContext(ctx, executable, append([]string{"-test.run=^TestDaemonFirstCLIProcess$", "--"}, args...)...)
 	command.Dir, command.Env = cwd, environment
 	if testing.CoverMode() != "" {

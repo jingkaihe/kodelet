@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/jingkaihe/kodelet"
+	"github.com/jingkaihe/kodelet/pkg/binaries"
 	"github.com/jingkaihe/kodelet/pkg/browser"
 	"github.com/jingkaihe/kodelet/pkg/chat"
 	"github.com/jingkaihe/kodelet/pkg/osutil"
@@ -252,6 +253,16 @@ func (s *trialServer) start(ctx context.Context, manifest webplugins.Manifest) e
 	workspace := filepath.Join(s.root, "sample-project")
 	for _, dir := range []string{workspace, filepath.Join(s.root, "home"), filepath.Join(s.root, "state")} {
 		if err := os.Mkdir(dir, 0o700); err != nil {
+			return err
+		}
+	}
+	// The server would otherwise download ripgrep and fd to its empty home each time.
+	binaries.EnsureDepsInstalled(ctx)
+	if bin, err := binaries.GetBinDir(); err == nil {
+		if err := os.Mkdir(filepath.Join(s.root, "home", ".kodelet"), 0o700); err != nil {
+			return err
+		}
+		if err := os.Symlink(bin, filepath.Join(s.root, "home", ".kodelet", "bin")); err != nil {
 			return err
 		}
 	}
