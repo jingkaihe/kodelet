@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"strings"
 	"text/tabwriter"
+	"time"
 
 	"github.com/jingkaihe/kodelet/pkg/webplugins"
 	"github.com/pkg/errors"
@@ -18,8 +20,8 @@ func init() {
 func newWebPluginCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "web-plugin",
-		Short: "Manage trusted Web UI plugins on the server (admin only)",
-		Long:  "Manage Web UI plugins for all users of the selected server. Requires admin access. Plugins run in each user's browser with that user's signed-in privileges.",
+		Short: "Build, try and manage Web UI plugins",
+		Long:  "Manage Web UI plugins for all users of the selected server. Requires admin access. Plugins run in each user's browser with that user's signed-in privileges.\n\nTo build one, run 'kodelet web-plugin source' for the guide and the code it builds on, and try it with 'kodelet web-plugin check' before installing it.",
 		Args:  cobra.NoArgs,
 		RunE:  func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 	}
@@ -70,7 +72,7 @@ A local service's data stays on the server for a later install of the same name.
 		RunE: runWebPluginCommand,
 	}
 	uninstall.Flags().Bool("purge", false, "Also permanently delete the data its local service saved")
-	cmd.AddCommand(install, list, enable, disable, uninstall)
+	cmd.AddCommand(newWebPluginSourceCommand(), newWebPluginCheckCommand(), install, list, enable, disable, uninstall)
 	return cmd
 }
 
@@ -158,5 +160,16 @@ func printWebPlugins(out io.Writer, plugins []webplugins.Installation) error {
 		}
 		fmt.Fprintf(output, "%s\t%d\t%s\t%s\t%s\t%s\n", p.Name, p.APIVersion, status, service, p.Source, p.Digest)
 	}
-	return output.Flush()
+	if err := output.Flush(); err != nil {
+		return err
+	}
+	for _, p := range plugins {
+		for _, report := range p.Errors {
+			// Any signed-in user can report one, so it can't be trusted in a terminal.
+			message, _, _ := strings.Cut(report.Message, "\n")
+			fmt.Fprintf(out, "\n%s failed on a page %d time(s), last at %s: %+q\n",
+				p.Name, report.Count, report.LastSeen.Local().Format(time.DateTime), message)
+		}
+	}
+	return nil
 }

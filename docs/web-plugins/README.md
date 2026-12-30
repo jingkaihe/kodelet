@@ -2,6 +2,15 @@
 
 A plugin runs as **each signed-in user** on the daemon's chat page. Read [installation and recovery](../MANUAL.md#trusted-web-plugins) first. Start with the [five-minute plugin recipe](../../skills/kodelet/references/web-plugins.md), then see [Jeeves](#try-jeeves-an-assistant-beside-your-chats) for a complete example. The right workspace rail uses [project panels](../MANUAL.md#panels), not plugins.
 
+## Try a plugin before you install it
+
+```bash
+kodelet web-plugin source              # print a folder with the UI's code and CSS, the SDKs and the guide
+kodelet web-plugin check ./draft-meter # try a plugin on a temporary server
+```
+
+`check` builds the plugin and opens it in headless Chrome, with sample chats and a scripted model. It reports errors and covered controls, and saves screenshots in light, dark and phone layouts. `--script` runs JavaScript that does what a user would. It never contacts your server, but it runs the plugin's code, including a local service, on this machine. The [web plugin evals](../../evals/web-plugins/README.md) measure how well agents build plugins with these commands.
+
 ## Build a plugin directory
 
 | File | Contract |
@@ -40,9 +49,11 @@ Put each plugin in its own `web-plugins/<name>/` folder. Commit its source with 
 
 ## Lifecycle and slots
 
-Call `replace(slot, Component)` or [`theme(options)`](#theme-options) during activation. Plugins activate in name order. The first successful claim wins. An invalid registration, duplicate slot or theme name, or activation error discards that plugin's registrations. Reload to pick up changes.
+Call `replace(slot, Component)` or [`theme(options)`](#theme-options) during activation. Plugins activate in name order and can share a slot: each one wraps what the plugins before it made of it. An unknown slot, a taken theme name or an activation error discards that plugin's registrations. Reload to pick up changes.
 
-Components receive `{ data, actions, BuiltIn }`. Treat data as read-only. Include `<BuiltIn />` to wrap the native UI; omit it to replace it. Rendering errors restore the native control, not side effects or failed event handlers.
+Components receive `{ data, actions, BuiltIn }`. Treat data as read-only. Include `<BuiltIn />` to wrap the native UI and other plugins' additions; omit it to replace them all. A rendering error restores them, but doesn't undo side effects. The page reports it to the server, where `kodelet web-plugin list` and the **Web plugins** dialog show administrators why.
+
+To match the page, use the `plugin-button`, `plugin-panel`, `plugin-input`, `plugin-title` and `plugin-note` classes from [plugins.css](../../pkg/webui/frontend/src/styles/plugins.css). Those names, and the [selectors and variables in the recipe](../../skills/kodelet/references/web-plugins.md#match-the-page), are part of the contract.
 
 | Slot | Data | Actions |
 | --- | --- | --- |
@@ -169,7 +180,7 @@ Pass optional `css` as a string. Chat mounts it only while selected, so don't ad
 
 ## Try Hedgerow, an illustrated theme
 
-[Hedgerow](https://github.com/jingkaihe/skills/tree/main/web-plugins/hedgerow) builds its palette, paintings and stylesheet into one plugin, with no packages. It keeps the native controls, but claims `composer.footer` to name the assistant, so it can't be enabled alongside another plugin that replaces that slot.
+[Hedgerow](https://github.com/jingkaihe/skills/tree/main/web-plugins/hedgerow) builds its palette, paintings and stylesheet into one plugin, with no packages. It keeps the native controls, and wraps `composer.footer` to name the assistant.
 
 ```bash
 kodelet web-plugin install jingkaihe/skills

@@ -74,7 +74,7 @@ func installWebPlugins(cmd *cobra.Command, arg string) error {
 		return nil
 	}
 	if err := prepareWebPlugins(cmd, found); err != nil {
-		return err
+		return errors.Wrap(err, "nothing was installed")
 	}
 	return uploadWebPlugins(cmd, found)
 }
@@ -162,7 +162,7 @@ func prepareWebPlugins(cmd *cobra.Command, found []*webplugins.Package) error {
 			fmt.Fprintf(cmd.OutOrStdout(), "Building %s...\n", plugin.Manifest.Name)
 		}
 		if err := plugin.Prepare(ctx, cmd.ErrOrStderr()); err != nil {
-			return errors.Wrap(err, "nothing was installed")
+			return err
 		}
 	}
 	return nil

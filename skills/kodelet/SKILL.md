@@ -1,6 +1,6 @@
 ---
 name: kodelet
-description: Use for Kodelet CLI usage, configuration, recipes, skills, plugins, Web UI themes and customization, extensions, or the TypeScript and Go SDKs.
+description: Use for Kodelet CLI usage, configuration, recipes, skills, plugins, extensions, the TypeScript and Go SDKs, or changing how Kodelet's own chat page looks or works (themes, buttons, sidebar, message box).
 ---
 
 # Kodelet guide
@@ -15,7 +15,7 @@ Read only the reference relevant to the task. Prefer current repository docs/sou
 - [Recipes](references/recipes.md) — `AGENTS.md`, prompt templates, and recipe plugins.
 - [Skills](references/skills.md) — discovery, layout, configuration, and skill plugins.
 - [Extensions](references/extensions.md) — authoring, discovery, runtime, configuration, and extension plugins.
-- [Web plugins](references/web-plugins.md) — build, test and troubleshoot themes, chat controls, bots, browser SDK hooks and plugin services.
+- [Web plugins](references/web-plugins.md) — build themes, chat controls, floating panels, bots and plugin services for the Web UI; try them with screenshots; troubleshoot.
 - [MCP](references/mcp.md) — native MCP extension installation, migration, server configuration, OAuth, and tool filtering.
 - [TypeScript SDK](references/sdk.md) — agent sessions, tools, commands, events, and TUI integration.
 - [Go SDK](references/go-sdk.md) — agent sessions, inline extensions, and compiled Go extensions.

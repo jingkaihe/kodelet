@@ -34,6 +34,9 @@ RUN go mod download
 COPY cmd/ ./cmd/
 COPY pkg/ ./pkg/
 COPY sdk/typescript/src/ ./sdk/typescript/src/
+COPY source.go ./
+COPY docs/web-plugins/ ./docs/web-plugins/
+COPY skills/kodelet/references/ ./skills/kodelet/references/
 
 # Build the application using mise
 RUN mise run build

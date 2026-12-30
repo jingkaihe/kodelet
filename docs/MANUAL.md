@@ -294,9 +294,10 @@ Use **Choose theme** in the sidebar. The browser remembers your choice, and the 
 
 Use a [web plugin](web-plugins/README.md) to wrap or replace chat controls for **everyone on the daemon**. Its JavaScript can read chats and act as each signed-in user. For a single project, use a [panel](#panels). For tool cards or command buttons, use a [runner extension](extension-design.md#tool-cards-and-composer-buttons).
 
-As an administrator, create the two-file [draft meter example](../skills/kodelet/references/web-plugins.md#wrap-the-composer-without-a-build-step) and try it on a test daemon:
+Create the two-file [draft meter example](../skills/kodelet/references/web-plugins.md#wrap-the-composer-without-a-build-step). `check` tries it on a temporary server, using Chrome, and saves screenshots. Installing it needs an administrator:
 
 ```bash
+kodelet web-plugin check ./draft-meter
 kodelet web-plugin install ./draft-meter
 kodelet web-plugin list
 # Reload a chat and type to see the character count.
@@ -305,7 +306,7 @@ kodelet web-plugin enable draft-meter
 kodelet web-plugin uninstall draft-meter
 ```
 
-Use `--server` to target another daemon. `install` shows what the plugin would run and asks first; without a terminal, it installs nothing unless given `--trust`. Reinstall the same name to update it; a disabled plugin stays disabled. Replacing one that came from somewhere else needs `--force`. Administrators can also turn installed plugins on and off under **Web plugins** at the bottom of the sidebar. Reload after changes: disabling or uninstalling doesn't unload JavaScript in open tabs. If the UI breaks, open `/?safe-mode=1` to skip plugins on that page, then turn off the one at fault. Saved chat instructions and permissions still apply.
+Use `--server` to target another daemon. `install` shows what the plugin would run and asks first; without a terminal, it installs nothing unless given `--trust`. Reinstall the same name to update it; a disabled plugin stays disabled. Replacing one that came from somewhere else needs `--force`. Administrators can also turn installed plugins on and off under **Web plugins** at the bottom of the sidebar. If one fails on someone's page, that dialog and `list` show why, until the server restarts. Reload after changes: disabling or uninstalling doesn't unload JavaScript in open tabs. If the UI breaks, open `/?safe-mode=1` to skip plugins on that page, then turn off the one at fault. Saved chat instructions and permissions still apply.
 
 To install [plugins shared on GitHub](web-plugins/README.md#share-plugins-on-github), use `kodelet plugin add owner/repo[@ref]`, which also installs the repository's skills, recipes and extensions, or `kodelet web-plugin install owner/repo[@ref]` for only its web plugins. Both ask before building or installing web plugins, unless given `--trust`. Without a terminal to ask on, `plugin add` skips them and installs the rest. Building them needs Bun, or Node.js with npm. `kodelet plugin remove owner/repo` offers to uninstall them too, keeping their services' data.
 

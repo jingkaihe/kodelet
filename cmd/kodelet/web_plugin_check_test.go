@@ -1,0 +1,134 @@
+package main
+
+import (
+	"bytes"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func writeTrialPlugin(t *testing.T, manifest, bundle string) string {
+	t.Helper()
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "plugin.json"), []byte(manifest), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "index.js"), []byte(bundle), 0o600))
+	return dir
+}
+
+func runWebPlugin(t *testing.T, args ...string) (string, error) {
+	t.Helper()
+	cmd := newWebPluginCommand()
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&out)
+	cmd.SetIn(strings.NewReader(""))
+	cmd.SetArgs(args)
+	err := cmd.ExecuteContext(t.Context())
+	return out.String(), err
+}
+
+func TestWebPluginSourceMatchesTheGuide(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "source")
+	out, err := runWebPlugin(t, "source", dir)
+	require.NoError(t, err)
+	assert.Equal(t, dir+"\n", out)
+	const ui = "pkg/webui/frontend/src/"
+	for _, path := range []string{
+		"skills/kodelet/references/web-plugins.md",
+		"docs/web-plugins/jeeves/index.jsx",
+		"docs/web-plugins/jeeves/avatars/bob.webp",
+		"sdk/typescript/src/web/client.ts",
+		"sdk/typescript/src/web/transport.ts",
+		"sdk/typescript/src/web/types.ts",
+		"sdk/typescript/src/service.ts",
+		"sdk/typescript/src/service/sqlite.ts",
+		ui + "plugins/api.ts",
+		ui + "components/chat/ChatComposer.tsx",
+		ui + "components/chat/ChatTranscript.tsx",
+		ui + "components/chat/ChatToolActivity.tsx",
+		ui + "components/chat/ChatSidebar.tsx",
+		ui + "components/chat/ConversationTabs.tsx",
+		ui + "components/tool-renderers",
+		ui + "styles/composer.css",
+		ui + "styles/chat.css",
+		ui + "styles/content.css",
+		ui + "styles/sidebar.css",
+		ui + "styles/tool-activity.css",
+		ui + "styles/foundation.css",
+	} {
+		_, err := os.Stat(filepath.Join(dir, path))
+		assert.NoError(t, err)
+	}
+	assert.NoDirExists(t, filepath.Join(dir, "docs/web-plugins/jeeves/dist"))
+}
+
+func TestWebPluginCheckRejectsWhatItCannotTry(t *testing.T) {
+	dir := writeTrialPlugin(t, `{"name":"notes","apiVersion":1,"service":{"transport":"http"}}`, "export default () => {}")
+	_, err := runWebPlugin(t, "check", dir)
+	require.ErrorContains(t, err, "HTTP service")
+	dir = writeTrialPlugin(t, `{"name":"notes","apiVersion":1}`, "export default () => {}")
+	_, err = runWebPlugin(t, "check", dir, "--width", "10")
+	require.ErrorContains(t, err, "--width")
+	_, err = runWebPlugin(t, "check", dir, "--script", filepath.Join(dir, "missing.js"))
+	require.ErrorContains(t, err, "missing.js")
+}
+
+// This is the guide's example, in a real browser and against a real server.
+func TestWebPluginCheckInChrome(t *testing.T) {
+	chrome := os.Getenv("KODELET_BROWSER_TEST_EXECUTABLE")
+	if chrome == "" {
+		t.Skip("set KODELET_BROWSER_TEST_EXECUTABLE to explicitly opt into an isolated real-browser test")
+	}
+	original := trialServerCommand
+	t.Cleanup(func() { trialServerCommand = original })
+	trialServerCommand = func() (*exec.Cmd, error) {
+		executable, err := os.Executable()
+		return exec.Command(executable, "-test.run=^TestDaemonFirstCLIProcess$", "--", "serve"), err
+	}
+	t.Setenv("KODELET_TEST_CLI_PROCESS", "1")
+	t.Setenv("KODELET_SERVER", "http://127.0.0.1:1") // The user's own server stays out of it.
+
+	const manifest = `{"name":"draft-meter","apiVersion":1}`
+	guide, err := os.ReadFile("../../skills/kodelet/references/web-plugins.md")
+	require.NoError(t, err)
+	_, example, _ := strings.Cut(string(guide), "```js\n")
+	example, _, _ = strings.Cut(example, "```")
+	_, script, _ := strings.Cut(string(guide), "<<'EOF'\n")
+	script, _, _ = strings.Cut(script, "EOF\n")
+	scripts := t.TempDir()
+	save := filepath.Join(scripts, "meter.js")
+	require.NoError(t, os.WriteFile(save, []byte(script+"\n"), 0o600))
+	stop := filepath.Join(scripts, "stop.js")
+	require.NoError(t, os.WriteFile(stop, []byte("await click('Nothing')"), 0o600))
+	shots := filepath.Join(scripts, "shots")
+
+	out, err := runWebPlugin(t, "check", writeTrialPlugin(t, manifest, example),
+		"--browser-executable", chrome, "--out", shots, "--script", save, "--script", stop)
+	require.ErrorContains(t, err, "draft-meter has errors", out)
+	assert.Contains(t, out, "Added slots: composer.footer; themes: none")
+	assert.Contains(t, out, `{"focused":true}`)
+	assert.Contains(t, out, "No control is named Nothing")
+	assert.Contains(t, out, "(line 1)")
+	assert.NotContains(t, out, "Layout problems")
+	assert.NotContains(t, out, "Other errors")
+	for _, name := range []string{"new-chat", "chat", "phone", "dark", "script-1", "script-2"} {
+		assert.FileExists(t, filepath.Join(shots, name+".png"))
+	}
+
+	broken := writeTrialPlugin(t, manifest, "export default ({ replace }) => replace('sidebar', ({ data }) => data.chats.length)")
+	out, err = runWebPlugin(t, "check", broken, "--browser-executable", chrome, "--out", shots)
+	require.ErrorContains(t, err, "draft-meter has errors", out)
+	assert.Contains(t, out, "Cannot read properties of undefined")
+	assert.Contains(t, out, "index.js:1:")
+
+	broken = writeTrialPlugin(t, manifest, "export default ({ replace }) => {\n  replace('sidebar', () => null;\n}")
+	out, err = runWebPlugin(t, "check", broken, "--browser-executable", chrome, "--out", shots)
+	require.ErrorContains(t, err, "draft-meter has errors", out)
+	assert.Contains(t, out, "at index.js:2:28: replace('sidebar', () => null;")
+	assert.NotContains(t, out, "Other errors", "the page logs the same failure")
+}

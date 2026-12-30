@@ -8,12 +8,14 @@ Dockerfile
 /bin/
 /dist/
 /docs/
+!/docs/web-plugins/
 /examples/
 /extensions/
 /recipes/
 /sdk/
 !/sdk/typescript/src/
 /skills/
+!/skills/kodelet/references/
 /*.md
 
 # Frontend build artifacts and dependencies (will be built fresh in container)
