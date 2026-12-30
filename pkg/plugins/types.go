@@ -1,5 +1,5 @@
 // Package plugins provides a unified plugin system for managing skills,
-// recipes, and extensions. It handles discovery, installation, and removal of
+// recipes, commands, and extensions. It handles discovery, installation, and removal of
 // plugins from GitHub repositories.
 package plugins
 
@@ -88,13 +88,14 @@ func (r *RecipePlugin) Directory() string { return r.directory }
 // Type returns the plugin type (recipe)
 func (r *RecipePlugin) Type() PluginType { return PluginTypeRecipe }
 
-// InstalledPlugin represents a plugin package that may contain skills, recipes, and extensions.
+// InstalledPlugin represents one installed plugin package.
 type InstalledPlugin struct {
 	Name       string   // Plugin package name (e.g., "my-plugin-repo")
 	Path       string   // Full path to the plugin directory
 	Skills     []string // List of skill names contained in this plugin
 	Recipes    []string // List of recipe names contained in this plugin
 	Extensions []string // List of extension names contained in this plugin
+	Commands   []Command
 }
 
 // PluginDirConfig represents a plugin directory with its prefix for discovery.

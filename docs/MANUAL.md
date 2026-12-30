@@ -2180,6 +2180,21 @@ kodelet plugin show orgname/extensions
 
 Extension-provided tools, commands, dynamic recipes, and native TUI shortcuts are loaded through the extension runtime when extensions are enabled.
 
+### CLI commands from plugins
+
+A repository can put an executable file in `commands/deploy` (or `commands/kodelet-command-deploy`) to provide `kodelet deploy`. This is a local program, not a chat slash command. It runs with your permissions, so only install commands from repositories you trust.
+
+```bash
+kodelet plugin add owner/tools -g
+kodelet plugin show owner/tools
+kodelet deploy --help
+kodelet plugin remove owner/tools -g
+```
+
+For development, put an executable directly in `~/.kodelet/plugins/<package>/commands/`. Use a lowercase letter first, then lowercase letters, digits, hyphens or underscores. No manifest or restart is needed. Kodelet discovers commands by filename without running them; it ignores workspace-local plugins for CLI commands and doesn't search `PATH`. Built-ins and aliases always win, and Kodelet refuses to choose between two plugins providing the same command.
+
+The executable receives everything after the command name unchanged, including `--help`. It inherits the working directory, standard streams and environment, with `KODELET_EXECUTABLE` pointing to the invoking CLI and `KODELET_CLI_VERSION` giving its version. To send a prompt that starts with a command name, use `kodelet run "deploy the app"` explicitly.
+
 ### Disabling Skills
 
 To run without skills for a single session:

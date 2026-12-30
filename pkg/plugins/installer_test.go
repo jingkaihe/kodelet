@@ -486,6 +486,45 @@ func TestInstallerInstallCopiesPluginContentsViaGH(t *testing.T) {
 	assert.FileExists(t, filepath.Join(pluginDir, extensionsSubdir, "runner", "kodelet-extension-runner"))
 }
 
+func TestGlobalPluginCommands(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Chdir(t.TempDir())
+	checkout := &Checkout{Dir: t.TempDir(), Repo: "owner/tools"}
+	dir := filepath.Join(checkout.Dir, "commands")
+	require.NoError(t, os.Mkdir(dir, 0o755))
+	for _, name := range []string{"deploy", "kodelet-command-build-app", "--flag", "bad name"} {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\nexit 1\n"), 0o755))
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "notes"), nil, 0o644))
+	require.NoError(t, os.Symlink("deploy", filepath.Join(dir, "link")))
+	local, err := NewInstaller()
+	require.NoError(t, err)
+	_, err = local.Install(checkout)
+	require.ErrorIs(t, err, ErrNoPlugins)
+	global, err := NewInstaller(WithGlobal(true))
+	require.NoError(t, err)
+	installed, err := global.Install(checkout)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"deploy", "build-app"}, installed.Commands)
+	discovery, err := NewDiscovery()
+	require.NoError(t, err)
+	commands := discovery.Commands()
+	require.Len(t, commands, 2)
+	assert.Equal(t, filepath.Join(home, ".kodelet/plugins/owner@tools/commands/deploy"), commands[0].Path)
+	listed, err := discovery.ListInstalledPlugins(true)
+	require.NoError(t, err)
+	require.Len(t, listed, 1)
+	assert.Equal(t, commands, listed[0].Commands)
+	remover, err := NewRemover(WithGlobal(true))
+	require.NoError(t, err)
+	names, err := remover.ListPlugins()
+	require.NoError(t, err)
+	assert.Equal(t, []string{checkout.Repo}, names)
+	require.NoError(t, remover.Remove(checkout.Repo))
+	assert.Empty(t, discovery.Commands())
+}
+
 func TestInstallerInstallErrorsWhenRepositoryHasNoPlugins(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("fake gh script uses POSIX shell")

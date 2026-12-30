@@ -7,4 +7,6 @@ A web plugin changes Kodelet's chat page for **every user and project on a serve
 3. Run `kodelet web-plugin check ./name`, with `--script` to do what a user would. **You aren't done until you have looked at the screenshots**, with `view_image` or whatever shows you images: text that is too large, clashing colors and overlaps aren't reported as errors.
 4. Install it with `kodelet web-plugin install --trust ./name` only if the user approves, since it changes the page for everyone. Otherwise, leave it in its folder. Reload the page afterwards.
 
+If `source` or `check` is missing its companion, install `kodelet-command-web-plugin` next to `kodelet` from the same release.
+
 To find out why an installed plugin fails, run `kodelet web-plugin list`. If one breaks the page, open `/?safe-mode=1` and run `kodelet web-plugin disable name`.

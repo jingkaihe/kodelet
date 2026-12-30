@@ -417,6 +417,7 @@ func main() {
 	rootCmd.AddCommand(recipeCmd)
 	rootCmd.AddCommand(remoteProfileCmd)
 	rootCmd.AddCommand(dbCmd)
+	addPluginCommands(rootCmd)
 
 	// Resolve the command and its flags before touching local execution resources.
 	// Thin clients must work even when no local conversation database is writable.

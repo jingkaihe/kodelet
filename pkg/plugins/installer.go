@@ -99,13 +99,13 @@ type InstallResult struct {
 	Skills     []string
 	Recipes    []string
 	Extensions []string
+	Commands   []string
 }
 
 // ErrNoPlugins means that a repository has nothing to install on this machine.
-var ErrNoPlugins = errors.New("no plugins found in repository (expected skills/, recipes/, extensions/ or web-plugins/ directories)")
+var ErrNoPlugins = errors.New("no plugins found in repository (expected skills/, recipes/, extensions/, web-plugins/ or commands/ with --global)")
 
-// Install installs the skills, recipes and extensions in a repository. Web plugins
-// belong to a server instead.
+// Install copies machine-local plugins. Web plugins belong to a server instead.
 func (i *Installer) Install(checkout *Checkout) (*InstallResult, error) {
 	tempDir := checkout.Dir
 
@@ -172,7 +172,17 @@ func (i *Installer) Install(checkout *Checkout) (*InstallResult, error) {
 		}
 	}
 
-	if len(result.Skills) == 0 && len(result.Recipes) == 0 && len(result.Extensions) == 0 {
+	if i.global {
+		for _, command := range pluginCommands(tempDir) {
+			dest := filepath.Join(pluginDir, commandsSubdir, filepath.Base(command.Path))
+			if err := i.copyFile(command.Path, dest); err != nil {
+				return nil, errors.Wrapf(err, "failed to install command %s", command.Name)
+			}
+			result.Commands = append(result.Commands, command.Name)
+		}
+	}
+
+	if len(result.Skills) == 0 && len(result.Recipes) == 0 && len(result.Extensions) == 0 && len(result.Commands) == 0 {
 		os.RemoveAll(pluginDir)
 		return nil, ErrNoPlugins
 	}
@@ -415,7 +425,6 @@ func (r *Remover) ListPlugins() ([]string, error) {
 			continue
 		}
 
-		// Check if this directory is a valid plugin (has skills/, recipes/, or extensions/)
 		pluginPath := filepath.Join(pluginsDir, entry.Name())
 		hasSkills := false
 		hasRecipes := false
@@ -431,7 +440,7 @@ func (r *Remover) ListPlugins() ([]string, error) {
 			hasExtensions = true
 		}
 
-		if hasSkills || hasRecipes || hasExtensions {
+		if hasSkills || hasRecipes || hasExtensions || (r.global && len(pluginCommands(pluginPath)) > 0) {
 			// Convert org@repo to org/repo for user-facing output
 			plugins = append(plugins, PluginNameToUserFacing(entry.Name()))
 		}

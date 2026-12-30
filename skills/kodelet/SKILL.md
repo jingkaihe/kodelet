@@ -14,6 +14,7 @@ Read only the reference relevant to the task. Prefer current repository docs/sou
 - [Conversations](references/conversations.md) — history, resume, forks, renaming, and steering.
 - [Recipes](references/recipes.md) — `AGENTS.md`, prompt templates, and recipe plugins.
 - [Skills](references/skills.md) — discovery, layout, configuration, and skill plugins.
+- [CLI command plugins](references/commands.md) — add a `kodelet <name>` command with an executable, test it locally and share it.
 - [Extensions](references/extensions.md) — authoring, discovery, runtime, configuration, and extension plugins.
 - [Web plugins](references/web-plugins.md) — build themes, chat controls, floating panels, bots and plugin services for the Web UI; try them with screenshots; troubleshoot.
 - [MCP](references/mcp.md) — native MCP extension installation, migration, server configuration, OAuth, and tool filtering.

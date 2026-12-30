@@ -572,13 +572,18 @@ func (d *Discovery) ListInstalledPlugins(global bool) ([]InstalledPlugin, error)
 			hasExtensions = true
 		}
 
-		if !hasSkills && !hasRecipes && !hasExtensions {
+		var commands []Command
+		if global {
+			commands = pluginCommands(pluginPath)
+		}
+		if !hasSkills && !hasRecipes && !hasExtensions && len(commands) == 0 {
 			continue
 		}
 
 		plugin := InstalledPlugin{
-			Name: entry.Name(),
-			Path: pluginPath,
+			Name:     entry.Name(),
+			Path:     pluginPath,
+			Commands: commands,
 		}
 
 		if hasSkills {

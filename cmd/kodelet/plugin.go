@@ -23,7 +23,7 @@ const (
 
 var pluginCmd = &cobra.Command{
 	Use:   "plugin",
-	Short: "Manage kodelet plugins (skills, recipes, extensions, and web plugins)",
+	Short: "Manage Kodelet plugins (skills, recipes, commands, extensions, and web plugins)",
 	Long:  `Install, list, and remove kodelet plugins from GitHub repositories.`,
 	Run: func(cmd *cobra.Command, _ []string) {
 		cmd.Help()
@@ -38,10 +38,13 @@ var pluginAddCmd = &cobra.Command{
 The repository should contain:
   - skills/<name>/SKILL.md for skills
   - recipes/<name>.md for recipes
+  - commands/<name> for executable CLI commands (--global only)
   - extensions/<name>/kodelet-extension-<name> or extensions/kodelet-extension-<name> for extensions
   - web-plugins/<name>/plugin.json and its code for web plugins
 
-Skills, recipes and extensions are installed on this machine. Web plugins run for everyone on the server, so they need admin access and your approval: this command asks before building or uploading them. If there is no terminal to ask on, it skips them unless given --trust.
+Skills, recipes and extensions are installed on this machine. With --global, executable commands also become available as 'kodelet <name>' and run as your user when invoked. Install only repositories you trust.
+
+Web plugins run for everyone on the server, so they need admin access and your approval: this command asks before building or uploading them. If there is no terminal to ask on, it skips them unless given --trust.
 
 Examples:
   kodelet plugin add user/repo              # Install all plugins from repo
@@ -163,6 +166,7 @@ func printInstalledPlugin(cmd *cobra.Command, result *plugins.InstallResult, glo
 		{"Skills:", result.Skills},
 		{"Recipes:", result.Recipes},
 		{"Extensions:", result.Extensions},
+		{"Commands:", result.Commands},
 	} {
 		if len(part.names) > 0 {
 			details = append(details, fmt.Sprintf("%-12s %s", part.label, strings.Join(part.names, ", ")))
@@ -179,12 +183,13 @@ type PluginListOutput struct {
 
 // PluginInfo represents a single plugin in the JSON output
 type PluginInfo struct {
-	Name       string          `json:"name"`
-	Location   string          `json:"location"`
-	Path       string          `json:"path,omitempty"`
-	Skills     []SkillInfo     `json:"skills"`
-	Recipes    []RecipeInfo    `json:"recipes"`
-	Extensions []ExtensionInfo `json:"extensions"`
+	Name       string            `json:"name"`
+	Location   string            `json:"location"`
+	Path       string            `json:"path,omitempty"`
+	Skills     []SkillInfo       `json:"skills"`
+	Recipes    []RecipeInfo      `json:"recipes"`
+	Extensions []ExtensionInfo   `json:"extensions"`
+	Commands   []plugins.Command `json:"commands"`
 }
 
 // SkillInfo represents a skill in the JSON output
@@ -213,7 +218,7 @@ type pluginEntry struct {
 var pluginListCmd = &cobra.Command{
 	Use:   "list",
 	Short: "List all installed plugins",
-	Long: `List all installed plugins with their skills and recipes.
+	Long: `List all installed plugins with their skills, recipes, extensions and CLI commands.
 
 Shows both local (.kodelet/plugins/) and global (~/.kodelet/plugins/) plugins.
 
@@ -269,12 +274,12 @@ Examples:
 		}
 
 		tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-		fmt.Fprintln(tw, "NAME\tLOCATION\tSKILLS\tRECIPES\tEXTENSIONS")
-		fmt.Fprintln(tw, "----\t--------\t------\t-------\t----------")
+		fmt.Fprintln(tw, "NAME\tLOCATION\tSKILLS\tRECIPES\tEXTENSIONS\tCOMMANDS")
+		fmt.Fprintln(tw, "----\t--------\t------\t-------\t----------\t--------")
 
 		for _, entry := range allPlugins {
 			p := entry.plugin
-			fmt.Fprintf(tw, "%s\t%s\t%d\t%d\t%d\n", p.Name, entry.location, len(p.Skills), len(p.Recipes), len(p.Extensions))
+			fmt.Fprintf(tw, "%s\t%s\t%d\t%d\t%d\t%d\n", p.Name, entry.location, len(p.Skills), len(p.Recipes), len(p.Extensions), len(p.Commands))
 		}
 		tw.Flush()
 
@@ -306,6 +311,7 @@ func outputPluginsJSON(discovery *plugins.Discovery, allPlugins []pluginEntry) e
 			Skills:     make([]SkillInfo, 0, len(p.Skills)),
 			Recipes:    make([]RecipeInfo, 0, len(p.Recipes)),
 			Extensions: make([]ExtensionInfo, 0, len(p.Extensions)),
+			Commands:   append([]plugins.Command{}, p.Commands...),
 		}
 
 		for _, skillName := range p.Skills {
@@ -341,7 +347,7 @@ func outputPluginsJSON(discovery *plugins.Discovery, allPlugins []pluginEntry) e
 var pluginShowCmd = &cobra.Command{
 	Use:   "show <name>",
 	Short: "Show details of a specific plugin",
-	Long: `Show detailed information about an installed plugin including its skills, recipes, and extensions.
+	Long: `Show detailed information about an installed plugin including its skills, recipes, extensions and CLI commands.
 
 Examples:
   kodelet plugin show user/repo            # Show plugin details
@@ -471,6 +477,13 @@ func outputPluginShowTable(discovery *plugins.Discovery, p *plugins.InstalledPlu
 		for _, extensionName := range p.Extensions {
 			fmt.Printf("  • %s\n", extensionName)
 		}
+		fmt.Println()
+	}
+	if len(p.Commands) > 0 {
+		fmt.Printf("Commands (%d):\n", len(p.Commands))
+		for _, command := range p.Commands {
+			fmt.Printf("  • kodelet %s\n", command.Name)
+		}
 	}
 
 	return nil
@@ -496,6 +509,7 @@ func outputPluginShowJSON(discovery *plugins.Discovery, p *plugins.InstalledPlug
 		Skills:     make([]SkillInfo, 0, len(p.Skills)),
 		Recipes:    make([]RecipeInfo, 0, len(p.Recipes)),
 		Extensions: make([]ExtensionInfo, 0, len(p.Extensions)),
+		Commands:   append([]plugins.Command{}, p.Commands...),
 	}
 
 	for _, skillName := range p.Skills {
