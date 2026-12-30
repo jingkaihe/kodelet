@@ -4,10 +4,9 @@ package kodelet
 
 import "embed"
 
-// Source has the Web UI and the SDK that plugins use, with a complete example
-// and the guide. Paths are those of the repository.
+// Source has the guide to web plugins, a complete example, and the Web UI and SDK
+// that they build on. Paths are those of the repository.
 //
-//go:embed skills/kodelet/references/web-plugins.md
 //go:embed docs/web-plugins/README.md docs/web-plugins/jeeves/*.js docs/web-plugins/jeeves/*.jsx
 //go:embed docs/web-plugins/jeeves/*.css docs/web-plugins/jeeves/*.json docs/web-plugins/jeeves/avatars/*.webp
 //go:embed sdk/typescript/src pkg/webui/frontend/src

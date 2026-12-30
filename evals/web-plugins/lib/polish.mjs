@@ -26,7 +26,8 @@ const inspect = (own) => `
     const ratio = contrast(over([r, g, b, a * opacity], under), under);
     if (!e.closest(':disabled, [aria-disabled=true]') && ratio < 4) report.faint.push(describe(e) + ' ' + ratio.toFixed(1));
     const button = e.closest('button');
-    if (button && button.getBoundingClientRect().width > 420) report.stretched.push(describe(button));
+    // One can fill a small dialog, but not the message box.
+    if (button && button.getBoundingClientRect().width > 500) report.stretched.push(describe(button));
     if (dark && light(under) > 0.45 && !button) report.bright.push(describe(e));
     if (dark) for (let p = e.parentElement; p && p !== document.body; p = p.parentElement) {
       const box = p.getBoundingClientRect();

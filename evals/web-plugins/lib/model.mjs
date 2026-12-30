@@ -34,6 +34,7 @@ export async function startModel() {
     const { messages = [], tools = [] } = JSON.parse(body || '{}');
     const last = messages.at(-1);
     const user = contentText(messages.findLast((message) => message.role === 'user')?.content);
+    const used = Number(user.match(/use (\d+) tokens/)?.[1] ?? 100);
     const entry = {
       user,
       tools: tools.map((tool) => tool.function?.name),
@@ -64,7 +65,7 @@ export async function startModel() {
           model: 'scripted',
           choices: [{ index: 0, delta, finish_reason: finish }],
           usage: finish
-            ? { prompt_tokens: 100, completion_tokens: 50, total_tokens: 150 }
+            ? { prompt_tokens: used, completion_tokens: 50, total_tokens: used + 50 }
             : undefined,
         })}\n\n`
       );

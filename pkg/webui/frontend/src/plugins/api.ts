@@ -28,17 +28,23 @@ export interface PluginToolCall {
   status: string;
   running: boolean;
   result?: {
+    /** False for a command that failed, too. */
     success: boolean;
     error?: string;
     outcome?: string;
     data?: unknown;
     metadataType?: string;
+    /** For `bash`: `command`, `output` and `exitCode`. See `components/tool-renderers` for others. */
     metadata?: unknown;
   };
 }
 
 /** Public v1 contract. Keep this file independent of Kodelet's internal component props. */
 export interface WebPluginSlots {
+  /**
+   * Its native controls include search, older chats, settings and the web plugins dialog, so keep a
+   * way to reach `BuiltIn`.
+   */
   sidebar: {
     data: {
       activeId: string | null;
@@ -50,6 +56,7 @@ export interface WebPluginSlots {
     };
     actions: {
       select: (id: string) => void;
+      /** Call it in a handler of your own: as `onClick` itself, it gets an event for a project. */
       newChat: (projectId?: string) => void;
       newProject: () => void;
       search: () => void;
@@ -58,35 +65,46 @@ export interface WebPluginSlots {
       fork: (id: string) => void;
     };
   };
+  /** Chats that haven't started are tabs too. */
   'conversation.tabs': {
     data: { activeId: string; tabs: readonly PluginTab[] };
     actions: {
       select: (id: string) => void;
       close: (id: string) => void;
+      /** Takes the ID of every tab, in the new order. */
       reorder: (ids: string[]) => void;
       newChat: () => void;
       newChatFrom: (id: string) => void;
       configure: (id: string) => void;
     };
   };
+  /** Below each block of text that can be copied. One turn can have several. */
   'message.footer': {
     data: {
       conversationId: string | null;
       session?: SessionSettings;
       role: 'user' | 'assistant';
       text: string;
+      /** Whether this text is still arriving. */
       streaming: boolean;
+      /** Set if an extension wrote it, not the user or the model. */
       extensionId?: string;
     };
     actions: { copy: () => Promise<void> };
   };
+  /** One card can stand for several calls, some of them unfinished. */
   'tool.card': {
     data: { calls: readonly PluginToolCall[]; nested: boolean };
+    /** Both copy JSON. For only a command's output, copy `result.metadata.output` yourself. */
     actions: {
       copyInput: (index?: number) => Promise<void>;
       copyResult: (index?: number) => Promise<void>;
     };
   };
+  /**
+   * In the message box's grid. Return a fragment, since a wrapper around `BuiltIn` breaks the grid.
+   * An element beside it gets a row of its own.
+   */
   'composer.footer': {
     data: {
       conversationId: string | null;
@@ -99,11 +117,16 @@ export interface WebPluginSlots {
       streaming: boolean;
       canSubmit: boolean;
       canStop: boolean;
+      /** What sending does now. During a reply it can steer the agent or queue a command. */
       submitLabel: string;
     };
     actions: {
       setDraft: (text: string) => void;
-      /** Only available before the first turn. Does not change or submit the draft. */
+      /**
+       * Only available before the first turn, which fixes the settings for good. Replaces all of
+       * them, so spread `data.session` to keep the rest; null clears them. Does not change or submit
+       * the draft.
+       */
       setSession?: (settings: SessionSettings | null) => void;
       focus: () => void;
       submit: () => void;
@@ -121,9 +144,16 @@ export type SlotProps<K extends SlotName> = {
 };
 
 export interface PluginTheme {
+  /** Like a plugin's name. No other theme can have it. */
   name: string;
+  /** One line of up to 60 characters. */
   label: string;
+  /** Supplies every color that you leave out. */
   base: 'kodelet' | 'gruvbox-dark' | 'kodelet-classic';
+  /**
+   * Each is `#rrggbb`. The browser keeps these for the first paint, and the terminal and project
+   * panels use them, so a color set only in `css` is missing there.
+   */
   colors?: Partial<
     Record<
       | 'background'
@@ -142,6 +172,7 @@ export interface PluginTheme {
       string
     >
   >;
+  /** One font that the user has installed, for each. */
   fonts?: Partial<Record<'body' | 'heading' | 'mono', string>>;
   /** Applied only while this theme is selected in chat. Never cached with the palette. */
   css?: string;
@@ -196,7 +227,7 @@ export interface WebPluginModule {
   default: WebPlugin;
   /**
    * A stylesheet for the whole page, whichever theme is selected. The build fills it in from
-   * `*.module.css` imports, whose classes no other plugin can share.
+   * `*.module.css` imports, and puts the plugin's name in front of their classes.
    */
   css?: string;
 }

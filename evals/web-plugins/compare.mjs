@@ -35,10 +35,7 @@ const totals = [
     'Mean cost',
     (rows) => `$${(rows.reduce((n, r) => n + (r.cost ?? 0), 0) / rows.length).toFixed(2)}`,
   ],
-  [
-    'Looked at the page',
-    (rows) => `${rows.filter((r) => r.checked || r.openedPage).length}/${rows.length}`,
-  ],
+  ['Used check', (rows) => `${rows.filter((r) => r.checked).length}/${rows.length}`],
 ];
 for (const [name, value] of totals)
   row([name, ...runs.map((rows) => (rows.length ? value(rows) : '-'))]);

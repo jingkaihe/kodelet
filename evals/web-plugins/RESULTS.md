@@ -2,6 +2,23 @@
 
 Newest first. "Solved" means that every check passed.
 
+## 30 December 2026: one short guide
+
+The skill's guide repeated much of the [plugin guide](../../docs/web-plugins/README.md) and of the comments in `api.ts`. These are four versions of it, with Astra 6.3 at medium effort, twelve tasks and two trials each. Opus 5.6 tried the last one once.
+
+| Skill's guide | Characters | Solved | Median time | Mean cost | Looks compared with the first |
+| --- | --- | --- | --- | --- | --- |
+| Everything | 18,890 | 23 of 23 | 1.5 min | $0.28 | |
+| Only what the code can't say | 7,488 | 22 of 22 | 2.1 min | $0.27 | Not judged |
+| Four steps that point to the plugin guide | 852 | 24 of 24 | 2.1 min | $0.29 | 6 wins, 12 losses, 4 ties |
+| The same, with the second one's advice moved to the plugin guide | 1,084 | 24 of 24, Opus 12 of 12 | 1.7 min, Opus 3.1 min | $0.31, Opus $0.68 | 7 wins, 7 losses, 7 ties |
+
+- **Kodelet now has the last one.** Agents that were only pointed to the plugin guide all read it, so one guide is enough.
+- **These tasks no longer tell guides apart by what works.** Only looks differed, and by little. That would take harder tasks or a weaker model. One task that no plugin had failed, `reading-time`, is gone.
+- **Asking for "a darker look", without the words "plugin" or "theme", worked in all 8 trials.** Each of them opened the skill.
+- **Five trials aren't counted, because Astra got stuck in a tool call** and was stopped after 8 to 20 minutes. It seems to write one that never ends: a sixth trial had received 28,000 pieces of one when the service closed the connection, and then recovered. The two with the last guide were run again and solved.
+- **Graders were wrong three more times:** they clicked a button before it was enabled, called a full-width button in a small dialog stretched, and missed a button with a longer accessible name.
+
 ## 30 December 2026: runners install the skill
 
 Astra 6.3 at medium effort, with no skill set up beforehand. Two trials each of `failed-calls`, `prompts` and `scratchpad`.
@@ -11,10 +28,9 @@ Astra 6.3 at medium effort, with no skill set up beforehand. Two trials each of 
 | Solved | 5 of 6 | 6 of 6 |
 | Median tool calls | 11 | 9 |
 | Median time | 2.4 min | 1.8 min |
-| Times an agent started Chrome by hand | 22 | 0 |
 
 - **Agents find `source` and `check` without the skill, from `kodelet web-plugin --help`.** All of them ran that first. The skill saves some steps, but six trials can't show that it makes plugins better.
-- **These requests make it easy**, because they say "Kodelet web plugin". Requests that don't, such as "make this page dark", are where the skill should matter more. They aren't tested yet.
+- **These requests make it easy**, because they say "Kodelet web plugin".
 
 ## 30 December 2026: `source`, `check`, shared slots and a rewritten guide
 
@@ -38,4 +54,4 @@ This table leaves the check for a neighboring plugin out of "solved", because th
 - **Telling agents to look isn't enough.** Some still skipped the screenshots until `check` itself said what only they show.
 - **Graders were wrong three times:** a race with a list that was refreshing, a heading with an icon, and screenshots in the wrong theme. Each looked like a plugin's fault.
 - One trial on each side stalled because the model stopped responding. They aren't counted. The new one, `quote`, was run again twice and solved.
-- **On macOS, Chrome with another `HOME` asks for a keychain in a dialog.** Kodelet's own Chrome no longer does. Trial agents that start Chrome by hand still can, so the runner stops those within about a second.
+- **On macOS, Chrome with another `HOME` asks for a keychain in a dialog.** Kodelet's own Chrome no longer does, and trials have an empty keychain for any that an agent starts.

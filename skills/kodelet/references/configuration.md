@@ -33,7 +33,7 @@ serve:
 
 `serve` enables an embedded runner by default; set `serve.embedded_runner: false` or pass `--embedded-runner=false` for external runners only. Workspace execution, discovery, Git and terminals always use runners. Use `serve.runner_workspace` instead of the removed `serve.cwd`; provider requests, history and runner coordination remain daemon-owned.
 
-[Web plugin services](web-plugins.md#add-persistence-only-when-needed) are disabled by default. Set `serve.web_plugin_services.enabled: true` to allow separately approved services. External endpoints and token files belong under `serve.web_plugin_services.http`, keyed by plugin name.
+Web plugin services are disabled by default. Set `serve.web_plugin_services.enabled: true` to allow separately approved services. External endpoints and token files belong under `serve.web_plugin_services.http`, keyed by plugin name.
 
 The OIDC client secret is read from a regular, non-empty, user-only referenced file, not accepted directly as a YAML value or secret-valued CLI flag. On Unix, trusted configuration containing `serve.auth_token` or `serve.runner_auth_token` must likewise be inaccessible to group and other users, such as mode `0600`; configured token values are not echoed at startup. An unreadable or malformed explicitly selected configuration file and an invalid `KODELET_CONFIG_FILE_MODE` fail closed.
 

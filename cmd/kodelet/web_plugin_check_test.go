@@ -39,7 +39,7 @@ func TestWebPluginSourceMatchesTheGuide(t *testing.T) {
 	dir := strings.TrimSpace(out)
 	const ui = "pkg/webui/frontend/src/"
 	for _, path := range []string{
-		"skills/kodelet/references/web-plugins.md",
+		"docs/web-plugins/README.md",
 		"docs/web-plugins/jeeves/index.jsx",
 		"docs/web-plugins/jeeves/avatars/bob.webp",
 		"sdk/typescript/src/web/client.ts",
@@ -96,7 +96,7 @@ func TestWebPluginCheckInChrome(t *testing.T) {
 	t.Setenv("KODELET_SERVER", "http://127.0.0.1:1") // The user's own server stays out of it.
 
 	const manifest = `{"name":"draft-meter","apiVersion":1}`
-	guide, err := os.ReadFile("../../skills/kodelet/references/web-plugins.md")
+	guide, err := os.ReadFile("../../docs/web-plugins/README.md")
 	require.NoError(t, err)
 	_, example, _ := strings.Cut(string(guide), "```js\n")
 	example, _, _ = strings.Cut(example, "```")

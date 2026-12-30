@@ -18,14 +18,11 @@ const { values: options } = parseArgs({
     model: { type: 'string', default: 'gpt-6.3-astra' },
     effort: { type: 'string', default: 'xhigh' },
     minutes: { type: 'string', default: '45' },
-    // A local clone that stands in for GitHub, since the commit under test may not be pushed.
-    mirror: { type: 'string' },
-    out: { type: 'string', default: defaultResults },
   },
 });
 
 const source = resolve(options.binary);
-const results = join(resolve(options.out), options.label);
+const results = join(defaultResults, options.label);
 mkdirSync(results, { recursive: true });
 const chosen = options.tasks.split(',').map((id) => {
   const task = tasks.find((candidate) => candidate.id === id);

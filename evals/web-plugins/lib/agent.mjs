@@ -1,5 +1,5 @@
 // Runs a model on an isolated server, with a copy of the user's sign-in.
-import { execFile, execFileSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import {
   chmodSync,
   copyFileSync,
@@ -7,7 +7,6 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  realpathSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -33,55 +32,22 @@ function copySignIn(name, home) {
   writeFileSync(join(home, '.kodelet', name), JSON.stringify(copy), { mode: 0o600 });
 }
 
-/** The processes that an agent started, found by their parents or, once detached, their folder. */
-function isOurs(pid, processes, { root, server }) {
-  for (let at = pid; at > 1; at = processes.get(at)?.parent ?? 0) if (at === server) return true;
-  try {
-    const fields = execFileSync('lsof', ['-a', '-p', String(pid), '-d', 'cwd', '-Fn'], {
-      encoding: 'utf8',
-    });
-    return fields.split('\n').some((field) => `${field}/`.startsWith(`n${root}/`));
-  } catch {
-    return false; // It has already exited.
-  }
-}
-
 /**
- * Stops any Chrome that an agent starts by hand. With a trial's home folder, it
- * can't find the user's keychain, and macOS shows a dialog about it each time.
+ * Gives the home folder an empty keychain. Without one, macOS shows a dialog when an
+ * agent starts its own Chrome.
  */
-export function stopKeychainDialogs({ root, server }) {
-  if (process.platform !== 'darwin') return undefined;
-  const real = realpathSync(root);
-  const others = new Set();
-  return setInterval(() => {
-    execFile('ps', ['-axo', 'pid=,ppid=,command='], { maxBuffer: 1 << 26 }, (_, output = '') => {
-      const processes = new Map();
-      for (const line of output.split('\n')) {
-        const [, pid, parent, command] = line.match(/^\s*(\d+)\s+(\d+)\s+(.*)$/) ?? [];
-        if (pid) processes.set(Number(pid), { parent: Number(parent), command });
-      }
-      for (const [pid, { command }] of processes) {
-        if (!/Chrom(e|ium)[^/]* --/.test(command) || /--type=|--use-mock-keychain/.test(command))
-          continue;
-        // Never touch a browser that belongs to the user.
-        if (others.has(pid)) continue;
-        if (!isOurs(pid, processes, { root: real, server })) {
-          others.add(pid);
-          continue;
-        }
-        try {
-          process.kill(pid, 'SIGKILL');
-          console.log('stopped a Chrome that an agent started by hand');
-        } catch {
-          // It has already exited.
-        }
-      }
-    });
-  }, 250);
+function addKeychain(home) {
+  if (process.platform !== 'darwin') return;
+  const folder = join(home, 'Library/Keychains');
+  const keychain = join(folder, 'login.keychain-db');
+  mkdirSync(folder, { recursive: true });
+  const env = { ...process.env, HOME: home };
+  execFileSync('security', ['create-keychain', '-p', '', keychain], { env });
+  // Never lock it, since unlocking it needs a dialog too.
+  execFileSync('security', ['set-keychain-settings', keychain], { env });
 }
 
-export async function startAgents({ binary, skill, mirror, model, effort }) {
+export async function startAgents({ binary, skill, model, effort }) {
   // The folder's name must not tell the agent that this is a test.
   const root = mkdtempSync('/tmp/kodelet-');
   chmodSync(root, 0o700);
@@ -96,14 +62,8 @@ export async function startAgents({ binary, skill, mirror, model, effort }) {
     });
   }
   const claude = model.startsWith('claude');
+  addKeychain(home);
   copySignIn(claude ? 'anthropic-credentials.json' : 'codex-credentials.json', home);
-  if (mirror) {
-    const github = 'https://github.com/jingkaihe/kodelet';
-    writeFileSync(
-      join(home, '.gitconfig'),
-      `[url "file://${resolve(mirror)}"]\n\tinsteadOf = ${github}.git\n\tinsteadOf = ${github}\n`
-    );
-  }
   const provider = claude
     ? { provider: 'anthropic', anthropic_api_access: 'subscription' }
     : {
@@ -130,12 +90,10 @@ export async function startAgents({ binary, skill, mirror, model, effort }) {
       serve: { browser_enabled: true },
     },
   });
-  const watch = stopKeychainDialogs({ root, server: daemon.pid });
   return {
     daemon,
     root,
     async stop() {
-      clearInterval(watch);
       await daemon.stop();
       rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     },

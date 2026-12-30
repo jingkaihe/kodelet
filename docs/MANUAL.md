@@ -294,7 +294,7 @@ Use **Choose theme** in the sidebar. The browser remembers your choice, and the 
 
 Use a [web plugin](web-plugins/README.md) to wrap or replace chat controls for **everyone on the daemon**. Its JavaScript can read chats and act as each signed-in user. For a single project, use a [panel](#panels). For tool cards or command buttons, use a [runner extension](extension-design.md#tool-cards-and-composer-buttons).
 
-Create the two-file [draft meter example](../skills/kodelet/references/web-plugins.md#wrap-the-composer-without-a-build-step). `check` tries it on a temporary server, using Chrome, and saves screenshots. Installing it needs an administrator:
+Create the two-file [draft meter example](web-plugins/README.md#start-from-this). `check` tries it on a temporary server, using Chrome, and saves screenshots. Installing it needs an administrator:
 
 ```bash
 kodelet web-plugin check ./draft-meter

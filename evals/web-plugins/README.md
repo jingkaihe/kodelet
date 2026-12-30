@@ -1,6 +1,6 @@
 # Web plugin evals
 
-These measure whether an agent can build a web plugin with only the [Kodelet skill](../../skills/kodelet/SKILL.md) and an installed `kodelet`. Use them before and after changing the [plugin guide](../../skills/kodelet/references/web-plugins.md), `kodelet web-plugin check` or the plugin API.
+These measure whether an agent can build a web plugin with only the [Kodelet skill](../../skills/kodelet/SKILL.md) and an installed `kodelet`. Use them before and after changing the [plugin guide](../../docs/web-plugins/README.md), `kodelet web-plugin check` or the plugin API.
 
 Each trial gives an agent a request like a user's, in an empty folder on an isolated server. The grader then installs what it made on another server and uses it in Chrome: it clicks, types, reloads and switches chats, themes and screen sizes. It judges what is on the page, not how the plugin works. A scripted model answers the plugin's chats.
 
@@ -18,10 +18,9 @@ node evals/web-plugins/judge.mjs old new       # which looks better, without kno
 
 - **A task is solved only if every check passes.** Some checks also pass for a plugin that does nothing.
 - Agents get `skills/kodelet`, whichever `--binary` you pass. Use `--skill ''` to leave only what the binary's runner installs.
-- For the old side, pass another commit's `--binary` and `--skill`, and run both at the same time so that the load is the same. `--mirror` names a clone that stands in for GitHub if that commit isn't pushed.
+- For the old side, pass another commit's `--binary` and `--skill`, and run both at the same time so that the load is the same.
 - `--effort medium` is quick and leaves more room to improve. Check the result again at `xhigh`, which is closer to daily use.
 - Two trials are noisy. Read the transcripts and screenshots in `~/.cache/kodelet/web-plugin-evals/<label>/` before you trust a difference.
-- On macOS, **choose Cancel** if a dialog says that a keychain can't be found. An agent started its own Chrome, which the runner is about to stop.
 - Trials get a copy of the sign-in without its refresh token, so they can't replace yours.
 
 ## Change them

@@ -103,7 +103,6 @@ export async function startDaemon({ binary, root, config, env = {} }) {
   }
 
   return {
-    pid: server.pid,
     url,
     workspace,
     home,
@@ -112,7 +111,7 @@ export async function startDaemon({ binary, root, config, env = {} }) {
     stop,
     request: async (path, options) => (await request(path, options)).json(),
     /** Runs a CLI command against this daemon. */
-    cli: (args, { cwd = workspace, timeout = 120_000, onStart } = {}) =>
+    cli: (args, { cwd = workspace, timeout = 120_000 } = {}) =>
       new Promise((done) => {
         const child = spawn(binary, args, {
           cwd,
@@ -131,7 +130,6 @@ export async function startDaemon({ binary, root, config, env = {} }) {
           timedOut = true;
           process.kill(-child.pid, 'SIGKILL');
         }, timeout);
-        onStart?.(child);
         child.on('close', (code) => {
           clearTimeout(timer);
           done({ code, output, timedOut });

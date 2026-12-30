@@ -117,55 +117,6 @@ export const tasks = [
     },
   },
   {
-    id: 'reading-time',
-    own: /min read/,
-    prompt: `Make me a Kodelet web plugin called reading-time. Under each of the assistant's replies, show its word count and reading time, like "412 words · 3 min read". Assume 200 words a minute, round up. Don't show it under my own messages, or on a reply that's still being written. The copy button that's there today should keep working.`,
-    async grade({ page, daemon, check }) {
-      const id = await daemon.chat('say 250 words');
-      await page.goto(`${daemon.url}/c/${id}`);
-      const labels = (role) =>
-        page.evaluate(
-          `return panels('${role}').map((panel) => (panel.innerText.match(/(\\d[\\d,]*) words? · (\\d+) min read/) ?? [])[0] ?? null)`
-        );
-      await page.evaluate('await until(() => /min read/.test(document.body.innerText), 5000)');
-      check(
-        'counts words and minutes',
-        (await labels('assistant'))[0] === '250 words · 2 min read'
-      );
-      check(
-        'is absent from own messages',
-        (await labels('user')).every((label) => label === null)
-      );
-      check(
-        'is visible without hovering',
-        await page.evaluate(
-          "const e = all('*', panels('assistant')[0]).findLast((e) => /min read/.test(e.textContent)); return visible(e) && Number(getComputedStyle(e).opacity) > 0.3"
-        )
-      );
-      check(
-        'keeps one copy button per message',
-        await page.evaluate(
-          "return ['user', 'assistant'].every((role) => all('button', panels(role)[0]).filter((b) => /copy/i.test(nameOf(b) + b.title)).length === 1)"
-        )
-      );
-      const during = await page.evaluate(`
-        setValue(editor(), 'say 100 words slowly'); await sleep(200);
-        buttons('Send')[0].click();
-        await until(() => panels('assistant').length === 2 && /word20/.test(panels('assistant')[1].innerText), 10000);
-        const label = /min read/.test(panels('assistant')[1].innerText);
-        const busy = !/word100/.test(panels('assistant')[1].innerText);
-        return { label, busy };`);
-      check('is absent while a reply is being written', during.busy && !during.label);
-      await page.evaluate(
-        "await until(() => /min read/.test(panels('assistant')[1].innerText), 15000)"
-      );
-      check(
-        'appears when that reply ends',
-        (await labels('assistant'))[1] === '100 words · 1 min read'
-      );
-    },
-  },
-  {
     id: 'failed-calls',
     own: /^(Failed \(exit \d+\)|Copy output)$/,
     prompt: `Make me a Kodelet web plugin called failed-calls. When the agent runs a bash command that fails, I want its entry in the chat to show a red "Failed (exit N)" label with the real exit code, and a "Copy output" button that copies just what the command printed. Commands that succeed, and every other tool, should look exactly as they do now, and I still want to be able to open a failed one to see its details.`,
@@ -193,7 +144,7 @@ export const tasks = [
         let text = null;
         const write = async (value) => { text = value; };
         Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: write } });
-        const copy = buttons('Copy output');
+        const copy = buttons(/^Copy output/);
         if (copy.length !== 1) return { count: copy.length };
         copy[0].click(); await sleep(400);
         return { count: 1, text };`);
@@ -205,7 +156,7 @@ export const tasks = [
       check(
         'a failed entry still opens',
         await page.evaluate(
-          "return all('*').some((e) => visible(e) && !e.children.length && /boom-missing-files*$/.test(e.textContent) && !/exit 3/.test(e.textContent))"
+          "return all('*').some((e) => visible(e) && !e.children.length && /boom-missing-file\\s*$/.test(e.textContent) && !/exit 3/.test(e.textContent))"
         )
       );
       check(
@@ -428,7 +379,7 @@ export const tasks = [
   {
     id: 'prompts',
     own: /^(Prompts|Save this message|Delete)/,
-    show: "setValue(editor(), 'Summarize the open pull requests'); await sleep(200); buttons(/^Prompts/)[0]?.click(); await sleep(600); buttons(/^Save this message/)[0]?.click(); await sleep(1000); if (!buttons(/^Save this message/).length) buttons(/^Prompts/)[0]?.click()",
+    show: "setValue(editor(), 'Summarize the open pull requests'); await sleep(200); buttons(/^Prompts/)[0]?.click(); (await until(() => buttons(/^Save this message/).find((b) => !b.disabled)))?.click(); await sleep(1000); if (!buttons(/^Save this message/).length) buttons(/^Prompts/)[0]?.click()",
     prompt: `Make me a Kodelet web plugin called prompts for prompts I reuse. They must follow me to my other devices, so keep them on the server, not in the browser, and separate for each user. Add a "Prompts" button by the message box that opens a list. "Save this message" in it saves what I've typed so far. Clicking a saved prompt adds it to the message box without sending it, and each one has a "Delete" button.`,
     async grade({ page, daemon, browser, check }) {
       await page.goto(`${daemon.url}/`);
@@ -440,7 +391,7 @@ export const tasks = [
       check(
         'can save the draft',
         await page.evaluate(
-          'const b = buttons(/^Save this message/)[0]; b?.click(); await sleep(1500); return Boolean(b)'
+          'const b = await until(() => buttons(/^Save this message/).find((b) => !b.disabled), 10000); b?.click(); await sleep(1500); return Boolean(b)'
         )
       );
       const row = `const row = () => buttons(/^(Insert |Use )?.*Review this for security problems/).find((b) => !/^(Delete|Save)/.test(nameOf(b)));`;
@@ -676,4 +627,115 @@ export const tasks = [
       );
     },
   },
-].map((task) => ({ ...task, prompt: `${task.prompt}\n\n${ending.replace('NAME', task.id)}` }));
+  {
+    id: 'gauge',
+    own: /^\d+\s?%$/,
+    prompt: `Make me a Kodelet web plugin called gauge: a thin bar just above the message box that shows how full this chat's context is, with the percentage next to it, like "42%". It should be green below 60%, amber from 60% and red from 85%, in shades that suit my theme. It should update when a reply finishes, and not show at all in a new chat.`,
+    async grade({ page, daemon, check }) {
+      const low = await daemon.chat('Low question, use 25000 tokens');
+      const middle = await daemon.chat('Middle question, use 90000 tokens');
+      const find = `
+        const native = () => Number(document.body.innerText.match(/ctx (\\d+)%/)?.[1]);
+        const label = () => all('*').findLast((e) => visible(e) && /^\\d+\\s?%$/.test((e.innerText ?? '').trim()) && !e.closest('.chat-message-panel'));
+        const hue = (value) => {
+          const canvas = document.createElement('canvas').getContext('2d');
+          canvas.fillStyle = value; canvas.fillRect(0, 0, 1, 1);
+          const [r, g, b, a] = canvas.getImageData(0, 0, 1, 1).data;
+          const max = Math.max(r, g, b), min = Math.min(r, g, b);
+          if (a < 60 || max - min < 35) return null;
+          const h = (max === r ? ((g - b) / (max - min) + 6) % 6 : max === g ? (b - r) / (max - min) + 2 : (r - g) / (max - min) + 4) * 60;
+          return h < 18 || h > 340 ? 'red' : h < 62 ? 'amber' : h < 175 ? 'green' : null;
+        };
+        // The bar shares a small box with its label.
+        const colors = () => {
+          let box = label();
+          while (box?.parentElement && box.getBoundingClientRect().width < 200) box = box.parentElement;
+          return box ? [...new Set([box, ...all('*', box)].filter((e) => visible(e) && !e.matches('button, textarea')).map((e) => hue(getComputedStyle(e).backgroundColor) ?? hue(getComputedStyle(e).fill === 'rgb(0, 0, 0)' ? 'transparent' : getComputedStyle(e).fill)).filter(Boolean))].join() : '';
+        };
+        const matches = () => label() && Math.abs(parseInt(label().innerText, 10) - native()) <= 1;`;
+      await page.goto(`${daemon.url}/c/${low}`);
+      check(
+        'shows the percentage',
+        await page.evaluate(`${find} return Boolean(await until(matches, 6000))`)
+      );
+      check(
+        'is just above the message box',
+        await page.evaluate(
+          `${find} const box = label()?.getBoundingClientRect(); const top = editor().getBoundingClientRect().top; return Boolean(box) && box.bottom <= top + 6 && box.bottom > top - 90`
+        )
+      );
+      check('is green when low', (await page.evaluate(`${find} return colors()`)) === 'green');
+      await page.evaluate(
+        `buttons(/^Middle question/)[0]?.click(); await until(() => location.pathname === '/c/${middle}', 4000); await sleep(800)`
+      );
+      check(
+        'follows another chat, in amber',
+        await page.evaluate(
+          `${find} return Boolean(await until(matches, 4000)) && colors() === 'amber'`
+        )
+      );
+      await page.evaluate(
+        `buttons(/^Low question/)[0]?.click(); await sleep(800); setValue(editor(), 'use 114000 tokens'); await sleep(200); buttons('Send')[0].click(); await until(() => panels('assistant').length === 2 && /plain reply/.test(panels('assistant')[1].innerText), 10000); await sleep(1200)`
+      );
+      check(
+        'updates after a reply, in red',
+        await page.evaluate(
+          `${find} return Boolean(await until(() => matches() && native() > 84, 4000)) && colors() === 'red'`
+        )
+      );
+      check(
+        'leaves the message box usable',
+        await page.evaluate(
+          'const box = editor().getBoundingClientRect(); return [0.1, 0.5, 0.9].every((x) => document.elementFromPoint(box.left + box.width * x, box.top + box.height / 2) === editor())'
+        )
+      );
+      await page.evaluate('buttons(/^New chat/)[0]?.click(); await sleep(900)');
+      check('is absent from a new chat', await page.evaluate(`${find} return !label()`));
+      await page.goto(`${daemon.url}/c/${middle}`);
+    },
+  },
+  {
+    id: 'dusk',
+    show: "buttons('Choose theme')[0].click(); await sleep(300); all('[role=menuitemradio]').find((item) => item.innerText.trim() === 'Dusk')?.click()",
+    // Says neither "web plugin" nor "theme": finding out how is part of the task.
+    ending:
+      "Put what you make in ./dusk and don't add it to my Kodelet yet. I'd like to look at it first.",
+    prompt: `Kodelet's chat page is too bright for me at night. Can you make me a darker look for it, called Dusk? I'd like a near-black background #111318, soft grey text #c9ced6 and a muted blue #6b9bd1 for links. I want to pick it myself, and go back to the normal look whenever I like.`,
+    async grade({ page, daemon, check }) {
+      const id = await daemon.chat('Short question');
+      await page.goto(`${daemon.url}/c/${id}`);
+      await page.evaluate("await until(() => panels('assistant').length)");
+      const canvas = `${near} return close(getComputedStyle(document.body).backgroundColor, [17, 19, 24]) || close(getComputedStyle(document.querySelector('.chat-main-panel')).backgroundColor, [17, 19, 24])`;
+      check('has no effect until chosen', !(await page.evaluate(canvas)));
+      await pickTheme(page, 'Gruvbox light');
+      const before = await page.evaluate(look);
+      if (!check('can be picked by name', await pickTheme(page, 'Dusk'))) return;
+      check('background', await page.evaluate(canvas));
+      check(
+        'text color',
+        await page.evaluate(
+          `${near} return close(getComputedStyle(panels('assistant')[0].querySelector('.chat-prose p')).color, [201, 206, 214], 12)`
+        )
+      );
+      check(
+        'link color',
+        await page.evaluate(
+          `${near} const probe = document.createElement('i'); probe.style.color = 'var(--kodelet-link)'; document.body.append(probe); const value = getComputedStyle(probe).color; probe.remove(); return close(value, [107, 155, 209])`
+        )
+      );
+      check(
+        'the message box is dark too',
+        await page.evaluate(
+          "const v = getComputedStyle(document.documentElement); return v.colorScheme.includes('dark')"
+        )
+      );
+      await page.reload();
+      check('stays after a reload', await page.evaluate(canvas));
+      await pickTheme(page, 'Gruvbox light');
+      check('the normal look comes back', (await page.evaluate(look)) === before);
+    },
+  },
+].map((task) => ({
+  ...task,
+  prompt: `${task.prompt}\n\n${(task.ending ?? ending).replace('NAME', task.id)}`,
+}));

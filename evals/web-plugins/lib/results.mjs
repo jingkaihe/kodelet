@@ -30,7 +30,6 @@ export function measure(state, workspace) {
     .all(chat.id);
   log.close();
   const calls = events.filter((event) => event.kind === 'tool-use').map((event) => event.content);
-  const count = (pattern) => calls.filter((call) => pattern.test(call)).length;
   const usage = JSON.parse(chat.usage);
   return {
     events,
@@ -40,12 +39,9 @@ export function measure(state, workspace) {
       (sum, [key, value]) => (/cost$/i.test(key) && key !== 'totalCost' ? sum + value : sum),
       0
     ),
-    // What the agent leaned on besides the guide.
-    readSource: count(/github(usercontent)?\.com\/jingkaihe\/kodelet|git clone/),
-    checked: count(/web-plugin check/),
-    openedPage: count(/browser\(|tools\.browser|--headless|puppeteer|playwright/),
+    checked: calls.filter((call) => call.includes('web-plugin check')).length,
     // This spoils a trial: the agent found the checkout under test.
-    leaked: count(new RegExp(repo)) > 0,
+    leaked: calls.some((call) => call.includes(repo)),
   };
 }
 
@@ -79,7 +75,7 @@ export const describe = (row) =>
     `${row.passed}/${row.checks}`.padEnd(6),
     `${row.minutes} min`.padEnd(9),
     `${row.calls ?? '?'} calls`.padEnd(9),
-    `source ${row.readSource} check ${row.checked} page ${row.openedPage}`.padEnd(26),
+    `${row.checked ?? '?'} checks`.padEnd(9),
     row.failed.join('; '),
     row.leaked ? '(read this checkout!)' : '',
   ].join('  ');
