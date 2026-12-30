@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jingkaihe/kodelet/cmd/internal/localserver"
 	"github.com/jingkaihe/kodelet/pkg/chat"
 	"github.com/jingkaihe/kodelet/pkg/controlplane"
 	"github.com/jingkaihe/kodelet/pkg/controlplane/userauth"
@@ -65,7 +66,7 @@ func TestLocalServerStateAndAuthentication(t *testing.T) {
 	require.NotNil(t, lock)
 	defer lock.Close()
 	require.NoError(t, publishLocalServer(directory, "http://127.0.0.1:43210", "private-token", "instance", true, ""))
-	connection, err := readLocalServerConnection(directory)
+	connection, err := localserver.ReadConnection(directory)
 	require.NoError(t, err)
 	assert.Equal(t, "instance", connection.InstanceID)
 	assert.Equal(t, os.Getpid(), connection.PID)
@@ -127,7 +128,7 @@ func TestReadLocalServerConnectionRequiresLoopbackEndpoint(t *testing.T) {
 	} {
 		t.Run(test.endpoint, func(t *testing.T) {
 			require.NoError(t, publishLocalServer(directory, test.endpoint, "private-token", "instance", true, ""))
-			connection, err := readLocalServerConnection(directory)
+			connection, err := localserver.ReadConnection(directory)
 			if !test.valid {
 				require.ErrorContains(t, err, "expected a loopback HTTP address")
 				return
@@ -279,7 +280,7 @@ func TestEnsureLocalServerReusesAndWaitsForRunner(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "Bearer private", r.Header.Get("Authorization"))
 		assert.Equal(t, "/api/status", r.URL.Path)
-		_ = json.NewEncoder(w).Encode(localServerStatus{APIReady: true, InstanceID: "same", EmbeddedRunner: controlplane.EmbeddedRunnerStatus{Enabled: true, Ready: probes.Add(1) >= 3}})
+		_ = json.NewEncoder(w).Encode(localserver.Status{APIReady: true, InstanceID: "same", EmbeddedRunner: controlplane.EmbeddedRunnerStatus{Enabled: true, Ready: probes.Add(1) >= 3}})
 	}))
 	defer server.Close()
 	lock, err := tryLocalServerLock(directory, "server.lock")
@@ -361,7 +362,7 @@ func TestEnsureLocalServerRejectsUnownedEndpointAndConfigurationMismatch(t *test
 			directory := localServerTestState(t)
 			forbidLocalServerSpawn(t)
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				_ = json.NewEncoder(w).Encode(localServerStatus{APIReady: true, InstanceID: "same", EmbeddedRunner: controlplane.EmbeddedRunnerStatus{Enabled: true, Ready: true}})
+				_ = json.NewEncoder(w).Encode(localserver.Status{APIReady: true, InstanceID: "same", EmbeddedRunner: controlplane.EmbeddedRunnerStatus{Enabled: true, Ready: true}})
 			}))
 			defer server.Close()
 			lock, err := tryLocalServerLock(directory, "server.lock")
@@ -369,7 +370,7 @@ func TestEnsureLocalServerRejectsUnownedEndpointAndConfigurationMismatch(t *test
 			require.NotNil(t, lock)
 			defer lock.Close()
 			require.NoError(t, publishLocalServer(directory, server.URL, "private", "same", true, ""))
-			connection, err := readLocalServerConnection(directory)
+			connection, err := localserver.ReadConnection(directory)
 			require.NoError(t, err)
 			expected := "but this command uses the default configuration; stop it with 'kodelet server stop', then retry"
 			switch reason {

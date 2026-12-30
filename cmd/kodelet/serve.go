@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/go-viper/mapstructure/v2"
+	"github.com/jingkaihe/kodelet/cmd/internal/localserver"
 	"github.com/jingkaihe/kodelet/pkg/binaries"
 	"github.com/jingkaihe/kodelet/pkg/browser"
 	"github.com/jingkaihe/kodelet/pkg/controlplane"
@@ -860,7 +861,7 @@ func runServeCommand(ctx context.Context, config *ServeConfig) error {
 		default:
 			// Non-loopback binds publish no local state to discover.
 			presenter.Info(fmt.Sprintf("Authentication token: %s", serverConfig.AuthToken))
-			presenter.Info(fmt.Sprintf("Open this URL: %s", serveURLWithToken(baseURL, serverConfig.AuthToken)))
+			presenter.Info(fmt.Sprintf("Open this URL: %s", localserver.URLWithToken(baseURL, serverConfig.AuthToken)))
 		}
 	case controlplane.WebAuthModeOIDC:
 		presenter.Info("Web UI authentication mode: OIDC")
@@ -948,16 +949,4 @@ func serveBaseURL(host string, port int) string {
 	}
 
 	return fmt.Sprintf("http://%s:%d", displayHost, port)
-}
-
-func serveURLWithToken(baseURL string, authToken string) string {
-	parsedURL, err := url.Parse(baseURL)
-	if err != nil {
-		return baseURL
-	}
-
-	query := parsedURL.Query()
-	query.Set("token", authToken)
-	parsedURL.RawQuery = query.Encode()
-	return parsedURL.String()
 }

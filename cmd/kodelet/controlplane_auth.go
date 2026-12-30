@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jingkaihe/kodelet/cmd/internal/localserver"
 	"github.com/jingkaihe/kodelet/pkg/controlplane/userauth"
 	"github.com/jingkaihe/kodelet/pkg/osutil"
 	"github.com/jingkaihe/kodelet/pkg/runner/controlplaneurl"
@@ -311,9 +312,9 @@ func resolveControlPlaneAuthToken(cmd *cobra.Command, server string) (token stri
 			if pathErr != nil {
 				return "", "local-server", pathErr
 			}
-			connection, readErr := readLocalServerConnection(directory)
+			connection, readErr := localserver.ReadConnection(directory)
 			if readErr == nil && connection.URL == server {
-				token, tokenErr := readLocalServerToken(directory, connection)
+				token, tokenErr := connection.ReadToken(directory)
 				return token, "local-server", tokenErr
 			}
 		}

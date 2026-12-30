@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jingkaihe/kodelet/cmd/internal/localserver"
 	"github.com/jingkaihe/kodelet/pkg/controlplane"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -306,7 +307,7 @@ func TestServeBaseURL(t *testing.T) {
 }
 
 func TestServeURLWithToken(t *testing.T) {
-	assert.Equal(t, "http://localhost:8080?token=abc123", serveURLWithToken("http://localhost:8080", "abc123"))
+	assert.Equal(t, "http://localhost:8080?token=abc123", localserver.URLWithToken("http://localhost:8080", "abc123"))
 }
 
 func TestResolveServeAuthModes(t *testing.T) {

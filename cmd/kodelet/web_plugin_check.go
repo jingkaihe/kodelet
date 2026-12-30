@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jingkaihe/kodelet/cmd/internal/localserver"
 	"github.com/jingkaihe/kodelet/pkg/browser"
 	"github.com/jingkaihe/kodelet/pkg/webplugins"
 	"github.com/jingkaihe/kodelet/pkg/webplugins/trial"
@@ -105,7 +106,7 @@ func runWebPluginCheck(cmd *cobra.Command, args []string) error {
 	if options.Chat, err = server.addSamples(ctx, plugin); err != nil {
 		return err
 	}
-	options.URL, options.SignInURL = server.connection.URL, serveURLWithToken(server.connection.URL, server.token)
+	options.URL, options.SignInURL = server.connection.URL, localserver.URLWithToken(server.connection.URL, server.token)
 	options.Browser = browser.NewManager(ctx, browser.Config{Executable: chrome})
 	defer options.Browser.Close()
 	options.Bundle = plugin.Bundle

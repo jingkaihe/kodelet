@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jingkaihe/kodelet/cmd/internal/localserver"
 	"github.com/jingkaihe/kodelet/pkg/binaries"
 	"github.com/jingkaihe/kodelet/pkg/chat"
 	"github.com/jingkaihe/kodelet/pkg/osutil"
@@ -33,7 +34,7 @@ type trialServer struct {
 	model      *http.Server
 	process    *exec.Cmd
 	exited     chan struct{}
-	connection localServerConnection
+	connection localserver.Connection
 	token      string
 }
 
@@ -143,13 +144,13 @@ func (s *trialServer) start(ctx context.Context, manifest webplugins.Manifest) e
 			return errors.Errorf("it stopped: %s", output[max(0, len(output)-1000):])
 		case <-ticker.C:
 		}
-		if s.connection, err = readLocalServerConnection(directory); err != nil {
+		if s.connection, err = localserver.ReadConnection(directory); err != nil {
 			continue
 		}
-		if s.token, err = readLocalServerToken(directory, s.connection); err != nil {
+		if s.token, err = s.connection.ReadToken(directory); err != nil {
 			continue
 		}
-		if status, err := probeLocalServer(ctx, s.connection, s.token); err == nil && status.APIReady && status.EmbeddedRunner.Ready {
+		if status, err := s.connection.Probe(ctx, s.token); err == nil && status.APIReady && status.EmbeddedRunner.Ready {
 			return nil
 		}
 	}

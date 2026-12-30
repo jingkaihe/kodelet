@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/creack/pty"
+	"github.com/jingkaihe/kodelet/cmd/internal/localserver"
 	"github.com/jingkaihe/kodelet/pkg/binaries"
 	"github.com/jingkaihe/kodelet/pkg/chat"
 	"github.com/jingkaihe/kodelet/pkg/controlplane"
@@ -119,11 +120,11 @@ serve:
 		assert.Equal(t, "tool-free answer\n", outputs[index].String())
 	}
 	assert.Equal(t, 1, strings.Count(diagnostics[0].String()+diagnostics[1].String(), "Starting local Kodelet server"))
-	connection, err := readLocalServerConnection(directory)
+	connection, err := localserver.ReadConnection(directory)
 	require.NoError(t, err)
 	token, err := os.ReadFile(filepath.Join(directory, "client-token"))
 	require.NoError(t, err)
-	status, err := probeLocalServer(ctx, connection, string(token))
+	status, err := connection.Probe(ctx, string(token))
 	require.NoError(t, err)
 	assert.True(t, status.EmbeddedRunner.Ready, "daemon survives the launching clients")
 	session, err := unix.Getsid(connection.PID)
@@ -163,14 +164,14 @@ serve:
 	}, 5*time.Second, 20*time.Millisecond)
 	output, err = cli(workspaces[1], "run", "--no-tools", "--result-only", "after crash").CombinedOutput()
 	require.NoError(t, err, "%s", output)
-	replacement, err := readLocalServerConnection(directory)
+	replacement, err := localserver.ReadConnection(directory)
 	require.NoError(t, err)
 	assert.NotEqual(t, connection.InstanceID, replacement.InstanceID)
 	output, err = cli(workspaces[0], "run", "--no-tools", "--result-only", "--follow", "--cwd="+workspaces[0], "resume after crash").CombinedOutput()
 	require.NoError(t, err, "%s", output)
 	output, err = cli(home, "server", "restart").CombinedOutput()
 	require.NoError(t, err, "%s", output)
-	restarted, err := readLocalServerConnection(directory)
+	restarted, err := localserver.ReadConnection(directory)
 	require.NoError(t, err)
 	assert.NotEqual(t, replacement.InstanceID, restarted.InstanceID)
 
@@ -357,7 +358,7 @@ serve:
 			}
 			require.NoError(t, reservation.Close())
 			assert.Contains(t, runCLI("server", "start"), "Local server ready")
-			connection, err := readLocalServerConnection(directory)
+			connection, err := localserver.ReadConnection(directory)
 			require.NoError(t, err)
 			assert.True(t, connection.Managed)
 			assert.NotEqual(t, os.Getpid(), connection.PID)
@@ -388,7 +389,7 @@ serve:
 				data, err := os.ReadFile(filepath.Join(directory, "connection.json"))
 				require.NoError(t, err)
 				assert.NotContains(t, string(data), string(token))
-				status, err := probeLocalServer(ctx, connection, string(token))
+				status, err := connection.Probe(ctx, string(token))
 				require.NoError(t, err)
 				assert.True(t, status.EmbeddedRunner.Enabled)
 				assert.True(t, status.EmbeddedRunner.Ready)
@@ -401,7 +402,7 @@ serve:
 					require.NoError(t, response.Body.Close())
 				}
 				assert.NotContains(t, runCLI("server", "start"), string(token))
-				reused, err := readLocalServerConnection(directory)
+				reused, err := localserver.ReadConnection(directory)
 				require.NoError(t, err)
 				assert.Equal(t, connection.InstanceID, reused.InstanceID)
 				assert.NotContains(t, output, string(token))
@@ -411,14 +412,14 @@ serve:
 				assert.Contains(t, logs, "Open this URL: "+webURL)
 				assert.Contains(t, logs, "Approve runner enrollments at: "+webURL+"/runner/enroll")
 				runCLI("server", "restart")
-				restarted, err := readLocalServerConnection(directory)
+				restarted, err := localserver.ReadConnection(directory)
 				require.NoError(t, err)
 				assert.NotEqual(t, connection.InstanceID, restarted.InstanceID)
 				assert.Equal(t, connection.URL, restarted.URL)
 				replacementToken, err := os.ReadFile(filepath.Join(directory, "client-token"))
 				require.NoError(t, err)
 				assert.NotEqual(t, string(token), string(replacementToken))
-				_, err = probeLocalServer(ctx, restarted, string(token))
+				_, err = restarted.Probe(ctx, string(token))
 				assert.ErrorContains(t, err, "HTTP 401")
 			}
 			runCLI("server", "stop")
@@ -453,7 +454,7 @@ serve:
 						return false
 					}
 					defer response.Body.Close()
-					var status localServerStatus
+					var status localserver.Status
 					if response.StatusCode != http.StatusOK || json.NewDecoder(response.Body).Decode(&status) != nil {
 						return false
 					}
@@ -461,7 +462,7 @@ serve:
 				}, 10*time.Second, 20*time.Millisecond, "foreground server must accept unauthenticated requests on the inherited port")
 				assert.Equal(t, discoveries, discoveryCalls.Load(), "--skip-auth must not initialize OIDC")
 				// Clients use it without a credential, so none is published.
-				published, err := readLocalServerConnection(directory)
+				published, err := localserver.ReadConnection(directory)
 				require.NoError(t, err)
 				assert.True(t, published.AuthDisabled)
 				assert.False(t, published.Managed)

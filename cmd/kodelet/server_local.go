@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net/http"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jingkaihe/kodelet/cmd/internal/localserver"
 	"github.com/jingkaihe/kodelet/pkg/controlplane"
 	"github.com/jingkaihe/kodelet/pkg/osutil"
 	"github.com/jingkaihe/kodelet/pkg/runner/controlplaneurl"
@@ -25,28 +24,6 @@ import (
 )
 
 const localServerTimeout = 30 * time.Second
-
-type localServerConnection struct {
-	SchemaVersion int    `json:"schemaVersion"`
-	URL           string `json:"url"`
-	WebURL        string `json:"webUrl,omitempty"` // Browser sign-in URL; never append the local API credential.
-	PID           int    `json:"pid"`
-	InstanceID    string `json:"instanceId"`
-	Version       string `json:"version"`
-	ConfigFile    string `json:"configFile,omitempty"`
-	ConfigMode    string `json:"configMode"`
-	Managed       bool   `json:"managed"`
-	// AuthDisabled servers publish no client-token; clients send no credential.
-	AuthDisabled bool `json:"authDisabled,omitempty"`
-}
-
-type localServerStatus struct {
-	APIReady       bool                              `json:"apiReady"`
-	InstanceID     string                            `json:"instanceId"`
-	Version        string                            `json:"version"`
-	ActiveRuns     int                               `json:"activeRuns"`
-	EmbeddedRunner controlplane.EmbeddedRunnerStatus `json:"embeddedRunner"`
-}
 
 func kodeletBasePath() (string, error) {
 	base := os.Getenv("KODELET_BASE_PATH")
@@ -117,25 +94,6 @@ func waitLocalServerPoll(ctx context.Context) error {
 	}
 }
 
-func readLocalServerConnection(directory string) (localServerConnection, error) {
-	var connection localServerConnection
-	data, err := os.ReadFile(filepath.Join(directory, "connection.json"))
-	if err != nil {
-		return connection, err
-	}
-	if err := json.Unmarshal(data, &connection); err != nil {
-		return connection, errors.Wrap(err, "invalid local server connection state")
-	}
-	parsed, err := url.Parse(connection.URL)
-	if err != nil || parsed.Scheme != "http" || !controlplaneurl.IsLoopbackHostname(parsed.Hostname()) || parsed.Port() == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" || parsed.Path != "" {
-		return connection, errors.New("invalid local server endpoint; expected a loopback HTTP address")
-	}
-	if connection.SchemaVersion != 1 || connection.InstanceID == "" {
-		return connection, errors.New("unsupported local server connection state")
-	}
-	return connection, nil
-}
-
 func writeLocalServerFile(directory, name string, data []byte) error {
 	file, err := os.CreateTemp(directory, ".server-*")
 	if err != nil {
@@ -160,7 +118,7 @@ func publishLocalServer(directory, endpoint, token, instanceID string, managed b
 	if err != nil {
 		return err
 	}
-	connection := localServerConnection{
+	connection := localserver.Connection{
 		SchemaVersion: 1, URL: endpoint, WebURL: webURL, PID: os.Getpid(), InstanceID: instanceID,
 		Version: version.Version, ConfigFile: configFile, ConfigMode: configMode, Managed: managed,
 		AuthDisabled: token == "",
@@ -177,71 +135,16 @@ func publishLocalServer(directory, endpoint, token, instanceID string, managed b
 	return writeLocalServerFile(directory, "connection.json", append(data, '\n'))
 }
 
-// readLocalServerToken returns no token for a server with authentication disabled.
-func readLocalServerToken(directory string, connection localServerConnection) (string, error) {
-	if connection.AuthDisabled {
-		return "", nil
-	}
-	token, err := os.ReadFile(filepath.Join(directory, "client-token"))
-	return strings.TrimSpace(string(token)), err
-}
-
-func localServerRequest(ctx context.Context, connection localServerConnection, token, method, path string, body io.Reader) (*http.Response, error) {
-	request, err := http.NewRequestWithContext(ctx, method, connection.URL+path, body)
-	if err != nil {
-		return nil, err
-	}
-	if token != "" {
-		request.Header.Set("Authorization", "Bearer "+token)
-	}
-	request.Header.Set("Content-Type", "application/json")
-	client := &http.Client{
-		Timeout:       2 * time.Second,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		// Local discovery must not send its credential through an HTTP proxy.
-		Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true},
-	}
-	return client.Do(request)
-}
-
-func probeLocalServer(ctx context.Context, connection localServerConnection, token string) (localServerStatus, error) {
-	var status localServerStatus
-	response, err := localServerRequest(ctx, connection, token, http.MethodGet, "/api/status", nil)
-	if err != nil {
-		return status, errors.Wrap(err, "could not contact the local server")
-	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		return status, errors.Errorf("local server status returned HTTP %d; check authentication and %s", response.StatusCode, localServerLogs(connection))
-	}
-	if err := json.NewDecoder(io.LimitReader(response.Body, 64*1024)).Decode(&status); err != nil {
-		return status, errors.Wrap(err, "invalid local server status response")
-	}
-	if status.InstanceID != connection.InstanceID {
-		return status, errors.New("local server instance does not match connection state; refusing to use a different server")
-	}
-	return status, nil
-}
-
-// localServerLogs says where a server's logs are: a foreground 'kodelet serve'
-// prints them instead of writing server.log.
-func localServerLogs(connection localServerConnection) string {
-	if connection.Managed {
-		return "'kodelet server logs'"
-	}
-	return fmt.Sprintf("the output of 'kodelet serve' (PID %d)", connection.PID)
-}
-
 // localServerStopAdvice and localServerRestartAdvice name what works for this
 // server: 'kodelet server' commands do not stop a foreground 'kodelet serve'.
-func localServerStopAdvice(connection localServerConnection) string {
+func localServerStopAdvice(connection localserver.Connection) string {
 	if connection.Managed {
 		return "stop it with 'kodelet server stop'"
 	}
 	return fmt.Sprintf("stop 'kodelet serve' (PID %d) with Ctrl+C or its supervisor", connection.PID)
 }
 
-func localServerRestartAdvice(connection localServerConnection) string {
+func localServerRestartAdvice(connection localserver.Connection) string {
 	if connection.Managed {
 		return "run 'kodelet server restart'"
 	}
@@ -359,24 +262,24 @@ func localServerStartupError(path string, offset int64) string {
 	return ""
 }
 
-func ensureLocalServer(ctx context.Context, output io.Writer) (localServerConnection, error) {
+func ensureLocalServer(ctx context.Context, output io.Writer) (localserver.Connection, error) {
 	ctx, cancel := context.WithTimeout(ctx, localServerTimeout)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
-		return localServerConnection{}, err
+		return localserver.Connection{}, err
 	}
 	directory, err := localServerDirectory()
 	if err != nil {
-		return localServerConnection{}, err
+		return localserver.Connection{}, err
 	}
 	startup, err := waitLocalServerLock(ctx, directory)
 	if err != nil {
-		return localServerConnection{}, err
+		return localserver.Connection{}, err
 	}
 	defer startup.Close()
 	lock, err := tryLocalServerLock(directory, "server.lock")
 	if err != nil {
-		return localServerConnection{}, err
+		return localserver.Connection{}, err
 	}
 	var childDone <-chan error
 	var service localServerService
@@ -385,14 +288,14 @@ func ensureLocalServer(ctx context.Context, output io.Writer) (localServerConnec
 	if lock != nil {
 		// No owning daemon. Leave stale credentials alone until the old endpoint
 		// is confirmed absent; a reachable but unhealthy server is not missing.
-		connection, readErr := readLocalServerConnection(directory)
+		connection, readErr := localserver.ReadConnection(directory)
 		if readErr == nil {
-			token, tokenErr := readLocalServerToken(directory, connection)
+			token, tokenErr := connection.ReadToken(directory)
 			if tokenErr != nil {
 				_ = lock.Close()
 				return connection, tokenErr
 			}
-			_, probeErr := probeLocalServer(ctx, connection, token)
+			_, probeErr := connection.Probe(ctx, token)
 			if !errors.Is(probeErr, syscall.ECONNREFUSED) {
 				_ = lock.Close()
 				return connection, errors.New("local server state has no process lock but its endpoint is not confirmed stopped; refusing to start a competing server")
@@ -431,18 +334,18 @@ func ensureLocalServer(ctx context.Context, output io.Writer) (localServerConnec
 		select {
 		case childErr := <-childDone:
 			if failure := localServerStartupError(log, logOffset); failure != "" {
-				return localServerConnection{}, errors.Errorf("local server exited during startup: %s; see %s", failure, log)
+				return localserver.Connection{}, errors.Errorf("local server exited during startup: %s; see %s", failure, log)
 			}
-			return localServerConnection{}, errors.Errorf("local server exited during startup (%v); check %s", childErr, log)
+			return localserver.Connection{}, errors.Errorf("local server exited during startup (%v); check %s", childErr, log)
 		default:
 		}
 		// The service manager retries a failed server; report its first error.
 		if service != nil {
 			if failure := localServerStartupError(log, logOffset); failure != "" {
-				return localServerConnection{}, errors.Errorf("the %s failed to start: %s; see %s", service.Describe(), failure, log)
+				return localserver.Connection{}, errors.Errorf("the %s failed to start: %s; see %s", service.Describe(), failure, log)
 			}
 		}
-		connection, readErr := readLocalServerConnection(directory)
+		connection, readErr := localserver.ReadConnection(directory)
 		if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
 			return connection, readErr
 		}
@@ -457,17 +360,17 @@ func ensureLocalServer(ctx context.Context, output io.Writer) (localServerConnec
 			if connection.Version != version.Version {
 				return connection, errors.Errorf("the local server runs Kodelet %s, but this command is %s; %s", connection.Version, version.Version, localServerRestartAdvice(connection))
 			}
-			token, err := readLocalServerToken(directory, connection)
+			token, err := connection.ReadToken(directory)
 			if err != nil {
 				return connection, err
 			}
-			status, err := probeLocalServer(ctx, connection, token)
+			status, err := connection.Probe(ctx, token)
 			if err != nil && !errors.Is(err, syscall.ECONNREFUSED) {
 				return connection, err
 			}
 			if err == nil {
 				if status.EmbeddedRunner.Error != "" {
-					return connection, errors.Errorf("local server's embedded runner is unavailable: %s; check %s", status.EmbeddedRunner.Error, localServerLogs(connection))
+					return connection, errors.Errorf("local server's embedded runner is unavailable: %s; check %s", status.EmbeddedRunner.Error, connection.Logs())
 				}
 				if status.APIReady && (!status.EmbeddedRunner.Enabled || status.EmbeddedRunner.Ready) {
 					return connection, nil
@@ -475,7 +378,7 @@ func ensureLocalServer(ctx context.Context, output io.Writer) (localServerConnec
 			}
 		}
 		if err := waitLocalServerPoll(ctx); err != nil {
-			return localServerConnection{}, errors.Wrapf(err, "local server did not become ready; check %s (an existing server may require an explicit --server)", filepath.Join(directory, "server.log"))
+			return localserver.Connection{}, errors.Wrapf(err, "local server did not become ready; check %s (an existing server may require an explicit --server)", filepath.Join(directory, "server.log"))
 		}
 	}
 }

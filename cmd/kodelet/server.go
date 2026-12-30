@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jingkaihe/kodelet/cmd/internal/localserver"
 	"github.com/jingkaihe/kodelet/pkg/osutil"
 	"github.com/pkg/errors"
 	"github.com/spf13/cobra"
@@ -76,7 +77,7 @@ func localServerStatusCommand(cmd *cobra.Command, _ []string) error {
 	if service := installedLocalServerService(); service != nil {
 		fmt.Fprintf(cmd.OutOrStdout(), "Service: %s (%s)\n", service.Describe(), service.DefinitionPath())
 	}
-	connection, err := readLocalServerConnection(directory)
+	connection, err := localserver.ReadConnection(directory)
 	if errors.Is(err, os.ErrNotExist) {
 		fmt.Fprintln(cmd.OutOrStdout(), "No local server connection is available. Run 'kodelet chat' or 'kodelet server start'.")
 		return nil
@@ -84,11 +85,11 @@ func localServerStatusCommand(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	token, err := readLocalServerToken(directory, connection)
+	token, err := connection.ReadToken(directory)
 	if err != nil {
 		return err
 	}
-	status, err := probeLocalServer(cmd.Context(), connection, token)
+	status, err := connection.Probe(cmd.Context(), token)
 	if err != nil {
 		return err
 	}
@@ -115,7 +116,7 @@ func localServerLogsCommand(cmd *cobra.Command, _ []string) error {
 	}
 	path := filepath.Join(directory, "server.log")
 	// Any server.log here is from an earlier background server.
-	if connection, err := readLocalServerConnection(directory); err == nil && !connection.Managed && syscall.Kill(connection.PID, 0) == nil {
+	if connection, err := localserver.ReadConnection(directory); err == nil && !connection.Managed && syscall.Kill(connection.PID, 0) == nil {
 		return errors.Errorf("the local server runs in the foreground ('kodelet serve', PID %d) and prints its logs there instead of saving them to %s", connection.PID, path)
 	}
 	file, err := os.Open(path)
@@ -147,14 +148,14 @@ const localServerBrowserGrace = 3 * time.Second
 
 // discoverLocalServer reuses any reachable server, including one without an
 // embedded runner, and otherwise falls back to managed startup.
-func discoverLocalServer(ctx context.Context, output io.Writer) (localServerConnection, string, error) {
+func discoverLocalServer(ctx context.Context, output io.Writer) (localserver.Connection, string, error) {
 	directory, err := localServerDirectory()
 	if err != nil {
-		return localServerConnection{}, "", err
+		return localserver.Connection{}, "", err
 	}
-	if connection, err := readLocalServerConnection(directory); err == nil {
-		if token, err := readLocalServerToken(directory, connection); err == nil {
-			status, probeErr := probeLocalServer(ctx, connection, token)
+	if connection, err := localserver.ReadConnection(directory); err == nil {
+		if token, err := connection.ReadToken(directory); err == nil {
+			status, probeErr := connection.Probe(ctx, token)
 			if probeErr == nil && status.APIReady {
 				return connection, token, nil
 			}
@@ -162,9 +163,9 @@ func discoverLocalServer(ctx context.Context, output io.Writer) (localServerConn
 	}
 	connection, err := ensureLocalServer(ctx, output)
 	if err != nil {
-		return localServerConnection{}, "", err
+		return localserver.Connection{}, "", err
 	}
-	token, err := readLocalServerToken(directory, connection)
+	token, err := connection.ReadToken(directory)
 	if err != nil {
 		return connection, "", errors.Wrap(err, "failed to read the local server access token")
 	}
@@ -184,7 +185,7 @@ func localServerURLCommand(cmd *cobra.Command, _ []string) error {
 	}
 	target := displayURL
 	if connection.WebURL == "" && !noToken && token != "" {
-		target = serveURLWithToken(connection.URL, token)
+		target = localserver.URLWithToken(connection.URL, token)
 	}
 	if !open {
 		fmt.Fprintln(cmd.OutOrStdout(), target)
@@ -280,25 +281,25 @@ func stopLocalServer(ctx context.Context, output io.Writer, force bool) error {
 		fmt.Fprintln(output, "Local server is not running.")
 		return nil
 	}
-	connection, err := readLocalServerConnection(directory)
+	connection, err := localserver.ReadConnection(directory)
 	if err != nil {
 		return errors.Wrap(err, "server connection is unavailable; stop the foreground server with its process supervisor or Ctrl+C")
 	}
 	if !connection.Managed {
 		return errors.Errorf("'kodelet server' commands do not stop a server started with 'kodelet serve'; %s", localServerStopAdvice(connection))
 	}
-	token, err := readLocalServerToken(directory, connection)
+	token, err := connection.ReadToken(directory)
 	if err != nil {
 		return err
 	}
-	if _, err := probeLocalServer(ctx, connection, token); err != nil {
+	if _, err := connection.Probe(ctx, token); err != nil {
 		return err
 	}
 	body, err := json.Marshal(map[string]any{"instanceId": connection.InstanceID, "force": force})
 	if err != nil {
 		return err
 	}
-	response, err := localServerRequest(ctx, connection, token, http.MethodPost, "/api/server/stop", bytes.NewReader(body))
+	response, err := connection.Request(ctx, token, http.MethodPost, "/api/server/stop", bytes.NewReader(body))
 	if err != nil {
 		return err
 	}

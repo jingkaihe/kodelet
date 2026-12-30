@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jingkaihe/kodelet/cmd/internal/localserver"
 	"github.com/jingkaihe/kodelet/pkg/binaries"
 	"github.com/jingkaihe/kodelet/pkg/llm"
 	"github.com/jingkaihe/kodelet/pkg/logger"
@@ -61,7 +62,7 @@ func serverFlagOrConfig(cmd *cobra.Command) (string, bool) {
 		return configured, true
 	}
 	if directory, err := localServerDirectory(); err == nil {
-		if connection, err := readLocalServerConnection(directory); err == nil {
+		if connection, err := localserver.ReadConnection(directory); err == nil {
 			return connection.URL, false
 		}
 	}

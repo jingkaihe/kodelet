@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/jingkaihe/kodelet/cmd/internal/localserver"
 	"github.com/jingkaihe/kodelet/pkg/controlplane"
 	"github.com/pkg/errors"
 	"github.com/spf13/cobra"
@@ -42,7 +43,7 @@ func publishTestLocalServer(t *testing.T, directory string, runner controlplane.
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, authorization, r.Header.Get("Authorization"))
-		_ = json.NewEncoder(w).Encode(localServerStatus{
+		_ = json.NewEncoder(w).Encode(localserver.Status{
 			APIReady:       true,
 			InstanceID:     "same",
 			EmbeddedRunner: runner,

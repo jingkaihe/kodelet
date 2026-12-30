@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jingkaihe/kodelet/cmd/internal/localserver"
 	chatpkg "github.com/jingkaihe/kodelet/pkg/chat"
 	"github.com/jingkaihe/kodelet/pkg/controlplane"
 	"github.com/jingkaihe/kodelet/pkg/controlplane/userauth"
@@ -404,7 +405,7 @@ func TestPrepareDaemonChatUsesConnectedServerURL(t *testing.T) {
 				switch r.URL.Path {
 				case test.prefix + "/api/status":
 					statusCalls.Add(1)
-					require.NoError(t, json.NewEncoder(w).Encode(localServerStatus{
+					require.NoError(t, json.NewEncoder(w).Encode(localserver.Status{
 						APIReady:   true,
 						InstanceID: "chat",
 						EmbeddedRunner: controlplane.EmbeddedRunnerStatus{
