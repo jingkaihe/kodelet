@@ -93,7 +93,7 @@ Skills are discovered from multiple locations with the following precedence:
 5. **User-global shared**: `~/.agents/skills/<skill_name>/SKILL.md`
 6. **User-global plugins**: `~/.kodelet/plugins/<org@repo>/skills/<skill_name>/SKILL.md`
 
-Kodelet's own `kodelet` skill is embedded in the binary. Each runner writes it to `~/.kodelet/skills/kodelet` when it starts, and replaces its copy when the version that it runs has a different one. Delete `.installed-by-kodelet` from that folder to keep your own version.
+Kodelet's own `kodelet` skill is embedded in the binary. Each runner writes it to `~/.kodelet/skills/kodelet` when it starts, in place of the copy that an earlier start wrote. Delete `.installed-by-kodelet` from that folder to keep your own version.
 
 Repository-local standalone skills take precedence over user-global standalone skills with the same name, allowing project-specific customizations. Within each scope, `.kodelet/skills` takes precedence over `.agents/skills`. Shared skills use the same `SKILL.md` format and unprefixed names, so they can be reused across compatible agents without copying them. Repository-local paths are resolved relative to the selected workspace directory; Kodelet does not scan ancestor directories for skills.
 

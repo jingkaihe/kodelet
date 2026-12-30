@@ -33,10 +33,10 @@ func runWebPlugin(t *testing.T, args ...string) (string, error) {
 }
 
 func TestWebPluginSourceMatchesTheGuide(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "source")
-	out, err := runWebPlugin(t, "source", dir)
+	t.Setenv("TMPDIR", t.TempDir())
+	out, err := runWebPlugin(t, "source")
 	require.NoError(t, err)
-	assert.Equal(t, dir+"\n", out)
+	dir := strings.TrimSpace(out)
 	const ui = "pkg/webui/frontend/src/"
 	for _, path := range []string{
 		"skills/kodelet/references/web-plugins.md",
@@ -65,6 +65,7 @@ func TestWebPluginSourceMatchesTheGuide(t *testing.T) {
 		assert.NoError(t, err)
 	}
 	assert.NoDirExists(t, filepath.Join(dir, "docs/web-plugins/jeeves/dist"))
+	assert.NoFileExists(t, filepath.Join(dir, ui+"plugins/WebPlugins.test.tsx"))
 }
 
 func TestWebPluginCheckRejectsWhatItCannotTry(t *testing.T) {
@@ -90,6 +91,7 @@ func TestWebPluginCheckInChrome(t *testing.T) {
 		executable, err := os.Executable()
 		return exec.Command(executable, "-test.run=^TestDaemonFirstCLIProcess$", "--", "serve"), err
 	}
+	t.Setenv("KODELET_BROWSER_EXECUTABLE", chrome)
 	t.Setenv("KODELET_TEST_CLI_PROCESS", "1")
 	t.Setenv("KODELET_SERVER", "http://127.0.0.1:1") // The user's own server stays out of it.
 
@@ -108,7 +110,7 @@ func TestWebPluginCheckInChrome(t *testing.T) {
 	shots := filepath.Join(scripts, "shots")
 
 	out, err := runWebPlugin(t, "check", writeTrialPlugin(t, manifest, example),
-		"--browser-executable", chrome, "--out", shots, "--script", save, "--script", stop)
+		"--out", shots, "--script", save, "--script", stop)
 	require.ErrorContains(t, err, "draft-meter has errors", out)
 	assert.Contains(t, out, "Added slots: composer.footer; themes: none")
 	assert.Contains(t, out, `{"focused":true}`)
@@ -121,13 +123,13 @@ func TestWebPluginCheckInChrome(t *testing.T) {
 	}
 
 	broken := writeTrialPlugin(t, manifest, "export default ({ replace }) => replace('sidebar', ({ data }) => data.chats.length)")
-	out, err = runWebPlugin(t, "check", broken, "--browser-executable", chrome, "--out", shots)
+	out, err = runWebPlugin(t, "check", broken, "--out", shots)
 	require.ErrorContains(t, err, "draft-meter has errors", out)
 	assert.Contains(t, out, "Cannot read properties of undefined")
 	assert.Contains(t, out, "index.js:1:")
 
 	broken = writeTrialPlugin(t, manifest, "export default ({ replace }) => {\n  replace('sidebar', () => null;\n}")
-	out, err = runWebPlugin(t, "check", broken, "--browser-executable", chrome, "--out", shots)
+	out, err = runWebPlugin(t, "check", broken, "--out", shots)
 	require.ErrorContains(t, err, "draft-meter has errors", out)
 	assert.Contains(t, out, "at index.js:2:28: replace('sidebar', () => null;")
 	assert.NotContains(t, out, "Other errors", "the page logs the same failure")

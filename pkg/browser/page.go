@@ -2,8 +2,6 @@ package browser
 
 import (
 	"encoding/json"
-	"os/exec"
-	"runtime"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -61,22 +59,4 @@ func (p *Page) Call(method string, params map[string]any, result any) error {
 		}
 		return errors.Wrap(json.Unmarshal(message.Result, result), "invalid browser response")
 	}
-}
-
-// FindExecutable looks for an installed Chrome or Chromium in the usual places,
-// for commands that a person runs without configuring a browser.
-func FindExecutable() (string, bool) {
-	names := []string{"google-chrome", "google-chrome-stable", "chromium", "chromium-browser"}
-	if runtime.GOOS == "darwin" {
-		names = append([]string{
-			"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-			"/Applications/Chromium.app/Contents/MacOS/Chromium",
-		}, names...)
-	}
-	for _, name := range names {
-		if path, err := exec.LookPath(name); err == nil {
-			return path, true
-		}
-	}
-	return "", false
 }

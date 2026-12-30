@@ -277,5 +277,5 @@ Extension-provided tools, commands, dynamic recipes, and native TUI shortcuts lo
 See `examples/extensions/workspace/` in this skill. It includes:
 
 - `src/index.ts` — registers `ask_user_question`, shows UI prompts, handles `agent.start`, and intercepts `tool.call` for bash approval.
-- `kodelet-extension-workspace` — executable wrapper.
+- `kodelet-extension-workspace` — wrapper that Kodelet runs. Make your copy executable.
 - `package.json` / `tsconfig.json` — TypeScript development setup.

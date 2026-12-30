@@ -48,10 +48,31 @@ const send = async (text) => {
   await until(() => !running(), 30000);
   await sleep(300);
 };
+/** Waits for the page and its plugins, then shows finished tool calls, which a chat folds away. */
 const settled = async () => {
   await until(() => document.querySelector('.composer-editor') && window.kodeletWebPlugins, 20000);
   await document.fonts.ready;
   await sleep(500);
+  if (!location.pathname.startsWith('/c/')) return;
+  const fold = await until(() => document.querySelector('.activity-run-summary'));
+  if (fold.getAttribute('aria-expanded') === 'false') fold.click();
+  await sleep(200);
+};
+/** Native controls that something covers, and whether the page scrolls sideways. */
+const layoutProblems = () => {
+  const covered = (button) => {
+    const { left, top, width, height } = button.getBoundingClientRect();
+    return [[0.5, 0.5], [0.15, 0.15], [0.85, 0.15], [0.15, 0.85], [0.85, 0.85]].some(([x, y]) => {
+      const hit = document.elementFromPoint(left + width * x, top + height * y);
+      return hit && !button.contains(hit) && !hit.contains(button);
+    });
+  };
+  const native = document.querySelectorAll('.composer-control-grid > div button, .chat-tabs-header button');
+  const problems = [...native]
+    .filter((button) => shown(button) && covered(button))
+    .map((button) => `Something covers ${nameOf(button)}`);
+  if (document.documentElement.scrollWidth > innerWidth + 1) problems.push('The page scrolls sideways');
+  return problems;
 };
 /** The line and column of a bundle's syntax error, which a failed import doesn't say. */
 const syntaxError = () =>

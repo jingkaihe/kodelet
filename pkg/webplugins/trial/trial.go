@@ -12,14 +12,12 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/jingkaihe/kodelet/pkg/browser"
 	"github.com/pkg/errors"
 )
 
 const (
-	pageWidth  = 1280
 	pageHeight = 900
 	phoneWidth = 390
 	darkTheme  = "gruvbox-dark"
@@ -87,9 +85,6 @@ type session struct {
 
 // Run opens the page as a user would, and says what happened.
 func Run(ctx context.Context, options Options) (Report, error) {
-	if options.Width == 0 {
-		options.Width = pageWidth
-	}
 	scope := browser.Scope{ConversationID: "web-plugin-check", CWD: options.Dir}
 	info, err := options.Browser.Open(ctx, scope)
 	if err != nil {
@@ -180,13 +175,7 @@ func (s *session) open(v view) error {
 	if navigation.ErrorText != "" {
 		return errors.Errorf("the page could not be opened: %s", navigation.ErrorText)
 	}
-	// Show finished tool calls, which a chat folds away.
-	_, failure, err := s.run(`await settled();
-		if (location.pathname.startsWith('/c/')) {
-			const fold = await until(() => document.querySelector('.activity-run-summary'));
-			if (fold.getAttribute('aria-expanded') === 'false') fold.click();
-			await sleep(200);
-		}`)
+	_, failure, err := s.run(`await settled()`)
 	if err != nil {
 		return errors.Wrap(err, "the page stopped responding")
 	}
@@ -294,23 +283,9 @@ func (s *session) capture(name string) error {
 	return nil
 }
 
-// findProblems looks for native controls that something covers, and for a page
-// that scrolls sideways.
+// findProblems looks for layout mistakes that are easy to miss in a screenshot.
 func (s *session) findProblems(v view) error {
-	result, _, err := s.run(`
-		const found = [];
-		const native = '.composer-control-grid > div button, .chat-tabs-header button';
-		for (const button of [...document.querySelectorAll(native)].filter(shown)) {
-			const { left, top, width, height } = button.getBoundingClientRect();
-			for (const [x, y] of [[0.5, 0.5], [0.15, 0.15], [0.85, 0.15], [0.15, 0.85], [0.85, 0.85]]) {
-				const hit = document.elementFromPoint(left + width * x, top + height * y);
-				if (!hit || button.contains(hit) || hit.contains(button)) continue;
-				found.push('Something covers ' + nameOf(button));
-				break;
-			}
-		}
-		if (document.documentElement.scrollWidth > innerWidth + 1) found.push('The page scrolls sideways');
-		return found;`)
+	result, _, err := s.run(`return layoutProblems()`)
 	if err != nil {
 		return err
 	}
@@ -340,18 +315,11 @@ func (s *session) recordErrors(method string, params json.RawMessage) {
 	var message string
 	switch {
 	case method == "Runtime.exceptionThrown":
-		message = event.ExceptionDetails.Exception.Description
-		if message == "" {
-			message = event.ExceptionDetails.Text
-		}
+		message = cmp.Or(event.ExceptionDetails.Exception.Description, event.ExceptionDetails.Text)
 	case method == "Runtime.consoleAPICalled" && event.Type == "error":
 		var parts []string
 		for _, arg := range event.Args {
-			if arg.Description != "" {
-				parts = append(parts, arg.Description)
-			} else {
-				parts = append(parts, fmt.Sprint(arg.Value))
-			}
+			parts = append(parts, cmp.Or(arg.Description, fmt.Sprint(arg.Value)))
 		}
 		message = strings.Join(parts, " ")
 	default:
@@ -362,6 +330,3 @@ func (s *session) recordErrors(method string, params json.RawMessage) {
 		s.report.Console = append(s.report.Console, message)
 	}
 }
-
-// Timeout bounds a whole trial.
-const Timeout = 3 * time.Minute

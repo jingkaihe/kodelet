@@ -14,7 +14,6 @@ func builtinSkill(guide string) fstest.MapFS {
 	return fstest.MapFS{
 		"SKILL.md":            {Data: []byte("---\nname: helper\ndescription: Help\n---\n" + guide)},
 		"references/guide.md": {Data: []byte(guide)},
-		"examples/run":        {Data: []byte("#!/bin/sh\n")},
 	}
 }
 
@@ -29,19 +28,9 @@ func TestInstallBuiltinKeepsItsOwnCopyCurrent(t *testing.T) {
 	first["references/dropped.md"] = &fstest.MapFile{Data: []byte("old")}
 	require.NoError(t, InstallBuiltin(first, "helper"))
 	assert.FileExists(t, filepath.Join(dir, "references", "dropped.md"))
-	info, err := os.Stat(filepath.Join(dir, "examples", "run"))
-	require.NoError(t, err)
-	assert.Equal(t, os.FileMode(0o755), info.Mode().Perm())
-
-	// The same version leaves the files alone.
-	require.NoError(t, os.WriteFile(guide, []byte("a note"), 0o600))
-	require.NoError(t, InstallBuiltin(first, "helper"))
-	data, err := os.ReadFile(guide)
-	require.NoError(t, err)
-	assert.Equal(t, "a note", string(data))
 
 	require.NoError(t, InstallBuiltin(builtinSkill("second"), "helper"))
-	data, err = os.ReadFile(guide)
+	data, err := os.ReadFile(guide)
 	require.NoError(t, err)
 	assert.Equal(t, "second", string(data))
 	assert.NoFileExists(t, filepath.Join(dir, "references", "dropped.md"))
