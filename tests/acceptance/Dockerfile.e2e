@@ -59,6 +59,7 @@ RUN apt-get update && apt-get install -y \
 
 # Copy kodelet binary and acceptance tests from builder
 COPY --from=builder /app/bin/kodelet /usr/local/bin/kodelet
+COPY --from=builder /app/bin/kodelet-command-web-plugin /usr/local/bin/kodelet-command-web-plugin
 COPY --from=builder /app/acceptance-tests /usr/local/bin/acceptance-tests
 
 # Run acceptance tests

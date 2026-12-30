@@ -23,11 +23,6 @@ import (
 	"github.com/pkg/errors"
 )
 
-var trialServerCommand = func() (*exec.Cmd, error) {
-	executable, err := os.Executable()
-	return exec.Command(executable, "serve"), err
-}
-
 // trialServer is a server with its own home, state and scripted model.
 type trialServer struct {
 	root       string
@@ -107,12 +102,18 @@ func (s *trialServer) start(ctx context.Context, manifest webplugins.Manifest) e
 		return err
 	}
 	defer log.Close()
-	if s.process, err = trialServerCommand(); err != nil {
-		return err
+	host := os.Getenv("KODELET_EXECUTABLE")
+	if host == "" {
+		self, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		host = filepath.Join(filepath.Dir(self), "kodelet")
 	}
+	s.process = exec.Command(host, "serve")
 	environment := slices.DeleteFunc(os.Environ(), func(variable string) bool {
 		name, _, _ := strings.Cut(variable, "=")
-		return strings.HasPrefix(name, "KODELET_") && name != "KODELET_TEST_CLI_PROCESS" || strings.HasSuffix(name, "_API_KEY")
+		return strings.HasPrefix(name, "KODELET_") || strings.HasSuffix(name, "_API_KEY")
 	})
 	s.process.Env = append(environment,
 		"HOME="+filepath.Join(s.root, "home"),

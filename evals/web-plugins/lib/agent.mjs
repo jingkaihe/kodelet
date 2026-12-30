@@ -4,6 +4,7 @@ import {
   chmodSync,
   copyFileSync,
   cpSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -11,7 +12,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { chromePath } from './browser.mjs';
 import { startDaemon } from './daemon.mjs';
 
@@ -55,6 +56,9 @@ export async function startAgents({ binary, skill, model, effort }) {
   mkdirSync(join(home, '.kodelet/skills'), { recursive: true });
   mkdirSync(join(root, 'bin'));
   copyFileSync(resolve(binary), join(root, 'bin/kodelet'));
+  const tool = 'kodelet-command-web-plugin';
+  const companion = join(dirname(resolve(binary)), tool);
+  if (existsSync(companion)) copyFileSync(companion, join(root, 'bin', tool));
   if (skill) {
     cpSync(resolve(skill), join(home, '.kodelet/skills/kodelet'), {
       recursive: true,

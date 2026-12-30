@@ -33,6 +33,12 @@ func runWebPlugin(t *testing.T, args ...string) (string, error) {
 	return out.String(), err
 }
 
+func TestWebPluginHostVersion(t *testing.T) {
+	t.Setenv("KODELET_CLI_VERSION", "other-release")
+	_, err := runWebPlugin(t, "source")
+	require.ErrorContains(t, err, "matching kodelet other-release")
+}
+
 func TestWebPluginSourceMatchesTheGuide(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
 	out, err := runWebPlugin(t, "source")
@@ -90,14 +96,19 @@ func TestWebPluginCheckInChrome(t *testing.T) {
 	if chrome == "" {
 		t.Skip("set KODELET_BROWSER_TEST_EXECUTABLE to explicitly opt into an isolated real-browser test")
 	}
-	original := trialServerCommand
-	t.Cleanup(func() { trialServerCommand = original })
-	trialServerCommand = func() (*exec.Cmd, error) {
-		executable, err := os.Executable()
-		return exec.Command(executable, "-test.run=^TestDaemonFirstCLIProcess$", "--", "serve"), err
+	bin := t.TempDir()
+	build := exec.CommandContext(t.Context(), "go", "build", "-o", bin, "../kodelet", ".")
+	output, err := build.CombinedOutput()
+	require.NoError(t, err, "%s", output)
+	checkFailure := func(args ...string) string {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), filepath.Join(bin, "kodelet"), append([]string{"web-plugin", "check"}, args...)...)
+		out, err := cmd.CombinedOutput()
+		require.Error(t, err)
+		require.Contains(t, string(out), "draft-meter has errors")
+		return string(out)
 	}
 	t.Setenv("KODELET_BROWSER_EXECUTABLE", chrome)
-	t.Setenv("KODELET_TEST_CLI_PROCESS", "1")
 	t.Setenv("KODELET_SERVER", "http://127.0.0.1:1") // The user's own server stays out of it.
 
 	const manifest = `{"name":"draft-meter","apiVersion":1}`
@@ -114,9 +125,8 @@ func TestWebPluginCheckInChrome(t *testing.T) {
 	require.NoError(t, os.WriteFile(stop, []byte("await click('Nothing')"), 0o600))
 	shots := filepath.Join(scripts, "shots")
 
-	out, err := runWebPlugin(t, "check", writeTrialPlugin(t, manifest, example),
+	out := checkFailure(writeTrialPlugin(t, manifest, example),
 		"--out", shots, "--script", save, "--script", stop)
-	require.ErrorContains(t, err, "draft-meter has errors", out)
 	assert.Contains(t, out, "Added slots: composer.footer; themes: none")
 	assert.Contains(t, out, `{"focused":true}`)
 	assert.Contains(t, out, "No control is named Nothing")
@@ -128,14 +138,12 @@ func TestWebPluginCheckInChrome(t *testing.T) {
 	}
 
 	broken := writeTrialPlugin(t, manifest, "export default ({ replace }) => replace('sidebar', ({ data }) => data.chats.length)")
-	out, err = runWebPlugin(t, "check", broken, "--out", shots)
-	require.ErrorContains(t, err, "draft-meter has errors", out)
+	out = checkFailure(broken, "--out", shots)
 	assert.Contains(t, out, "Cannot read properties of undefined")
 	assert.Contains(t, out, "index.js:1:")
 
 	broken = writeTrialPlugin(t, manifest, "export default ({ replace }) => {\n  replace('sidebar', () => null;\n}")
-	out, err = runWebPlugin(t, "check", broken, "--out", shots)
-	require.ErrorContains(t, err, "draft-meter has errors", out)
+	out = checkFailure(broken, "--out", shots)
 	assert.Contains(t, out, "at index.js:2:28: replace('sidebar', () => null;")
 	assert.NotContains(t, out, "Other errors", "the page logs the same failure")
 
@@ -152,8 +160,7 @@ export default function activate({ React, replace }) {
 	second := filepath.Join(scripts, "reload.js")
 	require.NoError(t, os.WriteFile(first, []byte(`await click('Try me');`), 0o600))
 	require.NoError(t, os.WriteFile(second, []byte(`return controls('Try me').length;`), 0o600))
-	out, err = runWebPlugin(t, "check", broken, "--out", shots, "--script", first, "--script", second)
-	require.ErrorContains(t, err, "draft-meter has errors", out)
+	out = checkFailure(broken, "--out", shots, "--script", first, "--script", second)
 	assert.Contains(t, out, "Failed:\n  Error: Crash after click")
 	assert.Contains(t, out, "reload.js returned:\n  1")
 }

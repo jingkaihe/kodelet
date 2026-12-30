@@ -4,13 +4,19 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
+	"syscall"
 	"text/tabwriter"
 	"time"
 
+	"github.com/jingkaihe/kodelet/pkg/version"
 	"github.com/jingkaihe/kodelet/pkg/webplugins"
 	"github.com/pkg/errors"
 	"github.com/spf13/cobra"
+	"github.com/spf13/viper"
 )
 
 func init() {
@@ -72,8 +78,42 @@ A local service's data stays on the server for a later install of the same name.
 		RunE: runWebPluginCommand,
 	}
 	uninstall.Flags().Bool("purge", false, "Also permanently delete the data its local service saved")
-	cmd.AddCommand(newWebPluginSourceCommand(), newWebPluginCheckCommand(), install, list, enable, disable, uninstall)
+	cmd.AddCommand(
+		webPluginTool("source", "Write out the guide and source code for building Web UI plugins"),
+		webPluginTool("check <dir>", "Try a Web UI plugin on a temporary server, with screenshots"),
+		install, list, enable, disable, uninstall,
+	)
 	return cmd
+}
+
+func webPluginTool(use, short string) *cobra.Command {
+	cmd := &cobra.Command{Use: use, Short: short, DisableFlagParsing: true, RunE: execWebPluginTool}
+	cmd.SetHelpFunc(func(cmd *cobra.Command, _ []string) {
+		if err := execWebPluginTool(cmd, []string{"--help"}); err != nil {
+			cmd.PrintErrln(err)
+		}
+	})
+	return cmd
+}
+
+// Use the matching executable beside kodelet, never another installation on PATH.
+func execWebPluginTool(cmd *cobra.Command, args []string) error {
+	host, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	host, err = filepath.EvalSymlinks(host)
+	if err != nil {
+		return err
+	}
+	const name = "kodelet-command-web-plugin"
+	tool := exec.Command(filepath.Join(filepath.Dir(host), name), append([]string{cmd.Name()}, args...)...)
+	tool.Env = append(os.Environ(),
+		"KODELET_EXECUTABLE="+host,
+		"KODELET_CLI_VERSION="+version.Version,
+		"KODELET_BROWSER_EXECUTABLE="+viper.GetString("browser.executable"),
+	)
+	return errors.Wrapf(syscall.Exec(tool.Path, tool.Args, tool.Environ()), "install %s next to %s from the same release", name, host)
 }
 
 func runWebPluginCommand(cmd *cobra.Command, args []string) error {

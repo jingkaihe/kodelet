@@ -15,11 +15,11 @@ import (
 
 	"github.com/jingkaihe/kodelet/cmd/internal/localserver"
 	"github.com/jingkaihe/kodelet/pkg/browser"
+	"github.com/jingkaihe/kodelet/pkg/presenter"
 	"github.com/jingkaihe/kodelet/pkg/webplugins"
 	"github.com/jingkaihe/kodelet/pkg/webplugins/trial"
 	"github.com/pkg/errors"
 	"github.com/spf13/cobra"
-	"github.com/spf13/viper"
 )
 
 func newWebPluginCheckCommand() *cobra.Command {
@@ -93,7 +93,13 @@ func runWebPluginCheck(cmd *cobra.Command, args []string) error {
 	// Ctrl+C doesn't reach the server and Chrome in their own process groups.
 	ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := prepareWebPlugins(cmd, []*webplugins.Package{plugin}); err != nil {
+	if warning := plugin.Warning(); warning != "" {
+		presenter.NewWithOptions(cmd.OutOrStdout(), cmd.ErrOrStderr(), presenter.ColorAuto).Warning(plugin.Manifest.Name + ": " + warning)
+	}
+	if plugin.Build != nil {
+		fmt.Fprintf(cmd.OutOrStdout(), "Building %s...\n", plugin.Manifest.Name)
+	}
+	if err := plugin.Prepare(ctx, cmd.ErrOrStderr()); err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
@@ -122,7 +128,7 @@ func runWebPluginCheck(cmd *cobra.Command, args []string) error {
 }
 
 func findChrome() string {
-	if path := viper.GetString("browser.executable"); path != "" {
+	if path := os.Getenv("KODELET_BROWSER_EXECUTABLE"); path != "" {
 		return path
 	}
 	names := []string{"google-chrome", "google-chrome-stable", "chromium", "chromium-browser"}

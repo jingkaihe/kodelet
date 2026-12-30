@@ -294,6 +294,8 @@ Use **Choose theme** in the sidebar. The browser remembers your choice, and the 
 
 Use a [web plugin](web-plugins/README.md) to wrap or replace chat controls for **everyone on the daemon**. Its JavaScript can read chats and act as each signed-in user. For a single project, use a [panel](#panels). For tool cards or command buttons, use a [runner extension](extension-design.md#tool-cards-and-composer-buttons).
 
+`kodelet web-plugin source` exports the guide and code for your version. Both `source` and `check` use a single companion executable, `kodelet-command-web-plugin`, next to `kodelet`. The standalone installer and Linux packages include it. If installing manually, download both binaries from the same release. Managing installed plugins doesn't need the companion.
+
 Create the two-file [draft meter example](web-plugins/README.md#start-from-this). `check` tries it on a temporary server, using Chrome, and saves screenshots. Installing it needs an administrator:
 
 ```bash
