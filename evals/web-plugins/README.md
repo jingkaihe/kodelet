@@ -17,6 +17,7 @@ node evals/web-plugins/judge.mjs old new       # which looks better, without kno
 ```
 
 - **A task is solved only if every check passes.** Some checks also pass for a plugin that does nothing.
+- Agents get `skills/kodelet`, whichever `--binary` you pass. Use `--skill ''` to leave only what the binary's runner installs.
 - For the old side, pass another commit's `--binary` and `--skill`, and run both at the same time so that the load is the same. `--mirror` names a clone that stands in for GitHub if that commit isn't pushed.
 - `--effort medium` is quick and leaves more room to improve. Check the result again at `xhigh`, which is closer to daily use.
 - Two trials are noisy. Read the transcripts and screenshots in `~/.cache/kodelet/web-plugin-evals/<label>/` before you trust a difference.

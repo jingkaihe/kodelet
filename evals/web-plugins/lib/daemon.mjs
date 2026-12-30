@@ -1,6 +1,15 @@
 // Runs Kodelet with its own home, state and configuration, away from the real one.
 import { spawn } from 'node:child_process';
-import { closeSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  closeSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs';
+import { homedir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -11,6 +20,9 @@ export async function startDaemon({ binary, root, config, env = {} }) {
   const workspace = join(root, 'workspace');
   for (const path of [join(home, '.kodelet'), state, workspace])
     mkdirSync(path, { recursive: true, mode: 0o700 });
+  // Kodelet downloads its search tools to a new home, which can outlast the wait below.
+  const tools = join(homedir(), '.kodelet/bin');
+  if (existsSync(tools)) cpSync(tools, join(home, '.kodelet/bin'), { recursive: true });
   const file = join(root, 'config.yaml'); // JSON is valid YAML.
   writeFileSync(
     file,

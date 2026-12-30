@@ -4,7 +4,6 @@ import {
   chmodSync,
   copyFileSync,
   cpSync,
-  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -95,9 +94,6 @@ export async function startAgents({ binary, skill, mirror, model, effort }) {
       recursive: true,
       filter: (path) => !path.includes('node_modules'),
     });
-  }
-  if (existsSync(join(live, 'bin'))) {
-    cpSync(join(live, 'bin'), join(home, '.kodelet/bin'), { recursive: true });
   }
   const claude = model.startsWith('claude');
   copySignIn(claude ? 'anthropic-credentials.json' : 'codex-credentials.json', home);

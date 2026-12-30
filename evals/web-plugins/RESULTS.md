@@ -2,6 +2,20 @@
 
 Newest first. "Solved" means that every check passed.
 
+## 30 December 2026: runners install the skill
+
+Astra 6.3 at medium effort, with no skill set up beforehand. Two trials each of `failed-calls`, `prompts` and `scratchpad`.
+
+| | No skill | The runner's own |
+| --- | --- | --- |
+| Solved | 5 of 6 | 6 of 6 |
+| Median tool calls | 11 | 9 |
+| Median time | 2.4 min | 1.8 min |
+| Times an agent started Chrome by hand | 22 | 0 |
+
+- **Agents find `source` and `check` without the skill, from `kodelet web-plugin --help`.** All of them ran that first. The skill saves some steps, but six trials can't show that it makes plugins better.
+- **These requests make it easy**, because they say "Kodelet web plugin". Requests that don't, such as "make this page dark", are where the skill should matter more. They aren't tested yet.
+
 ## 30 December 2026: `source`, `check`, shared slots and a rewritten guide
 
 Compared with commit `cba27eef`. The old setup could read Kodelet's source from a local copy of its repository.
