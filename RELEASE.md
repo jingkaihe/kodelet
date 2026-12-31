@@ -1,5 +1,11 @@
 # Kodelet
 
+## 0.10.2
+
+In [code mode](docs/MANUAL.md#tool-calls-as-code), Kodelet could appear frozen for minutes while `gpt-6.3-astra` filled a tool call with whitespace. To prevent this, GPT-5 and GPT-6 models on OpenAI and Codex now write scripts as plain JavaScript instead of JSON. Existing conversations resume as before.
+
+Updated `golang.org/x/text` in the schedule extension to fix a high-severity security alert.
+
 ## 0.10.1
 
 Administrators can install [web plugins](docs/MANUAL.md#trusted-web-plugins) from GitHub and turn them on or off in the sidebar. `--trust` now also approves the plugin’s service.
