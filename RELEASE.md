@@ -1,5 +1,13 @@
 # Kodelet
 
+## 0.10.1
+
+Administrators can install [web plugins](docs/MANUAL.md#trusted-web-plugins) from GitHub and turn them on or off in the sidebar. `--trust` now also approves the plugin’s service.
+
+`kodelet web-plugin check` tests plugins in Chrome, and `kodelet web-plugin source` exports the guide and code for your version. Global plugins can now add [CLI commands](docs/MANUAL.md#cli-commands-from-plugins).
+
+Fixed security issues in OpenTelemetry and Web UI development tools.
+
 ## 0.10.0
 
 Added [projects](docs/MANUAL.md#projects), which group conversations and give new ones a default runner, folder, model profile, and runner profile. Manage them with `kodelet project` or in the Web UI, and start in one with `--project`. Agents in a project can keep [shared data](docs/MANUAL.md#project-data) and build sandboxed [panels](docs/MANUAL.md#panels), such as a task board, that open beside your chats.
