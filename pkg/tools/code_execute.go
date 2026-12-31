@@ -98,6 +98,11 @@ type codeExecuteInput struct {
 
 func (*CodeExecuteTool) Name() string { return "code_execute" }
 
+// FreeformInput avoids asking the model to JSON-escape JavaScript source.
+func (*CodeExecuteTool) FreeformInput() tooltypes.FreeformInput {
+	return tooltypes.FreeformInput{Field: "code"}
+}
+
 func (*CodeExecuteTool) Description() string {
 	return `Run the body of an async JavaScript function in a sandboxed VM; top-level await and return work. No imports, filesystem, network, environment, timers, or state between invocations: use tools instead.
 

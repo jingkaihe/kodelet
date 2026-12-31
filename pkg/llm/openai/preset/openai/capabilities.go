@@ -1,6 +1,9 @@
 package openai
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // responsesModel describes request handling for a model that only works with
 // the Responses API.
@@ -47,6 +50,14 @@ func RequiresResponsesAPI(model string) bool {
 func SupportsPromptCacheOptions(model string) bool {
 	_, ok := lookupResponsesModel(model)
 	return ok
+}
+
+// SupportsCustomTools reports whether this Responses model accepts text and
+// grammar tools. Stick to known GPT-5 and GPT-6 models, not compatible endpoints' aliases.
+func SupportsCustomTools(model string) bool {
+	model = strings.ToLower(strings.TrimSpace(model))
+	_, known := lookupResponsesModel(model)
+	return known || (strings.HasPrefix(model, "gpt-5") && slices.Contains(Models.Reasoning, model))
 }
 
 // RejectsNoneReasoningEffort reports whether the API rejects the `none`

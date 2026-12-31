@@ -180,7 +180,7 @@ func NewThread(config llmtypes.Config) (*Thread, error) {
 		useWebSocket:        shouldUseResponsesWebSocket(config),
 		authorizer:          authInfo.authorizer,
 	}
-	if thread.useWebSocket && supportsResponsesWebSocket(config) {
+	if thread.useWebSocket && usesNativeResponsesEndpoint(config) {
 		// Only send this profile's credentials and handshake headers, not
 		// environment defaults from the SDK's general-purpose HTTP client.
 		service := responses.NewResponseService(option.WithBaseURL(authInfo.baseURL))
@@ -659,7 +659,7 @@ func (t *Thread) processMessageExchange(
 	}
 
 	// Build tools
-	tools := t.requestTools(opt.NoToolUse)
+	tools, custom := t.requestTools(model, opt.NoToolUse)
 	log.WithField("tool_count", len(tools)).Debug("built tools for request")
 
 	// Keep a complete local input history for persistence, HTTP prompt caching, and
@@ -743,7 +743,7 @@ func (t *Thread) processMessageExchange(
 		// searching again. Keep citation delivery state for this exchange only.
 		bufferSearchText := false
 		processStream = func(ctx context.Context, stream *ssestream.Stream[responses.ResponseStreamEventUnion], handler llmtypes.MessageHandler, model string, opt llmtypes.MessageOpt) (processStreamResult, error) {
-			return t.readStream(ctx, stream, handler, model, opt, &bufferSearchText)
+			return t.readStream(ctx, stream, handler, model, opt, &bufferSearchText, custom)
 		}
 	}
 
@@ -788,7 +788,7 @@ func (t *Thread) processMessageExchange(
 		}
 	}
 
-	return t.processMessageExchangeWithStreamRetries(ctx, handler, model, params, systemPrompt, tools, transports, processStream, opt, saveConversation)
+	return t.processMessageExchangeWithStreamRetries(ctx, handler, model, params, systemPrompt, custom, transports, processStream, opt, saveConversation)
 }
 
 type responsesStreamAttempt struct {
@@ -820,7 +820,7 @@ func (t *Thread) processMessageExchangeWithStreamRetries(
 	model string,
 	params responses.ResponseNewParams,
 	systemPrompt string,
-	tools []responses.ToolUnionParam,
+	custom customToolFields,
 	transports responsesStreamTransports,
 	processStream func(context.Context, *ssestream.Stream[responses.ResponseStreamEventUnion], llmtypes.MessageHandler, string, llmtypes.MessageOpt) (processStreamResult, error),
 	opt llmtypes.MessageOpt,
@@ -855,6 +855,7 @@ func (t *Thread) processMessageExchangeWithStreamRetries(
 		t.pendingReasoning.WriteString(pendingReasoningBeforeAttempt)
 		attemptParams := params
 		inputItems, windowGeneration := t.inputItemsAndWindowSnapshot(opt)
+		custom.encodeHistory(inputItems)
 		attemptParams.Input = responses.ResponseNewParamsInputUnion{
 			OfInputItemList: inputItems,
 		}
@@ -912,6 +913,7 @@ func (t *Thread) processMessageExchangeWithStreamRetries(
 		}
 		if err == nil {
 			if attempt.webSocketGeneration != 0 {
+				custom.encodeHistory(streamResult.serverKnownItems)
 				t.webSocketContinuation.commit(
 					attempt.webSocketGeneration,
 					attempt.fullWebSocketRequestParams,
@@ -952,7 +954,7 @@ func (t *Thread) processMessageExchangeWithStreamRetries(
 		}
 	}
 	if err != nil {
-		logResponsesAPIRequestFailure(log, err, model, len(tools), len(t.inputItemsSnapshot()))
+		logResponsesAPIRequestFailure(log, err, model, len(params.Tools), len(t.inputItemsSnapshot()))
 		saveConversation()
 		return "", false, false, err
 	}

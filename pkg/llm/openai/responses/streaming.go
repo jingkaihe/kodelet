@@ -31,6 +31,7 @@ func (t *Thread) readStream(
 	model string,
 	opt llmtypes.MessageOpt,
 	bufferSearchText *bool,
+	custom customToolFields,
 ) (processStreamResult, error) {
 	telemetry.AddEvent(ctx, "stream_processing_started")
 	log := logger.G(ctx)
@@ -50,7 +51,6 @@ func (t *Thread) readStream(
 	var localInputTokens int
 
 	// Track pending tool calls
-	pendingToolCalls := make(map[string]*toolCallState)
 	var functionCalls []functionCallInvocation
 	var streamProcessingErr error
 
@@ -175,27 +175,8 @@ streamLoop:
 			}
 			flushPendingReasoning()
 
-		case "response.function_call_arguments.delta":
-			// Function call arguments delta
-			callID := event.ItemID
-			if pendingToolCalls[callID] == nil {
-				pendingToolCalls[callID] = &toolCallState{}
-			}
-			pendingToolCalls[callID].arguments.WriteString(event.Delta)
-
-		case "response.function_call_arguments.done":
-			// Function call arguments complete
-			callID := event.ItemID
-			if pendingToolCalls[callID] == nil {
-				pendingToolCalls[callID] = &toolCallState{}
-			}
-			pendingToolCalls[callID].callID = callID
-			pendingToolCalls[callID].arguments.Reset()
-			pendingToolCalls[callID].arguments.WriteString(event.Arguments)
-
 		case "response.output_item.added":
-			// New output item added - check if it's a function call
-			if item := event.Item; item.Type == "function_call" {
+			if item := event.Item; item.Type == "function_call" || item.Type == "custom_tool_call" {
 				toolsUsed = true
 			} else if item.Type == "web_search_call" {
 				*bufferSearchText = true
@@ -267,8 +248,9 @@ streamLoop:
 					Result: result, RendererRegistry: t.RendererRegistry,
 				})
 
-			case "function_call":
-				// Complete function call
+			case "function_call", "custom_tool_call":
+				// The completed item is authoritative: never execute partial input
+				// or maintain a second copy of the script from argument deltas.
 				toolsUsed = true
 
 				// Signal end of thinking block before first tool use (adds line break)
@@ -283,18 +265,16 @@ streamLoop:
 					contentBlockEnded = true
 				}
 
-				funcCall := item.AsFunctionCall()
+				call, err := custom.invocation(&item, event.OutputIndex)
+				if err != nil {
+					return result(), retry.Unrecoverable(err)
+				}
 
 				// Flush pending reasoning before collecting the function call so replay
 				// preserves the reasoning-before-tools boundary.
 				flushPendingReasoning()
 
-				functionCalls = append(functionCalls, functionCallInvocation{
-					outputIndex: event.OutputIndex,
-					callID:      funcCall.CallID,
-					name:        funcCall.Name,
-					arguments:   funcCall.Arguments,
-				})
+				functionCalls = append(functionCalls, call)
 
 			case "message":
 				// Complete message - add to input items if assistant
@@ -578,12 +558,6 @@ func firstNonEmpty(values ...string) string {
 		}
 	}
 	return ""
-}
-
-// toolCallState tracks the state of a pending tool call during streaming.
-type toolCallState struct {
-	callID    string
-	arguments strings.Builder
 }
 
 func buildStoredFunctionCallOutput(result tooltypes.ToolResult) (

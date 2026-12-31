@@ -41,6 +41,27 @@ type RawInputSchemaProvider interface {
 	RawInputSchema() map[string]any
 }
 
+// FreeformInput lets a provider send the tool's single string field as raw
+// text. The provider restores the JSON object before validation and execution.
+type FreeformInput struct {
+	Field string
+	// LarkGrammar optionally constrains generation, not local validation.
+	LarkGrammar string
+}
+
+// FreeformInputProvider opts a tool into raw input on supporting models.
+type FreeformInputProvider interface {
+	FreeformInput() FreeformInput
+}
+
+// FreeformInputForTool returns an empty field for ordinary JSON tools.
+func FreeformInputForTool(tool Tool) FreeformInput {
+	if provider, ok := tool.(FreeformInputProvider); ok {
+		return provider.FreeformInput()
+	}
+	return FreeformInput{}
+}
+
 // RawOutputSchemaProvider describes the canonical StructuredToolResult.Data value.
 // Tools without a machine-readable result need not implement this interface.
 type RawOutputSchemaProvider interface {

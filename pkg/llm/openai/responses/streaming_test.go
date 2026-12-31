@@ -261,7 +261,7 @@ func TestResponsesTracing(t *testing.T) {
 			}
 			bufferSearchText := false
 			thread.processStreamFunc = func(ctx context.Context, stream *ssestream.Stream[responses.ResponseStreamEventUnion], handler llmtypes.MessageHandler, model string, opt llmtypes.MessageOpt) (processStreamResult, error) {
-				result, err := thread.readStream(ctx, stream, handler, model, opt, &bufferSearchText)
+				result, err := thread.readStream(ctx, stream, handler, model, opt, &bufferSearchText, nil)
 				if complete := result.complete; complete != nil && result.response != nil {
 					result.complete = func(ctx context.Context) (processStreamResult, error) {
 						assert.Equal(t, map[string]int{"response-1": 3}, thread.GetUsage().ContextThinkingByResponse,
@@ -453,7 +453,7 @@ func TestResponsesCodeExecuteAdvertisementAndDispatch(t *testing.T) {
 			thread.SetEnvironment(environment)
 			thread.SetMetadataValue("allowed_tools", []string{"code_execute", "bash", "search_issues"})
 
-			definitions := thread.requestTools(false)
+			definitions, _ := thread.requestTools(config.Model, false)
 			var names []string
 			var schema map[string]any
 			for _, definition := range definitions {
@@ -551,7 +551,7 @@ func TestResponsesToolFailureTakesPrecedenceOverStreamFailure(t *testing.T) {
 				ctx, &captureStreamHandler{}, "model", responses.ResponseNewParams{Model: "model"}, "system", nil,
 				responsesStreamTransports{https: newStream},
 				func(ctx context.Context, stream *ssestream.Stream[responses.ResponseStreamEventUnion], handler llmtypes.MessageHandler, model string, opt llmtypes.MessageOpt) (processStreamResult, error) {
-					return thread.readStream(ctx, stream, handler, model, opt, new(false))
+					return thread.readStream(ctx, stream, handler, model, opt, new(false), nil)
 				}, llmtypes.MessageOpt{DisableUsageLog: true}, func() {},
 			)
 			if tc.toolErr != nil {

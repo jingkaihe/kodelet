@@ -18,6 +18,8 @@ The only new execution tool is:
 code_execute({ code: string }): CodeExecutionResult
 ```
 
+On supported OpenAI Responses models, `code_execute` takes raw JavaScript as a custom text tool and Kodelet wraps it in `{code}` before validation and execution.
+
 `code` is the body of an async JavaScript function, not a complete script or module. Kodelet supplies the function wrapper, so `await` and `return` work in the submitted body without relying on nonstandard top-level-return syntax. For example, the submitted body `return await catalog.list();` executes as the equivalent of:
 
 ```js

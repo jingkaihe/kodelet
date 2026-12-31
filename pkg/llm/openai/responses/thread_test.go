@@ -37,7 +37,8 @@ func (t *Thread) processStream(
 	model string,
 	opt llmtypes.MessageOpt,
 ) (processStreamResult, error) {
-	result, err := t.readStream(ctx, stream, handler, model, opt, new(false))
+	_, custom := t.requestTools(model, opt.NoToolUse)
+	result, err := t.readStream(ctx, stream, handler, model, opt, new(false), custom)
 	if result.complete != nil {
 		var completionErr error
 		result, completionErr = result.complete(ctx)
@@ -164,7 +165,7 @@ func TestRequestToolsNativeSearch(t *testing.T) {
 				tools.WithLLMConfig(config),
 				tools.WithExtensionTools([]tooltypes.Tool{&tools.CodeExecuteTool{}}),
 			))
-			toolDefs := thread.requestTools(false)
+			toolDefs, _ := thread.requestTools(config.Model, false)
 			if tt.codeMode == "only" {
 				names := make([]string, 0, len(toolDefs))
 				for _, toolDef := range toolDefs {
@@ -199,7 +200,7 @@ func TestResponsesToolConversionPreservesRawJSONSchema(t *testing.T) {
 		"additionalProperties": false,
 		"x-mcp-extension":      true,
 	}
-	converted := toResponsesAPITools([]tooltypes.Tool{responsesTestTool{name: "raw", rawSchema: rawSchema}})
+	converted, _ := toResponsesAPITools([]tooltypes.Tool{responsesTestTool{name: "raw", rawSchema: rawSchema}}, true)
 
 	require.Len(t, converted, 1)
 	require.NotNil(t, converted[0].OfFunction)
@@ -217,11 +218,12 @@ func TestRequestToolsHonorsExtensionAllowedTools(t *testing.T) {
 	thread := &Thread{Thread: base.NewThread(config, "conv-tools")}
 	thread.SetState(tools.NewBasicState(t.Context(), tools.WithLLMConfig(config)))
 	thread.SetMetadataValue("allowed_tools", []string{})
-	assert.Empty(t, thread.requestTools(false), "deny-all includes provider-native search")
+	toolDefs, _ := thread.requestTools(config.Model, false)
+	assert.Empty(t, toolDefs, "deny-all includes provider-native search")
 
 	thread.SetMetadataValue("allowed_tools", []string{"file_write"})
 
-	toolDefs := thread.requestTools(false)
+	toolDefs, _ = thread.requestTools(config.Model, false)
 
 	require.Len(t, toolDefs, 1)
 	require.NotNil(t, toolDefs[0].OfFunction)
@@ -231,7 +233,8 @@ func TestRequestToolsHonorsExtensionAllowedTools(t *testing.T) {
 	// recipe. Neither a function nor native search can bypass the new policy.
 	thread.SetCommandConfig(llmtypes.Config{RecipeName: "limited", AllowedTools: []string{"bash"}, RecipeToolRestriction: true})
 	thread.SetMetadataValue("allowed_tools", []any{"file_write", openAISearchToolName})
-	assert.Empty(t, thread.requestTools(false))
+	toolDefs, _ = thread.requestTools(config.Model, false)
+	assert.Empty(t, toolDefs)
 }
 
 func TestSendMessageAutoCompactionExcludesIncomingUserUntilReplacementInstalled(t *testing.T) {

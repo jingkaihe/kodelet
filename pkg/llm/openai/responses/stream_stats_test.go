@@ -97,7 +97,7 @@ func TestProcessMessageExchangeLogsCancelledStreamPosition(t *testing.T) {
 		})
 	}
 	thread.processStreamFunc = func(ctx context.Context, stream *ssestream.Stream[responses.ResponseStreamEventUnion], handler llmtypes.MessageHandler, model string, opt llmtypes.MessageOpt) (processStreamResult, error) {
-		result, _ := thread.readStream(ctx, stream, handler, model, opt, new(false))
+		result, _ := thread.readStream(ctx, stream, handler, model, opt, new(false), nil)
 		cancel()
 		return result, ctx.Err()
 	}

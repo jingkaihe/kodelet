@@ -122,6 +122,10 @@ type indexedCodeExecuteTool struct {
 
 func (t indexedCodeExecuteTool) Description() string { return t.description }
 
+func (t indexedCodeExecuteTool) FreeformInput() tooltypes.FreeformInput {
+	return tooltypes.FreeformInputForTool(t.Tool)
+}
+
 // RawInputSchema keeps the parent's schema exactly as it would be advertised unwrapped.
 func (t indexedCodeExecuteTool) RawInputSchema() map[string]any {
 	return tooltypes.JSONSchemaForTool(t.Tool)

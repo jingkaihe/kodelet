@@ -151,7 +151,7 @@ func TestNewThreadPlatformModelDefaults(t *testing.T) {
 	}
 }
 
-func TestSupportsResponsesWebSocket(t *testing.T) {
+func TestUsesNativeResponsesEndpoint(t *testing.T) {
 	tests := []struct {
 		name   string
 		config llmtypes.Config
@@ -188,7 +188,7 @@ func TestSupportsResponsesWebSocket(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, supportsResponsesWebSocket(tt.config))
+			assert.Equal(t, tt.want, usesNativeResponsesEndpoint(tt.config))
 		})
 	}
 }

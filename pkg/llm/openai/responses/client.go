@@ -263,7 +263,7 @@ func shouldUseResponsesWebSocket(config llmtypes.Config) bool {
 	return true
 }
 
-func supportsResponsesWebSocket(config llmtypes.Config) bool {
+func usesNativeResponsesEndpoint(config llmtypes.Config) bool {
 	platform := oaiconfig.Platform(config)
 	return (platform == "openai" || platform == "codex") && usesDefaultEndpoint(config, platform)
 }

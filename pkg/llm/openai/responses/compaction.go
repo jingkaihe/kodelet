@@ -306,7 +306,7 @@ func (t *Thread) buildRemoteCompactionV2Params(
 		return responses.ResponseNewParams{}, err
 	}
 
-	tools := t.requestTools(false)
+	tools, custom := t.requestTools(t.Config.Model, false)
 	params := responses.ResponseNewParams{
 		Model:             t.Config.Model,
 		Input:             responses.ResponseNewParamsInputUnion{OfInputItemList: input},
@@ -349,6 +349,7 @@ func (t *Thread) buildRemoteCompactionV2Params(
 			WithField("rewritten_outputs", rewrittenOutputs).
 			Debug("rewrote history outputs before remote compaction v2")
 	}
+	custom.encodeHistory(trimmedInput)
 	trigger := responses.NewResponseInputItemCompactionTriggerParam()
 	trimmedInput = append(trimmedInput, responses.ResponseInputItemUnionParam{OfCompactionTrigger: &trigger})
 	params.Input = responses.ResponseNewParamsInputUnion{OfInputItemList: trimmedInput}
