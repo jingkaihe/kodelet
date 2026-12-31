@@ -454,7 +454,7 @@ docker buildx build \
 [tasks.release-snapshot]
 description = "Build GoReleaser snapshot artifacts"
 run = [
-  "goreleaser release --snapshot --clean",
+  "goreleaser release --snapshot --clean --parallelism 1", # One build at a time: more runs the CI runner out of memory
 ]
 
 [tasks.e2e-test-docker]
