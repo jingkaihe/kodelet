@@ -56,9 +56,9 @@
   },
   "overrides": {
     "@joshwooding/vite-plugin-react-docgen-typescript": {
-      "glob": "^14.0.7"
+      "glob": "^15.0.20"
     },
-    "ws": "^8.23.1",
+    "ws": "^8.23.4",
     "esbuild": "^0.28.1"
   },
   "allowScripts": {
