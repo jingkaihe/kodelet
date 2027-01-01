@@ -2,6 +2,12 @@
 
 Newest first. "Solved" means that every check passed.
 
+## 1 January 2027: multiplexed service runner calls
+
+Astra 6.3 at medium effort, one trial per workspace task with three in parallel, using each binary's embedded skill. Before (`2097fb8c`) all three passed (67/67 checks). After (`d320359e`) Shelf and Release passed; Stamp missed only the text-size check (66/67 total). Cross-grading reproduced the new submission's 15.2px text on the old binary, and the original Stamp passed on the new binary. No trial read this checkout.
+
+Release used sequential custom stdio, so its pass checks compatibility, not parallelism. In separate Chrome probes a single service request read a workspace marker 40 times with four concurrent workers and no direct browser RPC. The Node SDK returned results in input order with read 1 held until read 40 started. The HTTP service used ten batches of four, with authentication checked on all eleven POSTs.
+
 ## 1 January 2027: runner RPC through a plugin service
 
 Astra 6.3 at medium effort, one trial per task, using only the skill installed by each binary (`--skill ''`). The updated skill (`2097fb8c`) passed Release (service, 24/24) and Stamp (direct, 24/24). Both agents read the web plugin reference, used `source` and `check`, and stayed out of this checkout. Release called the workspace service once per refresh; the Node service issued two sequential `files.read` requests over stdio. The previous skill (`c0cbd548`) also passed Release (24/24) with the same exported guide, so this shows coverage, not a measured improvement.
