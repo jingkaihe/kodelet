@@ -2,6 +2,12 @@
 
 Newest first. "Solved" means that every check passed.
 
+## 1 January 2027: one UI companion
+
+The original companion (`a94904a3`, `ui-base-a94904a3`) and the combined `kodelet-command-ui` (`0531344b`, `ui-new-0531344b`) both solved **14/14 trials, 265/265 checks**. Both used `web-plugin check` in every trial, including all three workspace cases. Regrading the 14 saved candidate submissions on the final panel-styling build (`0df1d473`) also passed all 265 checks. This is evidence of compatibility, not higher task success. See the separate [project panel comparison](../panels/RESULTS.md).
+
+We ran all tasks once per build with `gpt-6.3-astra` via Codex OAuth, medium effort, three in parallel, each with its own pinned binary, matching companion and embedded skill (`--skill ''`). Both took 146 tool calls. Output tokens were 34,215 before and 35,551 after, with estimated usage costs of $3.78 and $3.82 respectively. Neither run showed access to this checkout. The candidate ran alongside other checks, so elapsed times aren't comparable.
+
 ## 1 January 2027: multiplexed service runner calls
 
 Astra 6.3 at medium effort, one trial per workspace task with three in parallel, using each binary's embedded skill. Before (`2097fb8c`) all three passed (67/67 checks). After (`d320359e`) Shelf and Release passed; Stamp missed only the text-size check (66/67 total). Cross-grading reproduced the new submission's 15.2px text on the old binary, and the original Stamp passed on the new binary. No trial read this checkout.

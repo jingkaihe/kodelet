@@ -1,5 +1,37 @@
 # Panel authoring results
 
+## 1 January 2027: local template checks and standalone presentation
+
+We ran all seven [tasks](README.md#what-counts) once per build with each of `gpt-6.3-astra` (Codex OAuth) and `claude-opus-5-6` (Anthropic OAuth). Medium effort, two concurrent trials per model, original prompts unchanged, no checkout skill override (`--skill ''`). Each build supplied its own binary, companion and installed skill. The labels are `ui-base-{astra,opus}-a94904a3`, `ui-new-{astra,opus}-0531344b` and `ui-quiet-{astra,opus}-0df1d473`. These are **fresh authoring runs**, not just old HTML in a new renderer. See also the [web-plugin compatibility run](../web-plugins/RESULTS.md).
+
+**First pass.** Both the baseline and combined companion solved 14/14 trials (178/178 checks). For the four extension trials, tool calls fell from 42 to 27. A stronger live summary helped the panel on its own page: the blind judge preferred it in both presentation orders on 11/14 pairs. But next to chat the baseline won both orders on 10/14, often for its muted counts and compact spacing. We kept the emphasis for standalone pages and changed the chat treatment and guidance, without adding headings.
+
+**Capture corrections.** Five initial chat screenshots were blank: the host reserves space for the frame at zero opacity before the bridge connects. We excluded those native-fit passes, fixed the grader to wait for a connected frame with rendered content in the right browser context, and regraded all 28 saved submissions from the first two builds with each build's matching binary. All functional verdicts held. We checked the panel region in each capture and repeated native-fit judging in both orders. The final build used that fix from the start. A second check caught two partly transparent standalone screenshots in the final comparison. The grader now also waits for the host's fade-in to finish on standalone pages. We discarded those standalone passes and recaptured both sides from the same saved work.
+
+**Final build vs baseline.** Both solved 7/7 per model (89/89 checks per model), including the refused board move and retry, a chart over 900 shipments and an in-place edit of a timeline. The measurable gain was fewer authoring steps, not more tasks solved.
+
+| Authoring measure | Baseline | Final |
+| --- | ---: | ---: |
+| All 14 trials: tool calls | 101 | 78 |
+| Output tokens | 72,327 | 52,426 |
+| Estimated usage cost | $4.00 | $2.95 |
+| Four extension trials: tool calls | 42 | 27 |
+| Extension output tokens | 37,863 | 21,207 |
+| Extension estimated usage cost | $1.99 | $1.20 |
+
+The four final extension trials all used `kodelet panel source` and checked the submitted launcher with `kodelet panel check --extension` and a script. Both inbox trials exercised a fixture and a linked item. Extension tool calls fell from 15 to 13 on Astra and 27 to 14 on Opus. No transcript showed access to this checkout. These are small samples at one effort level, not an estimate of average savings. Costs are usage estimates, not subscription charges; other jobs ran concurrently, so don't compare elapsed times.
+
+**Visual comparison.** A blind `gpt-6.3-astra` judge at medium effort compared light and dark screenshots for each matched task and authoring model. We reversed the presentation order and counted each pair once. A win or tie below means the judge gave the same verdict in both orders.
+
+| Question | Final wins | Baseline wins | Ties | Changed verdict |
+| --- | ---: | ---: | ---: | ---: |
+| Which fits the Web UI better beside chat? | 9 | 2 | 1 | 2 |
+| Which looks better on its own page? | 7 | 7 | 0 | 0 |
+
+The final panels fit better beside chat in this sample, with compact rows, muted summaries and subtle separators often cited. Standalone preference was evenly split. For both authoring models the judge preferred the new checklists and inbox, but the original board, expense report and timeline. The chart result depended on the authoring model.
+
+Neither build had faint text, a mismatched theme or horizontal overflow in the 28 standalone views, or controls outside the 28–44px range in the 16 views with measured controls. Text outside 11–18px rose from 6 to 11 views. All final flags were for larger text (20–24px), not small print.
+
 ## 1 January 2027: matching the Web UI
 
 We reused the twelve guide-only submissions below, not the earlier no-guide baseline. We copied `guide-a287d916` to `fit-before-5566d9c2` and regraded with `ded28108`, the same runtime and guide. The fresh batch (`fit-after-8eb744c3`) used the embedded skill, Astra 6.3 via Codex OAuth, medium effort, three trials per task and three in parallel. Prompts stayed fixed. The [same grader](README.md#measure-visual-fit) rendered each set with its matching binary. The judge also used Astra, with images but no labels or tools.
