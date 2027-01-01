@@ -4,11 +4,17 @@ export type Runner = {
   call(method: string, input: unknown, options?: { signal?: AbortSignal }): Promise<unknown>;
 };
 
+export type Query = { name: string; content: string; regex: boolean };
+export type Match = { path: string; line?: number; snippet?: string };
+
 const hints = {
   missing: 'This item no longer exists. Refresh the folder to see what changed.',
   denied: 'The runner cannot read this item. Check its permissions.',
   unsupported: 'Files does not open links or special files.',
   too_many: 'This folder has more than 20,000 entries. Open a smaller workspace.',
+  invalid_pattern:
+    'Check your regular expression. Ripgrep does not support lookaround or backreferences.',
+  no_rg: 'Content search needs ripgrep on the runner. You can still search by file name.',
   invalid_input: 'This path or page is invalid. Refresh the folder.',
   forbidden: 'You do not have permission to browse files on this runner.',
   stale_target: 'The workspace changed. Reconnect to the runner and reopen Files.',
@@ -72,6 +78,34 @@ export function client(zod: typeof z) {
       truncated: zod.boolean(),
     }),
   ]);
+  const pathMatch = zod.strictObject({
+    path: zod
+      .string()
+      .min(1)
+      .max(4096)
+      .refine(
+        (path) =>
+          !path.includes('\0') &&
+          path.split('/').every((part) => part && part !== '.' && part !== '..') &&
+          new TextEncoder().encode(path).length <= 4096
+      ),
+  });
+  const lineMatch = pathMatch.extend({
+    line: zod
+      .int()
+      .positive()
+      .max(128 * 1024),
+    snippet: zod.string().max(200),
+  });
+  const results = zod.strictObject({
+    limited: zod.boolean(),
+    matches: zod.array(zod.union([pathMatch, lineMatch])).max(100),
+  });
+  const search = zod.union([
+    results,
+    failure,
+    zod.strictObject({ error: zod.enum(['invalid_pattern', 'no_rg']) }),
+  ]);
 
   return {
     async list(
@@ -99,6 +133,17 @@ export function client(zod: typeof z) {
         throw new Error('Invalid preview');
       }
       return file;
+    },
+    async search(runner: Runner, query: Query, hidden: boolean, signal: AbortSignal) {
+      const { name, content, regex } = query;
+      const input = { hidden, ...(name && { name }), ...(content && { content, regex }) };
+      const page = search.parse(await runner.call('files.search', input, { signal }));
+      if ('error' in page) throw { code: page.error };
+      const matches: Match[] = page.matches;
+      if (matches.some(({ line }) => Boolean(content) !== Boolean(line))) {
+        throw new Error('Invalid match');
+      }
+      return { matches, limited: page.limited };
     },
   };
 }

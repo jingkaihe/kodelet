@@ -10,6 +10,8 @@ const paths = {
   expand: 'M9 4H4v5M15 4h5v5M4 15v5h5M20 15v5h-5',
   shrink: 'M4 9h5V4M20 9h-5V4M9 20v-5H4M15 20v-5h5',
   refresh: 'M20 10a8 8 0 1 0-.5 5M20 4v6h-6',
+  search: 'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0Zm-2 5 6 6',
+  regex: 'M14 3v12M9 6l10 6M9 12l10-6M6 18a1 1 0 1 1-2 0 1 1 0 1 1 2 0Z',
   hidden: 'M2 12q10-15 20 0-10 15-20 0ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z',
   collapse: 'M4 16V5q0-1 1-1h11M9 8h10q1 0 1 1v10q0 1-1 1H9q-1 0-1-1V9q0-1 1-1ZM11 14h6',
   folder: 'M3 7V6q0-2 2-2h5l2 2h7q2 0 2 2v10q0 2-2 2H5q-2 0-2-2ZM3 9h18',

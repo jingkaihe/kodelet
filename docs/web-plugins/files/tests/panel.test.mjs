@@ -14,7 +14,7 @@ Object.assign(globalThis, { window, document: window.document, IS_REACT_ACT_ENVI
 Object.defineProperty(globalThis, 'navigator', { value: window.navigator, configurable: true });
 const React = require('react');
 const { z } = require('zod');
-const { act, cleanup, fireEvent, render, screen } = require('@testing-library/react');
+const { act, cleanup, fireEvent, render, screen, waitFor } = require('@testing-library/react');
 afterEach(cleanup);
 after(() => window.close());
 
@@ -42,6 +42,8 @@ const text = (value) => ({ binary: false, text: value, size: value.length, trunc
 const button = (name) => screen.getByRole('button', { name });
 const click = (name) => fireEvent.click(button(name));
 const wait = (name) => screen.findByRole('button', { name });
+const searchBox = (name) => screen.getByRole('searchbox', { name });
+const fill = (name, value) => fireEvent.change(searchBox(name), { target: { value } });
 
 function mount(handle, { mobile = false, visible = true } = {}) {
   const media = new window.EventTarget();
@@ -109,7 +111,7 @@ test('the source bundle registers a retained, runner-only panel on compatible ho
   assert.deepEqual(manifest.runnerRpc, {
     extension: 'kodelet@files/files',
     version: 1,
-    methods: ['files.list', 'files.read'],
+    methods: ['files.list', 'files.read', 'files.search'],
   });
   activate({ registerWorkspacePanel: () => assert.fail('registered without useWorkspace') });
   const { panel, calls, show } = mount(() => ({ entries: [] }), { visible: false });
@@ -267,6 +269,174 @@ test('copy failure offers a selectable relative path without replacing the previ
   assert.ok(screen.getByText('still open'));
   click('Close preview');
   assert.equal(screen.queryByText('Copy manually:'), null);
+});
+
+test('file search debounces input, retains the tree, and uses only the selected workspace', async () => {
+  const { calls, show, select, inserted } = mount((method, input) => {
+    if (method === 'files.list') return { entries: [file('original')] };
+    if (method === 'files.search') return { matches: [{ path: 'lib/release.ts' }], limited: false };
+    return text(input.path === 'original' ? 'old file' : 'new file');
+  });
+  const original = await wait('original');
+  fireEvent.click(original);
+  await screen.findByText('old file');
+  const tree = screen.getByRole('navigation', { name: 'Workspace files' });
+  tree.scrollTop = 35;
+  fireEvent.keyDown(original, { key: '/' });
+  assert.equal(document.activeElement, searchBox('File name or glob'));
+  assert.equal(calls.length, 2);
+  fill('File name or glob', 'li');
+  fill('File name or glob', 'lib/');
+  fill('File name or glob', 'lib/*.ts');
+  click('Show hidden files');
+  const row = await wait('lib/release.ts');
+  assert.equal(calls.length, 3);
+  assert.equal(calls[2].method, 'files.search');
+  assert.deepEqual(calls[2].input, { name: 'lib/*.ts', hidden: true });
+  fireEvent.keyDown(searchBox('File name or glob'), { key: 'ArrowDown' });
+  assert.equal(document.activeElement, row);
+  fireEvent.keyDown(row, { key: 'ArrowRight' });
+  await screen.findByText('new file');
+  click('Insert path');
+  assert.deepEqual(inserted, ['lib/release.ts']);
+  show(false);
+  show(true);
+  assert.equal(calls.length, 4);
+  fireEvent.keyDown(row, { key: 'Escape' });
+  assert.equal(document.activeElement, row);
+  fireEvent.keyDown(row, { key: 'Escape' });
+  await screen.findByText('old file');
+  assert.equal(tree.scrollTop, 35);
+  click('Search files');
+  fill('File name or glob', 'release');
+  await wait('lib/release.ts');
+  select('new runner');
+  await wait('original');
+  assert.equal(screen.queryByRole('searchbox'), null);
+  assert.equal(document.body.textContent.includes('release'), false);
+});
+
+test('combined searches jump between highlighted lines without re-reading the file', async () => {
+  const path = 'src/a b.ts';
+  const snippet = '<img src=x onerror=alert(1)>';
+  const { calls, copied } = mount((method) => {
+    if (method === 'files.list') return { entries: [] };
+    if (method === 'files.read') return text(`intro\n${snippet}\nthird\nfourth\n`);
+    return {
+      matches: [
+        { path, line: 2, snippet },
+        { path, line: 4, snippet: 'fourth' },
+      ],
+      limited: true,
+    };
+  });
+  await screen.findByText('No visible files');
+  click('Search files');
+  fill('File name or glob', '*.ts');
+  fill('File contents', 'img|fourth');
+  click('Use regular expression');
+  assert.equal(button('Use regular expression').getAttribute('aria-pressed'), 'true');
+  await screen.findByText(/2 matches.*Partial/);
+  assert.equal(document.querySelector('img'), null);
+  assert.deepEqual(calls[1].input, {
+    name: '*.ts',
+    content: 'img|fourth',
+    regex: true,
+    hidden: false,
+  });
+  fireEvent.keyDown(searchBox('File contents'), { key: 'Enter' });
+  await wait('Copy path');
+  const preview = await screen.findByRole('region', { name: 'File contents' });
+  assert.equal(preview.querySelector('mark').textContent, snippet);
+  click('Copy path');
+  await screen.findByText('Copied');
+  assert.deepEqual(copied, [path]);
+  click(/fourth/);
+  assert.equal(preview.querySelector('mark').textContent, 'fourth');
+  assert.equal(calls.filter(({ method }) => method === 'files.read').length, 1);
+  assert.equal(document.querySelector('img'), null);
+  click('Close preview');
+  assert.equal(document.activeElement, button(/fourth/));
+  click('Refresh files');
+  await wait(/fourth/);
+  assert.equal(calls.at(-1).method, 'files.search');
+});
+
+test('mobile returns from the preview to the same results, query, scroll and focused line', async () => {
+  const { calls } = mount(
+    (method) => {
+      if (method === 'files.list') return { entries: [] };
+      if (method === 'files.read') return text('first\nsecond');
+      return { matches: [{ path: 'nested/file.ts', line: 2, snippet: 'second' }], limited: false };
+    },
+    { mobile: true }
+  );
+  await screen.findByText('No visible files');
+  click('Search files');
+  fill('File contents', 'Second');
+  const row = await wait(/second/);
+  assert.deepEqual(calls[1].input, { content: 'Second', regex: false, hidden: false });
+  const results = screen.getByRole('navigation', { name: 'Search results' });
+  results.scrollTop = 50;
+  fireEvent.click(row);
+  await screen.findByRole('region', { name: 'File contents' });
+  assert.equal(screen.queryByRole('searchbox'), null);
+  assert.equal(document.activeElement, button('Back to results'));
+  click('Back to results');
+  assert.equal(document.activeElement, row);
+  assert.equal(results.scrollTop, 50);
+  assert.equal(searchBox('File contents').value, 'Second');
+  assert.equal(calls.length, 3);
+});
+
+test('superseded searches abort, empty fields make no call and late matches stay hidden', async () => {
+  const pending = [];
+  const { calls, show } = mount((method) => {
+    if (method === 'files.list') return { entries: [] };
+    return new Promise((resolve) => pending.push(resolve));
+  });
+  await screen.findByText('No visible files');
+  click('Search files');
+  fill('File contents', 'one');
+  await waitFor(() => assert.equal(calls.length, 2));
+  fill('File contents', 'two');
+  assert.equal(calls[1].signal.aborted, true);
+  await waitFor(() => assert.equal(calls.length, 3));
+  show(false);
+  assert.equal(calls[2].signal.aborted, true);
+  show(true);
+  fill('File contents', '');
+  await act(async () => {
+    for (const resolve of pending) {
+      resolve({ matches: [{ path: 'old', line: 1, snippet: 'stale' }], limited: false });
+    }
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  });
+  assert.equal(document.body.textContent.includes('stale'), false);
+  assert.equal(calls.length, 3);
+});
+
+test('invalid patterns and invalid search responses do not expose paths or unsafe data', async () => {
+  const replies = [
+    { error: 'invalid_pattern' },
+    { matches: [{ path: '../private', line: 1, snippet: 'secret' }], limited: false },
+    { matches: [{ path: 'file', line: 0, snippet: 'secret' }], limited: false },
+    { matches: [{ path: 'private' }], limited: false },
+    { matches: [], limited: false },
+  ];
+  mount((method) => (method === 'files.list' ? { entries: [] } : replies.shift()));
+  await screen.findByText('No visible files');
+  click('Search files');
+  click('Use regular expression');
+  fill('File contents', '(');
+  await screen.findByText(/Check your regular expression/);
+  fill('File contents', 'safe');
+  for (let i = 0; i < 3; i++) {
+    await screen.findByRole('alert');
+    assert.doesNotMatch(document.body.textContent, /private|secret/);
+    click('Try again');
+  }
+  await screen.findByText('No matches');
 });
 
 test('superseded reads, hidden work and workspace changes abort and ignore late replies', async () => {

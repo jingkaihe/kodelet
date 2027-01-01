@@ -6,8 +6,10 @@ import {
   client,
   formatSize,
   hint,
+  type Match,
   type Page,
   parent,
+  type Query,
   type Runner,
 } from './client';
 import styles from './files.module.css';
@@ -50,24 +52,30 @@ export default function activate(api: Host) {
   const files = client(api.z);
   const Icon = makeIcon(React);
 
-  // A request belongs to a mounted path. Keep completed data when hidden, but
+  // A request belongs to a mounted path or query. Keep completed data when hidden, but
   // abort work on hide, supersession, refresh or a new workspace snapshot.
-  function useRequest<T>(visible: boolean, load: (signal: AbortSignal) => Promise<T>) {
+  function useRequest<T>(visible: boolean, load: (signal: AbortSignal) => Promise<T>, delay = 0) {
     const [result, setResult] = useState<{ data?: T; error?: string } | null>(null);
     useEffect(() => {
       if (!visible || result) return;
       const controller = new AbortController();
       const { signal } = controller;
-      load(signal).then(
-        (data) => {
-          if (!signal.aborted) setResult({ data });
-        },
-        (error) => {
-          if (!signal.aborted) setResult({ error: hint(error) });
-        }
-      );
-      return () => controller.abort();
-    }, [visible, result, load]);
+      const start = () =>
+        load(signal).then(
+          (data) => {
+            if (!signal.aborted) setResult({ data });
+          },
+          (error) => {
+            if (!signal.aborted) setResult({ error: hint(error) });
+          }
+        );
+      const timer = delay ? window.setTimeout(start, delay) : undefined;
+      if (!delay) start();
+      return () => {
+        window.clearTimeout(timer);
+        controller.abort();
+      };
+    }, [visible, result, load, delay]);
     return { ...result, retry: () => setResult(null) };
   }
 
@@ -231,7 +239,88 @@ export default function activate(api: Host) {
     );
   }
 
-  function TextPreview({ text, wrap }: { text: string; wrap: boolean }) {
+  // Editing a filter should not rebuild every expanded folder in the hidden tree.
+  const BrowserTree = React.memo(Folder, (prev, next) => !prev.tree.visible && !next.tree.visible);
+
+  function SearchResults({
+    runner,
+    query,
+    visible,
+    hidden,
+    selected,
+    open,
+  }: {
+    runner: Runner;
+    query: Query;
+    visible: boolean;
+    hidden: boolean;
+    selected: Match;
+    open: (match: Match) => void;
+  }) {
+    const load = useCallback(
+      (signal: AbortSignal) => files.search(runner, query, hidden, signal),
+      [runner, query, hidden]
+    );
+    const { data, error, retry } = useRequest(visible, load, 150);
+    if (!data) return <Status error={error} retry={retry} />;
+    const count = data.matches.length;
+    return (
+      <>
+        <output className={styles.note}>
+          {count ? `${count} ${count === 1 ? 'match' : 'matches'}` : 'No matches'}
+          {data.limited && ' · Partial results. Narrow your search.'}
+        </output>
+        <ul className={styles.list}>
+          {data.matches.map(({ path, line, snippet }) => (
+            <li key={`${line ?? 0}:${path}`}>
+              <button
+                type="button"
+                className={styles.row}
+                data-entry={path}
+                title={line ? `${path}:${line}` : path}
+                aria-current={(selected.path === path && selected.line === line) || undefined}
+                onClick={() => open({ path, line })}
+              >
+                <Icon name={fileIcon(basename(path))} />
+                <span className={styles.result}>
+                  <span className={styles.location}>
+                    <span className={styles.path}>
+                      <bdi>{path}</bdi>
+                    </span>
+                    {line && <small>:{line}</small>}
+                  </span>
+                  {snippet && <code dir="auto">{snippet}</code>}
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      </>
+    );
+  }
+
+  function TextPreview({ text, wrap, line }: { text: string; wrap: boolean; line?: number }) {
+    const mark = useRef<HTMLElement>(null);
+    const contents = React.useMemo(() => {
+      if (!line) return text;
+      let start = 0;
+      for (let i = 1; i < line; i++) {
+        start = text.indexOf('\n', start) + 1;
+        if (!start) return text;
+      }
+      const next = text.indexOf('\n', start);
+      const end = next < 0 ? text.length : next;
+      return (
+        <>
+          {text.slice(0, start)}
+          <mark ref={mark}>{text.slice(start, end)}</mark>
+          {text.slice(end)}
+        </>
+      );
+    }, [text, line]);
+    useLayoutEffect(() => {
+      mark.current?.scrollIntoView?.({ block: 'center', inline: 'nearest' });
+    }, [contents, wrap]);
     const gutter = React.useMemo(() => {
       if (wrap) return null;
       const lines = (text.match(/\n/g)?.length ?? 0) + (text.endsWith('\n') ? 0 : 1);
@@ -241,7 +330,7 @@ export default function activate(api: Host) {
       // biome-ignore lint/a11y/noNoninteractiveTabindex: Make the scrollable source keyboard-accessible.
       <section className={styles.text} data-wrap={wrap} tabIndex={0} aria-label="File contents">
         {gutter && <pre aria-hidden="true">{gutter}</pre>}
-        <pre>{text}</pre>
+        <pre>{contents}</pre>
       </section>
     );
   }
@@ -249,6 +338,8 @@ export default function activate(api: Host) {
   function Preview({
     runner,
     path,
+    line,
+    searching,
     insertText,
     visible,
     mobile,
@@ -258,6 +349,8 @@ export default function activate(api: Host) {
   }: {
     runner: Runner;
     path: string;
+    line?: number;
+    searching: boolean;
     insertText: PanelProps['insertText'];
     visible: boolean;
     mobile: boolean;
@@ -274,7 +367,13 @@ export default function activate(api: Host) {
     return (
       <section className={styles.preview} aria-label="File preview">
         <header className={styles.bar}>
-          {mobile && <Tool label="Back to folder" icon="back" onClick={close} />}
+          {mobile && (
+            <Tool
+              label={searching ? 'Back to results' : 'Back to folder'}
+              icon="back"
+              onClick={close}
+            />
+          )}
           <Icon name={fileIcon(basename(path))} />
           <span className={styles.path} title={path}>
             <bdi>{path}</bdi>
@@ -307,7 +406,7 @@ export default function activate(api: Host) {
             {data.truncated && (
               <output className={styles.limit}>Preview limited to the first 128 KiB</output>
             )}
-            <TextPreview text={data.text} wrap={wrap} />
+            <TextPreview text={data.text} wrap={wrap} line={line} />
           </>
         )}
       </section>
@@ -376,12 +475,19 @@ export default function activate(api: Host) {
     const [expanded, setExpanded] = useState(new Set<string>());
     const [revision, setRevision] = useState(0);
     const [folder, setFolder] = useState('.');
-    const [file, setFile] = useState('');
+    const [browsed, setBrowsed] = useState('');
+    const [query, setQuery] = useState<Query | null>(null);
+    const [hit, setHit] = useState<Match>({ path: '' });
     const [full, setFull] = useState(false);
     const list = useRef<HTMLElement>(null);
-    const restoreFocus = useRef('');
+    const results = useRef<HTMLElement>(null);
+    const nameField = useRef<HTMLInputElement>(null);
+    const restoreFocus = useRef<HTMLElement | null>(null);
+    const searching = !!query;
+    const active = searching ? results : list;
+    const file = searching ? hit.path : browsed;
     const previewOnly = !!file && (mobile || full);
-    const selected = file || folder;
+    const selected = browsed || folder;
 
     useEffect(() => {
       const resize = () => setMobile(media.matches);
@@ -389,19 +495,19 @@ export default function activate(api: Host) {
       return () => media?.removeEventListener?.('change', resize);
     }, [media]);
     useLayoutEffect(() => {
-      if (file && mobile) list.current?.nextElementSibling?.querySelector('button')?.focus();
+      if (searching) nameField.current?.focus();
+    }, [searching]);
+    useLayoutEffect(() => {
+      if (file && mobile) active.current?.nextElementSibling?.querySelector('button')?.focus();
       if (file && !previewOnly) {
-        list.current?.querySelector('[aria-current]')?.scrollIntoView?.({ block: 'nearest' });
+        active.current?.querySelector('[aria-current]')?.scrollIntoView?.({ block: 'nearest' });
       }
-      if (restoreFocus.current) {
-        const rows = list.current?.querySelectorAll<HTMLButtonElement>('[data-entry]');
-        if (rows) [...rows].find((row) => row.dataset.entry === restoreFocus.current)?.focus();
-        restoreFocus.current = '';
-      }
-    }, [file, mobile, previewOnly]);
+      restoreFocus.current?.focus();
+      restoreFocus.current = null;
+    }, [file, hit.line, mobile, previewOnly, active]);
 
     function go(path: string) {
-      setFile('');
+      setBrowsed('');
       setFull(false);
       setFolder(path);
       if (mobile && folder !== path && list.current) {
@@ -422,11 +528,48 @@ export default function activate(api: Host) {
     }
     function openFile(path: string) {
       setFolder(parent(path));
-      setFile(path);
+      setBrowsed(path);
     }
     function closePreview() {
-      restoreFocus.current = file;
-      go(folder);
+      restoreFocus.current =
+        active.current?.querySelector<HTMLButtonElement>('[aria-current]') ?? null;
+      if (query) {
+        setHit({ path: '' });
+        setFull(false);
+      } else go(folder);
+    }
+    function resetResults() {
+      setHit({ path: '' });
+      setFull(false);
+      if (results.current) results.current.scrollTop = 0;
+    }
+    function updateQuery(patch: Partial<Query>) {
+      setQuery((current) => current && { ...current, ...patch });
+      resetResults();
+    }
+    function toggleSearch() {
+      setQuery(query ? null : { name: '', content: '', regex: false });
+      resetResults();
+    }
+    function shortcuts(event: ReactType.KeyboardEvent<HTMLElement>) {
+      if (event.altKey || event.ctrlKey || event.metaKey || event.nativeEvent.isComposing) return;
+      const input = (event.target as HTMLElement).tagName === 'INPUT';
+      if (event.key === 'Escape' && query) {
+        if (file) closePreview();
+        else {
+          restoreFocus.current = list.current;
+          toggleSearch();
+        }
+      } else if (event.key === '/' && !input) {
+        if (!query) toggleSearch();
+        else nameField.current?.focus();
+      } else if (input && (event.key === 'ArrowDown' || event.key === 'Enter')) {
+        const first = results.current?.querySelector<HTMLButtonElement>('[data-entry]');
+        first?.focus();
+        if (event.key === 'Enter') first?.click();
+      } else return;
+      event.preventDefault();
+      event.stopPropagation();
     }
     function jump(path: string) {
       go(path);
@@ -439,6 +582,7 @@ export default function activate(api: Host) {
     }
     function toggleHidden() {
       setHidden(!hidden);
+      if (query) resetResults();
       if (hidden) {
         const dotted = (path: string) => path.split('/').some((part) => part.startsWith('.'));
         setExpanded(new Set([...expanded].filter((path) => !dotted(path))));
@@ -471,7 +615,8 @@ export default function activate(api: Host) {
           else row.click();
           break;
         case 'ArrowLeft':
-          if (mobile) go(parent(folder));
+          if (query) nameField.current?.focus();
+          else if (mobile) go(parent(folder));
           else if (row.ariaExpanded === 'true') row.click();
           else rows.find((r) => r.dataset.entry === parent(path))?.focus();
           break;
@@ -484,7 +629,7 @@ export default function activate(api: Host) {
     const tree = {
       runner,
       mobile,
-      visible: visible && !previewOnly,
+      visible: visible && !previewOnly && !query,
       hidden,
       expanded,
       selected,
@@ -493,10 +638,10 @@ export default function activate(api: Host) {
     };
     const root = mobile ? folder : '.';
     return (
-      <section className={styles.panel} aria-label="Files">
+      <section className={styles.panel} aria-label="Files" onKeyDown={shortcuts}>
         <header className={styles.bar}>
-          <h2>Files</h2>
-          {!mobile && expanded.size > 0 && (
+          <h2>{query ? 'Search files' : 'Files'}</h2>
+          {!query && !mobile && expanded.size > 0 && (
             <Tool
               label="Collapse folders"
               icon="collapse"
@@ -506,29 +651,108 @@ export default function activate(api: Host) {
               }}
             />
           )}
+          <Tool
+            label={query ? 'Close search' : 'Search files'}
+            title={query ? 'Close search (Esc)' : 'Search files (/)'}
+            icon={query ? 'close' : 'search'}
+            onClick={toggleSearch}
+          />
           <Tool label="Show hidden files" icon="hidden" pressed={hidden} onClick={toggleHidden} />
-          <Tool label="Refresh files" icon="refresh" onClick={() => setRevision(revision + 1)} />
+          <Tool
+            label="Refresh files"
+            icon="refresh"
+            onClick={() => {
+              setRevision(revision + 1);
+              if (query) resetResults();
+            }}
+          />
         </header>
-        <div className={styles.folderBar}>
-          <Breadcrumbs cwd={cwd} folder={folder} go={jump} />
-          {!file && folder !== '.' && (
-            <PathActions key={folder} path={folder} insertText={insertText} />
-          )}
-        </div>
+        {query ? (
+          !previewOnly && (
+            <fieldset className={styles.filters} aria-label="Search files">
+              <input
+                type="search"
+                ref={nameField}
+                aria-label="File name or glob"
+                placeholder="File name or glob, e.g. *.ts"
+                spellCheck={false}
+                autoComplete="off"
+                autoCapitalize="off"
+                maxLength={256}
+                value={query.name}
+                onChange={(event) => updateQuery({ name: event.target.value })}
+              />
+              <div>
+                <input
+                  type="search"
+                  aria-label="File contents"
+                  placeholder={query.regex ? 'Regular expression' : 'Text in files'}
+                  title="Search the first 128 KiB of each text file"
+                  spellCheck={false}
+                  autoComplete="off"
+                  autoCapitalize="off"
+                  maxLength={256}
+                  value={query.content}
+                  onChange={(event) => updateQuery({ content: event.target.value })}
+                />
+                <Tool
+                  icon="regex"
+                  label="Use regular expression"
+                  pressed={query.regex}
+                  onClick={() => updateQuery({ regex: !query.regex })}
+                />
+              </div>
+            </fieldset>
+          )
+        ) : (
+          <div className={styles.folderBar}>
+            <Breadcrumbs cwd={cwd} folder={folder} go={jump} />
+            {!file && folder !== '.' && (
+              <PathActions key={folder} path={folder} insertText={insertText} />
+            )}
+          </div>
+        )}
         <nav
           ref={list}
           className={styles.tree}
           aria-label="Workspace files"
           tabIndex={-1}
-          hidden={previewOnly}
+          hidden={previewOnly || searching}
           onKeyDown={navigate}
         >
-          <Folder key={[revision, hidden, mobile, root].join(':')} path={root} tree={tree} />
+          <BrowserTree key={[revision, hidden, mobile, root].join(':')} path={root} tree={tree} />
         </nav>
+        {query && (
+          <nav
+            ref={results}
+            className={styles.tree}
+            aria-label="Search results"
+            hidden={previewOnly}
+            onKeyDown={navigate}
+          >
+            {query.name || query.content ? (
+              <SearchResults
+                key={JSON.stringify([revision, hidden, query])}
+                runner={runner}
+                query={query}
+                hidden={hidden}
+                visible={visible && !previewOnly}
+                selected={hit}
+                open={setHit}
+              />
+            ) : (
+              <output className={styles.note}>
+                Search by name, text or both. Text search checks the first 128 KiB of each file.
+              </output>
+            )}
+          </nav>
+        )}
         {file && (
           <Preview
             key={`${revision}:${file}`}
             path={file}
+            line={hit.line}
+            searching={searching}
             insertText={insertText}
             runner={runner}
             visible={visible}

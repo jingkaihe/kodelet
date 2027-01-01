@@ -5,6 +5,6 @@
   "runnerRpc": {
     "extension": "kodelet@files/files",
     "version": 1,
-    "methods": ["files.list", "files.read"]
+    "methods": ["files.list", "files.read", "files.search"]
   }
 }
