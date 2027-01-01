@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -97,6 +98,167 @@ func (f *runnerRPCFixture) request(body string) *http.Request {
 	r.Header.Set("Content-Type", "application/json")
 	addUserAuthSessionCookies(r, f.token, f.csrf)
 	return r
+}
+
+// Use the direct RPC fixture's exact targets and credentials, changing only
+// the browser method and the installed service.
+func (f *runnerRPCFixture) withService(t *testing.T, handler http.HandlerFunc) {
+	t.Helper()
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	endpoint, err := webplugins.NewHTTPService(server.URL, "service-token")
+	require.NoError(t, err)
+	f.server.config.WebPluginServicesEnabled = true
+	f.server.webPluginServices.HTTP = map[string]webplugins.HTTPService{"files": endpoint}
+	installed, err := f.server.webPlugins.List()
+	require.NoError(t, err)
+	upload := webplugins.InstallRequest{Manifest: installed[0].Manifest, Bundle: []byte("// review")}
+	upload.Manifest.Service = &webplugins.ServiceConfig{Transport: "http"}
+	upload.Approve()
+	p, err := f.server.webPlugins.Install(upload)
+	require.NoError(t, err)
+	f.path = pluginAPI + "/files/" + p.Digest + "/rpc"
+	for _, body := range []*string{&f.saved, &f.draft} {
+		*body = strings.Replace(*body, `"method":"files.list","input"`, `"method":"review","params"`, 1)
+	}
+	f.heartbeat(t)
+}
+
+func TestWebPluginServiceRunnerHTTP(t *testing.T) {
+	f := newRunnerRPCFixture(t, true)
+	var posts atomic.Int32
+	f.withService(t, func(w http.ResponseWriter, r *http.Request) {
+		posts.Add(1)
+		assert.Equal(t, "Bearer service-token", r.Header.Get("Authorization"))
+		assert.Empty(t, r.Header.Get("Cookie"))
+		var msg struct {
+			ID, Method            string
+			Params, Result, Error json.RawMessage
+		}
+		if !assert.NoError(t, json.NewDecoder(r.Body).Decode(&msg)) {
+			return
+		}
+		parent, seq, _ := strings.Cut(msg.ID, ":")
+		const next = `{"jsonrpc":"2.0","id":"%s:%d","method":"rpc.runner.call","params":{"method":%q,"input":{"path":"src"}}}`
+		switch seq {
+		case "":
+			assert.Equal(t, "review", msg.Method)
+			var args struct {
+				Context json.RawMessage
+			}
+			assert.NoError(t, json.Unmarshal(msg.Params, &args))
+			assert.JSONEq(t, `{"plugin":"files","userId":"issuer|person","roles":["user","terminal"],"runner":true}`, string(args.Context))
+			fmt.Fprintf(w, next, parent, 1, "files.write")
+		case "1":
+			assert.JSONEq(t, `{"code":-32000,"message":"forbidden"}`, string(msg.Error))
+			fmt.Fprintf(w, next, parent, 2, "files.list")
+		case "2":
+			assert.JSONEq(t, `{"file":"<b>"}`, string(msg.Result))
+			fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%q,"result":{"reviewed":true}}`, parent)
+		default:
+			t.Errorf("unexpected service message: %s", msg.ID)
+		}
+	})
+	for _, body := range []string{f.saved, f.draft} {
+		res := servePluginRequest(t, f.server, f.request(body), http.StatusOK)
+		assert.JSONEq(t, `{"result":{"reviewed":true}}`, res.Body.String())
+	}
+	assert.EqualValues(t, 6, posts.Load())
+	require.Len(t, f.calls, 2)
+	assert.Equal(t, "saved-1", f.calls[0].ConversationID)
+	assert.Equal(t, "/remote/saved", f.calls[0].CWD)
+	assert.Equal(t, "persisted", f.calls[0].Profile)
+	assert.Equal(t, "draft-2", f.calls[1].DraftID)
+	assert.Equal(t, "/remote/draft", f.calls[1].CWD)
+	for _, p := range f.calls {
+		assert.Equal(t, "issuer|person", p.UserID)
+		assert.Contains(t, f.path, "/"+p.Digest+"/")
+		assert.Equal(t, "owner@repo/files", p.Extension)
+		assert.Equal(t, 3, p.Version)
+		assert.Equal(t, "files.list", p.Method)
+		assert.JSONEq(t, `{"path":"src"}`, string(p.Input))
+	}
+}
+
+func TestWebPluginServiceRunnerAdmission(t *testing.T) {
+	f := newRunnerRPCFixture(t, true)
+	f.withService(t, func(_ http.ResponseWriter, _ *http.Request) { t.Error("unauthorized request reached service") })
+	r := f.request(f.saved)
+	token, csrf, err := f.server.authStore.CreateWebSession(t.Context(), "issuer", "viewer", "Viewer", "",
+		[]string{string(RoleUser), string(RoleRunnerAdmin)}, time.Hour)
+	require.NoError(t, err)
+	r.Header.Del("Cookie")
+	addUserAuthSessionCookies(r, token, csrf)
+	servePluginRequest(t, f.server, r, 403)
+	servePluginRequest(t, f.server, f.request(strings.Replace(f.saved, `"saved"`, `"saved","cwd":"override"`, 1)), 400)
+	servePluginRequest(t, f.server, f.request(strings.Replace(f.saved, "saved-1", "deleted", 1)), 409)
+	servePluginRequest(t, f.server, f.request(strings.Replace(f.draft, "draft-2", "saved-1", 1)), 409)
+	upload := webplugins.InstallRequest{
+		Manifest: webplugins.Manifest{Name: "files", APIVersion: 1, Service: &webplugins.ServiceConfig{Transport: "http"}},
+		Bundle:   []byte("// service alone"),
+	}
+	upload.Approve()
+	p, err := f.server.webPlugins.Install(upload)
+	require.NoError(t, err)
+	servePluginRequest(t, f.server, f.request(f.saved), 403) // retired digest
+	f.path = pluginAPI + "/files/" + p.Digest + "/rpc"
+	servePluginRequest(t, f.server, f.request(f.saved), 403) // no binding
+	assert.Empty(t, f.calls)
+}
+
+func TestWebPluginServiceRunnerNeverFollowsWorkspaceChanges(t *testing.T) {
+	f := newRunnerRPCFixture(t, true)
+	f.withService(t, func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ID            string
+			Error, Result json.RawMessage
+		}
+		assert.NoError(t, json.NewDecoder(r.Body).Decode(&req))
+		parent, seq, _ := strings.Cut(req.ID, ":")
+		if seq != "" {
+			assert.Nil(t, req.Result)
+			assert.JSONEq(t, `{"code":-32000,"message":"stale_target"}`, string(req.Error))
+		}
+		if seq == "2" {
+			fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%q,"result":"old workspace"}`, parent)
+			return
+		}
+		n := 1
+		if seq == "1" {
+			n++
+		}
+		fmt.Fprintf(w, `{"jsonrpc":"2.0","id":"%s:%d","method":"rpc.runner.call","params":{"method":"files.list","input":{}}}`, parent, n)
+	})
+	call := f.link.call
+	f.link.call = func(ctx context.Context, method string, params, result any) error {
+		f.server.conversationService = &mockConversationService{getFunc: func(context.Context, string) (*conversations.GetConversationResponse, error) {
+			return &conversations.GetConversationResponse{ID: "saved-1", CWD: "/other"}, nil
+		}}
+		return call(ctx, method, params, result)
+	}
+	w := servePluginRequest(t, f.server, f.request(f.saved), http.StatusConflict)
+	assert.Contains(t, w.Body.String(), "stale_target")
+	assert.NotContains(t, w.Body.String(), "old workspace")
+	assert.Len(t, f.calls, 1, "the second call must not reach the changed workspace")
+}
+
+func TestWebPluginServiceRunnerRetirement(t *testing.T) {
+	f := newRunnerRPCFixture(t, true)
+	f.withService(t, func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ ID string }
+		assert.NoError(t, json.NewDecoder(r.Body).Decode(&req))
+		assert.NotContains(t, req.ID, ":", "late result reached the service")
+		fmt.Fprintf(w, `{"jsonrpc":"2.0","id":"%s:1","method":"rpc.runner.call","params":{"method":"files.list","input":{}}}`, req.ID)
+	})
+	f.link.call = func(ctx context.Context, _ string, _, result any) error {
+		_, err := f.server.webPlugins.SetEnabled("files", false)
+		require.NoError(t, err)
+		assert.ErrorIs(t, ctx.Err(), context.Canceled)
+		result.(*protocol.WorkspaceExtensionCallResult).Result = json.RawMessage(`"late answer"`)
+		return nil
+	}
+	res := servePluginRequest(t, f.server, f.request(f.saved), http.StatusServiceUnavailable)
+	assert.NotContains(t, res.Body.String(), "late answer")
 }
 
 func TestWebPluginRunnerRPCTargetAndIdentity(t *testing.T) {

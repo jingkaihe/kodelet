@@ -14,6 +14,7 @@ import (
 	"github.com/jingkaihe/kodelet/pkg/pluginrpc"
 	"github.com/jingkaihe/kodelet/pkg/runner/protocol"
 	runnerregistry "github.com/jingkaihe/kodelet/pkg/runner/registry"
+	"github.com/jingkaihe/kodelet/pkg/webplugins"
 	"github.com/pkg/errors"
 )
 
@@ -89,7 +90,6 @@ func (s *Server) handleWebPluginRunnerRPC(w http.ResponseWriter, r *http.Request
 		s.writeRunnerRPCError(w, "invalid_input")
 		return
 	}
-	start := time.Now()
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
 	vars := mux.Vars(r)
@@ -103,30 +103,32 @@ func (s *Server) handleWebPluginRunnerRPC(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	params := protocol.WorkspaceExtensionCallParams{
-		Plugin: manifest.Name, Digest: vars["digest"], Extension: manifest.RunnerRPC.Extension,
-		Version: manifest.RunnerRPC.Version, Method: call.Method, Input: []byte(call.Input),
-		UserID: principal.ID, Roles: principal.Roles,
-	}
-	payload, code := s.callWorkspaceExtension(ctx, call.Target, query, params)
-	if ctx.Err() != nil {
-		code = "cancelled"
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			code = "timeout"
-		}
-	}
-	logger.G(ctx).WithField("plugin", manifest.Name).WithField("digest", params.Digest).
-		WithField("method", call.Method).WithField("runner_id", call.Target.RunnerID).
-		WithField("duration", time.Since(start)).WithField("outcome", code).Debug("web plugin runner RPC")
-	if code != "ok" {
+	workspace, code := s.resolvePluginWorkspace(ctx, call.Target, query)
+	if code != "" {
 		s.writeRunnerRPCError(w, code)
+		return
+	}
+	params := runnerCallParams(manifest, vars["digest"], principal, call.Target, workspace)
+	params.Method, params.Input = call.Method, []byte(call.Input)
+	result, code := s.callWorkspaceExtension(ctx, call.Target, params)
+	if code != "" {
+		s.writeRunnerRPCError(w, code)
+		return
+	}
+	payload, err := json.Marshal(protocol.WorkspaceExtensionCallResult{Result: result})
+	if err != nil {
+		s.writeRunnerRPCError(w, "failed")
+		return
+	}
+	if len(payload) > maxWebPluginCallBytes {
+		s.writeRunnerRPCError(w, "too_large")
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = w.Write(payload)
 }
 
-func (s *Server) callWorkspaceExtension(ctx context.Context, t webPluginRunnerTarget, query url.Values, params protocol.WorkspaceExtensionCallParams) ([]byte, string) {
+func (s *Server) resolvePluginWorkspace(ctx context.Context, t webPluginRunnerTarget, query url.Values) (*workspaceRunnerTarget, string) {
 	if s.runnerRegistry == nil || s.conversationService == nil {
 		return nil, "offline"
 	}
@@ -148,10 +150,8 @@ func (s *Server) callWorkspaceExtension(ctx context.Context, t webPluginRunnerTa
 	var target *workspaceRunnerTarget
 	var resolveErr *workspaceRunnerTargetError
 	if t.Kind == "saved" {
-		params.ConversationID = t.Saved.ConversationID
 		target, resolveErr = s.resolveWorkspaceRunnerTarget(ctx, query)
 	} else {
-		params.DraftID = t.Draft.DraftID
 		var saved bool
 		target, saved, resolveErr = s.resolveConversationWorkspaceTargetWithPolicy(ctx, query, true)
 		if saved {
@@ -161,7 +161,40 @@ func (s *Server) callWorkspaceExtension(ctx context.Context, t webPluginRunnerTa
 	if resolveErr != nil || target.Runner.ID != t.RunnerID || target.Runner.Generation != t.Generation {
 		return nil, "stale_target"
 	}
-	params.CWD, params.Profile, params.EnvironmentProfile = target.CWD, target.Profile, target.EnvironmentProfile
+	return target, ""
+}
+
+func runnerCallParams(manifest webplugins.Manifest, digest string, principal Principal, t webPluginRunnerTarget, workspace *workspaceRunnerTarget) protocol.WorkspaceExtensionCallParams {
+	params := protocol.WorkspaceExtensionCallParams{
+		Plugin: manifest.Name, Digest: digest, Extension: manifest.RunnerRPC.Extension,
+		Version: manifest.RunnerRPC.Version, UserID: principal.ID, Roles: principal.Roles,
+		CWD: workspace.CWD, Profile: workspace.Profile, EnvironmentProfile: workspace.EnvironmentProfile,
+	}
+	if t.Kind == "saved" {
+		params.ConversationID = t.Saved.ConversationID
+	} else {
+		params.DraftID = t.Draft.DraftID
+	}
+	return params
+}
+
+func (s *Server) callWorkspaceExtension(ctx context.Context, t webPluginRunnerTarget, params protocol.WorkspaceExtensionCallParams) (result []byte, code string) {
+	start := time.Now()
+	defer func() {
+		if ctx.Err() != nil {
+			result, code = nil, "cancelled"
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				code = "timeout"
+			}
+		}
+		outcome := code
+		if outcome == "" {
+			outcome = "ok"
+		}
+		logger.G(ctx).WithField("plugin", params.Plugin).WithField("digest", params.Digest).
+			WithField("method", params.Method).WithField("runner_id", t.RunnerID).
+			WithField("duration", time.Since(start)).WithField("outcome", outcome).Debug("web plugin runner RPC")
+	}()
 	// The peer bounds the encoded request, including its JSON-RPC envelope.
 	var reply protocol.WorkspaceExtensionCallResult
 	err := s.runnerRegistry.CallRunner(ctx, t.RunnerID, t.Generation, protocol.MethodWorkspaceExtensionCall, params, &reply)
@@ -190,17 +223,17 @@ func (s *Server) callWorkspaceExtension(ctx context.Context, t webPluginRunnerTa
 	case len(reply.Result) == 0:
 		return nil, "failed"
 	}
-	payload, err := json.Marshal(reply)
-	if err != nil {
-		return nil, "failed"
-	}
-	if len(payload) > maxWebPluginCallBytes {
-		return nil, "too_large"
-	}
-	return payload, "ok"
+	return reply.Result, ""
 }
 
 func (s *Server) writeRunnerRPCError(w http.ResponseWriter, code string) {
+	code, status, message := runnerRPCFailure(code)
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	s.writeJSONResponse(w, map[string]string{"error": message, "code": code})
+}
+
+func runnerRPCFailure(code string) (string, int, string) {
 	status, message := http.StatusBadGateway, "runner extension call failed"
 	switch code {
 	case "invalid_input":
@@ -230,7 +263,5 @@ func (s *Server) writeRunnerRPCError(w http.ResponseWriter, code string) {
 	default:
 		code = "failed"
 	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	s.writeJSONResponse(w, map[string]string{"error": message, "code": code})
+	return code, status, message
 }

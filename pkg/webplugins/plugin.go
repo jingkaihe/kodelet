@@ -90,6 +90,11 @@ type RunnerRPC struct {
 	Methods   []string `json:"methods"`
 }
 
+// Allows checks the same explicit method list for direct and service calls.
+func (b *RunnerRPC) Allows(method string) bool {
+	return b != nil && slices.Contains(b.Methods, method)
+}
+
 func (b RunnerRPC) validate() error {
 	if !pluginrpc.ValidExtension(b.Extension) {
 		return InvalidError("runnerRpc.extension must name a global plugin extension (owner@repo/name)")

@@ -15,9 +15,10 @@ import (
 const maxWebPluginCallBytes = pluginrpc.MaxBytes
 
 type webPluginCall struct {
-	Method    string          `json:"method"`
-	Params    json.RawMessage `json:"params"`
-	ProjectID string          `json:"projectId"`
+	Method    string                 `json:"method"`
+	Params    json.RawMessage        `json:"params"`
+	ProjectID string                 `json:"projectId"`
+	Target    *webPluginRunnerTarget `json:"target"`
 }
 
 // Identity and project access come from the daemon, never the RPC payload.
@@ -56,14 +57,88 @@ func (s *Server) handleWebPluginRPC(w http.ResponseWriter, r *http.Request) {
 		}
 		caller.ProjectID = project.ID
 	}
-	result, err := s.webPluginServices.Call(ctx, &s.webPlugins, vars["name"], vars["digest"], webplugins.Call{
-		Method: request.Method, Input: request.Params, Context: caller,
-	})
+	name, digest := vars["name"], vars["digest"]
+	call := webplugins.Call{Method: request.Method, Input: request.Params, Context: caller}
+	var workspace *workspaceRunnerTarget
+	if target := request.Target; target != nil {
+		if !principal.HasRole(RoleTerminal) {
+			s.writeRunnerRPCError(w, "forbidden")
+			return
+		}
+		query := target.query()
+		if query == nil {
+			s.writeRunnerRPCError(w, "invalid_input")
+			return
+		}
+		manifest, release, err := s.webPlugins.BeginRunnerService(name, digest, cancel)
+		if err != nil {
+			s.writeRunnerRPCError(w, "forbidden")
+			return
+		}
+		defer release()
+		if !s.requireWebPluginAccess(w, manifest) {
+			return
+		}
+		var code string
+		workspace, code = s.resolvePluginWorkspace(ctx, *target, query)
+		if code != "" {
+			s.writeRunnerRPCError(w, code)
+			return
+		}
+		call.Runner = s.serviceRunner(manifest, digest, principal, *target, workspace)
+	}
+	result, err := s.webPluginServices.Call(ctx, &s.webPlugins, name, digest, call)
 	if err != nil {
 		s.writeWebPluginRPCError(w, err)
 		return
 	}
+	if workspace != nil {
+		if code := s.checkServiceWorkspace(ctx, *request.Target, workspace); code != "" {
+			s.writeRunnerRPCError(w, code)
+			return
+		}
+	}
 	s.writeJSONResponse(w, map[string]json.RawMessage{"result": result})
+}
+
+func (s *Server) serviceRunner(manifest webplugins.Manifest, digest string, principal Principal, target webPluginRunnerTarget, pinned *workspaceRunnerTarget) webplugins.ServiceRunner {
+	base := runnerCallParams(manifest, digest, principal, target, pinned)
+	return func(ctx context.Context, method string, input json.RawMessage) (json.RawMessage, string) {
+		if !manifest.RunnerRPC.Allows(method) {
+			return nil, "forbidden"
+		}
+		if code := s.checkServiceWorkspace(ctx, target, pinned); code != "" {
+			return nil, code
+		}
+		params := base
+		params.Method, params.Input = method, input
+		result, code := s.callWorkspaceExtension(ctx, target, params)
+		if code != "" {
+			public, _, _ := runnerRPCFailure(code)
+			return nil, public
+		}
+		if code := s.checkServiceWorkspace(ctx, target, pinned); code != "" {
+			return nil, code
+		}
+		return result, ""
+	}
+}
+
+// A service can run across a reconnect, draft promotion or change of policy.
+// Resolve afresh, but never retarget the original call or its final result.
+func (s *Server) checkServiceWorkspace(ctx context.Context, t webPluginRunnerTarget, pinned *workspaceRunnerTarget) string {
+	current, code := s.resolvePluginWorkspace(ctx, t, t.query())
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return "timeout"
+	}
+	if ctx.Err() != nil {
+		return "cancelled"
+	}
+	if code != "" || current.CWD != pinned.CWD || current.Profile != pinned.Profile ||
+		current.ExtensionProfile != pinned.ExtensionProfile || current.EnvironmentProfile != pinned.EnvironmentProfile {
+		return "stale_target"
+	}
+	return ""
 }
 
 func (s *Server) writeWebPluginRPCError(w http.ResponseWriter, err error) {

@@ -360,6 +360,20 @@ func (r *registry) verifiedBundle(p Installation) ([]byte, error) {
 // atomically with respect to disable, uninstall and replacement. The caller
 // supplies its request's cancel function and must defer the returned release.
 func (s *Store) BeginRunnerCall(name, digest, method string, cancel context.CancelFunc) (Manifest, func(), error) {
+	return s.beginRunnerAccess(name, digest, cancel, func(m Manifest) bool {
+		return m.RunnerRPC.Allows(method)
+	})
+}
+
+// BeginRunnerService holds the same installation live for a service request.
+// Its individual methods must be checked as the service asks for them.
+func (s *Store) BeginRunnerService(name, digest string, cancel context.CancelFunc) (Manifest, func(), error) {
+	return s.beginRunnerAccess(name, digest, cancel, func(m Manifest) bool {
+		return m.RunnerRPC != nil && m.Service != nil
+	})
+}
+
+func (s *Store) beginRunnerAccess(name, digest string, cancel context.CancelFunc, allowed func(Manifest) bool) (Manifest, func(), error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	r, p, err := openActive(name, digest)
@@ -367,7 +381,7 @@ func (s *Store) BeginRunnerCall(name, digest, method string, cancel context.Canc
 		return Manifest{}, nil, err
 	}
 	defer r.dir.Close()
-	if p.RunnerRPC == nil || !slices.Contains(p.RunnerRPC.Methods, method) {
+	if !allowed(p.Manifest) {
 		return Manifest{}, nil, ErrNotFound
 	}
 	if _, err := r.verifiedBundle(p); err != nil {
