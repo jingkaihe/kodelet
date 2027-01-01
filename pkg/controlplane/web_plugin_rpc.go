@@ -103,7 +103,7 @@ func (s *Server) handleWebPluginRPC(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) serviceRunner(manifest webplugins.Manifest, digest string, principal Principal, target webPluginRunnerTarget, pinned *workspaceRunnerTarget) webplugins.ServiceRunner {
 	base := runnerCallParams(manifest, digest, principal, target, pinned)
-	return func(ctx context.Context, method string, input json.RawMessage) (json.RawMessage, string) {
+	return func(ctx context.Context, worker int, method string, input json.RawMessage) (json.RawMessage, string) {
 		if !manifest.RunnerRPC.Allows(method) {
 			return nil, "forbidden"
 		}
@@ -111,6 +111,9 @@ func (s *Server) serviceRunner(manifest webplugins.Manifest, digest string, prin
 			return nil, code
 		}
 		params := base
+		if pinned.Runner.WorkspaceRPCWorkers {
+			params.Worker = worker
+		}
 		params.Method, params.Input = method, input
 		result, code := s.callWorkspaceExtension(ctx, target, params)
 		if code != "" {

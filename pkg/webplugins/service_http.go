@@ -3,13 +3,17 @@ package webplugins
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"io"
 	"net/http"
 	"net/netip"
 	"net/url"
 	"strings"
 
+	"github.com/jingkaihe/kodelet/pkg/pluginrpc"
 	"github.com/pkg/errors"
+	"golang.org/x/sync/errgroup"
 )
 
 // Use RoundTrip directly: no redirects, proxy from the environment, cookie
@@ -76,4 +80,68 @@ func (s HTTPService) call(ctx context.Context, request []byte) ([]byte, error) {
 		return nil, errors.New("web plugin service response exceeds 1 MiB")
 	}
 	return data, nil
+}
+
+// HTTP has one response per POST. A service can return a JSON-RPC batch of
+// independent calls; the next authenticated POST carries the array of replies.
+func (s *serviceSession) exchangeHTTP(ctx context.Context, post func(context.Context, []byte) ([]byte, error), request []byte) (json.RawMessage, error) {
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		data, err := post(ctx, request)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if err != nil {
+			return nil, err
+		}
+		if bytes.HasPrefix(bytes.TrimSpace(data), []byte("[")) {
+			request, err = s.batch(ctx, data)
+		} else {
+			reply, parseErr := s.parse(data)
+			if parseErr != nil {
+				return nil, parseErr
+			}
+			if reply.ID == s.id {
+				return reply.result()
+			}
+			request, err = s.answer(ctx, 0, reply)
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+}
+
+func (s *serviceSession) batch(ctx context.Context, data []byte) ([]byte, error) {
+	var frames []json.RawMessage
+	if err := jsonv2.Unmarshal(data, &frames); err != nil || len(frames) == 0 || len(frames) > pluginrpc.RunnerConcurrency {
+		return nil, errors.New("invalid web plugin runner batch")
+	}
+	// Validate the entire batch before starting any operation.
+	calls := make([]serviceReply, len(frames))
+	for i, raw := range frames {
+		call, err := s.parse(raw)
+		if err != nil || call.ID == s.id {
+			return nil, errors.New("invalid web plugin runner batch member")
+		}
+		calls[i] = call
+	}
+	var group errgroup.Group
+	for i, call := range calls {
+		group.Go(func() error {
+			result, err := s.answer(ctx, i, call)
+			frames[i] = result
+			return err
+		})
+	}
+	if err := group.Wait(); err != nil {
+		return nil, err
+	}
+	result, err := jsonv2.Marshal(frames)
+	if len(result) > maxServiceMessage {
+		return nil, errors.New("web plugin runner batch exceeds 1 MiB")
+	}
+	return result, err
 }

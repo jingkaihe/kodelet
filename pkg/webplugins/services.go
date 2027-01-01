@@ -14,14 +14,11 @@ import (
 	"github.com/pkg/errors"
 )
 
-const (
-	maxServiceMessage = pluginrpc.MaxBytes
-	maxRunnerCalls    = 32
-)
+const maxServiceMessage = pluginrpc.MaxBytes
 
-// ServiceRunner is bound to one authenticated service request. The second
-// return value is a public runner error code, empty on success.
-type ServiceRunner func(context.Context, string, json.RawMessage) (json.RawMessage, string)
+// ServiceRunner is bound to one authenticated request. Each overlapping call
+// gets a distinct worker. The second return value is a public error code.
+type ServiceRunner func(ctx context.Context, worker int, method string, input json.RawMessage) (json.RawMessage, string)
 
 // Call contains the browser's arguments and the daemon's verified identity.
 type Call struct {
@@ -33,11 +30,12 @@ type Call struct {
 
 // CallContext is supplied by the daemon, never decoded from browser input.
 type CallContext struct {
-	UserID    string   `json:"userId"`
-	Roles     []string `json:"roles"`
-	ProjectID string   `json:"projectId,omitempty"`
-	Plugin    string   `json:"plugin"`
-	Runner    bool     `json:"runner,omitzero"`
+	UserID            string   `json:"userId"`
+	Roles             []string `json:"roles"`
+	ProjectID         string   `json:"projectId,omitempty"`
+	Plugin            string   `json:"plugin"`
+	Runner            bool     `json:"runner,omitzero"`
+	RunnerConcurrency int      `json:"runnerConcurrency,omitzero"`
 }
 
 // RPCError is a service method error, not a transport or protocol failure.
@@ -182,7 +180,8 @@ func (s *Services) Call(ctx context.Context, store *Store, name, digest string, 
 		p.stop()
 		slot.child = nil
 	}
-	var exchange func(context.Context, []byte) ([]byte, error)
+	session := serviceSession{id: id, runner: call.Runner}
+	var result json.RawMessage
 	switch config.Transport {
 	case "stdio":
 		if slot.child == nil {
@@ -191,15 +190,17 @@ func (s *Services) Call(ctx context.Context, store *Store, name, digest string, 
 				return nil, err
 			}
 		}
-		exchange = slot.child.exchange
+		result, err = slot.child.call(ctx, request, &session)
+		if ctx.Err() != nil {
+			err = ctx.Err()
+		}
 	case "http":
-		exchange = s.HTTP[name].call
+		return session.exchangeHTTP(ctx, s.HTTP[name].call, request)
 	default:
 		return nil, errors.New("unsupported web plugin service transport")
 	}
-	result, err := exchangeService(ctx, exchange, id, request, call.Runner)
 	var methodErr *RPCError
-	if err != nil && slot.child != nil && !errors.As(err, &methodErr) {
+	if err != nil && !errors.As(err, &methodErr) {
 		slot.child.stop()
 		slot.child = nil
 	}
@@ -209,6 +210,9 @@ func (s *Services) Call(ctx context.Context, store *Store, name, digest string, 
 func serviceRequest(id string, call Call) ([]byte, error) {
 	const tooLarge = InvalidError("web plugin service request exceeds 1 MiB")
 	call.Context.Runner = call.Runner != nil
+	if call.Context.Runner {
+		call.Context.RunnerConcurrency = pluginrpc.RunnerConcurrency
+	}
 	if len(call.Input) == 0 {
 		call.Input = json.RawMessage(`{}`)
 	}
@@ -230,41 +234,38 @@ func serviceRequest(id string, call Call) ([]byte, error) {
 	return request, nil
 }
 
-// A service either finishes the original call or asks for one runner result.
-// Keep the same gate, transport, deadline and caller throughout the dialogue.
-func exchangeService(ctx context.Context, exchange func(context.Context, []byte) ([]byte, error), id string, request []byte, runner ServiceRunner) (json.RawMessage, error) {
-	for n := 1; ; n++ {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		data, err := exchange(ctx, request)
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		if err != nil {
-			return nil, err
-		}
-		var reply serviceReply
-		if err := jsonv2.Unmarshal(data, &reply, jsonv2.RejectUnknownMembers(runner != nil)); err != nil || reply.Version != "2.0" {
-			return nil, errors.New("invalid web plugin service response")
-		}
-		if reply.ID == id {
-			return reply.result()
-		}
-		// The unpredictable parent ID also fences late stdio frames from
-		// earlier callers of this same long-lived process.
+// Only the reader advances the sequence. The unpredictable parent ID fences
+// late requests from earlier callers, even if results arrive out of order.
+type serviceSession struct {
+	id       string
+	runner   ServiceRunner
+	sequence int
+}
+
+func (s *serviceSession) parse(data []byte) (serviceReply, error) {
+	var reply serviceReply
+	if err := jsonv2.Unmarshal(data, &reply, jsonv2.RejectUnknownMembers(s.runner != nil)); err != nil || reply.Version != "2.0" {
+		return serviceReply{}, errors.New("invalid web plugin service response")
+	}
+	if reply.ID != s.id {
 		call := reply.Call
-		if runner == nil || n > maxRunnerCalls || reply.ID != id+":"+strconv.Itoa(n) ||
+		s.sequence++
+		if s.runner == nil || reply.ID != s.id+":"+strconv.Itoa(s.sequence) ||
 			call == nil || call.Method != "rpc.runner.call" || reply.Result != nil || reply.Error != nil ||
 			!pluginrpc.ValidMethod(call.Params.Method) || call.Params.Input == nil {
-			return nil, errors.New("invalid web plugin service runner request")
-		}
-		result, code := runner(ctx, call.Params.Method, call.Params.Input)
-		request, err = runnerResponse(reply.ID, result, code)
-		if err != nil {
-			return nil, err
+			return serviceReply{}, errors.New("invalid web plugin service runner request")
 		}
 	}
+	return reply, nil
+}
+
+func (s *serviceSession) answer(ctx context.Context, worker int, reply serviceReply) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	params := reply.Call.Params
+	result, code := s.runner(ctx, worker, params.Method, params.Input)
+	return runnerResponse(reply.ID, result, code)
 }
 
 type serviceReply struct {

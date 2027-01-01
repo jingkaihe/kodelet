@@ -4,12 +4,15 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
+	"slices"
 	"sync"
 	"sync/atomic"
 
 	"github.com/jingkaihe/kodelet/pkg/osutil"
+	"github.com/jingkaihe/kodelet/pkg/pluginrpc"
 	"github.com/pkg/errors"
 )
 
@@ -49,7 +52,7 @@ func startService(config ServiceConfig, name, digest, script, dir string) (*serv
 		stdout.Close()
 		return nil, errors.Wrap(err, "starting web plugin service")
 	}
-	p := &serviceProcess{digest: digest, stdin: stdin, replies: make(chan []byte, 1)}
+	p := &serviceProcess{digest: digest, stdin: stdin, replies: make(chan []byte, pluginrpc.RunnerConcurrency)}
 	p.stop = sync.OnceFunc(func() {
 		p.exited.Store(true)
 		// Signal exactly once, before reaping the leader can free its PID
@@ -79,25 +82,81 @@ func (p *serviceProcess) readReplies(stdout *os.File) {
 		select {
 		case p.replies <- bytes.Clone(lines.Bytes()):
 		default:
-			// More than one pending reply violates the single-call protocol.
+			// A service must read replies before exceeding its window.
 			return
 		}
 	}
 }
 
-func (p *serviceProcess) exchange(ctx context.Context, request []byte) ([]byte, error) {
+func (p *serviceProcess) write(request []byte) error {
+	_, err := p.stdin.Write(append(request, '\n'))
+	return errors.Wrap(err, "writing web plugin service request")
+}
+
+// One reader admits calls in sequence and one writer returns results as they
+// finish. Never release the service gate while any callback still has access.
+func (p *serviceProcess) call(ctx context.Context, request []byte, session *serviceSession) (json.RawMessage, error) {
 	// Install cancellation before writing: the child may never read stdin.
 	detach := context.AfterFunc(ctx, p.stop)
 	defer detach()
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if _, err := p.stdin.Write(append(request, '\n')); err != nil {
-		return nil, errors.Wrap(err, "writing web plugin service request")
+	if err := p.write(request); err != nil {
+		return nil, err
 	}
-	reply, ok := <-p.replies
-	if !ok {
-		return nil, errors.New("web plugin service closed or exceeded the response limit")
+	type completion struct {
+		worker int
+		data   []byte
+		err    error
 	}
-	return reply, nil
+	var busy [pluginrpc.RunnerConcurrency]bool
+	done := make(chan completion, len(busy))
+	var workers sync.WaitGroup
+	defer workers.Wait()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case data, ok := <-p.replies:
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			if !ok {
+				return nil, errors.New("web plugin service closed or exceeded the response limit")
+			}
+			reply, err := session.parse(data)
+			if err != nil {
+				return nil, err
+			}
+			if reply.ID == session.id {
+				if slices.Contains(busy[:], true) {
+					return nil, errors.New("service returned with pending runner calls")
+				}
+				return reply.result()
+			}
+			worker := slices.Index(busy[:], false)
+			if worker < 0 {
+				return nil, errors.New("service exceeded runner concurrency")
+			}
+			busy[worker] = true
+			workers.Go(func() {
+				data, err := session.answer(ctx, worker, reply)
+				done <- completion{worker, data, err}
+			})
+		case answer := <-done:
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			if answer.err != nil {
+				return nil, answer.err
+			}
+			if err := p.write(answer.data); err != nil {
+				return nil, err
+			}
+			busy[answer.worker] = false
+		}
+	}
 }

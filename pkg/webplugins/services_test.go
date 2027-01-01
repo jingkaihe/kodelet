@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jingkaihe/kodelet/pkg/pluginrpc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/unix"
@@ -70,18 +71,41 @@ func TestServiceHelper(t *testing.T) {
 		}
 		reply := map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result}
 		switch req.Method {
-		case "read":
-			require.JSONEq(t, `{"context":{"userId":"alice","roles":["terminal"],"plugin":"worker","runner":true},"input":{}}`, string(req.Params))
-			id := req.ID + ":1"
-			fmt.Fprintf(os.Stdout, `{"jsonrpc":"2.0","id":%q,"method":"rpc.runner.call","params":{"method":"files.read","input":null}}`+"\n", id)
-			require.True(t, scanner.Scan())
-			var response struct {
-				ID     string
-				Result json.RawMessage
+		case "read", "early", "flood":
+			send := func(i int) {
+				fmt.Fprintf(os.Stdout, `{"jsonrpc":"2.0","id":"%s:%d","method":"rpc.runner.call","params":{"method":"files.read","input":%d}}`+"\n", req.ID, i, i)
 			}
-			require.NoError(t, json.Unmarshal(scanner.Bytes(), &response))
-			require.Equal(t, id, response.ID)
-			reply["result"] = response.Result
+			send(1)
+			if req.Method == "early" {
+				break
+			}
+			if req.Method == "flood" {
+				for i := 2; i <= pluginrpc.RunnerConcurrency+1; i++ {
+					send(i)
+				}
+				break
+			}
+			require.JSONEq(t, `{"context":{"userId":"alice","roles":["terminal"],"plugin":"worker","runner":true,"runnerConcurrency":4},"input":{}}`, string(req.Params))
+			// Keep the first call pending until all later requests are sent.
+			for i := 2; i < 40; i++ {
+				send(i)
+				require.True(t, scanner.Scan())
+				require.JSONEq(t, fmt.Sprintf(`{"jsonrpc":"2.0","id":"%s:%d","result":%d}`, req.ID, i, i), scanner.Text())
+			}
+			send(40)
+			last := map[string]string{req.ID + ":1": "[9007199254740993,null]", req.ID + ":40": "40"}
+			for range 2 {
+				require.True(t, scanner.Scan())
+				var response struct {
+					ID     string
+					Result json.RawMessage
+				}
+				require.NoError(t, json.Unmarshal(scanner.Bytes(), &response))
+				require.Equal(t, last[response.ID], string(response.Result))
+				delete(last, response.ID)
+			}
+			require.Empty(t, last)
+			reply["result"] = true
 		case "conflict":
 			delete(reply, "result")
 			reply["error"] = RPCError{Code: -32009, Message: "changed"}
@@ -206,19 +230,33 @@ func TestServiceRunnerStdio(t *testing.T) {
 	upload.Approve()
 	services, store, p := installTestService(t, upload)
 	first := callHelper(t, services, store, p, Call{Method: "ready"})
-	result, err := services.Call(t.Context(), store, p.Name, p.Digest, Call{
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	release := make(chan struct{})
+	result, err := services.Call(ctx, store, p.Name, p.Digest, Call{
 		Method:  "read",
 		Context: CallContext{UserID: "alice", Roles: []string{"terminal"}},
-		Runner: func(ctx context.Context, method string, input json.RawMessage) (json.RawMessage, string) {
+		Runner: func(ctx context.Context, worker int, method string, input json.RawMessage) (json.RawMessage, string) {
 			_, bounded := ctx.Deadline()
 			assert.True(t, bounded)
 			assert.Equal(t, "files.read", method)
-			assert.Equal(t, "null", string(input))
-			return json.RawMessage(`[9007199254740993,null]`), ""
+			if string(input) == "1" {
+				assert.Zero(t, worker)
+				select {
+				case <-ctx.Done():
+				case <-release:
+				}
+				return json.RawMessage(`[9007199254740993,null]`), ""
+			}
+			assert.Equal(t, 1, worker)
+			if string(input) == "40" {
+				close(release)
+			}
+			return input, ""
 		},
 	})
 	require.NoError(t, err)
-	assert.Equal(t, "[9007199254740993,null]", string(result))
+	assert.Equal(t, "true", string(result))
 	next := callHelper(t, services, store, p, Call{Method: "ready"})
 	assert.Equal(t, first.PID, next.PID)
 	assert.NotContains(t, string(next.Request.Params), "runner")
@@ -402,9 +440,10 @@ func TestHTTPServiceConfig(t *testing.T) {
 
 func TestServiceWireLimitsAndErrors(t *testing.T) {
 	serviceResult := func(id string, data []byte) (json.RawMessage, error) {
-		return exchangeService(t.Context(), func(context.Context, []byte) ([]byte, error) {
+		session := serviceSession{id: id}
+		return session.exchangeHTTP(t.Context(), func(context.Context, []byte) ([]byte, error) {
 			return data, nil
-		}, id, nil, nil)
+		}, nil)
 	}
 	for _, input := range []string{
 		`{`, "\"\xff\"", `"` + strings.Repeat("x", maxServiceMessage-2) + `"`,
@@ -437,18 +476,23 @@ func TestServiceWireLimitsAndErrors(t *testing.T) {
 func TestServiceRunnerExchangeRejectsUnboundOrMalformedRequests(t *testing.T) {
 	const frame = `{"jsonrpc":"2.0","id":"id:1","method":"rpc.runner.call","params":{"method":"files.read","input":null}}`
 	calls := 0
-	run := func(context.Context, string, json.RawMessage) (json.RawMessage, string) {
+	run := func(context.Context, int, string, json.RawMessage) (json.RawMessage, string) {
 		calls++
 		return nil, "forbidden"
 	}
 	check := func(data string, runner ServiceRunner) {
 		t.Helper()
-		_, err := exchangeService(t.Context(), func(context.Context, []byte) ([]byte, error) {
+		session := serviceSession{id: "id", runner: runner}
+		_, err := session.exchangeHTTP(t.Context(), func(context.Context, []byte) ([]byte, error) {
 			return []byte(data), nil
-		}, "id", nil, runner)
+		}, nil)
 		require.Error(t, err)
 	}
 	check(frame, nil)
+	check("["+frame+"]", nil)
+	check("[]", run)
+	check("["+frame+","+frame+"]", run)
+	check("["+frame+`,{"jsonrpc":"2.0","id":"id","result":null}]`, run)
 	for _, bad := range []string{
 		strings.Replace(frame, "id:1", "previous:1", 1),
 		strings.Replace(frame, "id:1", "id:2", 1),
@@ -467,21 +511,26 @@ func TestServiceRunnerExchangeRejectsUnboundOrMalformedRequests(t *testing.T) {
 
 func TestServiceRunnerExchangeLimits(t *testing.T) {
 	large := json.RawMessage(`"` + strings.Repeat("x", maxServiceMessage-2) + `"`)
-	calls := 0
-	exchange := func(_ context.Context, data []byte) ([]byte, error) {
-		if calls == 1 {
-			assert.JSONEq(t, fmt.Sprintf(`{"jsonrpc":"2.0","id":"p:%d","error":{"code":-32000,"message":"too_large"}}`, calls), string(data))
-		}
-		return fmt.Appendf(nil, `{"jsonrpc":"2.0","id":"p:%d","method":"rpc.runner.call","params":{"method":"read","input":{}}}`, calls+1), nil
+	data, err := runnerResponse("p:1", large, "")
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"jsonrpc":"2.0","id":"p:1","error":{"code":-32000,"message":"too_large"}}`, string(data))
+	services, store, p := installTestService(t, helperUpload(t, "worker"))
+	for _, method := range []string{"early", "flood"} {
+		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+		var active atomic.Int32
+		_, err := services.Call(ctx, store, p.Name, p.Digest, Call{
+			Method: method,
+			Runner: func(ctx context.Context, worker int, _ string, _ json.RawMessage) (json.RawMessage, string) {
+				assert.Less(t, worker, pluginrpc.RunnerConcurrency)
+				active.Add(1)
+				defer active.Add(-1)
+				<-ctx.Done()
+				return nil, "cancelled"
+			},
+		})
+		cancel()
+		require.Error(t, err)
+		assert.NotErrorIs(t, err, context.DeadlineExceeded)
+		assert.Zero(t, active.Load())
 	}
-	_, err := exchangeService(t.Context(), exchange, "p", nil, func(context.Context, string, json.RawMessage) (json.RawMessage, string) {
-		calls++
-		require.LessOrEqual(t, calls, maxRunnerCalls)
-		if calls == 1 {
-			return large, ""
-		}
-		return json.RawMessage("null"), ""
-	})
-	require.Error(t, err)
-	assert.Equal(t, maxRunnerCalls, calls)
 }

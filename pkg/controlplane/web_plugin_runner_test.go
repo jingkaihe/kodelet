@@ -46,7 +46,7 @@ func newRunnerRPCFixture(t *testing.T, capable bool) *runnerRPCFixture {
 	reg, err := s.runnerRegistry.Register(protocol.RegisterParams{
 		Host:             protocol.Host{InstanceID: "workspace-rpc"},
 		ProtocolVersions: []int{protocol.Version},
-		Capabilities:     protocol.RunnerCapabilities{WorkspaceRPC: capable, WorkspaceCWD: true},
+		Capabilities:     protocol.RunnerCapabilities{WorkspaceRPC: capable, WorkspaceRPCWorkers: capable, WorkspaceCWD: true},
 		Workspace:        protocol.Workspace{Name: "start", Path: "/remote/start"},
 	}, link)
 	require.NoError(t, err)
@@ -147,7 +147,7 @@ func TestWebPluginServiceRunnerHTTP(t *testing.T) {
 				Context json.RawMessage
 			}
 			assert.NoError(t, json.Unmarshal(msg.Params, &args))
-			assert.JSONEq(t, `{"plugin":"files","userId":"issuer|person","roles":["user","terminal"],"runner":true}`, string(args.Context))
+			assert.JSONEq(t, `{"plugin":"files","userId":"issuer|person","roles":["user","terminal"],"runner":true,"runnerConcurrency":4}`, string(args.Context))
 			fmt.Fprintf(w, next, parent, 1, "files.write")
 		case "1":
 			assert.JSONEq(t, `{"code":-32000,"message":"forbidden"}`, string(msg.Error))
@@ -178,6 +178,55 @@ func TestWebPluginServiceRunnerHTTP(t *testing.T) {
 		assert.Equal(t, "files.list", p.Method)
 		assert.JSONEq(t, `{"path":"src"}`, string(p.Input))
 	}
+}
+
+func TestWebPluginServiceRunnerHTTPBatch(t *testing.T) {
+	f := newRunnerRPCFixture(t, true)
+	started := make(chan struct{})
+	var count atomic.Int32
+	f.link.call = func(ctx context.Context, method string, params, result any) error {
+		p := params.(protocol.WorkspaceExtensionCallParams)
+		assert.Equal(t, protocol.MethodWorkspaceExtensionCall, method)
+		assert.Equal(t, "/remote/saved", p.CWD)
+		assert.Equal(t, fmt.Sprint(p.Worker), string(p.Input))
+		if count.Add(1) == 2 {
+			close(started)
+		}
+		select {
+		case <-started:
+		case <-time.After(3 * time.Second):
+			t.Error("runner calls did not overlap")
+			return context.DeadlineExceeded
+		}
+		*result.(*protocol.WorkspaceExtensionCallResult) = protocol.WorkspaceExtensionCallResult{Result: p.Input}
+		return nil
+	}
+	ids := make(chan string, 1)
+	f.withService(t, func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "Bearer service-token", r.Header.Get("Authorization"))
+		if len(ids) == 0 {
+			var msg struct{ ID string }
+			assert.NoError(t, json.NewDecoder(r.Body).Decode(&msg))
+			ids <- msg.ID
+			fmt.Fprintf(w, `[
+				{"jsonrpc":"2.0","id":"%[1]s:1","method":"rpc.runner.call","params":{"method":"files.list","input":0}},
+				{"jsonrpc":"2.0","id":"%[1]s:2","method":"rpc.runner.call","params":{"method":"files.list","input":1}},
+				{"jsonrpc":"2.0","id":"%[1]s:3","method":"rpc.runner.call","params":{"method":"files.write","input":2}}
+			]`, msg.ID)
+			return
+		}
+		parent := <-ids
+		var batch json.RawMessage
+		assert.NoError(t, json.NewDecoder(r.Body).Decode(&batch))
+		assert.JSONEq(t, fmt.Sprintf(`[
+			{"jsonrpc":"2.0","id":"%[1]s:1","result":0},
+			{"jsonrpc":"2.0","id":"%[1]s:2","result":1},
+			{"jsonrpc":"2.0","id":"%[1]s:3","error":{"code":-32000,"message":"forbidden"}}
+		]`, parent), string(batch))
+		fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%q,"result":true}`, parent)
+	})
+	res := servePluginRequest(t, f.server, f.request(f.saved), http.StatusOK)
+	assert.JSONEq(t, `{"result":true}`, res.Body.String())
 }
 
 func TestWebPluginServiceRunnerAdmission(t *testing.T) {
