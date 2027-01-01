@@ -1,19 +1,15 @@
 // Saved trials. An agent's work is kept, so better graders can score it again.
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { grade } from '../grade.mjs';
-import { tasks } from '../tasks.mjs';
 
-export const defaultResults = join(homedir(), '.cache/kodelet/web-plugin-evals');
-const repo = join(import.meta.dirname, '../../..');
+const repo = join(import.meta.dirname, '../..');
 
 const readJSON = (path) => JSON.parse(readFileSync(path, 'utf8'));
 const writeJSON = (path, value) => writeFileSync(path, JSON.stringify(value, null, 2));
 
 /** Reads what an agent did in a folder from its daemon's saved chats. */
-export function measure(state, workspace) {
+export function measure(state, workspace, checkPattern) {
   const store = new DatabaseSync(join(state, 'storage.db'), { readOnly: true });
   const chat = store
     .prepare(
@@ -39,19 +35,21 @@ export function measure(state, workspace) {
       (sum, [key, value]) => (/cost$/i.test(key) && key !== 'totalCost' ? sum + value : sum),
       0
     ),
-    checked: calls.filter((call) => call.includes('web-plugin check')).length,
+    checked: calls.filter((call) => checkPattern.test(call)).length,
     // This spoils a trial: the agent found the checkout under test.
     leaked: calls.some((call) => call.includes(repo)),
   };
 }
 
 /** Grades a saved trial and records the result next to it. */
-export async function gradeSaved(folder, binary) {
+export async function gradeSaved(folder, binary, { tasks, grade }) {
   const trial = readJSON(join(folder, 'trial.json'));
   const task = tasks.find(({ id }) => id === trial.task);
+  if (!task) throw new Error(`Unknown task: ${trial.task} in ${folder}`);
   const { checks, errors } = await grade({
     task,
-    plugin: join(folder, 'workspace', task.id),
+    folder,
+    trial,
     binary,
     screenshots: folder,
   });

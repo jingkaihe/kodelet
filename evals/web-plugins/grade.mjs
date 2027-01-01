@@ -11,9 +11,9 @@ import {
 } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { openBrowser } from './lib/browser.mjs';
-import { startDaemon } from './lib/daemon.mjs';
-import { scriptedProfile, startModel } from './lib/model.mjs';
+import { openBrowser } from '../lib/browser.mjs';
+import { startDaemon } from '../lib/daemon.mjs';
+import { scriptedProfile, startModel } from '../lib/model.mjs';
 import { polish } from './lib/polish.mjs';
 import { tasks } from './tasks.mjs';
 
