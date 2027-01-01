@@ -155,8 +155,18 @@ test('keyboard expansion, escaped text preview, literal relative paths and retai
   assert.equal(document.querySelector('img, script'), null);
   assert.deepEqual(calls[2].input, { path });
   assert.deepEqual(inserted, []);
+  const header = screen.getByRole('region', { name: 'File preview' }).querySelector('header');
+  assert.equal(header.querySelector('bdi').textContent, path);
+  assert.equal(document.querySelector('footer'), null);
+  for (const action of ['Copy path', 'Insert path']) {
+    const control = button(action);
+    assert.ok(header.contains(control));
+    assert.equal(control.textContent, '');
+    assert.ok(control.title);
+  }
   click('Copy path');
   await screen.findByText('Copied');
+  assert.ok(button('Copy path').querySelector('[data-icon="check"]'));
   click('Insert path');
   assert.deepEqual(copied, [path]);
   assert.deepEqual(inserted, [path]);
@@ -208,7 +218,7 @@ test('paging, hidden files, binary state, refresh, truncation and empty director
 });
 
 test('mobile browses one directory at a time, restores the file and navigates via crumbs', async () => {
-  const { calls } = mount(
+  const { calls, copied, inserted } = mount(
     (method, input) => {
       if (method === 'files.read') return text('mobile');
       return { entries: input.path === '.' ? [folder('src'), file('top')] : [file('nested')] };
@@ -220,14 +230,43 @@ test('mobile browses one directory at a time, restores the file and navigates vi
   assert.equal(screen.queryByText('top'), null);
   fireEvent.click(row);
   await screen.findByText('mobile');
+  assert.equal(
+    screen.getByText('src/nested').closest('header'),
+    button('Insert path').closest('header')
+  );
+  click('Insert path');
+  assert.deepEqual(inserted, ['src/nested']);
   assert.equal(screen.queryByRole('navigation', { name: 'Workspace files' }), null);
   assert.equal(button('Wrap lines').getAttribute('aria-pressed'), 'true');
   click('Back to folder');
   assert.equal(document.activeElement, row);
+  click('Copy path');
+  await screen.findByText('Copied');
+  click('Insert path');
+  assert.deepEqual(copied, ['src']);
+  assert.deepEqual(inserted, ['src/nested', 'src']);
   assert.equal(calls.length, 3);
   click('Go to /work/repo');
   await wait('top');
+  assert.equal(screen.queryByRole('button', { name: 'Copy path' }), null);
   assert.equal(calls.at(-1).input.path, '.');
+});
+
+test('copy failure offers a selectable relative path without replacing the preview', async () => {
+  mount((method, input) => {
+    if (method === 'files.read') return text('still open');
+    return { entries: input.path === '.' ? [folder('src')] : [file('release.ts')] };
+  });
+  navigator.clipboard = undefined;
+  fireEvent.click(await wait('src'));
+  fireEvent.click(await wait('release.ts'));
+  await screen.findByText('still open');
+  click('Copy path');
+  const fallback = await screen.findByText('Copy manually:');
+  assert.equal(fallback.querySelector('bdi').textContent, 'src/release.ts');
+  assert.ok(screen.getByText('still open'));
+  click('Close preview');
+  assert.equal(screen.queryByText('Copy manually:'), null);
 });
 
 test('superseded reads, hidden work and workspace changes abort and ignore late replies', async () => {

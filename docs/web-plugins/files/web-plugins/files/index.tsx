@@ -73,11 +73,13 @@ export default function activate(api: Host) {
 
   function Tool({
     label,
+    title = label,
     icon,
     onClick,
     pressed,
   }: {
     label: string;
+    title?: string;
     icon: SymbolName;
     onClick: () => void;
     pressed?: boolean;
@@ -86,7 +88,7 @@ export default function activate(api: Host) {
       <button
         type="button"
         className={styles.tool}
-        title={label}
+        title={title}
         aria-label={label}
         aria-pressed={pressed}
         onClick={onClick}
@@ -247,6 +249,7 @@ export default function activate(api: Host) {
   function Preview({
     runner,
     path,
+    insertText,
     visible,
     mobile,
     full,
@@ -255,6 +258,7 @@ export default function activate(api: Host) {
   }: {
     runner: Runner;
     path: string;
+    insertText: PanelProps['insertText'];
     visible: boolean;
     mobile: boolean;
     full: boolean;
@@ -266,16 +270,16 @@ export default function activate(api: Host) {
       [runner, path]
     );
     const { data, error, retry } = useRequest(visible, load);
-    const name = basename(path);
     const [wrap, setWrap] = useState(mobile);
     return (
       <section className={styles.preview} aria-label="File preview">
         <header className={styles.bar}>
           {mobile && <Tool label="Back to folder" icon="back" onClick={close} />}
-          <Icon name={fileIcon(name)} />
-          <bdi className={styles.label} title={path}>
-            {name}
-          </bdi>
+          <Icon name={fileIcon(basename(path))} />
+          <span className={styles.path} title={path}>
+            <bdi>{path}</bdi>
+          </span>
+          <PathActions path={path} insertText={insertText} />
           {data && <small>{formatSize(data.size)}</small>}
           {data && !data.binary && data.text && (
             <Tool label="Wrap lines" icon="wrap" pressed={wrap} onClick={() => setWrap(!wrap)} />
@@ -318,36 +322,45 @@ export default function activate(api: Host) {
     insertText: PanelProps['insertText'];
   }) {
     const [status, setStatus] = useState('');
+    const copied = status === 'Copied';
+    const inserted = status === 'Inserted';
+    const success = copied || inserted;
     useEffect(() => {
       if (!status) return;
-      const timer = window.setTimeout(() => setStatus(''), 2400);
+      const timer = window.setTimeout(() => setStatus(''), success ? 1800 : 6000);
       return () => window.clearTimeout(timer);
-    }, [status]);
+    }, [status, success]);
 
     async function copy() {
       try {
         await navigator.clipboard.writeText(path);
         setStatus('Copied');
       } catch {
-        setStatus('Select the path to copy it');
+        setStatus('Copy manually:');
       }
     }
     function insert() {
       setStatus(insertText(path) === false ? 'Cannot insert here' : 'Inserted');
     }
     return (
-      <footer className={styles.actions}>
-        <div className={styles.path} title={path} aria-live="polite">
-          {status && <span>{status}</span>}
-          <bdi>{path}</bdi>
-        </div>
-        <button type="button" onClick={copy} title="Copy relative path">
-          <Icon name={status === 'Copied' ? 'check' : 'copy'} /> Copy path
-        </button>
-        <button type="button" onClick={insert} title="Insert relative path into the draft">
-          <Icon name={status === 'Inserted' ? 'check' : 'insert'} /> Insert path
-        </button>
-      </footer>
+      <div className={styles.actions}>
+        <Tool
+          label="Copy path"
+          title="Copy relative path"
+          icon={copied ? 'check' : 'copy'}
+          onClick={copy}
+        />
+        <Tool
+          label="Insert path"
+          title="Insert relative path into the draft"
+          icon={inserted ? 'check' : 'insert'}
+          onClick={insert}
+        />
+        <output className={styles.feedback} data-success={success}>
+          {status}
+          {status === 'Copy manually:' && <bdi>{path}</bdi>}
+        </output>
+      </div>
     );
   }
 
@@ -496,7 +509,12 @@ export default function activate(api: Host) {
           <Tool label="Show hidden files" icon="hidden" pressed={hidden} onClick={toggleHidden} />
           <Tool label="Refresh files" icon="refresh" onClick={() => setRevision(revision + 1)} />
         </header>
-        <Breadcrumbs cwd={cwd} folder={folder} go={jump} />
+        <div className={styles.folderBar}>
+          <Breadcrumbs cwd={cwd} folder={folder} go={jump} />
+          {!file && folder !== '.' && (
+            <PathActions key={folder} path={folder} insertText={insertText} />
+          )}
+        </div>
         <nav
           ref={list}
           className={styles.tree}
@@ -511,6 +529,7 @@ export default function activate(api: Host) {
           <Preview
             key={`${revision}:${file}`}
             path={file}
+            insertText={insertText}
             runner={runner}
             visible={visible}
             mobile={mobile}
@@ -519,7 +538,6 @@ export default function activate(api: Host) {
             close={closePreview}
           />
         )}
-        {selected !== '.' && <PathActions key={selected} path={selected} insertText={insertText} />}
       </section>
     );
   }
