@@ -321,9 +321,10 @@ func (r *Runner) runConnection(ctx context.Context) (bool, error) {
 	}
 
 	peer, err := protocol.NewPeer(conn, protocol.PeerConfig{
-		RequestPrefix: "runner",
-		Handler:       r.service,
-		Notifications: r.service,
+		RequestPrefix:               "runner",
+		Handler:                     r.service,
+		Notifications:               r.service,
+		MaxConcurrentWorkspaceCalls: workspaceRPCProcesses * (1 + workspaceRPCQueue),
 	})
 	if err != nil {
 		_ = conn.Close()

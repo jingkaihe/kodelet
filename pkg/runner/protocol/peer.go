@@ -82,6 +82,7 @@ type PeerConfig struct {
 	ReadLimit                    int64
 	WriteLimit                   int64
 	MaxConcurrentRequests        int
+	MaxConcurrentWorkspaceCalls  int
 	MaxConcurrentControlRequests int
 	MaxConcurrentNotifications   int
 }
@@ -134,6 +135,7 @@ type Peer struct {
 	inboundMu           sync.Mutex
 	inbound             map[string]*inboundCall
 	requestSlots        chan struct{}
+	workspaceCallSlots  chan struct{}
 	controlRequestSlots chan struct{}
 	notificationSlots   chan struct{}
 	workerMu            sync.Mutex
@@ -156,6 +158,7 @@ func NewPeer(conn *websocket.Conn, config PeerConfig) (*Peer, error) {
 		pending:             make(map[string]chan callResult),
 		inbound:             make(map[string]*inboundCall),
 		requestSlots:        make(chan struct{}, config.MaxConcurrentRequests),
+		workspaceCallSlots:  make(chan struct{}, config.MaxConcurrentWorkspaceCalls),
 		controlRequestSlots: make(chan struct{}, config.MaxConcurrentControlRequests),
 		notificationSlots:   make(chan struct{}, config.MaxConcurrentNotifications),
 	}, nil
@@ -198,6 +201,9 @@ func withPeerDefaults(config PeerConfig) PeerConfig {
 	}
 	if config.MaxConcurrentRequests <= 0 {
 		config.MaxConcurrentRequests = defaultMaxRequests
+	}
+	if config.MaxConcurrentWorkspaceCalls <= 0 {
+		config.MaxConcurrentWorkspaceCalls = config.MaxConcurrentRequests
 	}
 	if config.MaxConcurrentControlRequests <= 0 {
 		config.MaxConcurrentControlRequests = defaultMaxControlCalls
@@ -701,8 +707,10 @@ func (p *Peer) dispatchRequest(message Message, size int) {
 		requestCtx = tooltypes.ContextWithClockWake(requestCtx, call.clockWake)
 	}
 	slots := p.requestSlots
-	controlRequest := isControlRequest(message.Method)
-	if controlRequest {
+	workspaceCall := message.Method == MethodWorkspaceExtensionCall
+	if workspaceCall {
+		slots = p.workspaceCallSlots
+	} else if isControlRequest(message.Method) {
 		slots = p.controlRequestSlots
 	}
 	p.inboundMu.Lock()
@@ -711,7 +719,16 @@ func (p *Peer) dispatchRequest(message Message, size int) {
 		cancel()
 		rpcErr := &RPCError{Code: ErrorCodeInvalidRequest, Message: "duplicate rpc request id"}
 		finishTrace(rpcErr)
-		p.trySendErrorResponse(id, rpcErr)
+		p.trySendRejection(p.errorResponsePayload(id, rpcErr))
+		return
+	}
+	// The runner pool owns all workspace queuing. Never retain more payloads
+	// in waiting workers, or spend ordinary tool slots on those waiters.
+	if workspaceCall && (size > WorkspaceRPCMaxBytes || !tryAcquire(slots)) {
+		p.inboundMu.Unlock()
+		cancel()
+		finishTrace(nil)
+		p.trySendRejection(workspaceRejectionPayload(id, size > WorkspaceRPCMaxBytes))
 		return
 	}
 	p.inbound[id] = call
@@ -727,19 +744,13 @@ func (p *Peer) dispatchRequest(message Message, size int) {
 			}
 			finishTrace(requestErr)
 		}()
-		if !acquireSlot(requestCtx, slots) {
+		if !workspaceCall && !acquireSlot(requestCtx, slots) {
 			p.sendErrorResponse(id, &RPCError{Code: ErrorCodeUnavailable, Message: requestCtx.Err().Error()})
 			return
 		}
 		defer releaseSlot(slots)
 
-		var result any
-		var rpcErr *RPCError
-		if message.Method == MethodWorkspaceExtensionCall && size > WorkspaceRPCMaxBytes {
-			result = WorkspaceExtensionCallResult{Error: "too_large"}
-		} else {
-			result, rpcErr = p.handleRequestSafely(requestCtx, message.Method, message.Params)
-		}
+		result, rpcErr := p.handleRequestSafely(requestCtx, message.Method, message.Params)
 		if rpcErr != nil {
 			requestErr = rpcErr
 			p.sendErrorResponse(id, rpcErr)
@@ -752,15 +763,10 @@ func (p *Peer) dispatchRequest(message Message, size int) {
 			return
 		}
 		payload, err := json.Marshal(Message{JSONRPC: JSONRPCVersion, ID: &id, Result: resultPayload})
-		if message.Method == MethodWorkspaceExtensionCall && len(payload) > WorkspaceRPCMaxBytes {
-			payload, err = json.Marshal(Message{
-				JSONRPC: JSONRPCVersion,
-				ID:      &id,
-				Result:  json.RawMessage(`{"error":"too_large"}`),
-			})
-			if len(payload) > WorkspaceRPCMaxBytes {
-				// An oversized ID cannot be echoed even in a refusal.
-				p.fail(errors.New("oversized workspace RPC request ID"))
+		if workspaceCall && len(payload) > WorkspaceRPCMaxBytes {
+			payload, err = workspaceRejectionPayload(id, true)
+			if err != nil {
+				p.fail(err)
 				return
 			}
 		}
@@ -782,6 +788,9 @@ func (p *Peer) dispatchRequest(message Message, size int) {
 		defer cancelWrite()
 		requestErr = p.enqueueControl(ctx, websocket.TextMessage, payload, nil)
 	}) {
+		if workspaceCall {
+			releaseSlot(slots)
+		}
 		p.removeInbound(id, call)
 		cancel()
 		finishTrace(p.closedError())
@@ -954,9 +963,25 @@ func (p *Peer) sendErrorResponse(id string, rpcErr *RPCError) {
 	_ = p.enqueueControl(ctx, websocket.TextMessage, payload, nil)
 }
 
-func (p *Peer) trySendErrorResponse(id string, rpcErr *RPCError) {
-	payload, err := p.errorResponsePayload(id, rpcErr)
+func workspaceRejectionPayload(id string, tooLarge bool) ([]byte, error) {
+	result := json.RawMessage(`{"error":"busy"}`)
+	if tooLarge {
+		result = json.RawMessage(`{"error":"too_large"}`)
+	}
+	payload, err := json.Marshal(Message{JSONRPC: JSONRPCVersion, ID: &id, Result: result})
+	if len(payload) > WorkspaceRPCMaxBytes {
+		// An oversized ID cannot be echoed even in a refusal.
+		return nil, errors.New("oversized workspace RPC request ID")
+	}
+	return payload, err
+}
+
+func (p *Peer) trySendRejection(payload []byte, err error) {
 	if err != nil {
+		p.fail(err)
+		return
+	}
+	if err := p.validateOutboundFrame(websocket.TextMessage, payload); err != nil {
 		p.fail(err)
 		return
 	}

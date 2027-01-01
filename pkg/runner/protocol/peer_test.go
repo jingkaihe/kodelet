@@ -149,6 +149,57 @@ func TestWorkspaceRPCLimitsEntirePeerEnvelopes(t *testing.T) {
 	assert.Equal(t, len(large), len(echoed), "other methods retain their connection limits")
 }
 
+func TestWorkspaceRPCAdmissionDoesNotQueueOrStarveToolCalls(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var calls atomic.Int32
+	server, client := newTestPeerPair(t, PeerConfig{
+		MaxConcurrentRequests: 1,
+		Handler: RequestHandlerFunc(func(ctx context.Context, method string, _ json.RawMessage) (any, *RPCError) {
+			if method == MethodToolExecute {
+				return "ok", nil
+			}
+			if calls.Add(1) == 1 {
+				close(started)
+				select {
+				case <-release:
+				case <-ctx.Done():
+				}
+			}
+			return WorkspaceExtensionCallResult{Result: json.RawMessage("true")}, nil
+		}),
+	}, PeerConfig{})
+	done := make(chan error, 1)
+	go func() {
+		done <- client.Call(t.Context(), MethodWorkspaceExtensionCall, nil, nil)
+	}()
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("workspace call did not start")
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	var refused WorkspaceExtensionCallResult
+	require.NoError(t, client.Call(ctx, MethodWorkspaceExtensionCall, nil, &refused))
+	assert.Equal(t, "busy", refused.Error)
+	assert.Empty(t, refused.Result)
+	server.inboundMu.Lock()
+	assert.Len(t, server.inbound, 1, "only the running call is retained")
+	server.inboundMu.Unlock()
+	var tool string
+	require.NoError(t, client.Call(ctx, MethodToolExecute, nil, &tool))
+	assert.Equal(t, "ok", tool)
+	close(release)
+	require.NoError(t, <-done)
+	require.Eventually(t, func() bool { return len(server.workspaceCallSlots) == 0 }, time.Second, time.Millisecond)
+	var next WorkspaceExtensionCallResult
+	require.NoError(t, client.Call(t.Context(), MethodWorkspaceExtensionCall, nil, &next))
+	assert.Equal(t, "true", string(next.Result))
+	assert.EqualValues(t, 2, calls.Load(), "a rejected request must never reach the handler")
+}
+
 func TestPeerCallTrackedExposesInboundWireRequestID(t *testing.T) {
 	remoteID := make(chan string, 1)
 	_, clientPeer := newTestPeerPair(t,
