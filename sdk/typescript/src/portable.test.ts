@@ -64,6 +64,16 @@ function checkContext(ctx: EventContext | ToolContext) {
   }
 }
 
+test("portable callbacks cannot register or invoke workspace RPCs", async t => {
+  const { call, request } = await attach(t, defineExtension(ext => {
+    // @ts-expect-error Only installed Node extensions can register runner RPCs.
+    assert.equal(ext.registerRPC, undefined);
+  }));
+  const result = await call("extension.initialize", { ...init, capabilities: { workspaceRpc: { version: 1 } } });
+  assert.equal((result as InitializeResult).rpcMethods, undefined);
+  assert.equal((await request("extension.rpc.execute", {})).error?.code, -32601);
+});
+
 test("portable runtime dispatches live hooks with ordered mutations and data-only contexts", async (t) => {
   const events: string[] = [];
   const { call } = await attach(t, defineExtension((ext) => {

@@ -77,6 +77,33 @@ ext.registerPanelTemplate({
 
 See [card limits, button names and sidebar filters](../../docs/extension-design.md#tool-cards-and-composer-buttons).
 
+## Runner RPC for web plugins
+
+Use `ext.registerRPC` for a human-facing workspace operation, not a model tool. Install the extension globally as a plugin on each runner and approve the web plugin's `runnerRpc` binding for the exact extension, method names and positive contract version. There is no host option: only a dedicated runner stdio process advertises these methods, never a daemon extension, inline session or ordinary agent discovery. This API is not part of `kodelet/web`.
+
+```ts
+import { readdir } from "node:fs/promises";
+import { defineExtension, z } from "kodelet";
+
+export default defineExtension(ext => {
+  ext.registerRPC({
+    name: "files.count",
+    version: 1,
+    inputSchema: z.strictObject({ prefix: z.string() }),
+    outputSchema: z.int().nonnegative(),
+    async execute({ prefix }, ctx) {
+      const entries = await readdir(ctx.cwd);
+      ctx.signal.throwIfAborted();
+      return entries.filter(name => name.startsWith(prefix)).length;
+    },
+  });
+});
+```
+
+Register in the entrypoint or `onInitialize`. Use Zod schemas that can be exported as JSON Schema. The SDK validates the input before calling `execute` and validates the returned JSON value before replying. Return the value itself, not a tool result. Handler exceptions and invalid outputs become generic failures.
+
+`RPCContext` supplies canonical `cwd`, `runnerId`, `conversationId` (omitted for drafts), `userId`, `roles`, `plugin`, trusted frozen `config` and an abort `signal`. Honor cancellation; there are no UI, host-call or agent lifecycle APIs. Treat the input as untrusted and enforce operation-specific permissions and path restrictions in the handler.
+
 ## Inline extensions
 
 Pass extension entrypoints to `Client.createSession({ extensions })` to expose callbacks from your TypeScript process without installing extension executables on the runner:

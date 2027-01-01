@@ -1,6 +1,6 @@
 import nodeProcess from "node:process";
 
-import { createExtensionHost, type ExtensionHost } from "./api.js";
+import { ExtensionHost } from "./api.js";
 import { runWithHostRPCClient, type HostRPCClient } from "./context.js";
 import {
   asError,
@@ -134,15 +134,25 @@ class RuntimeHostRPCClient implements HostRPCClient, ReverseRPC {
   }
 }
 
+class StdioExtensionHost extends ExtensionHost {
+  readonly workspaceRPC = this.rpc.dispatch;
+}
+
 export async function runExtension(entrypoint: ExtensionEntrypoint | { default: ExtensionEntrypoint }): Promise<void> {
   const resolvedEntrypoint = typeof entrypoint === "function" ? entrypoint : entrypoint.default;
-  const host = await createExtensionHost(resolvedEntrypoint);
+  const host = new StdioExtensionHost();
+  await resolvedEntrypoint(host);
   runStdioServer(host);
 }
 
 export class ExtensionRuntime extends ExtensionRuntimeCore {
   constructor(host: ExtensionHost, transport: ExtensionRuntimeTransport) {
-    super(host, transport, new RuntimeHostRPCClient(transport, (error) => { void this.close(error); }));
+    super(
+      host,
+      transport,
+      new RuntimeHostRPCClient(transport, (error) => { void this.close(error); }),
+      host instanceof StdioExtensionHost ? host.workspaceRPC : undefined,
+    );
   }
 }
 

@@ -684,7 +684,7 @@ export interface NodeContexts extends ExtensionContexts {
   event: EventContext;
 }
 
-export interface ExtensionAPI<C extends ExtensionContexts = NodeContexts> {
+export interface SharedExtensionAPI<C extends ExtensionContexts> {
   setMetadata(metadata: ExtensionMetadata): void;
   /**
    * Run handler once, at the first initialization and before registrations are
@@ -707,6 +707,34 @@ export interface ExtensionAPI<C extends ExtensionContexts = NodeContexts> {
   registerShortcut(shortcut: string, options: ShortcutOptions<C["shortcut"]>): void;
   on<Name extends EventName>(event: Name, handler: EventHandler<Name, C["event"]>): void;
   on<Name extends EventName>(event: Name, options: EventSubscriptionOptions, handler: EventHandler<Name, C["event"]>): void;
+}
+
+/** Resolved workspace and caller for one web plugin RPC, not an agent session. */
+export interface RPCContext {
+  cwd: string;
+  runnerId: string;
+  /** Omitted for drafts. */
+  conversationId?: string;
+  userId: string;
+  roles: readonly string[];
+  plugin: string;
+  /** Trusted, deeply frozen extension configuration from initialization. */
+  config: Readonly<Record<string, unknown>>;
+  signal: AbortSignal;
+}
+
+export interface RPCRegistration<Input extends AnyZodSchema, Output extends AnyZodSchema> {
+  name: string;
+  /** Positive contract version, independent of the extension and transport versions. */
+  version: number;
+  inputSchema: Input;
+  outputSchema: Output;
+  execute(input: z.output<Input>, ctx: RPCContext): Awaitable<z.input<Output>>;
+}
+
+export interface ExtensionAPI<C extends ExtensionContexts = NodeContexts> extends SharedExtensionAPI<C> {
+  /** Register a web plugin method on an installed runner extension, never a model tool. */
+  registerRPC<Input extends AnyZodSchema, Output extends AnyZodSchema>(registration: RPCRegistration<Input, Output>): void;
 }
 
 export type ExtensionEntrypoint<C extends ExtensionContexts = NodeContexts> = (ext: ExtensionAPI<C>) => Awaitable<void>;
@@ -738,6 +766,12 @@ export interface InitializeResult {
   panelTemplates?: PanelTemplate[];
   toolCards?: ToolCard[];
   composerButtons?: ComposerButton[];
+  rpcMethods?: Array<{
+    name: string;
+    version: number;
+    inputSchema: JSONSchema;
+    outputSchema: JSONSchema;
+  }>;
   tools: Array<{
     name: string;
     description: string;

@@ -51,6 +51,8 @@ type RuntimeHost = Pick<ExtensionHostCore<ExtensionContexts>,
   "initialize" | "executeTool" | "executeCommand" | "executeShortcut" | "handleEvent"
 >;
 
+type WorkspaceDispatch = (method: string, params: unknown, signal: AbortSignal) => Promise<unknown>;
+
 /** Only the Node adapter supplies a reverse channel and binds clients to async requests. */
 export interface ReverseRPC {
   run(request: ActiveRequest | undefined, fn: () => Promise<unknown>): Promise<unknown>;
@@ -94,6 +96,7 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
 export class ExtensionRuntimeCore {
   private readonly activeRequests = new Map<number | string, ActiveRequest>();
   private sessionEnd?: Promise<unknown>;
+  private workspaceRPC?: WorkspaceDispatch;
   private closed = false;
   private closePromise?: Promise<void>;
 
@@ -101,6 +104,7 @@ export class ExtensionRuntimeCore {
     private readonly host: RuntimeHost,
     private readonly transport: ExtensionRuntimeTransport,
     private readonly reverse?: ReverseRPC,
+    private availableWorkspaceRPC?: WorkspaceDispatch,
   ) {}
 
   receive(message: ExtensionRPCMessage): void {
@@ -112,6 +116,12 @@ export class ExtensionRuntimeCore {
     }
     const { id, method, params } = message;
     if (id != null) {
+      if (this.availableWorkspaceRPC && method === "extension.initialize") {
+        // Only the first initialization of an installed stdio process can select RPC mode.
+        const capability = isRecord(params) && isRecord(params.capabilities) && params.capabilities.workspaceRpc;
+        if (isRecord(capability) && capability.version === 1) this.workspaceRPC = this.availableWorkspaceRPC;
+        this.availableWorkspaceRPC = undefined;
+      }
       this.startRequest(id, message);
     } else if (method === "$/cancelRequest") {
       if (isRecord(params) && (typeof params.id === "number" || typeof params.id === "string")) {
@@ -129,6 +139,10 @@ export class ExtensionRuntimeCore {
     this.reverse?.close(error);
     for (const request of this.activeRequests.values()) {
       this.finishRequest(request, error);
+    }
+    if (this.workspaceRPC) {
+      this.closePromise = Promise.resolve();
+      return this.closePromise;
     }
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
@@ -177,7 +191,10 @@ export class ExtensionRuntimeCore {
       this.finishRequest(request);
       this.send({ jsonrpc: "2.0", id, ...reply });
     };
-    const execution = this.run(request, () => this.dispatch(message, request.controller.signal));
+    // Workspace calls share cancellation and framing but never bind a reverse host client.
+    const execution = this.workspaceRPC
+      ? this.workspaceRPC(message.method, message.params, request.controller.signal)
+      : this.run(request, () => this.dispatch(message, request.controller.signal));
     void Promise.race([execution, request.cancelled])
       .then((result) => respond({ result: result ?? null }))
       .catch((error) => {

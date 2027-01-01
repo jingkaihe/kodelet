@@ -5,6 +5,7 @@ import { isRecord } from "./runtime-core.js";
 import { composerButtonIcons } from "./types.js";
 import type {
   AnyZodSchema,
+  Awaitable,
   BaseCallContext,
   CommandInvocation,
   CommandRegistration,
@@ -17,9 +18,7 @@ import type {
   ExecuteCommandParams,
   ExecuteShortcutParams,
   ExecuteToolParams,
-  ExtensionAPI,
   ExtensionContexts,
-  ExtensionEntrypoint,
   ExtensionEvent,
   ExtensionMetadata,
   ExtensionProfileRegistration,
@@ -28,6 +27,7 @@ import type {
   InitializeParams,
   InitializeResult,
   PanelTemplate,
+  SharedExtensionAPI,
   ShortcutOptions,
   ShortcutResult,
   ToolCard,
@@ -107,7 +107,7 @@ interface RegisteredEventHandler<C extends ExtensionContexts> {
 }
 
 /** One registration and execution path; only the callback capabilities vary by platform. */
-export class ExtensionHostCore<C extends ExtensionContexts> implements ExtensionAPI<C> {
+export class ExtensionHostCore<C extends ExtensionContexts> implements SharedExtensionAPI<C> {
   private metadata: ExtensionMetadata = {};
   private profiles = new Map<string, NonNullable<InitializeResult["profiles"]>[number]>();
   private panelTemplates = new Map<string, PanelTemplate>();
@@ -260,17 +260,20 @@ export class ExtensionHostCore<C extends ExtensionContexts> implements Extension
    * Later calls reuse the first outcome, including its failure.
    */
   async initialize(params: InitializeParams, signal: AbortSignal = new AbortController().signal): Promise<InitializeResult> {
-    this.initializing ??= this.runInitializeHandlers(params, signal);
-    await this.initializing;
+    // The ordinary agent/inline path cannot negotiate a workspace RPC connection.
+    if (params.capabilities?.workspaceRpc !== undefined) {
+      const capabilities = { ...params.capabilities };
+      delete capabilities.workspaceRpc;
+      params = { ...params, capabilities };
+    }
+    const metadata = await this.initializeMetadata(params, signal);
     const profilesCapability = params.capabilities?.profiles;
     if (this.profiles.size && (!isRecord(profilesCapability) || profilesCapability.remote !== true)) {
       throw new Error("Remote extension profiles are not supported by this host; update the Kodelet daemon and runner (capabilities.profiles.remote is required)");
     }
     this.initParams = params;
     return {
-      name: this.metadata.name ?? params.extension.id,
-      version: this.metadata.version,
-      ...(this.metadata.host ? { host: this.metadata.host } : {}),
+      ...metadata,
       ...(this.profiles.size ? { profiles: structuredClone([...this.profiles.values()]) } : {}),
       ...(this.panelTemplates.size ? { panelTemplates: structuredClone([...this.panelTemplates.values()]) } : {}),
       ...(this.toolCards.size ? { toolCards: structuredClone([...this.toolCards.values()]) } : {}),
@@ -410,6 +413,16 @@ export class ExtensionHostCore<C extends ExtensionContexts> implements Extension
     return aggregate;
   }
 
+  protected async initializeMetadata(params: InitializeParams, signal: AbortSignal) {
+    this.initializing ??= this.runInitializeHandlers(params, signal);
+    await this.initializing;
+    return {
+      name: this.metadata.name ?? params.extension.id,
+      version: this.metadata.version,
+      ...(this.metadata.host ? { host: this.metadata.host } : {}),
+    };
+  }
+
   private async runInitializeHandlers(params: InitializeParams, signal: AbortSignal): Promise<void> {
     for (const handler of [...this.initializeHandlers]) {
       await handler(params, { signal });
@@ -454,14 +467,14 @@ function mergeTimeoutInSec(current: number | undefined, next: number | undefined
   return Math.max(current, next);
 }
 
-export function bindExtensionHost<C extends ExtensionContexts, H extends ExtensionHostCore<C>>(
-  Host: new () => H,
-) {
-  function defineExtension(entrypoint: ExtensionEntrypoint<C>): ExtensionEntrypoint<C> {
+export function bindExtensionHost<API, H extends API>(Host: new () => H) {
+  type Entrypoint = (ext: API) => Awaitable<void>;
+
+  function defineExtension(entrypoint: Entrypoint): Entrypoint {
     return entrypoint;
   }
 
-  async function createExtensionHost(entrypoint: ExtensionEntrypoint<C>): Promise<H> {
+  async function createExtensionHost(entrypoint: Entrypoint): Promise<H> {
     const host = new Host();
     await entrypoint(host);
     return host;

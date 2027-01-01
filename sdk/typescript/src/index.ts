@@ -125,6 +125,8 @@ export type {
   ProcessContext,
   ProcessSpawnOptions,
   ResourcesDiscoverEvent,
+  RPCContext,
+  RPCRegistration,
   SessionEndEvent,
   SessionStartEvent,
   SharedContext,

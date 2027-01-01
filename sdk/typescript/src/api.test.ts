@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { EventEmitter, once } from "node:events";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 
 import { createToolContext, runWithHostRPCClient } from "./context.js";
+import { ExtensionRuntime } from "./runtime.js";
 
 import {
   type AgentFinishedEvent,
@@ -2092,6 +2094,174 @@ test("persistent UI APIs are capability gated", async () => {
   assert.deepEqual(requests, []);
 });
 
+const workspaceInit = {
+  protocolVersion: "2026-05-30",
+  extension: { id: "files", config: { limit: 12 } },
+  capabilities: { workspaceRpc: { version: 1 } },
+};
+const workspaceRequest = {
+  name: "files.list", version: 2, input: { path: "src" },
+  context: { cwd: "/work", runnerId: "r1", userId: "u1", roles: ["admin"], plugin: "files" },
+};
+
+test("workspace RPC requires unique names, positive versions and JSON-compatible Zod schemas", () => {
+  const host = new ExtensionHost();
+  const method = {
+    name: "files.list", version: 1,
+    inputSchema: z.string(), outputSchema: z.boolean(), execute: () => true,
+  };
+  host.registerRPC(method);
+  assert.throws(() => host.registerRPC({ ...method, version: 2 }), /Duplicate/);
+  for (const name of ["", "1bad", "rpc.list", "files.*", "x".repeat(129)]) {
+    assert.throws(() => host.registerRPC({ ...method, name }), /name/);
+  }
+  const next = { ...method, name: "files.read" };
+  for (const version of [-1, 0, 0.5, NaN]) {
+    assert.throws(() => host.registerRPC({ ...next, version }), /version/);
+  }
+  assert.throws(() => host.registerRPC({ ...next, inputSchema: z.date() }), /JSON Schema/);
+  assert.throws(() => host.registerRPC({ ...next, outputSchema: z.date(), execute: () => new Date() }), /JSON Schema/);
+});
+
+test("Node inline extension cannot negotiate or execute a workspace RPC", async (t) => {
+  const host = new ExtensionHost();
+  await defineExtension(ext => {
+    ext.onInitialize(params => { assert.equal(params.capabilities?.workspaceRpc, undefined); });
+    ext.registerRPC({
+      name: "files.list", version: 2,
+      inputSchema: z.object({ path: z.string() }), outputSchema: z.string(),
+      execute(input, ctx) {
+        // @ts-expect-error RPCs do not have agent UI capabilities.
+        assert.equal(ctx.ui, undefined);
+        return input.path;
+      },
+    });
+  })(host);
+  const replies = new EventEmitter();
+  const runtime = new ExtensionRuntime(host, { async send(message) { replies.emit("reply", message); } });
+  t.after(() => runtime.close());
+  const call = async (method: string, params: unknown) => {
+    const reply = once(replies, "reply");
+    runtime.receive({ jsonrpc: "2.0", id: 1, method, params });
+    return (await reply)[0];
+  };
+  const init = await call("extension.initialize", workspaceInit);
+  assert.equal(init.error, undefined);
+  assert.equal(init.result.rpcMethods, undefined);
+  assert.deepEqual(init.result.tools, []);
+  assert.equal((await call("extension.rpc.execute", workspaceRequest)).error.code, -32601);
+});
+
+function workspaceProcess(t: TestContext) {
+  const child = spawn(process.execPath, ["--import", "tsx", "--input-type=module", "--eval", `
+    import { defineExtension, HostRPCError, runExtension, z } from "./src/index.ts";
+    await runExtension(defineExtension(ext => {
+      ext.on("session.end", () => process.exit(77));
+      ext.registerProfile({ name: "example", provider: "openai", model: "example" });
+      ext.onInitialize(params => {
+        if (params.extension.id === "daemon") ext.setMetadata({ host: "daemon" });
+        let calls = 0;
+        ext.registerRPC({
+          name: "files.list", version: 2,
+          inputSchema: z.strictObject({ path: z.string().min(1) }),
+          outputSchema: z.object({
+            path: z.string(), calls: z.int(), context: z.unknown(), frozen: z.boolean(),
+          }),
+          async execute({ path }, ctx) {
+            calls++;
+            if (path === "error") throw new HostRPCError({ code: -32602, message: "secret" });
+            if (path === "invalid") return { secret: "unvalidated output" };
+            if (path === "wait") {
+              process.stderr.write("ready");
+              await new Promise(resolve => ctx.signal.addEventListener("abort", () => {
+                process.stderr.write("aborted");
+                resolve();
+              }));
+            }
+            const { signal, ...context } = ctx;
+            return { path, calls, context, frozen: Object.isFrozen(ctx.config) };
+          },
+        });
+        ext.registerRPC({
+          name: "files.echo", version: 1,
+          inputSchema: z.unknown(), outputSchema: z.unknown(),
+          execute: input => input === "not-json" ? BigInt(1) : input,
+        });
+      });
+    }));
+  `]);
+  t.after(() => { if (child.exitCode === null) child.kill(); });
+  return { child, client: new RpcTestClient(child.stdout, child.stdin) };
+}
+
+test("workspace stdio dispatch validates both schemas, forwards only runner context and masks errors", { timeout: 10000 }, async t => {
+  const { child, client } = workspaceProcess(t);
+  const init = await client.call("extension.initialize", workspaceInit);
+  assert.equal(init.name, "files");
+  assert.deepEqual(init.tools, []);
+  assert.deepEqual(init.subscriptions, []);
+  assert.equal(init.profiles, undefined);
+  assert.deepEqual(init.rpcMethods.map(({ name, version }: { name: string; version: number }) => [name, version]),
+    [["files.list", 2], ["files.echo", 1]]);
+  const method = init.rpcMethods[0];
+  assert.deepEqual(Object.keys(method).sort(), ["inputSchema", "name", "outputSchema", "version"]);
+  assert.equal(method.inputSchema.properties.path.minLength, 1);
+  assert.equal(method.outputSchema.properties.calls.type, "integer");
+  await assert.rejects(client.call("extension.tool.execute", workspaceRequest), { code: -32601 });
+
+  const execute = (changes: Record<string, unknown>) => client.call("extension.rpc.execute", { ...workspaceRequest, ...changes });
+  for (const changes of [
+    { input: null }, { input: undefined }, { input: { path: "" } }, { input: { path: "src", extra: true } },
+    { version: 1 }, { name: "files.other" }, { context: {} },
+  ]) {
+    await assert.rejects(execute(changes), { code: -32602, message: "Invalid workspace RPC input" });
+  }
+  const context = workspaceRequest.context;
+  assert.deepEqual(await execute({ context: { ...context, config: { limit: 99 }, ui: true, sessionId: "ignore" } }), {
+    path: "src", calls: 1, context: { ...context, config: { limit: 12 } }, frozen: true,
+  });
+  const saved = await execute({ context: { ...context, conversationId: "c1" } });
+  assert.equal(saved.context.conversationId, "c1");
+  const failure = { code: -32603, message: "Workspace RPC failed" };
+  for (const path of ["error", "invalid"]) await assert.rejects(execute({ input: { path } }), failure);
+  const echo = (input: unknown) => execute({ name: "files.echo", version: 1, input });
+  await assert.rejects(echo("not-json"), failure);
+  assert.equal(await echo(false), false);
+  assert.equal(await echo(null), null);
+
+  const ready = once(child.stderr, "data");
+  const pending = client.beginCall("extension.rpc.execute", { ...workspaceRequest, input: { path: "wait" } });
+  assert.equal(String((await ready)[0]), "ready");
+  const aborted = once(child.stderr, "data");
+  client.notify("$/cancelRequest", { id: pending.id });
+  assert.equal(String((await aborted)[0]), "aborted");
+  assert.equal(await echo("done"), "done");
+  const missing = Symbol();
+  assert.equal(await Promise.race([pending.response, missing]), missing);
+  assert.deepEqual(client.hostRequests, []);
+  const exited = once(child, "exit");
+  child.stdin.end();
+  assert.equal((await exited)[0], 0, "must not run agent session.end");
+});
+
+test("workspace stdio requires the exact transport version and a runner extension", { timeout: 10000 }, async t => {
+  const { client } = workspaceProcess(t);
+  // A second initialize cannot repurpose an agent process, even at the supported version.
+  for (const workspaceRpc of [{ version: 2 }, undefined, { version: 1 }]) {
+    const init = await client.call("extension.initialize", {
+      ...workspaceInit, capabilities: { profiles: { remote: true }, workspaceRpc },
+    });
+    assert.equal(init.rpcMethods, undefined);
+    await assert.rejects(client.call("extension.rpc.execute", workspaceRequest), { code: -32601 });
+  }
+  for (const extension of [{ id: "files", host: "daemon" }, { id: "daemon" }]) {
+    const daemon = workspaceProcess(t).client;
+    await assert.rejects(daemon.call("extension.initialize", { ...workspaceInit, extension }),
+      { code: -32603, message: "Workspace RPC failed" });
+    await assert.rejects(daemon.call("extension.rpc.execute", workspaceRequest));
+  }
+});
+
 test("runtime serves JSON-RPC over stdio", async (t) => {
   const extensionFile = path.join(await mkdtemp(path.join(os.tmpdir(), "kodelet-sdk-rpc-")), "extension.ts");
   await writeFile(
@@ -2828,7 +2998,7 @@ class RpcTestClient {
       }
       this.waiters.delete(response.id);
       if (response.error) {
-        waiter.reject(new Error(response.error.message));
+        waiter.reject(Object.assign(new Error(response.error.message), { code: response.error.code }));
       } else {
         waiter.resolve(response.result);
       }

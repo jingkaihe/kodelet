@@ -25,7 +25,7 @@ const emptyConfig: Readonly<Record<string, unknown>> = Object.freeze({});
 const configSnapshots = new WeakMap<InitializeParams, Readonly<Record<string, unknown>>>();
 
 /** Returns a deeply frozen copy of the initialize config, shared by every context of that initialization. */
-function extensionConfig(init: InitializeParams | undefined): Readonly<Record<string, unknown>> {
+export function extensionConfig(init: InitializeParams | undefined): Readonly<Record<string, unknown>> {
   if (!init?.extension.config) {
     return emptyConfig;
   }

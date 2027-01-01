@@ -28,8 +28,8 @@ interface PortableContexts {
   event: EventContext;
 }
 
-export type ExtensionAPI = Types.ExtensionAPI<PortableContexts>;
-export type ExtensionEntrypoint = Types.ExtensionEntrypoint<PortableContexts>;
+export type ExtensionAPI = Types.SharedExtensionAPI<PortableContexts>;
+export type ExtensionEntrypoint = (ext: ExtensionAPI) => Types.Awaitable<void>;
 export type ToolRegistration<Schema extends Types.ToolInputSchema = Types.ToolInputSchema> =
   Types.ToolRegistration<Schema, ToolContext>;
 export type CommandRegistration<Schema extends Types.AnyZodSchema | undefined = undefined> =
@@ -53,7 +53,7 @@ export class ExtensionHost extends ExtensionHostCore<PortableContexts> {
   }
 }
 
-export const { defineExtension, createExtensionHost } = bindExtensionHost<PortableContexts, ExtensionHost>(ExtensionHost);
+export const { defineExtension, createExtensionHost } = bindExtensionHost<ExtensionAPI, ExtensionHost>(ExtensionHost);
 
 export class ExtensionRuntime extends ExtensionRuntimeCore {
   constructor(host: ExtensionHost, transport: ExtensionRuntimeTransport) {
