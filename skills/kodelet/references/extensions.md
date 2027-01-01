@@ -7,7 +7,7 @@ Extensions communicate over stdio JSON-RPC using `Content-Length` framing. `stdo
 ## What extensions can provide
 
 - **Model tools**: tools exposed alongside built-in and MCP tools.
-- **[Workspace RPC](#workspace-rpc)**: operations called directly from trusted web plugins, never advertised to the model.
+- **[Workspace RPC](#workspace-rpc)**: operations a trusted web plugin calls directly or delegates to its service for one request, never advertised to the model.
 - **Prompt commands**: slash-style or named commands checked before the LLM sees the prompt.
 - **Dynamic recipes**: command registrations with `kind: "recipe"` that appear in recipe listings and can be run with `kodelet run -r`.
 - **Native TUI shortcuts**: direct keyboard handlers registered with `ext.registerShortcut(...)`.

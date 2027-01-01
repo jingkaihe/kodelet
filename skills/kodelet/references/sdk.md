@@ -1,6 +1,6 @@
 # TypeScript SDK
 
-For Node.js, import `kodelet` for the agent client, extension API and Zod (`z`). For a signed-in browser use `kodelet/web`. [Web plugins](web-plugins.md) already receive a browser client, `defineExtension` and `z`; reserve `kodelet/service` for the separate Node.js process.
+For Node.js, import `kodelet` for the agent client, extension API and Zod (`z`). For a signed-in browser use `kodelet/web`. [Web plugins](web-plugins.md) already receive a browser client, `defineExtension` and `z`; reserve `kodelet/service` for the separate Node.js process. Its optional `ctx.runner` requires a [workspace-bound service call](web-plugins.md#workspace-panels-and-runner-rpc).
 
 ## Agent sessions
 

@@ -16,7 +16,7 @@ Read only the reference relevant to the task. Prefer current repository docs/sou
 - [Skills](references/skills.md) — discovery, layout, configuration, and skill plugins.
 - [CLI command plugins](references/commands.md) — add a `kodelet <name>` command with an executable, test it locally and share it.
 - [Extensions](references/extensions.md) — authoring, discovery, runtime, configuration, and extension plugins.
-- [Web plugins](references/web-plugins.md) — build themes, chat controls, workspace panels, runner-backed views, bots and plugin services; test them in Chrome with screenshots.
+- [Web plugins](references/web-plugins.md) — build themes, chat controls, workspace panels, bots and plugin services; call runner RPC directly or through a service; test in Chrome with screenshots.
 - [MCP](references/mcp.md) — native MCP extension installation, migration, server configuration, OAuth, and tool filtering.
 - [TypeScript SDK](references/sdk.md) — agent sessions, tools, commands, events, and TUI integration.
 - [Go SDK](references/go-sdk.md) — agent sessions, inline extensions, and compiled Go extensions.

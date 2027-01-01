@@ -13,8 +13,13 @@ To find out why an installed plugin fails, run `kodelet web-plugin list`. If one
 
 ## Workspace panels and runner RPC
 
-For a view beside Terminal and Browser, use `api.registerWorkspacePanel`, not a floating window or project panel template. A panel or slot can read `api.useWorkspace()` without a backend.
+For a view beside Terminal and Browser, use `api.registerWorkspacePanel`, not a floating window or project panel template. In a panel or slot, `const workspace = api.useWorkspace()` gives you the current selection without a backend.
 
-To work on the selected runner, pair `runnerRpc` with a [runner extension](extensions.md#workspace-rpc), not a tool or service. Adapt the complete example in the exported `docs/web-plugins/files/`, including its executable for an offline companion.
+To act on that runner without a model turn, bind `runnerRpc` to exact methods on a [runner extension](extensions.md#workspace-rpc). Choose who needs the result:
 
-Run `kodelet web-plugin check web-plugins/name --extension extensions/name --fixture ./sample --script ./try.js`. Only pass reviewed code: it runs as you. Use `await openPanel('id')` in the script and verify real fixture data. Also try without the companion. Ask before installing either part.
+- **Only the UI:** Check `workspace?.runner` and use `workspace.runner.call(method, input)`. No service needed. The exported `docs/web-plugins/files/` includes both the view and a standalone companion.
+- **The plugin service:** Declare both `service` and `runnerRpc` in the same manifest. Check `workspace?.service` and call `workspace.service.call(serviceMethod, input)` to grant access for **one request**. Ordinary `api.service.call` does not grant it.
+
+In a Node service (`kodelet/service`), check `ctx.runner`, then await each `ctx.runner.call(runnerMethod, input)` in sequence. The daemon binds the selected workspace; don't pass a directory or save the handle for background work. See “Call the runner from a service” in the exported guide for Node, custom stdio and HTTP.
+
+Run `kodelet web-plugin check web-plugins/name --extension extensions/name --fixture ./sample --script ./try.js` for either path with a local companion and, if needed, a stdio service. Only pass reviewed code: it runs as you. Use `await openPanel('id')` in the script and verify real fixture data. Also try without the companion. Ask before installing either part.
