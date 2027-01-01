@@ -2152,10 +2152,24 @@ test("Node inline extension cannot negotiate or execute a workspace RPC", async 
   assert.equal((await call("extension.rpc.execute", workspaceRequest)).error.code, -32601);
 });
 
+async function stdioExtension(t: TestContext, source: string, respondToHostRequests = true) {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "kodelet-sdk-rpc-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const file = path.join(directory, "extension.ts");
+  await writeFile(file, `
+    import {
+      ConversationForkUnavailableError, defineExtension, HostRPCError, runExtension, z,
+    } from ${JSON.stringify(path.resolve("src/index.ts"))};
+    ${source}
+  `);
+  const child = spawn(process.execPath, ["--import", "tsx", file]);
+  t.after(() => { if (child.exitCode === null) child.kill(); });
+  return { child, client: new RpcTestClient(child.stdout, child.stdin, respondToHostRequests) };
+}
+
 function workspaceProcess(t: TestContext) {
-  const child = spawn(process.execPath, ["--import", "tsx", "--input-type=module", "--eval", `
-    import { defineExtension, HostRPCError, runExtension, z } from "./src/index.ts";
-    await runExtension(defineExtension(ext => {
+  return stdioExtension(t, `
+    runExtension(defineExtension(ext => {
       ext.on("session.end", () => process.exit(77));
       ext.registerProfile({ name: "example", provider: "openai", model: "example" });
       ext.onInitialize(params => {
@@ -2189,13 +2203,11 @@ function workspaceProcess(t: TestContext) {
         });
       });
     }));
-  `]);
-  t.after(() => { if (child.exitCode === null) child.kill(); });
-  return { child, client: new RpcTestClient(child.stdout, child.stdin) };
+  `);
 }
 
 test("workspace stdio dispatch validates both schemas, forwards only runner context and masks errors", { timeout: 10000 }, async t => {
-  const { child, client } = workspaceProcess(t);
+  const { child, client } = await workspaceProcess(t);
   const init = await client.call("extension.initialize", workspaceInit);
   assert.equal(init.name, "files");
   assert.deepEqual(init.tools, []);
@@ -2245,7 +2257,7 @@ test("workspace stdio dispatch validates both schemas, forwards only runner cont
 });
 
 test("workspace stdio requires the exact transport version and a runner extension", { timeout: 10000 }, async t => {
-  const { client } = workspaceProcess(t);
+  const { client } = await workspaceProcess(t);
   // A second initialize cannot repurpose an agent process, even at the supported version.
   for (const workspaceRpc of [{ version: 2 }, undefined, { version: 1 }]) {
     const init = await client.call("extension.initialize", {
@@ -2255,7 +2267,7 @@ test("workspace stdio requires the exact transport version and a runner extensio
     await assert.rejects(client.call("extension.rpc.execute", workspaceRequest), { code: -32601 });
   }
   for (const extension of [{ id: "files", host: "daemon" }, { id: "daemon" }]) {
-    const daemon = workspaceProcess(t).client;
+    const { client: daemon } = await workspaceProcess(t);
     await assert.rejects(daemon.call("extension.initialize", { ...workspaceInit, extension }),
       { code: -32603, message: "Workspace RPC failed" });
     await assert.rejects(daemon.call("extension.rpc.execute", workspaceRequest));
@@ -2263,12 +2275,7 @@ test("workspace stdio requires the exact transport version and a runner extensio
 });
 
 test("runtime serves JSON-RPC over stdio", async (t) => {
-  const extensionFile = path.join(await mkdtemp(path.join(os.tmpdir(), "kodelet-sdk-rpc-")), "extension.ts");
-  await writeFile(
-    extensionFile,
-    `
-      import { defineExtension, runExtension, z } from ${JSON.stringify(path.resolve("src/index.ts"))};
-
+  const { client } = await stdioExtension(t, `
       runExtension(defineExtension((ext) => {
         ext.registerTool({
           name: "echo",
@@ -2292,17 +2299,7 @@ test("runtime serves JSON-RPC over stdio", async (t) => {
           handler() {},
         });
       }));
-    `,
-    "utf8",
-  );
-
-  const child = spawn(process.execPath, ["--import", "tsx", extensionFile], {
-    cwd: process.cwd(),
-    stdio: ["pipe", "pipe", "pipe"],
-  });
-  t.after(() => child.kill());
-
-  const client = new RpcTestClient(child.stdout, child.stdin);
+  `);
   const init = await client.call("extension.initialize", {
     protocolVersion: "2026-05-30",
     kodelet: { version: "test" },
@@ -2341,12 +2338,7 @@ test("runtime serves JSON-RPC over stdio", async (t) => {
 });
 
 test("runtime registers from extension config during initialization", async (t) => {
-  const extensionFile = path.join(await mkdtemp(path.join(os.tmpdir(), "kodelet-sdk-rpc-")), "extension.ts");
-  await writeFile(
-    extensionFile,
-    `
-      import { defineExtension, runExtension, z } from ${JSON.stringify(path.resolve("src/index.ts"))};
-
+  const { client } = await stdioExtension(t, `
       runExtension(defineExtension((ext) => {
         ext.onInitialize(({ extension }, { signal }) => {
           if (!(signal instanceof AbortSignal)) throw new Error("missing initialize signal");
@@ -2359,17 +2351,7 @@ test("runtime registers from extension config during initialization", async (t) 
           });
         });
       }));
-    `,
-    "utf8",
-  );
-
-  const child = spawn(process.execPath, ["--import", "tsx", extensionFile], {
-    cwd: process.cwd(),
-    stdio: ["pipe", "pipe", "pipe"],
-  });
-  t.after(() => child.kill());
-
-  const client = new RpcTestClient(child.stdout, child.stdin);
+  `);
   const init = await client.call("extension.initialize", {
     protocolVersion: "2026-05-30",
     kodelet: { version: "test" },
@@ -2388,14 +2370,10 @@ test("runtime registers from extension config during initialization", async (t) 
 
 test("runtime runs bounded session cleanup and exits when the host disconnects", async (t) => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "kodelet-sdk-disconnect-"));
-  const extensionFile = path.join(tempDir, "extension.ts");
+  t.after(() => rm(tempDir, { recursive: true, force: true }));
   const markerFile = path.join(tempDir, "session-ended");
-  await writeFile(
-    extensionFile,
-    `
+  const { child, client } = await stdioExtension(t, `
       import { writeFileSync } from "node:fs";
-      import { defineExtension, runExtension } from ${JSON.stringify(path.resolve("src/index.ts"))};
-
       setInterval(() => undefined, 1000);
       runExtension(defineExtension((ext) => {
         ext.on("session.end", async () => {
@@ -2403,21 +2381,7 @@ test("runtime runs bounded session cleanup and exits when the host disconnects",
           await new Promise<void>(() => undefined);
         });
       }));
-    `,
-    "utf8",
-  );
-
-  const child = spawn(process.execPath, ["--import", "tsx", extensionFile], {
-    cwd: process.cwd(),
-    stdio: ["pipe", "pipe", "pipe"],
-  });
-  t.after(() => {
-    if (child.exitCode === null) {
-      child.kill();
-    }
-  });
-
-  const client = new RpcTestClient(child.stdout, child.stdin);
+  `);
   await client.call("extension.initialize", {
     protocolVersion: "2026-05-30",
     extension: { id: "disconnect", cwd: process.cwd(), dataDir: tempDir },
@@ -2438,13 +2402,7 @@ test("runtime runs bounded session cleanup and exits when the host disconnects",
 });
 
 test("runtime supports extension-initiated host RPC", async (t) => {
-  const extensionFile = path.join(await mkdtemp(path.join(os.tmpdir(), "kodelet-sdk-host-rpc-")), "extension.ts");
-  t.after(() => rm(path.dirname(extensionFile), { recursive: true, force: true }));
-  await writeFile(
-    extensionFile,
-    `
-      import { defineExtension, runExtension, z } from ${JSON.stringify(path.resolve("src/index.ts"))};
-
+  const { client } = await stdioExtension(t, `
       runExtension(defineExtension((ext) => {
         ext.registerTool({
           name: "ask",
@@ -2463,17 +2421,7 @@ test("runtime supports extension-initiated host RPC", async (t) => {
           },
         });
       }));
-    `,
-    "utf8",
-  );
-
-  const child = spawn(process.execPath, ["--import", "tsx", extensionFile], {
-    cwd: process.cwd(),
-    stdio: ["pipe", "pipe", "pipe"],
-  });
-  t.after(() => child.kill());
-
-  const client = new RpcTestClient(child.stdout, child.stdin);
+  `);
   const init = await client.call("extension.initialize", {
     protocolVersion: "2026-05-30",
     kodelet: { version: "test" },
@@ -2506,12 +2454,7 @@ test("runtime supports extension-initiated host RPC", async (t) => {
 });
 
 test("runtime preserves fork unavailable host errors", async (t) => {
-  const extensionFile = path.join(await mkdtemp(path.join(os.tmpdir(), "kodelet-sdk-fork-error-")), "extension.ts");
-  await writeFile(
-    extensionFile,
-    `
-      import { ConversationForkUnavailableError, defineExtension, runExtension, z } from ${JSON.stringify(path.resolve("src/index.ts"))};
-
+  const { client } = await stdioExtension(t, `
       runExtension(defineExtension((ext) => {
         ext.registerTool({
           name: "fork",
@@ -2528,17 +2471,7 @@ test("runtime preserves fork unavailable host errors", async (t) => {
           },
         });
       }));
-    `,
-    "utf8",
-  );
-
-  const child = spawn(process.execPath, ["--import", "tsx", extensionFile], {
-    cwd: process.cwd(),
-    stdio: ["pipe", "pipe", "pipe"],
-  });
-  t.after(() => child.kill());
-
-  const client = new RpcTestClient(child.stdout, child.stdin, false);
+  `, false);
   await client.call("extension.initialize", {
     protocolVersion: "2026-05-30",
     extension: { id: "fork-error", cwd: process.cwd(), dataDir: "" },
@@ -2556,12 +2489,7 @@ test("runtime preserves fork unavailable host errors", async (t) => {
 });
 
 test("runtime correlates concurrent persistent widget requests", { timeout: 5000 }, async (t) => {
-  const extensionFile = path.join(await mkdtemp(path.join(os.tmpdir(), "kodelet-sdk-concurrent-widgets-")), "extension.ts");
-  await writeFile(
-    extensionFile,
-    `
-      import { defineExtension, runExtension, z } from ${JSON.stringify(path.resolve("src/index.ts"))};
-
+  const { client } = await stdioExtension(t, `
       let started = 0;
       let releaseBoth;
       const bothStarted = new Promise((resolve) => { releaseBoth = resolve; });
@@ -2579,17 +2507,7 @@ test("runtime correlates concurrent persistent widget requests", { timeout: 5000
           },
         });
       }));
-    `,
-    "utf8",
-  );
-
-  const child = spawn(process.execPath, ["--import", "tsx", extensionFile], {
-    cwd: process.cwd(),
-    stdio: ["pipe", "pipe", "pipe"],
-  });
-  t.after(() => child.kill());
-
-  const client = new RpcTestClient(child.stdout, child.stdin);
+  `);
   await client.call("extension.initialize", {
     protocolVersion: "2026-05-30",
     extension: { id: "concurrent-widgets", cwd: process.cwd(), dataDir: "" },
@@ -2628,12 +2546,7 @@ test("runtime correlates concurrent persistent widget requests", { timeout: 5000
 });
 
 test("runtime keeps interactive surfaces alive after the opening command returns", async (t) => {
-  const extensionFile = path.join(await mkdtemp(path.join(os.tmpdir(), "kodelet-sdk-surface-rpc-")), "extension.ts");
-  await writeFile(
-    extensionFile,
-    `
-      import { defineExtension, runExtension } from ${JSON.stringify(path.resolve("src/index.ts"))};
-
+  const { client } = await stdioExtension(t, `
       runExtension(defineExtension((ext) => {
         ext.registerCommand({
           name: "game",
@@ -2652,17 +2565,7 @@ test("runtime keeps interactive surfaces alive after the opening command returns
           },
         });
       }));
-    `,
-    "utf8",
-  );
-
-  const child = spawn(process.execPath, ["--import", "tsx", extensionFile], {
-    cwd: process.cwd(),
-    stdio: ["pipe", "pipe", "pipe"],
-  });
-  t.after(() => child.kill());
-
-  const client = new RpcTestClient(child.stdout, child.stdin);
+  `);
   await client.call("extension.initialize", {
     protocolVersion: "2026-05-30",
     extension: { id: "surface", cwd: process.cwd(), dataDir: "" },
@@ -2703,12 +2606,7 @@ test("runtime keeps interactive surfaces alive after the opening command returns
 });
 
 test("runtime does not replay a persistent UI request after its handler completes", async (t) => {
-  const extensionFile = path.join(await mkdtemp(path.join(os.tmpdir(), "kodelet-sdk-persistent-once-")), "extension.ts");
-  await writeFile(
-    extensionFile,
-    `
-      import { defineExtension, runExtension } from ${JSON.stringify(path.resolve("src/index.ts"))};
-
+  const { client } = await stdioExtension(t, `
       runExtension(defineExtension((ext) => {
         ext.registerCommand({
           name: "once",
@@ -2719,15 +2617,7 @@ test("runtime does not replay a persistent UI request after its handler complete
           },
         });
       }));
-    `,
-    "utf8",
-  );
-  const child = spawn(process.execPath, ["--import", "tsx", extensionFile], {
-    cwd: process.cwd(),
-    stdio: ["pipe", "pipe", "pipe"],
-  });
-  t.after(() => child.kill());
-  const client = new RpcTestClient(child.stdout, child.stdin, false);
+  `, false);
   await client.call("extension.initialize", {
     protocolVersion: "2026-05-30",
     extension: { id: "once", cwd: process.cwd(), dataDir: "" },
@@ -2749,11 +2639,7 @@ test("runtime does not replay a persistent UI request after its handler complete
 });
 
 test("late reverse responses cannot cancel an active forward request with the same ID", { timeout: 5000 }, async (t) => {
-  const directory = await mkdtemp(path.join(os.tmpdir(), "kodelet-sdk-duplex-ids-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
-  const extensionFile = path.join(directory, "extension.ts");
-  await writeFile(extensionFile, `
-    import { defineExtension, runExtension, z } from ${JSON.stringify(path.resolve("src/index.ts"))};
+  const { client } = await stdioExtension(t, `
     let release;
     const waiting = new Promise((resolve) => { release = resolve; });
     runExtension(defineExtension((ext) => {
@@ -2771,10 +2657,7 @@ test("late reverse responses cannot cancel an active forward request with the sa
         execute() { release(); return "released"; }
       });
     }));
-  `);
-  const child = spawn(process.execPath, ["--import", "tsx", extensionFile], { cwd: process.cwd(), stdio: ["pipe", "pipe", "pipe"] });
-  t.after(() => child.kill());
-  const client = new RpcTestClient(child.stdout, child.stdin, false);
+  `, false);
   await client.call("extension.initialize", { protocolVersion: "2026-05-30", extension: { id: "duplex", cwd: process.cwd(), dataDir: "" }, capabilities: { ui: { input: true } } });
   const driver = client.beginCall("extension.tool.execute", { name: "driver", input: {} });
   assert.equal(driver.id, 2);
@@ -2791,12 +2674,7 @@ test("late reverse responses cannot cancel an active forward request with the sa
 });
 
 test("runtime cancellation aborts handlers and blocks late host RPC", async (t) => {
-  const extensionFile = path.join(await mkdtemp(path.join(os.tmpdir(), "kodelet-sdk-cancel-rpc-")), "extension.ts");
-  await writeFile(
-    extensionFile,
-    `
-      import { defineExtension, runExtension, z } from ${JSON.stringify(path.resolve("src/index.ts"))};
-
+  const { child, client } = await stdioExtension(t, `
       runExtension(defineExtension((ext) => {
         ext.registerTool({
           name: "wait",
@@ -2821,21 +2699,12 @@ test("runtime cancellation aborts handlers and blocks late host RPC", async (t) 
           },
         });
       }));
-    `,
-    "utf8",
-  );
-
-  const child = spawn(process.execPath, ["--import", "tsx", extensionFile], {
-    cwd: process.cwd(),
-    stdio: ["pipe", "pipe", "pipe"],
-  });
-  t.after(() => child.kill());
+  `);
   const cancelled = new Promise<void>((resolve) => {
     child.stderr.on("data", (chunk) => {
       if (String(chunk).includes("CANCELLED")) resolve();
     });
   });
-  const client = new RpcTestClient(child.stdout, child.stdin);
   await client.call("extension.initialize", {
     protocolVersion: "2026-05-30",
     extension: { id: "cancellable", cwd: process.cwd(), dataDir: "" },
@@ -2895,27 +2764,28 @@ class RpcTestClient {
 
   private beginCallWithId(id: number, method: string, params: unknown): { id: number; response: Promise<any> } {
     this.nextId = Math.max(this.nextId, id);
-    const payload = JSON.stringify({ jsonrpc: "2.0", id, method, params });
-    this.stdin.write(`Content-Length: ${Buffer.byteLength(payload)}\r\n\r\n${payload}`);
     const response = new Promise<any>((resolve, reject) => {
       this.waiters.set(id, { resolve, reject });
     });
+    this.send({ id, method, params });
     return { id, response };
   }
 
-  notify(method: string, params: unknown): void {
-    const payload = JSON.stringify({ jsonrpc: "2.0", method, params });
+  private send(message: object): void {
+    const payload = JSON.stringify({ jsonrpc: "2.0", ...message });
     this.stdin.write(`Content-Length: ${Buffer.byteLength(payload)}\r\n\r\n${payload}`);
+  }
+
+  notify(method: string, params: unknown): void {
+    this.send({ method, params });
   }
 
   respondHostError(id: number | string, error: { code: number; message: string; data?: unknown }): void {
-    const payload = JSON.stringify({ jsonrpc: "2.0", id, error });
-    this.stdin.write(`Content-Length: ${Buffer.byteLength(payload)}\r\n\r\n${payload}`);
+    this.send({ id, error });
   }
 
   respondHostResult(id: number | string, result: unknown): void {
-    const payload = JSON.stringify({ jsonrpc: "2.0", id, result });
-    this.stdin.write(`Content-Length: ${Buffer.byteLength(payload)}\r\n\r\n${payload}`);
+    this.send({ id, result });
   }
 
   async waitForHostRequests(count: number): Promise<void> {
@@ -2988,8 +2858,7 @@ class RpcTestClient {
             result = { accepted: true, latestSequence: response.params?.sequence ?? response.params?.frame?.sequence ?? 0 };
             break;
         }
-        const payload = JSON.stringify({ jsonrpc: "2.0", id: response.id, result });
-        this.stdin.write(`Content-Length: ${Buffer.byteLength(payload)}\r\n\r\n${payload}`);
+        this.respondHostResult(response.id, result);
         continue;
       }
       const waiter = this.waiters.get(response.id);

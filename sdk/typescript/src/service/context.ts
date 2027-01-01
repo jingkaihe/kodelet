@@ -1,10 +1,12 @@
 import { isAbsolute } from "node:path";
 import { z } from "zod";
 
+import { pluginNamePattern } from "../plugin-names.js";
+
 export function environment() {
   const plugin = process.env.KODELET_PLUGIN_NAME;
   const dataDir = process.env.KODELET_PLUGIN_DATA_DIR;
-  if (!plugin || !/^[a-z][a-z0-9-]{0,63}$/.test(plugin)) {
+  if (!plugin || !pluginNamePattern.test(plugin)) {
     throw new Error("Expected a valid KODELET_PLUGIN_NAME");
   }
   if (!dataDir || !isAbsolute(dataDir)) {

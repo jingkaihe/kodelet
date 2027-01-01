@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { validRPCMethodName } from "./plugin-names.js";
 import { HostRPCError } from "./runtime-core.js";
 import { extensionConfig } from "./shared-context.js";
 import type { AnyZodSchema, InitializeParams, InitializeResult, RPCContext, RPCRegistration } from "./types.js";
@@ -45,9 +46,7 @@ export class WorkspaceRPC {
 
   register<Input extends AnyZodSchema, Output extends AnyZodSchema>(registration: RPCRegistration<Input, Output>): void {
     const { name, version, inputSchema, outputSchema, execute } = registration;
-    if (typeof name !== "string" || !/^[A-Za-z][A-Za-z0-9_.-]{0,127}$/.test(name) || name.startsWith("rpc.")) {
-      throw new Error("Invalid RPC method name");
-    }
+    if (!validRPCMethodName(name)) throw new Error("Invalid RPC method name");
     if (!Number.isSafeInteger(version) || version <= 0 || typeof execute !== "function") {
       throw new Error("RPC methods need a positive integer version and an execute handler");
     }

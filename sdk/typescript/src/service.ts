@@ -1,6 +1,7 @@
 /** Node-only stdio services for trusted web plugins. */
 import { z } from "zod";
 
+import { validRPCMethodName } from "./plugin-names.js";
 import { contextFor, environment, ServiceError, type ServiceContext } from "./service/context.js";
 import { serve } from "./service/stdio.js";
 
@@ -8,7 +9,6 @@ export { z };
 export { conflict, forbidden, type ServiceContext } from "./service/context.js";
 export { sqlite, type KeyValueStore, type ServiceDatabase } from "./service/sqlite.js";
 
-const methodName = z.string().regex(/^[A-Za-z][A-Za-z0-9_.-]{0,127}$/).refine((s) => !s.startsWith("rpc."));
 const params = z.object({ input: z.unknown().optional(), context: z.unknown() });
 
 type Method = (input: unknown, ctx: ServiceContext) => Promise<unknown>;
@@ -22,7 +22,7 @@ class Service {
     schema: S,
     handler: (input: z.output<S>, ctx: ServiceContext) => unknown,
   ): void {
-    if (!methodName.safeParse(name).success) throw new Error("Invalid service method name");
+    if (!validRPCMethodName(name)) throw new Error("Invalid service method name");
     if (this.#methods.has(name)) throw new Error(`Duplicate service method: ${name}`);
     this.#methods.set(name, async (input, ctx) => {
       const parsed = await schema.safeParseAsync(input);

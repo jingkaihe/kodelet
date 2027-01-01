@@ -1,3 +1,4 @@
+import { pluginNamePattern } from '../plugin-names.js';
 import type {
   Project,
   ContentBlock,
@@ -176,34 +177,35 @@ export class DaemonAPI {
     return (await this.request<{ plugins: WebPluginManifest[] }>('/api/web-plugins')).plugins;
   }
 
-  pluginService({ name, digest, service }: WebPluginManifest): PluginService {
-    if (!service || !/^[a-z][a-z0-9-]{0,63}$/.test(name) || !/^[a-f0-9]{64}$/.test(digest)) {
-      throw new Error('Expected a versioned plugin service');
+  private pluginRPC(plugin: WebPluginManifest, binding: 'service' | 'runnerRpc') {
+    const { name, digest } = plugin;
+    if (!plugin[binding] || !pluginNamePattern.test(name) || !/^[a-f0-9]{64}$/.test(digest)) {
+      throw new Error(binding === 'service'
+        ? 'Expected a versioned plugin service'
+        : 'Expected a versioned plugin with a runner RPC binding');
     }
-    const endpoint = `/api/web-plugins/${name}/${digest}/rpc`;
+    const endpoint = `/api/web-plugins/${name}/${digest}/${binding === 'service' ? 'rpc' : 'runner-rpc'}`;
+    return async <T>(body: string, signal?: AbortSignal): Promise<T> => {
+      const { result } = await this.request<{ result: T }>(endpoint, { method: 'POST', body, signal });
+      return result;
+    };
+  }
+
+  pluginService(plugin: WebPluginManifest): PluginService {
+    const post = this.pluginRPC(plugin, 'service');
     return {
-      call: async <T>(method: string, params: unknown = {}, options: PluginCallOptions = {}) => {
-        const { projectId, signal } = options;
-        const { result } = await this.request<{ result: T }>(endpoint, {
-          method: 'POST',
-          body: JSON.stringify({ method, params, projectId }),
-          signal,
-        });
-        return result;
-      },
+      call: async <T>(method: string, params: unknown = {}, { projectId, signal }: PluginCallOptions = {}) =>
+        post<T>(JSON.stringify({ method, params, projectId }), signal),
     };
   }
 
   /** The host, not the plugin component, supplies the target and its lifetime. */
   pluginRunner(
-    { name, digest, runnerRpc }: WebPluginManifest,
+    plugin: WebPluginManifest,
     selection: PluginRunnerTarget,
     lifetime: AbortSignal,
   ): PluginRunner {
-    if (!runnerRpc || !/^[a-z][a-z0-9-]{0,63}$/.test(name) || !/^[a-f0-9]{64}$/.test(digest)) {
-      throw new Error('Expected a versioned plugin with a runner RPC binding');
-    }
-    const endpoint = `/api/web-plugins/${name}/${digest}/runner-rpc`;
+    const post = this.pluginRPC(plugin, 'runnerRpc');
     const target = { ...selection };
     const check = (signal?: AbortSignal) => {
       if (lifetime.aborted) throw new RunnerRPCError('stale_target', 'Workspace changed');
@@ -218,12 +220,9 @@ export class DaemonAPI {
         } catch {
           throw new RunnerRPCError('invalid_input', 'Expected JSON input');
         }
+        let result: unknown;
         try {
-          const { result } = await this.request<{ result: unknown }>(endpoint, {
-            method: 'POST', body, signal: signal ? AbortSignal.any([lifetime, signal]) : lifetime,
-          });
-          check(signal);
-          return result;
+          result = await post(body, signal ? AbortSignal.any([lifetime, signal]) : lifetime);
         } catch (cause) {
           check(signal);
           const error = cause as { code?: RunnerRPCCode; status?: number; message?: string };
@@ -233,6 +232,8 @@ export class DaemonAPI {
           if (error.status && error.code) throw new RunnerRPCError(error.code, error.message || 'Runner call failed');
           throw new RunnerRPCError('failed', 'Could not complete the runner call');
         }
+        check(signal);
+        return result;
       },
     });
   }
