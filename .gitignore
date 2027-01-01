@@ -15,6 +15,7 @@ pkg/codemode/node_modules/
 !sdk/typescript/src/bin/
 !sdk/typescript/src/bin/**
 .kodelet/extensions/*/node_modules/
+docs/web-plugins/files/extensions/files/node_modules/
 examples/extensions/*/node_modules/
 skills/kodelet/examples/extensions/*/node_modules/
 skills/kodelet/examples/extensions/*/package-lock.json

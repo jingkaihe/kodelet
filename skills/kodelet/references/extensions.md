@@ -173,7 +173,7 @@ For a human action on the selected runner, pair the [web plugin](web-plugins.md#
 
 Install an executable `extensions/name/kodelet-extension-name` in the runner's global `owner@repo` plugin, not in the workspace or on `PATH`. The existing extension policy applies. The daemon must authenticate web users, an administrator approves the binding, and callers need the terminal or admin role. Validate every input and return one bounded JSON value. Don't log workspace data or expect agent lifecycle, UI or background APIs.
 
-For a language without an SDK, run `kodelet web-plugin source` and read `docs/web-plugins/files/extensions/files/kodelet-extension-files`. Return `rpcMethods` only when `extension.initialize` advertises `capabilities.workspaceRpc.version: 1`. Handle `extension.rpc.execute` with the matching name, version, input and context; honor `$/cancelRequest`.
+For a complete example, run `kodelet web-plugin source` and read `docs/web-plugins/files/extensions/files/files.mjs`. In a language without an SDK, return `rpcMethods` only when `extension.initialize` advertises `capabilities.workspaceRpc.version: 1`. Handle `extension.rpc.execute` with the matching name, version, input and context; honor `$/cancelRequest`.
 
 ## Where an extension runs
 

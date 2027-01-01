@@ -577,7 +577,7 @@ Register human-facing workspace operations with [TypeScript `ext.registerRPC`](.
 
 Only when `extension.initialize` advertises `capabilities.workspaceRpc.version: 1` should an extension return `rpcMethods`, an array of `{name, version, inputSchema, outputSchema}`. No RPC-specific startup belongs in ordinary discovery. The runner validates the method, version and schemas. `extension.rpc.execute` takes `{name, version, input, context}` and returns one JSON value. The context includes the canonical `cwd`, `runnerId`, optional saved `conversationId`, `userId`, `roles` and `plugin`; trusted configuration comes from initialization. Honor `$/cancelRequest` and finish the original request promptly. No reverse calls, agent events, interactive UI or background leases are available in this mode.
 
-See the [routing and lifetime design](workspace-panels-and-runner-rpc-design.md) and the [Files companion](web-plugins/files/extensions/files/kodelet-extension-files) for a standalone implementation. This is independent of project panel templates.
+See the [routing and lifetime design](workspace-panels-and-runner-rpc-design.md) and the [Files companion](web-plugins/files/extensions/files/files.mjs) for a complete example. This is independent of project panel templates.
 
 ### Panel templates
 

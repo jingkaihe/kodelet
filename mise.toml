@@ -315,11 +315,11 @@ depends = ["jeeves-build"]
 run = "node --test 'docs/web-plugins/jeeves/*.test.mjs'"
 
 [tasks.files-test]
-description = "Test the Files panel, runner companion and framed RPC integration (requires uv and Python 3.9+)"
+description = "Test the Files panel, runner companion and framed RPC integration"
 run = [
-  "uv run --offline --no-project -- python -B docs/web-plugins/files/tests/test_files.py",
+  "npm ci --prefix docs/web-plugins/files/extensions/files --no-audit --no-fund",
   "go test -race ./docs/web-plugins/files/tests",
-  "node --test docs/web-plugins/files/tests/panel.test.mjs",
+  "node --test 'docs/web-plugins/files/tests/*.test.mjs'",
 ]
 
 [tasks.sdk-test]

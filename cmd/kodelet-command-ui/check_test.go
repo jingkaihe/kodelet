@@ -59,6 +59,8 @@ func TestWebPluginSourceMatchesTheGuide(t *testing.T) {
 	const ui = "pkg/webui/frontend/src/"
 	for _, path := range []string{
 		"docs/web-plugins/jeeves/avatars/bob.webp",
+		"docs/web-plugins/files/extensions/files/files.mjs",
+		"docs/web-plugins/files/extensions/files/package-lock.json",
 		"docs/web-plugins/files/web-plugins/files/plugin.json",
 		"docs/web-plugins/files/web-plugins/files/index.tsx",
 		"docs/web-plugins/files/web-plugins/files/client.ts",
