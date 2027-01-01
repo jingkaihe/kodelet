@@ -181,6 +181,7 @@
 .filters > div {
   display: flex;
   align-items: center;
+  min-width: 0;
   gap: 0.25rem;
 }
 
@@ -464,6 +465,18 @@
 
   .preview .bar > .icon {
     display: none;
+  }
+}
+
+/* Leave room for results when a phone keyboard or a shallow dock limits height. */
+@media (max-height: 22rem) {
+  .filters {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+    padding-block: 0.2rem;
+  }
+
+  .tree > .note {
+    padding-block: 0;
   }
 }
 

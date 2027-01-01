@@ -297,6 +297,9 @@ test('file search debounces input, retains the tree, and uses only the selected 
   assert.equal(document.activeElement, row);
   fireEvent.keyDown(row, { key: 'ArrowRight' });
   await screen.findByText('new file');
+  click('Use regular expression');
+  assert.equal(button('lib/release.ts'), row);
+  assert.ok(screen.getByText('new file'));
   click('Insert path');
   assert.deepEqual(inserted, ['lib/release.ts']);
   show(false);

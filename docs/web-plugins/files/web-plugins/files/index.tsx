@@ -545,7 +545,7 @@ export default function activate(api: Host) {
     }
     function updateQuery(patch: Partial<Query>) {
       setQuery((current) => current && { ...current, ...patch });
-      resetResults();
+      if (patch.regex === undefined || query?.content) resetResults();
     }
     function toggleSearch() {
       setQuery(query ? null : { name: '', content: '', regex: false });
@@ -732,7 +732,13 @@ export default function activate(api: Host) {
           >
             {query.name || query.content ? (
               <SearchResults
-                key={JSON.stringify([revision, hidden, query])}
+                key={JSON.stringify([
+                  revision,
+                  hidden,
+                  query.name,
+                  query.content,
+                  query.content && query.regex,
+                ])}
                 runner={runner}
                 query={query}
                 hidden={hidden}
