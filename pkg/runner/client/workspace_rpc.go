@@ -43,24 +43,24 @@ func (s *Service) workspaceExtensionCall(ctx context.Context, raw json.RawMessag
 	s.mu.Lock()
 	pool := s.workspaceRPC
 	s.mu.Unlock()
+	stale := protocol.WorkspaceExtensionCallResult{Error: "stale_target"}
 	if pool == nil {
-		return protocol.WorkspaceExtensionCallResult{Error: "stale_target"}
+		return stale
 	}
 	cwd, err := s.instanceProvider.ResolveWorkingDirectory(ctx, params.CWD)
 	if ctx.Err() != nil {
 		return workspaceRPCFailure(ctx.Err())
 	}
 	if err != nil || cwd == "" {
-		return protocol.WorkspaceExtensionCallResult{Error: "stale_target"}
+		return stale
 	}
 	roles, _ := json.Marshal(params.Roles)
-	key := workspaceRPCKey{
+	slot, failure := pool.reserve(workspaceRPCKey{
 		user: params.UserID, roles: string(roles), plugin: params.Plugin, digest: params.Digest,
 		extension: params.Extension, version: params.Version,
 		conversation: params.ConversationID, draft: params.DraftID, cwd: cwd,
 		profile: params.Profile, environment: params.EnvironmentProfile,
-	}
-	slot, failure := pool.reserve(key)
+	})
 	if failure != "" {
 		return protocol.WorkspaceExtensionCallResult{Error: failure}
 	}
@@ -72,7 +72,7 @@ func (s *Service) workspaceExtensionCall(ctx context.Context, raw json.RawMessag
 	}
 	defer slot.gate.Release(1)
 	if slot.ctx.Err() != nil {
-		return protocol.WorkspaceExtensionCallResult{Error: "stale_target"}
+		return stale
 	}
 	// A queued caller's original path (including any symlinks) must still
 	// select this slot, even when reusing an already initialized companion.
@@ -80,11 +80,11 @@ func (s *Service) workspaceExtensionCall(ctx context.Context, raw json.RawMessag
 	if ctx.Err() != nil {
 		return workspaceRPCFailure(ctx.Err())
 	}
-	if err != nil || currentCWD != key.cwd {
-		return protocol.WorkspaceExtensionCallResult{Error: "stale_target"}
+	if err != nil || currentCWD != cwd {
+		return stale
 	}
 	if err := s.prepareWorkspaceRPC(ctx, pool, slot, params.Roles); err != nil {
-		slot.close()
+		slot.closeHost()
 		return workspaceRPCFailure(err)
 	}
 	result, err := slot.rpc.Call(ctx, params.Method, params.Version, params.Input)
@@ -93,12 +93,12 @@ func (s *Service) workspaceExtensionCall(ctx context.Context, raw json.RawMessag
 	}
 	if err != nil {
 		if !errors.Is(err, extensions.RPCInvalidInput) {
-			slot.close()
+			slot.closeHost()
 		}
 		return workspaceRPCFailure(err)
 	}
 	if slot.ctx.Err() != nil {
-		return protocol.WorkspaceExtensionCallResult{Error: "stale_target"}
+		return stale
 	}
 	return protocol.WorkspaceExtensionCallResult{Result: result}
 }
@@ -132,19 +132,16 @@ func (s *Service) resolveWorkspaceExtension(key workspaceRPCKey) (*extensions.Wo
 		// establish configuration provenance. Retain the policy ceiling but
 		// pass no configuration, and still honor repository restrictions.
 		trusted.Config = nil
-		loader, err := NewWorkspaceConfigLoader(map[string]any{"extensions": host.ExtensionSettings}, nil)
-		if err != nil {
+		loader, loadErr := NewWorkspaceConfigLoader(map[string]any{"extensions": host.ExtensionSettings}, nil)
+		if loadErr != nil {
 			return nil, extensions.RPCForbidden
 		}
 		workspace, err = loader(key.cwd, "")
-		if err != nil {
-			return nil, extensions.RPCForbidden
-		}
 	} else {
 		workspace, err = s.loadConfig(key.cwd, key.profile, key.environment)
-		if err != nil {
-			return nil, extensions.RPCForbidden
-		}
+	}
+	if err != nil {
+		return nil, extensions.RPCForbidden
 	}
 	effective, err := extensions.LoadConfigFromSettings(workspace.ExtensionSettings)
 	if err != nil {
@@ -166,7 +163,7 @@ func (s *Service) prepareWorkspaceRPC(ctx context.Context, pool *workspaceRPCPoo
 	if slot.rpc != nil && slot.rpc.Alive() && current.Matches(slot.snapshot) {
 		return nil
 	}
-	slot.close()
+	slot.closeHost()
 	if err := ctx.Err(); err != nil {
 		return err
 	}

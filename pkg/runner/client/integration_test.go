@@ -74,7 +74,7 @@ func (f *integrationConversationForker) ForkConversation(ctx context.Context) (s
 	return "conversation-child", nil
 }
 
-func newRunnerRegistryTestServer(t *testing.T) (*runnerregistry.Registry, *httptest.Server) {
+func newRunnerRegistryTestServer(t *testing.T, checkRequest func(*http.Request)) (*runnerregistry.Registry, *httptest.Server) {
 	t.Helper()
 	registry, err := runnerregistry.New(t.Context(), runnerregistry.Options{
 		HeartbeatInterval: time.Hour,
@@ -88,6 +88,9 @@ func newRunnerRegistryTestServer(t *testing.T) (*runnerregistry.Registry, *httpt
 		CheckOrigin:  func(*http.Request) bool { return true },
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if checkRequest != nil {
+			checkRequest(r)
+		}
 		conn, err := upgrader.Upgrade(w, r, nil)
 		if err != nil {
 			return
@@ -115,56 +118,39 @@ func newRunnerRegistryTestServer(t *testing.T) (*runnerregistry.Registry, *httpt
 }
 
 func TestWorkspaceRPCRegistryToInstalledCompanion(t *testing.T) {
-	f := newRunnerRPCFixture(t, false)
-	registry, server := newRunnerRegistryTestServer(t)
+	f, options := installRunnerRPCCompanion(t, false)
+	registry, server := newRunnerRegistryTestServer(t, nil)
 	store, err := localstate.NewStoreAt(t.TempDir())
 	require.NoError(t, err)
 	runtime := extensions.EmptyRuntime()
 	t.Cleanup(func() { require.NoError(t, runtime.Close()) })
-	registrations := make(chan protocol.RegisterResult, 1)
+	options.RuntimeProvider = staticRuntimeProvider{runtime: runtime}
 	runner, err := NewRunner(t.Context(), RunnerConfig{
-		Server:    server.URL,
-		Workspace: f.params.CWD,
-		Store:     store,
-		ServiceOptions: ServiceOptions{
-			WorkspaceConfigLoader: f.service.workspaceConfigLoader,
-			RuntimeProvider:       staticRuntimeProvider{runtime: runtime},
-		},
-		OnRegistered: func(result protocol.RegisterResult) { registrations <- result },
+		Server:         server.URL,
+		Workspace:      f.params.CWD,
+		Store:          store,
+		ServiceOptions: options,
 	})
 	require.NoError(t, err)
-	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan error, 1)
-	go func() { done <- runner.Run(ctx) }()
-	t.Cleanup(func() {
-		cancel()
-		select {
-		case err := <-done:
-			require.NoError(t, err)
-		case <-time.After(5 * time.Second):
-			t.Fatal("runner did not shut down")
-		}
-	})
-	var reg protocol.RegisterResult
-	select {
-	case reg = <-registrations:
-	case <-time.After(5 * time.Second):
-		t.Fatal("runner did not register")
-	}
+	reg, _ := startRegisteredTestRunner(t, runner)
 	require.Eventually(t, func() bool {
 		return registry.ValidateRunnerCall(reg.RunnerID, reg.Generation, protocol.MethodWorkspaceExtensionCall) == nil
 	}, 5*time.Second, 5*time.Millisecond)
-	var result protocol.WorkspaceExtensionCallResult
-	require.NoError(t, registry.CallRunner(ctx, reg.RunnerID, reg.Generation,
-		protocol.MethodWorkspaceExtensionCall, f.params, &result))
-	reply := unpackRunnerRPC(t, result)
+	list := func() runnerRPCReply {
+		t.Helper()
+		var result protocol.WorkspaceExtensionCallResult
+		require.NoError(t, registry.CallRunner(t.Context(), reg.RunnerID, reg.Generation,
+			protocol.MethodWorkspaceExtensionCall, f.params, &result))
+		return unpackRunnerRPC(t, result)
+	}
+	reply := list()
 	assert.Equal(t, reg.RunnerID, reply.Context.RunnerID)
 	assert.Equal(t, "trusted", reply.Config["origin"])
 	assert.Equal(t, f.params.CWD, reply.Context.CWD)
 
 	request := f.params
 	request.Input = json.RawMessage(`{"action":"cancel"}`)
-	callCtx, abort := context.WithCancel(ctx)
+	callCtx, abort := context.WithCancel(t.Context())
 	defer abort()
 	pending := make(chan error, 1)
 	go func() {
@@ -173,24 +159,17 @@ func TestWorkspaceRPCRegistryToInstalledCompanion(t *testing.T) {
 	}()
 	f.waitMarker(t, "waiting")
 	abort()
-	select {
-	case err := <-pending:
-		require.ErrorIs(t, err, context.Canceled)
-	case <-time.After(5 * time.Second):
-		t.Fatal("aborted runner call did not return")
-	}
+	require.ErrorIs(t, awaitRunner(t, pending), context.Canceled)
 	// operation.cancel must reach the same handler over $/cancelRequest.
 	f.waitMarker(t, "cancelled")
-	require.NoError(t, registry.CallRunner(ctx, reg.RunnerID, reg.Generation,
-		protocol.MethodWorkspaceExtensionCall, f.params, &result))
-	assert.NotEqual(t, reply.PID, unpackRunnerRPC(t, result).PID)
+	assert.NotEqual(t, reply.PID, list().PID)
 }
 
 func TestRunnerServiceRoundTripsThroughSymmetricWebsocketProtocol(t *testing.T) {
 	workspace := t.TempDir()
 	filePath := filepath.Join(workspace, "wire.txt")
 	require.NoError(t, os.WriteFile(filePath, []byte("over the wire\n"), 0o600))
-	registry, server := newRunnerRegistryTestServer(t)
+	registry, server := newRunnerRegistryTestServer(t, nil)
 
 	runtime := extensions.EmptyRuntime()
 	t.Cleanup(func() { require.NoError(t, runtime.Close()) })

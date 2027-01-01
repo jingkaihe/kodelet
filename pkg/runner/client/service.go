@@ -27,6 +27,7 @@ import (
 	llmtypes "github.com/jingkaihe/kodelet/pkg/types/llm"
 	tooltypes "github.com/jingkaihe/kodelet/pkg/types/tools"
 	"github.com/pkg/errors"
+	"golang.org/x/sync/errgroup"
 	"golang.org/x/sync/semaphore"
 )
 
@@ -2084,8 +2085,7 @@ func (s *Service) AbortActiveRun(ctx context.Context) error {
 	if s == nil {
 		return nil
 	}
-	activeErr := s.closeWorkspaceRPC()
-	activeErr = combineCleanupErrors(activeErr, s.abortActiveRuns(ctx, true))
+	activeErr := s.abortActiveRuns(ctx, true)
 	// A lost connection also invalidates retained workers' connection-scoped
 	// authority, even when their foreground run already completed.
 	return combineCleanupErrors(activeErr, s.closeAllBackgroundResources(ctx))
@@ -2098,41 +2098,27 @@ func (s *Service) abortActiveRuns(ctx context.Context, detachPeer bool) error {
 	s.mu.Lock()
 	if detachPeer {
 		s.peer = nil
-		for relay := range s.browserRelays {
-			relay.cancel()
-		}
 	}
-	if len(s.runs) == 0 {
-		s.mu.Unlock()
-		return nil
+	for relay := range s.browserRelays {
+		relay.cancel()
 	}
+	pool := s.workspaceRPC
+	s.workspaceRPC = nil
 	runs := make([]*activeRun, 0, len(s.runs))
 	for _, run := range s.runs {
 		runs = append(runs, run)
 	}
 	s.mu.Unlock()
 
-	errorsByRun := make(chan error, len(runs))
-	var cleanup sync.WaitGroup
-	cleanup.Add(len(runs))
+	poolErr := pool.close(s.cleanupTimeout)
+	var cleanup errgroup.Group
 	for _, run := range runs {
-		go func() {
-			defer cleanup.Done()
+		cleanup.Go(func() error {
 			outcome := llmtypes.NewAgentRunOutcome(context.Canceled, "")
-			if err := s.closeActiveRun(ctx, run, &outcome); err != nil {
-				errorsByRun <- err
-			}
-		}()
+			return s.closeActiveRun(ctx, run, &outcome)
+		})
 	}
-	cleanup.Wait()
-	close(errorsByRun)
-	var firstErr error
-	for err := range errorsByRun {
-		if firstErr == nil {
-			firstErr = err
-		}
-	}
-	return firstErr
+	return combineCleanupErrors(poolErr, cleanup.Wait())
 }
 
 func (s *Service) lockSnapshot(ctx context.Context) error {
@@ -2179,15 +2165,13 @@ func (s *Service) Close() error {
 			terminals = append(terminals, manager)
 		}
 		s.mu.Unlock()
-		activeErr := s.closeWorkspaceRPC()
-		s.closeBrowserRelays()
 		cleanupCtx := context.Background()
 		if s.ctx != nil {
 			cleanupCtx = context.WithoutCancel(s.ctx)
 		}
 		// Graceful shutdown keeps reverse RPC available while extensions release
 		// UI routing; connection-loss aborts detach the dead peer.
-		activeErr = combineCleanupErrors(activeErr, s.abortActiveRuns(cleanupCtx, false))
+		activeErr := s.abortActiveRuns(cleanupCtx, false)
 		if s.browserManager != nil {
 			activeErr = combineCleanupErrors(activeErr, s.browserManager.Close())
 		}

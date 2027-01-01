@@ -279,50 +279,49 @@ func TestRunnerCloseReleasesWorkspaceLockAfterBoundedTerminalCleanup(t *testing.
 	require.NoError(t, runner.Close())
 }
 
+func awaitRunner[T any](t *testing.T, done <-chan T) T {
+	t.Helper()
+	select {
+	case result := <-done:
+		return result
+	case <-time.After(5 * time.Second):
+		t.Fatalf("timed out waiting for runner (%T)", done)
+		var zero T
+		return zero
+	}
+}
+
+func startRegisteredTestRunner(t *testing.T, runner *Runner) (protocol.RegisterResult, func()) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	registered := make(chan protocol.RegisterResult, 1)
+	runner.config.OnRegistered = func(result protocol.RegisterResult) {
+		select {
+		case registered <- result:
+		case <-ctx.Done():
+		}
+	}
+	done := make(chan error, 1)
+	go func() { done <- runner.Run(ctx) }()
+	stop := sync.OnceFunc(func() {
+		cancel()
+		require.NoError(t, awaitRunner(t, done))
+	})
+	t.Cleanup(stop)
+	return awaitRunner(t, registered), stop
+}
+
 func TestRunnerRegistersHeartbeatsAndReleasesWorkspaceLock(t *testing.T) {
 	workspace := t.TempDir()
 	t.Setenv("KODELET_BASE_PATH", t.TempDir())
 	store, err := localstate.NewStoreAt(t.TempDir())
 	require.NoError(t, err)
 
-	registry, err := runnerregistry.New(t.Context(), runnerregistry.Options{
-		HeartbeatInterval: time.Hour,
-		HeartbeatTimeout:  2 * time.Hour,
-	})
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, registry.Close()) })
-
-	upgrader := websocket.Upgrader{
-		Subprotocols: []string{protocol.Subprotocol},
-		CheckOrigin:  func(*http.Request) bool { return true },
-	}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+	registry, server := newRunnerRegistryTestServer(t, func(request *http.Request) {
 		assert.Equal(t, protocol.Endpoint, request.URL.Path)
 		assert.Equal(t, "Bearer runner-secret", request.Header.Get("Authorization"))
 		assert.Empty(t, request.Header.Get(protocol.DPoPHeader))
-		conn, upgradeErr := upgrader.Upgrade(w, request, nil)
-		if upgradeErr != nil {
-			return
-		}
-		session := runnerregistry.NewSession(registry, nil)
-		peer, peerErr := protocol.NewPeer(conn, protocol.PeerConfig{
-			RequestPrefix: "server",
-			Handler:       session,
-			Notifications: session,
-		})
-		if peerErr != nil {
-			_ = conn.Close()
-			return
-		}
-		session.Attach(peer)
-		if peerErr = peer.Start(request.Context()); peerErr != nil {
-			_ = peer.Close()
-			return
-		}
-		<-peer.Done()
-		session.Detach(peer.Err())
-	}))
-	t.Cleanup(server.Close)
+	})
 	saveTestRunnerCredential(t, store, server.URL, workspace, "credential-ignored")
 
 	require.NoError(t, store.SaveRegistration(localstate.Registration{
@@ -331,7 +330,6 @@ func TestRunnerRegistersHeartbeatsAndReleasesWorkspaceLock(t *testing.T) {
 		RunnerID:  "runner-stale",
 	}))
 
-	registered := make(chan protocol.RegisterResult, 1)
 	runner, err := NewRunner(t.Context(), RunnerConfig{
 		Server:               server.URL,
 		AuthToken:            "runner-secret",
@@ -342,9 +340,6 @@ func TestRunnerRegistersHeartbeatsAndReleasesWorkspaceLock(t *testing.T) {
 		ReconnectMax:         10 * time.Millisecond,
 		ManifestInterval:     time.Hour,
 		ManifestProbeTimeout: 5 * time.Millisecond,
-		OnRegistered: func(result protocol.RegisterResult) {
-			registered <- result
-		},
 	})
 	require.NoError(t, err)
 	assert.Nil(t, runner.credential)
@@ -357,16 +352,7 @@ func TestRunnerRegistersHeartbeatsAndReleasesWorkspaceLock(t *testing.T) {
 	}
 	runner.service.instanceProvider = &delayedInitialProbeInstanceProvider{workspace: workspace, delay: 25 * time.Millisecond}
 
-	runCtx, cancel := context.WithCancel(t.Context())
-	runDone := make(chan error, 1)
-	go func() { runDone <- runner.Run(runCtx) }()
-
-	var registration protocol.RegisterResult
-	select {
-	case registration = <-registered:
-	case <-time.After(5 * time.Second):
-		t.Fatal("runner did not register")
-	}
+	registration, stop := startRegisteredTestRunner(t, runner)
 	assert.NotEqual(t, "runner-stale", registration.RunnerID)
 	assert.Equal(t, extensions.RuntimeCapabilities{RemoteProfiles: true, ConversationHierarchy: true}, provider.capabilities, "initial discovery must follow server capability negotiation")
 	require.Eventually(t, func() bool {
@@ -406,13 +392,7 @@ func TestRunnerRegistersHeartbeatsAndReleasesWorkspaceLock(t *testing.T) {
 	require.True(t, found)
 	assert.Equal(t, registration.RunnerID, cached.RunnerID)
 
-	cancel()
-	select {
-	case err = <-runDone:
-		require.NoError(t, err)
-	case <-time.After(5 * time.Second):
-		t.Fatal("runner did not stop after cancellation")
-	}
+	stop()
 
 	metadata, found, err = store.ReadWorkspaceLockMetadata(workspace)
 	require.NoError(t, err)

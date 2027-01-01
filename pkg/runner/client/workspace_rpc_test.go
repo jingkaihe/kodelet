@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jingkaihe/kodelet/pkg/extensions"
+	"github.com/jingkaihe/kodelet/pkg/osutil"
 	"github.com/jingkaihe/kodelet/pkg/runner/protocol"
 	llmtypes "github.com/jingkaihe/kodelet/pkg/types/llm"
 	"github.com/stretchr/testify/assert"
@@ -69,11 +70,8 @@ func TestRunnerRPCCompanion(t *testing.T) {
 			switch call.Input.Action {
 			case "hold":
 				_ = os.WriteFile(filepath.Join(cwd, "holding"), nil, 0o600)
-				for {
-					if _, err := os.Stat(filepath.Join(cwd, "release")); err == nil {
-						break
-					}
-					time.Sleep(5 * time.Millisecond)
+				if !osutil.WaitForFiles(workspaceRPCTimeout, 5*time.Millisecond, filepath.Join(cwd, "release")) {
+					os.Exit(1)
 				}
 			case "cancel":
 				_ = os.WriteFile(filepath.Join(cwd, "waiting"), nil, 0o600)
@@ -99,10 +97,18 @@ type runnerRPCFixture struct {
 	params                 protocol.WorkspaceExtensionCallParams
 	executable, configPath string
 	settings               map[string]any
-	runtime                *recordingRuntimeProvider
+	runtime                recordingRuntimeProvider
 }
 
 func newRunnerRPCFixture(t *testing.T, embedded bool) *runnerRPCFixture {
+	t.Helper()
+	f, options := installRunnerRPCCompanion(t, embedded)
+	options.RuntimeProvider = &f.runtime
+	f.service = newRegisteredTestService(t, f.params.CWD, options)
+	return f
+}
+
+func installRunnerRPCCompanion(t *testing.T, embedded bool) (*runnerRPCFixture, ServiceOptions) {
 	t.Helper()
 	home, cwd := t.TempDir(), t.TempDir()
 	t.Setenv("HOME", home)
@@ -121,7 +127,6 @@ KODELET_RUNNER_RPC_HELPER=1 exec %q -test.run '^TestRunnerRPCCompanion$'
 	f := &runnerRPCFixture{
 		executable: executable,
 		configPath: filepath.Join(cwd, "kodelet-config.yaml"),
-		runtime:    &recordingRuntimeProvider{},
 		params: protocol.WorkspaceExtensionCallParams{
 			Plugin: "files", Digest: "approved", Extension: runnerRPCID,
 			Method: "files.list", Version: 2, Input: json.RawMessage("{}"),
@@ -151,7 +156,7 @@ environment_profiles:
 		"profiles":             map[string]any{"main": map[string]any{"sysprompt": "main"}},
 	}
 	resources := func() (map[string]any, error) { return map[string]any{"extensions": f.settings}, nil }
-	options := ServiceOptions{RuntimeProvider: f.runtime}
+	var options ServiceOptions
 	if embedded {
 		options.ProfileConfigLoader, err = NewEmbeddedConfigLoader(defaults, nil, resources)
 		f.params.Profile = "main"
@@ -159,11 +164,7 @@ environment_profiles:
 		options.WorkspaceConfigLoader, err = NewWorkspaceConfigLoader(defaults, resources)
 	}
 	require.NoError(t, err)
-	f.service, err = NewService(t.Context(), cwd, options)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, f.service.Close()) })
-	require.NoError(t, f.service.SetRegistration(protocol.RegisterResult{RunnerID: "runner-verified", Generation: 1}))
-	return f
+	return f, options
 }
 
 func (f *runnerRPCFixture) call(t *testing.T, params protocol.WorkspaceExtensionCallParams) protocol.WorkspaceExtensionCallResult {
@@ -201,7 +202,7 @@ func TestWorkspaceRPCTrustedConfigAndPolicy(t *testing.T) {
 			first := unpackRunnerRPC(t, f.call(t, f.params))
 			assert.Equal(t, map[string]any{"origin": "trusted"}, first.Config)
 			assert.Equal(t, extensions.WorkspaceRPCContext{
-				CWD: f.params.CWD, RunnerID: "runner-verified", ConversationID: "c1", UserID: "user",
+				CWD: f.params.CWD, RunnerID: "runner-1", ConversationID: "c1", UserID: "user",
 				Roles: []string{"terminal"}, Plugin: "files",
 			}, first.Context)
 			repeat := f.params
@@ -282,32 +283,23 @@ func TestWorkspaceRPCDisconnectBoundsStalledPolicyLookup(t *testing.T) {
 	f.service.cleanupTimeout = 50 * time.Millisecond
 	loader := f.service.workspaceConfigLoader
 	started := make(chan struct{})
-	release := make(chan struct{})
+	// Bound the stall itself, so a regression can't strand the loader in teardown.
+	stall, release := context.WithTimeout(t.Context(), time.Second)
+	defer release()
 	f.service.workspaceConfigLoader = func(cwd, profile string) (llmtypes.Config, error) {
 		if cwd != "" {
 			close(started)
-			<-release
+			<-stall.Done()
 		}
 		return loader(cwd, profile)
 	}
 	call := f.async(t.Context(), t, "list")
-	select {
-	case <-started:
-	case <-time.After(time.Second):
-		close(release)
-		t.Fatal("workspace policy lookup did not start")
-	}
-	disconnected := make(chan error, 1)
-	go func() { disconnected <- f.service.AbortActiveRun(t.Context()) }()
-	select {
-	case err := <-disconnected:
-		assert.ErrorIs(t, err, context.DeadlineExceeded)
-		assert.NoError(t, f.service.SetRegistration(protocol.RegisterResult{RunnerID: "runner-verified", Generation: 2}))
-	case <-time.After(time.Second):
-		t.Error("disconnect waited indefinitely for a stalled loader")
-	}
-	close(release)
-	assert.Equal(t, "cancelled", waitWorkspaceRPC(t, call).Error)
+	awaitRunner(t, started)
+	require.ErrorIs(t, f.service.AbortActiveRun(t.Context()), context.DeadlineExceeded)
+	require.NoError(t, f.service.SetRegistration(protocol.RegisterResult{RunnerID: "runner-1", Generation: 2}))
+	require.NoError(t, stall.Err(), "disconnect and re-registration waited for a stalled loader")
+	release()
+	assert.Equal(t, "cancelled", awaitRunner(t, call).Error)
 }
 
 func TestWorkspaceRPCConnectionAndTargetIsolation(t *testing.T) {
@@ -342,30 +334,31 @@ func TestWorkspaceRPCConnectionAndTargetIsolation(t *testing.T) {
 
 func TestWorkspaceRPCInvalidTargetsAndUntrustedSources(t *testing.T) {
 	f := newRunnerRPCFixture(t, false)
-	for _, test := range []struct {
-		change func(*protocol.WorkspaceExtensionCallParams)
-		code   string
-	}{
-		{func(p *protocol.WorkspaceExtensionCallParams) { p.Roles = []string{"user"} }, "forbidden"},
-		{func(p *protocol.WorkspaceExtensionCallParams) { p.UserID = "" }, "forbidden"},
-		{func(p *protocol.WorkspaceExtensionCallParams) { p.ConversationID = "" }, "invalid_input"},
-		{func(p *protocol.WorkspaceExtensionCallParams) { p.DraftID = "also" }, "invalid_input"},
-		{func(p *protocol.WorkspaceExtensionCallParams) { p.CWD = filepath.Join(p.CWD, "gone") }, "stale_target"},
-		{func(p *protocol.WorkspaceExtensionCallParams) { p.Extension = "session:files" }, "forbidden"},
-		{func(p *protocol.WorkspaceExtensionCallParams) { p.Extension = "missing@repo/files" }, "unavailable"},
-		{func(p *protocol.WorkspaceExtensionCallParams) { p.Input = json.RawMessage("null") }, "invalid_input"},
-		{func(p *protocol.WorkspaceExtensionCallParams) { p.Version = 1 }, "incompatible"},
-	} {
-		p := f.params
-		test.change(&p)
-		result := f.call(t, p)
-		assert.Equal(t, test.code, result.Error)
-		assert.Empty(t, result.Result)
-	}
 	raw := mustJSON(t, f.params)
-	injected := append([]byte(`{"runnerId":"other",`), raw[1:]...)
-	assert.Equal(t, "invalid_input", f.service.workspaceExtensionCall(t.Context(), injected).Error)
-	assert.Equal(t, "too_large", f.service.workspaceExtensionCall(t.Context(), []byte(strings.Repeat(" ", 1<<20+1))).Error)
+	for _, test := range []struct {
+		field string
+		value any
+		code  string
+	}{
+		{"roles", []string{"user"}, "forbidden"},
+		{"userId", "", "forbidden"},
+		{"conversationId", "", "invalid_input"},
+		{"draftId", "also", "invalid_input"},
+		{"cwd", filepath.Join(f.params.CWD, "gone"), "stale_target"},
+		{"extension", "session:files", "forbidden"},
+		{"extension", "missing@repo/files", "unavailable"},
+		{"input", nil, "invalid_input"},
+		{"version", 1, "incompatible"},
+		{"runnerId", "other", "invalid_input"},
+	} {
+		var params map[string]any
+		require.NoError(t, json.Unmarshal(raw, &params))
+		params[test.field] = test.value
+		result := f.service.workspaceExtensionCall(t.Context(), mustJSON(t, params))
+		assert.Equal(t, protocol.WorkspaceExtensionCallResult{Error: test.code}, result, test.field)
+	}
+	oversized := make([]byte, protocol.WorkspaceRPCMaxBytes+1)
+	assert.Equal(t, "too_large", f.service.workspaceExtensionCall(t.Context(), oversized).Error)
 	provider := &recordingExecutionInstanceProvider{}
 	f.service.instanceProvider = provider
 	assert.False(t, f.service.supportsWorkspaceRPC())

@@ -26,7 +26,7 @@ type workspaceRPCPool struct {
 
 	mu      sync.Mutex
 	entries map[workspaceRPCKey]*workspaceRPCSlot
-	active  sync.WaitGroup
+	slots   sync.WaitGroup // from insertion until the evicted host finishes closing
 }
 
 type workspaceRPCKey struct {
@@ -74,43 +74,41 @@ func (p *workspaceRPCPool) reserve(key workspaceRPCKey) (*workspaceRPCSlot, stri
 		return nil, "stale_target"
 	}
 	slot := p.entries[key]
-	var victim *workspaceRPCSlot
-	if slot == nil {
-		if len(p.entries) >= workspaceRPCProcesses {
-			for _, candidate := range p.entries {
-				if candidate.users == 0 && (victim == nil || candidate.lastUsed.Before(victim.lastUsed)) {
-					victim = candidate
-				}
-			}
-			if victim == nil {
-				p.mu.Unlock()
-				return nil, "busy"
-			}
-			p.removeLocked(victim)
-		}
-		ctx, cancel := context.WithCancel(p.ctx)
-		slot = &workspaceRPCSlot{key: key, ctx: ctx, cancel: cancel, gate: semaphore.NewWeighted(1)}
-		p.entries[key] = slot
-	}
-	if slot.users >= 1+workspaceRPCQueue || slot.ctx.Err() != nil {
+	if slot != nil && (slot.users >= 1+workspaceRPCQueue || slot.ctx.Err() != nil) {
 		p.mu.Unlock()
 		return nil, "busy"
 	}
-	if slot.timer != nil {
+	var victim *workspaceRPCSlot
+	if slot == nil && len(p.entries) >= workspaceRPCProcesses {
+		for _, candidate := range p.entries {
+			if candidate.users == 0 && (victim == nil || candidate.lastUsed.Before(victim.lastUsed)) {
+				victim = candidate
+			}
+		}
+		if victim == nil {
+			p.mu.Unlock()
+			return nil, "busy"
+		}
+		p.removeLocked(victim)
+	}
+	if slot == nil {
+		ctx, cancel := context.WithCancel(p.ctx)
+		slot = &workspaceRPCSlot{key: key, ctx: ctx, cancel: cancel, gate: semaphore.NewWeighted(1)}
+		p.entries[key] = slot
+		p.slots.Add(1)
+	} else if slot.timer != nil {
 		slot.timer.Stop()
 		slot.timer = nil
 	}
 	slot.users++
-	p.active.Add(1)
 	p.mu.Unlock()
 	if victim != nil {
-		victim.close()
+		p.dispose(victim)
 	}
 	return slot, ""
 }
 
 func (p *workspaceRPCPool) release(slot *workspaceRPCSlot) {
-	defer p.active.Done()
 	p.mu.Lock()
 	slot.users--
 	if slot.users != 0 {
@@ -120,7 +118,7 @@ func (p *workspaceRPCPool) release(slot *workspaceRPCSlot) {
 	if slot.ctx.Err() != nil || slot.rpc == nil {
 		p.removeLocked(slot)
 		p.mu.Unlock()
-		slot.close()
+		p.dispose(slot)
 		return
 	}
 	stamp := time.Now()
@@ -132,14 +130,13 @@ func (p *workspaceRPCPool) release(slot *workspaceRPCSlot) {
 			return
 		}
 		p.removeLocked(slot)
-		p.active.Add(1)
 		p.mu.Unlock()
-		slot.close()
-		p.active.Done()
+		p.dispose(slot)
 	})
 	p.mu.Unlock()
 }
 
+// Remove only idle slots. The caller must dispose of the slot outside p.mu.
 func (p *workspaceRPCPool) removeLocked(slot *workspaceRPCSlot) {
 	delete(p.entries, slot.key)
 	slot.cancel()
@@ -148,15 +145,17 @@ func (p *workspaceRPCPool) removeLocked(slot *workspaceRPCSlot) {
 	}
 }
 
-func (slot *workspaceRPCSlot) close() {
+func (p *workspaceRPCPool) dispose(slot *workspaceRPCSlot) {
+	slot.closeHost()
+	p.slots.Done()
+}
+
+func (slot *workspaceRPCSlot) closeHost() {
 	if slot.rpc != nil {
 		slot.rpc.Close()
-		slot.rpc = nil
 	}
-	if slot.instance != nil {
-		_ = closeExecutionResources(context.Background(), defaultCleanupTimeout, nil, slot.instance)
-		slot.instance = nil
-	}
+	_ = closeExecutionResources(context.Background(), defaultCleanupTimeout, nil, slot.instance)
+	slot.rpc, slot.instance = nil, nil
 }
 
 func (p *workspaceRPCPool) close(timeout time.Duration) error {
@@ -166,33 +165,19 @@ func (p *workspaceRPCPool) close(timeout time.Duration) error {
 	// Revoke this connection immediately. A stalled filesystem or custom
 	// loader must not prevent ordinary run cleanup or runner reconnection.
 	p.cancel()
-	return runBoundedCleanup(p.ctx, timeout, "workspace RPC pool", p.drain)
-}
-
-func (p *workspaceRPCPool) drain(context.Context) error {
-	p.mu.Lock()
-	var idle []*workspaceRPCSlot
-	for _, slot := range p.entries {
-		if slot.users == 0 {
-			p.removeLocked(slot)
-			idle = append(idle, slot)
+	return runBoundedCleanup(p.ctx, timeout, "workspace RPC pool", func(context.Context) error {
+		p.mu.Lock()
+		for _, slot := range p.entries {
+			if slot.users == 0 {
+				p.removeLocked(slot)
+				go p.dispose(slot)
+			}
 		}
-	}
-	p.mu.Unlock()
-	for _, slot := range idle {
-		slot.close()
-	}
-	// Cancellation drains waiters and lets each owner close its process.
-	p.active.Wait()
-	return nil
-}
-
-func (s *Service) closeWorkspaceRPC() error {
-	s.mu.Lock()
-	pool := s.workspaceRPC
-	s.workspaceRPC = nil
-	s.mu.Unlock()
-	return pool.close(s.cleanupTimeout)
+		p.mu.Unlock()
+		// Cancellation drains waiters; the last user disposes of each busy slot.
+		p.slots.Wait()
+		return nil
+	})
 }
 
 // Refresh only affected installations, independently of pinned agent runtimes.
@@ -228,9 +213,7 @@ func (s *Service) refreshWorkspaceRPC() {
 			continue
 		}
 		p.removeLocked(slot)
-		p.active.Add(1)
 		p.mu.Unlock()
-		slot.close()
-		p.active.Done()
+		p.dispose(slot)
 	}
 }

@@ -150,14 +150,6 @@ func (s *Service) releaseBrowserRelay(relay *webBrowserRelay) {
 	})
 }
 
-func (s *Service) closeBrowserRelays() {
-	s.mu.Lock()
-	for relay := range s.browserRelays {
-		relay.cancel()
-	}
-	s.mu.Unlock()
-}
-
 func proxyBrowserSockets(ctx context.Context, left, right *websocket.Conn) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()

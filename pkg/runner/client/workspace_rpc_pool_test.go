@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jingkaihe/kodelet/pkg/osutil"
 	"github.com/jingkaihe/kodelet/pkg/runner/protocol"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -28,21 +29,7 @@ func (f *runnerRPCFixture) async(ctx context.Context, t *testing.T, action strin
 
 func (f *runnerRPCFixture) waitMarker(t *testing.T, marker string) {
 	t.Helper()
-	require.Eventually(t, func() bool {
-		_, err := os.Stat(filepath.Join(f.params.CWD, marker))
-		return err == nil
-	}, 5*time.Second, 5*time.Millisecond)
-}
-
-func waitWorkspaceRPC(t *testing.T, done <-chan protocol.WorkspaceExtensionCallResult) protocol.WorkspaceExtensionCallResult {
-	t.Helper()
-	select {
-	case response := <-done:
-		return response
-	case <-time.After(5 * time.Second):
-		t.Fatal("workspace RPC did not finish")
-		return protocol.WorkspaceExtensionCallResult{}
-	}
+	require.True(t, osutil.WaitForFiles(5*time.Second, 5*time.Millisecond, filepath.Join(f.params.CWD, marker)), marker)
 }
 
 func (f *runnerRPCFixture) users() int {
@@ -74,8 +61,8 @@ func TestWorkspaceRPCRechecksQueuedDirectory(t *testing.T) {
 				require.NoError(t, os.Symlink(t.TempDir(), f.params.CWD))
 			}
 			require.NoError(t, os.WriteFile(filepath.Join(cwd, "release"), nil, 0o600))
-			unpackRunnerRPC(t, waitWorkspaceRPC(t, owner))
-			reply := waitWorkspaceRPC(t, waiter)
+			unpackRunnerRPC(t, awaitRunner(t, owner))
+			reply := awaitRunner(t, waiter)
 			assert.Equal(t, "stale_target", reply.Error)
 			assert.Empty(t, reply.Result)
 		})
@@ -94,7 +81,7 @@ func TestWorkspaceRPCSerializesAndRechecksAfterWaiting(t *testing.T) {
 	assert.Equal(t, 1, second.Count)
 	short, stop := context.WithTimeout(t.Context(), 40*time.Millisecond)
 	defer stop()
-	assert.Equal(t, "timeout", waitWorkspaceRPC(t, f.async(short, t, "never")).Error)
+	assert.Equal(t, "timeout", awaitRunner(t, f.async(short, t, "never")).Error)
 	assert.Equal(t, 1, f.users())
 
 	ctx, cancel := context.WithCancel(t.Context())
@@ -107,14 +94,14 @@ func TestWorkspaceRPCSerializesAndRechecksAfterWaiting(t *testing.T) {
 	require.Eventually(t, func() bool { return f.users() == 1+workspaceRPCQueue }, time.Second, time.Millisecond)
 	assert.Equal(t, "busy", f.call(t, f.params).Error)
 	cancel()
-	assert.Equal(t, "cancelled", waitWorkspaceRPC(t, waiter).Error)
+	assert.Equal(t, "cancelled", awaitRunner(t, waiter).Error)
 	assert.Equal(t, workspaceRPCQueue, f.users(), "cancelled waiter leaves the queue immediately")
 	require.NoError(t, os.WriteFile(f.configPath, []byte("extensions:\n  enabled: false\n"), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(f.params.CWD, "release"), nil, 0o600))
-	first := unpackRunnerRPC(t, waitWorkspaceRPC(t, owner))
+	first := unpackRunnerRPC(t, awaitRunner(t, owner))
 	assert.NotEqual(t, first.PID, second.PID)
 	for _, done := range queued {
-		assert.Equal(t, "forbidden", waitWorkspaceRPC(t, done).Error)
+		assert.Equal(t, "forbidden", awaitRunner(t, done).Error)
 	}
 	assert.Zero(t, f.users())
 }
@@ -128,7 +115,7 @@ func TestWorkspaceRPCSharesConcurrentStartup(t *testing.T) {
 	pids := map[int]bool{}
 	counts := map[int]bool{}
 	for _, result := range results {
-		reply := unpackRunnerRPC(t, waitWorkspaceRPC(t, result))
+		reply := unpackRunnerRPC(t, awaitRunner(t, result))
 		pids[reply.PID] = true
 		counts[reply.Count] = true
 	}
@@ -137,7 +124,7 @@ func TestWorkspaceRPCSharesConcurrentStartup(t *testing.T) {
 }
 
 func TestWorkspaceRPCCancelDisconnectAndShutdown(t *testing.T) {
-	for _, mode := range []string{"cancel", "disconnect", "shutdown", "refresh"} {
+	for _, mode := range []string{"cancel", "disconnect", "shutdown", "refresh", "reregister"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newRunnerRPCFixture(t, false)
 			unpackRunnerRPC(t, f.call(t, f.params))
@@ -153,11 +140,13 @@ func TestWorkspaceRPCCancelDisconnectAndShutdown(t *testing.T) {
 				require.NoError(t, f.service.AbortActiveRun(t.Context()))
 			case "shutdown":
 				require.NoError(t, f.service.Close())
+			case "reregister":
+				require.NoError(t, f.service.SetRegistration(protocol.RegisterResult{RunnerID: "runner-1", Generation: 2}))
 			case "refresh":
 				require.NoError(t, os.WriteFile(f.configPath, []byte("extensions:\n  enabled: false\n"), 0o600))
 				f.service.refreshWorkspaceRPC()
 			}
-			reply := waitWorkspaceRPC(t, result)
+			reply := awaitRunner(t, result)
 			assert.Equal(t, "cancelled", reply.Error)
 			assert.Empty(t, reply.Result, "never return the late reply")
 			assert.False(t, host.Alive())
@@ -173,16 +162,14 @@ func TestWorkspaceRPCIdleAndCapacityEviction(t *testing.T) {
 	pool := f.service.workspaceRPC
 	unpackRunnerRPC(t, f.call(t, f.params))
 	idle := f.onlyHost(t)
-	var active []*workspaceRPCSlot
-	for i := 0; i < workspaceRPCProcesses; i++ {
+	for i := range workspaceRPCProcesses {
 		slot, code := pool.reserve(workspaceRPCKey{draft: fmt.Sprint(i)})
 		require.Empty(t, code)
-		active = append(active, slot)
 		t.Cleanup(func() { pool.release(slot) })
 	}
 	assert.False(t, idle.Alive(), "oldest idle process was evicted to admit the last slot")
 	assert.Equal(t, "busy", f.call(t, f.params).Error)
-	assert.Len(t, active, workspaceRPCProcesses)
+	assert.Len(t, pool.entries, workspaceRPCProcesses)
 }
 
 func TestWorkspaceRPCIdleExpiryAndCrash(t *testing.T) {
