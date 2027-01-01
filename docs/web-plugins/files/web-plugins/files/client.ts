@@ -5,7 +5,15 @@ export type Runner = {
 };
 
 export type Query = { name: string; content: string; regex: boolean };
+export type SearchInput = Partial<Query> & { hidden: boolean };
 export type Match = { path: string; line?: number; snippet?: string };
+
+// The same normalized input identifies a request and goes over the wire.
+export function searchInput(query: Query | null, hidden: boolean): SearchInput | null {
+  if (!query?.name && !query?.content) return null;
+  const { name, content, regex } = query;
+  return { hidden, ...(name && { name }), ...(content && { content, regex }) };
+}
 
 const hints = {
   missing: 'This item no longer exists. Refresh the folder to see what changed.',
@@ -46,15 +54,19 @@ export function hint(error: unknown) {
 }
 
 export function client(zod: typeof z) {
+  const encoder = new TextEncoder();
+  const boundedText = (bytes: number) =>
+    zod
+      .string()
+      .max(bytes)
+      .refine((text) => encoder.encode(text).length <= bytes);
+  const validName = (name: string) =>
+    !!name && !/[/\0]/.test(name) && name !== '.' && name !== '..';
   const failure = zod.strictObject({
     error: zod.enum(['missing', 'denied', 'unsupported', 'too_many']),
   });
   const entry = zod.strictObject({
-    name: zod
-      .string()
-      .min(1)
-      .max(1024)
-      .refine((name) => !/[/\0]/.test(name) && name !== '.' && name !== '..'),
+    name: zod.string().max(1024).refine(validName),
     kind: zod.enum(['directory', 'file', 'symlink', 'special']),
   });
   const listing = zod.union([
@@ -74,21 +86,12 @@ export function client(zod: typeof z) {
     zod.strictObject({
       binary: zod.literal(false),
       size,
-      text: zod.string().max(128 * 1024),
+      text: boundedText(128 * 1024),
       truncated: zod.boolean(),
     }),
   ]);
   const pathMatch = zod.strictObject({
-    path: zod
-      .string()
-      .min(1)
-      .max(4096)
-      .refine(
-        (path) =>
-          !path.includes('\0') &&
-          path.split('/').every((part) => part && part !== '.' && part !== '..') &&
-          new TextEncoder().encode(path).length <= 4096
-      ),
+    path: boundedText(4096).refine((path) => path.split('/').every(validName)),
   });
   const lineMatch = pathMatch.extend({
     line: zod
@@ -97,15 +100,14 @@ export function client(zod: typeof z) {
       .max(128 * 1024),
     snippet: zod.string().max(200),
   });
-  const results = zod.strictObject({
-    limited: zod.boolean(),
-    matches: zod.array(zod.union([pathMatch, lineMatch])).max(100),
-  });
-  const search = zod.union([
-    results,
-    failure,
-    zod.strictObject({ error: zod.enum(['invalid_pattern', 'no_rg']) }),
-  ]);
+  const results = (match: typeof pathMatch | typeof lineMatch) =>
+    zod.union([
+      zod.strictObject({ limited: zod.boolean(), matches: zod.array(match).max(100) }),
+      failure,
+      zod.strictObject({ error: zod.enum(['invalid_pattern', 'no_rg']) }),
+    ]);
+  const byName = results(pathMatch);
+  const byContent = results(lineMatch);
 
   return {
     async list(
@@ -129,21 +131,13 @@ export function client(zod: typeof z) {
     async read(runner: Runner, path: string, signal: AbortSignal) {
       const file = preview.parse(await runner.call('files.read', { path }, { signal }));
       if ('error' in file) throw { code: file.error };
-      if (!file.binary && new TextEncoder().encode(file.text).length > 128 * 1024) {
-        throw new Error('Invalid preview');
-      }
       return file;
     },
-    async search(runner: Runner, query: Query, hidden: boolean, signal: AbortSignal) {
-      const { name, content, regex } = query;
-      const input = { hidden, ...(name && { name }), ...(content && { content, regex }) };
-      const page = search.parse(await runner.call('files.search', input, { signal }));
+    async search(runner: Runner, input: SearchInput, signal: AbortSignal) {
+      const schema = input.content ? byContent : byName;
+      const page = schema.parse(await runner.call('files.search', input, { signal }));
       if ('error' in page) throw { code: page.error };
-      const matches: Match[] = page.matches;
-      if (matches.some(({ line }) => Boolean(content) !== Boolean(line))) {
-        throw new Error('Invalid match');
-      }
-      return { matches, limited: page.limited };
+      return page;
     },
   };
 }

@@ -11,6 +11,8 @@ import {
   parent,
   type Query,
   type Runner,
+  type SearchInput,
+  searchInput,
 } from './client';
 import styles from './files.module.css';
 import { entryIcon, fileIcon, makeIcon, type SymbolName } from './icons';
@@ -34,6 +36,14 @@ type Host = {
   }) => void;
 };
 
+const searchField = {
+  type: 'search',
+  spellCheck: false,
+  autoComplete: 'off',
+  autoCapitalize: 'off',
+  maxLength: 256,
+} as const;
+
 type Tree = {
   runner: Runner;
   mobile: boolean;
@@ -48,20 +58,21 @@ type Tree = {
 export default function activate(api: Host) {
   const { React, useWorkspace, registerWorkspacePanel } = api;
   if (!useWorkspace || !registerWorkspacePanel) return;
-  const { useCallback, useEffect, useLayoutEffect, useRef, useState } = React;
+  const { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } = React;
   const files = client(api.z);
   const Icon = makeIcon(React);
 
   // A request belongs to a mounted path or query. Keep completed data when hidden, but
   // abort work on hide, supersession, refresh or a new workspace snapshot.
   function useRequest<T>(visible: boolean, load: (signal: AbortSignal) => Promise<T>, delay = 0) {
+    const request = useEffectEvent(load);
     const [result, setResult] = useState<{ data?: T; error?: string } | null>(null);
     useEffect(() => {
       if (!visible || result) return;
       const controller = new AbortController();
       const { signal } = controller;
       const start = () =>
-        load(signal).then(
+        request(signal).then(
           (data) => {
             if (!signal.aborted) setResult({ data });
           },
@@ -75,7 +86,7 @@ export default function activate(api: Host) {
         window.clearTimeout(timer);
         controller.abort();
       };
-    }, [visible, result, load, delay]);
+    }, [visible, result, delay]);
     return { ...result, retry: () => setResult(null) };
   }
 
@@ -125,11 +136,9 @@ export default function activate(api: Host) {
   function Folder({ path, tree }: { path: string; tree: Tree }) {
     const { runner, mobile, visible, hidden } = tree;
     const [previous, setPrevious] = useState<Page>({ entries: [] });
-    const load = useCallback(
-      (signal: AbortSignal) => files.list(runner, path, hidden, previous.nextCursor, signal),
-      [runner, path, hidden, previous.nextCursor]
+    const { data, error, retry } = useRequest(visible, (signal) =>
+      files.list(runner, path, hidden, previous.nextCursor, signal)
     );
-    const { data, error, retry } = useRequest(visible, load);
     // A concurrent edit can move an entry across a page boundary.
     const entries = new Map(previous.entries.map((entry) => [entry.name, entry]));
     for (const entry of data?.entries ?? []) entries.set(entry.name, entry);
@@ -244,24 +253,22 @@ export default function activate(api: Host) {
 
   function SearchResults({
     runner,
-    query,
+    input,
     visible,
-    hidden,
     selected,
     open,
   }: {
     runner: Runner;
-    query: Query;
+    input: SearchInput;
     visible: boolean;
-    hidden: boolean;
     selected: Match;
     open: (match: Match) => void;
   }) {
-    const load = useCallback(
-      (signal: AbortSignal) => files.search(runner, query, hidden, signal),
-      [runner, query, hidden]
+    const { data, error, retry } = useRequest(
+      visible,
+      (signal) => files.search(runner, input, signal),
+      150
     );
-    const { data, error, retry } = useRequest(visible, load, 150);
     if (!data) return <Status error={error} retry={retry} />;
     const count = data.matches.length;
     return (
@@ -271,7 +278,7 @@ export default function activate(api: Host) {
           {data.limited && ' · Partial results. Narrow your search.'}
         </output>
         <ul className={styles.list}>
-          {data.matches.map(({ path, line, snippet }) => (
+          {data.matches.map(({ path, line, snippet }: Match) => (
             <li key={`${line ?? 0}:${path}`}>
               <button
                 type="button"
@@ -358,11 +365,9 @@ export default function activate(api: Host) {
     toggle: () => void;
     close: () => void;
   }) {
-    const load = useCallback(
-      (signal: AbortSignal) => files.read(runner, path, signal),
-      [runner, path]
+    const { data, error, retry } = useRequest(visible, (signal) =>
+      files.read(runner, path, signal)
     );
-    const { data, error, retry } = useRequest(visible, load);
     const [wrap, setWrap] = useState(mobile);
     return (
       <section className={styles.preview} aria-label="File preview">
@@ -484,6 +489,7 @@ export default function activate(api: Host) {
     const nameField = useRef<HTMLInputElement>(null);
     const restoreFocus = useRef<HTMLElement | null>(null);
     const searching = !!query;
+    const input = searchInput(query, hidden);
     const active = searching ? results : list;
     const file = searching ? hit.path : browsed;
     const previewOnly = !!file && (mobile || full);
@@ -553,17 +559,17 @@ export default function activate(api: Host) {
     }
     function shortcuts(event: ReactType.KeyboardEvent<HTMLElement>) {
       if (event.altKey || event.ctrlKey || event.metaKey || event.nativeEvent.isComposing) return;
-      const input = (event.target as HTMLElement).tagName === 'INPUT';
+      const editing = (event.target as HTMLElement).tagName === 'INPUT';
       if (event.key === 'Escape' && query) {
         if (file) closePreview();
         else {
           restoreFocus.current = list.current;
           toggleSearch();
         }
-      } else if (event.key === '/' && !input) {
+      } else if (event.key === '/' && !editing) {
         if (!query) toggleSearch();
         else nameField.current?.focus();
-      } else if (input && (event.key === 'ArrowDown' || event.key === 'Enter')) {
+      } else if (editing && (event.key === 'ArrowDown' || event.key === 'Enter')) {
         const first = results.current?.querySelector<HTMLButtonElement>('[data-entry]');
         first?.focus();
         if (event.key === 'Enter') first?.click();
@@ -671,27 +677,19 @@ export default function activate(api: Host) {
           !previewOnly && (
             <fieldset className={styles.filters} aria-label="Search files">
               <input
-                type="search"
+                {...searchField}
                 ref={nameField}
                 aria-label="File name or glob"
                 placeholder="File name or glob, e.g. *.ts"
-                spellCheck={false}
-                autoComplete="off"
-                autoCapitalize="off"
-                maxLength={256}
                 value={query.name}
                 onChange={(event) => updateQuery({ name: event.target.value })}
               />
               <div>
                 <input
-                  type="search"
+                  {...searchField}
                   aria-label="File contents"
                   placeholder={query.regex ? 'Regular expression' : 'Text in files'}
                   title="Search the first 128 KiB of each text file"
-                  spellCheck={false}
-                  autoComplete="off"
-                  autoCapitalize="off"
-                  maxLength={256}
                   value={query.content}
                   onChange={(event) => updateQuery({ content: event.target.value })}
                 />
@@ -730,18 +728,11 @@ export default function activate(api: Host) {
             hidden={previewOnly}
             onKeyDown={navigate}
           >
-            {query.name || query.content ? (
+            {input ? (
               <SearchResults
-                key={JSON.stringify([
-                  revision,
-                  hidden,
-                  query.name,
-                  query.content,
-                  query.content && query.regex,
-                ])}
+                key={JSON.stringify([revision, input])}
                 runner={runner}
-                query={query}
-                hidden={hidden}
+                input={input}
                 visible={visible && !previewOnly}
                 selected={hit}
                 open={setHit}
