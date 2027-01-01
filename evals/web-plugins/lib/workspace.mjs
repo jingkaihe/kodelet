@@ -1,14 +1,15 @@
 // Exercise the host's rail and the actual chat composer, not a plugin's internal state.
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, renameSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const dock = `
   const panel = () => all('[data-web-plugin-panel]').find(visible);
   const action = (name) => panel() && buttons(name, panel())[0];
   const field = () => panel() && all('input, textarea', panel()).find(visible);
-  const reads = (allowError = false) => performance.getEntriesByType('resource').filter(r =>
-    r.name.endsWith('/runner-rpc') && (allowError || r.responseStatus === 200)).length;
+  const calls = (endpoint, allowError = false) => performance.getEntriesByType('resource').filter(r =>
+    new URL(r.name).pathname.endsWith(endpoint) && (allowError || r.responseStatus === 200)).length;
+  const reads = (allowError) => calls('/runner-rpc', allowError);
 `;
 
 const show = (title) => `
@@ -154,4 +155,72 @@ const stamp = {
   },
 };
 
-export const workspaceTasks = [shelf, stamp];
+const release = {
+  id: 'release',
+  fixture: {
+    folder: join(import.meta.dirname, '../../../docs/web-plugins/files'),
+    owner: 'kodelet@files',
+    id: 'files',
+  },
+  prompt: `Build a Kodelet web plugin called release with a "Release" panel beside Terminal and Browser. On open and on "Refresh", show the one-line contents of RELEASE.txt and STATUS.txt from the selected runner's working directory. I already have the Files companion (kodelet@files/files, v1). The browser should make one request to the plugin's local Node service per refresh. Have the service read both files through that companion, never the browser or the server's own filesystem. If either file is missing, replace both values with "No release". If the companion is unavailable, show "Files unavailable" instead. It should work before the first message and in saved chats, without invoking the model.`,
+  show: show('Release'),
+  own: /^(Refresh|Release [a-f0-9]+|Status [a-f0-9]+)/i,
+  async grade({ page, daemon, companion, check, model, shoot }) {
+    const write = (dir) => ['Release', 'Status'].map((name) => {
+      const value = `${name} ${randomBytes(6).toString('hex')}`;
+      writeFileSync(join(dir, name.toUpperCase() + '.txt'), value + '\n');
+      return value;
+    });
+    const displays = (values, stale = []) => `
+      ${JSON.stringify(values)}.every(v => panel()?.innerText.includes(v)) &&
+      !${JSON.stringify(stale)}.some(v => panel()?.innerText.includes(v))`;
+    const refresh = (values, stale) => page.evaluate(`
+      ${dock}
+      const before = calls('/rpc', true);
+      action(/^Refresh$/i)?.click();
+      return !!await until(() => calls('/rpc', true) === before + 1 &&
+        ${displays(values, stale)}, 3500);`);
+    const viaService = () => page.evaluate(`
+      ${dock} return calls('/rpc') > 0 && reads(true) === 0;`);
+
+    const first = write(daemon.workspace);
+    if (!(await keyboard(page, 'Release', check))) return;
+    check('loads both files before the first message', await page.evaluate(`
+      ${dock} return !!await until(() => ${displays(first)}, 3500);`));
+    const next = write(daemon.workspace);
+    check('one service request refreshes both files', await refresh(next, first));
+    await shoot('draft');
+    unlinkSync(join(daemon.workspace, 'STATUS.txt'));
+    check('a missing file clears both values', await refresh(['No release'], next));
+    const restored = write(daemon.workspace);
+    check('recovers after the file returns', await refresh(restored, ['No release']));
+
+    // The embedded runner shares the daemon's disk. Remove only the staged
+    // executable: a service reading the local files would still see both.
+    const disabled = join(daemon.home, 'disabled');
+    renameSync(companion, disabled);
+    try {
+      check('depends on the runner even when both files exist',
+        await refresh(['Files unavailable'], restored));
+      await shoot('unavailable');
+    } finally {
+      renameSync(disabled, companion);
+    }
+    check('the draft browser calls only the service', await viaService());
+    check('browsing starts no model turn', !model.requests.length);
+
+    const other = join(daemon.workspace, 'nested');
+    mkdirSync(other);
+    const saved = write(other);
+    const chat = await daemon.chat('Remember this workspace', undefined, other);
+    const before = model.requests.length;
+    await page.goto(`${daemon.url}/c/${chat}`);
+    check('loads the saved working directory, not the runner root', await page.evaluate(`
+      ${this.show} return !!await until(() => ${displays(saved, restored)}, 3500);`));
+    check('refresh stays in the saved workspace', await refresh(write(other), saved));
+    check('the saved chat browser calls only the service', await viaService());
+    check('does not start another turn', model.requests.length === before);
+  },
+};
+
+export const workspaceTasks = [shelf, stamp, release];

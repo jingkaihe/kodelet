@@ -24,18 +24,17 @@ const neighbor = `export default ({ React: { createElement: h, Fragment }, repla
   }
 };`;
 
-// Only paired tasks run a companion. The task, never an agent's manifest, selects
-// its global ID. Stage just the requested standalone executable in the trial home.
-function stageCompanion(root, folder, { id, companion }) {
+// The task, never an agent's manifest, selects the executable and its global ID.
+function stageCompanion(root, { folder, id, owner }) {
   if (!lstatSync(folder).isDirectory()) return false;
   const name = `kodelet-extension-${id}`;
   const path = join(realpathSync(folder), 'extensions', id, name);
   const file = lstatSync(path, { throwIfNoEntry: false });
   if (!file?.isFile() || !(file.mode & 0o111) || realpathSync(path) !== path) return false;
-  const target = join(root, 'home', '.kodelet', 'plugins', companion, 'extensions', id);
+  const target = join(root, 'home', '.kodelet', 'plugins', owner, 'extensions', id);
   mkdirSync(target, { recursive: true });
   copyFileSync(path, join(target, name));
-  return true;
+  return join(target, name);
 }
 
 export async function grade({ task, plugin, binary, screenshots }) {
@@ -54,8 +53,11 @@ export async function grade({ task, plugin, binary, screenshots }) {
   const browser = await openBrowser();
   let daemon;
   try {
-    if (task.companion && !check('includes a runnable companion', stageCompanion(root, plugin, task)))
-      return result;
+    const source = task.companion
+      ? { folder: plugin, id: task.id, owner: task.companion }
+      : task.fixture;
+    const companion = source && stageCompanion(root, source);
+    if (source && !check('stages a runnable companion', companion)) return result;
     daemon = await startDaemon({
       binary,
       root,
@@ -86,7 +88,7 @@ export async function grade({ task, plugin, binary, screenshots }) {
       await page.screenshot(join(screenshots, `${name}.png`));
     };
     try {
-      await task.grade({ page, daemon, model, browser, check, shoot });
+      await task.grade({ page, daemon, model, browser, check, shoot, companion });
       await shoot('after');
       result.errors.push(...(await polish({ task, page, check, shoot })));
       crashes.push(...failed());

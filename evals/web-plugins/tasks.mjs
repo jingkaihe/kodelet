@@ -1,5 +1,5 @@
 // Plugin requests as a user would make them, and what must then be true on the page.
-// Graders look for visible text and accessible names, never for how a plugin works.
+// Graders observe the page and its requests, not the submitted source.
 import { workspaceTasks } from './lib/workspace.mjs';
 
 const ending =
