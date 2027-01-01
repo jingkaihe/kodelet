@@ -2,6 +2,8 @@
 
 Can an agent publish a working panel in one project, or deliver the same feature as a reusable extension? Run this suite before and after changing panel instructions, tooling or the sandbox. For workspace panels beside Terminal and Browser, use the [web plugin suite](../web-plugins/README.md) instead.
 
+See [results](RESULTS.md) for the first comparison of the embedded skill with and without the panel reference.
+
 ## Check the graders locally
 
 Build Kodelet first. The graders use Node.js 22.13+, Chrome or Chromium (set `CHROME` if necessary), a temporary Kodelet server and a scripted model. They do not need a model sign-in.
