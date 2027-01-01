@@ -12,6 +12,7 @@ it.each([
   let insert: WorkspacePanelProps['insertText'] = () => false;
   const panel: RegisteredPanel = {
     plugin: 'example',
+    runnerBound: true,
     id: 'files',
     view: 'plugin:example:files',
     title: 'Files',

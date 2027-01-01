@@ -38,6 +38,7 @@ export function PluginPanelDock({
     >
       <PluginBoundary
         plugin={panel.plugin}
+        runnerBound={panel.runnerBound}
         fallback={
           <output className="workspace-modal-placeholder">Could not display {panel.title}.</output>
         }

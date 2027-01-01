@@ -10,6 +10,7 @@ import type { PluginWorkspace, WorkspacePanel } from './api';
 export type PluginView = `plugin:${string}:${string}`;
 export interface RegisteredPanel extends WorkspacePanel {
   plugin: string;
+  runnerBound: boolean;
   view: PluginView;
 }
 
@@ -42,7 +43,12 @@ export function registerPanel(
   if (pending.some(({ id }) => id === panel.id)) {
     throw new Error(`Workspace panel already registered: ${panel.id}`);
   }
-  pending.push({ ...panel, plugin: manifest.name, view: `plugin:${manifest.name}:${panel.id}` });
+  pending.push({
+    ...panel,
+    plugin: manifest.name,
+    runnerBound: !!manifest.runnerRpc,
+    view: `plugin:${manifest.name}:${panel.id}`,
+  });
 }
 
 export interface WorkspacePlugins {

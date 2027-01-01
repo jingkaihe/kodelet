@@ -29,6 +29,7 @@ function reportFailure({ name, digest }: PluginStatus, error: string) {
 
 export class PluginBoundary extends React.Component<{
   plugin: string;
+  runnerBound: boolean;
   children: React.ReactNode;
   fallback?: React.ReactNode;
 }> {
@@ -39,11 +40,15 @@ export class PluginBoundary extends React.Component<{
   }
 
   componentDidCatch(error: Error) {
-    const { plugin } = this.props;
-    console.error(`Web plugin ${plugin} failed to render`, error);
+    const { plugin, runnerBound } = this.props;
+    // Render exceptions can include the runner's response. Never send them
+    // to administrators or keep them in the page's plugin status.
+    const message = runnerBound
+      ? 'Runner-bound web plugin failed to render.'
+      : describeError(error);
+    console.error(`Web plugin ${plugin} failed to render`, runnerBound ? message : error);
     const status = window.kodeletWebPlugins?.find(({ name }) => name === plugin);
     if (!status) return;
-    const message = describeError(error);
     status.error ??= message;
     reportFailure(status, message);
   }
@@ -66,10 +71,10 @@ export function WebSlot<K extends SlotName>({
   const replacements = useContext(Slots)[name] ?? [];
   let content = children;
   // To each plugin, the built-in control is whatever the plugins before it made of it.
-  for (const { component: Component, plugin } of replacements) {
+  for (const { component: Component, plugin, runnerBound } of replacements) {
     content = (
       <NativeControls.Provider value={content}>
-        <PluginBoundary plugin={plugin}>
+        <PluginBoundary plugin={plugin} runnerBound={runnerBound}>
           <React.Suspense fallback={<BuiltIn />}>
             <Component BuiltIn={BuiltIn} data={data} actions={actions} />
           </React.Suspense>
