@@ -249,6 +249,27 @@ Profiles use ordinary snake_case configuration and built-in defaults, not daemon
 
 Set `tool_mode: "full"` or `"patch"` to select the profile's file tools; omit it to inherit the runner's mode. Runner permission restrictions still apply.
 
+### Runner RPC
+
+In a standalone Node extension (`kodelet`, not `kodelet/web`), expose a method for a [web plugin](web-plugins.md#workspace-panels-and-runner-rpc) during registration or initialization:
+
+```ts
+// Import readdir from node:fs/promises in the extension entrypoint.
+ext.registerRPC({
+  name: "files.count",
+  version: 1,
+  inputSchema: z.strictObject({ prefix: z.string() }),
+  outputSchema: z.int().nonnegative(),
+  async execute({ prefix }, ctx) {
+    const entries = await readdir(ctx.cwd);
+    ctx.signal.throwIfAborted();
+    return entries.filter(name => name.startsWith(prefix)).length;
+  },
+});
+```
+
+Use JSON Schema-compatible Zod schemas. Return a plain JSON value, not a tool result. The [dedicated runner host](extensions.md#workspace-rpc) supplies `cwd`, `runnerId`, optional `conversationId`, `userId`, `roles`, `plugin`, trusted `config` and `signal`. For a UI that only needs to display the CWD, use the web plugin's `useWorkspace()` instead.
+
 ### Panel templates
 
 Offer a web page over a project's data. Users add it with **Add a panel** in the Web UI, agents with `panel_get` and `panel_apply`, and the project gets its own copy:

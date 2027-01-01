@@ -7,6 +7,7 @@ Extensions communicate over stdio JSON-RPC using `Content-Length` framing. `stdo
 ## What extensions can provide
 
 - **Model tools**: tools exposed alongside built-in and MCP tools.
+- **[Workspace RPC](#workspace-rpc)**: operations called directly from trusted web plugins, never advertised to the model.
 - **Prompt commands**: slash-style or named commands checked before the LLM sees the prompt.
 - **Dynamic recipes**: command registrations with `kind: "recipe"` that appear in recipe listings and can be run with `kodelet run -r`.
 - **Native TUI shortcuts**: direct keyboard handlers registered with `ext.registerShortcut(...)`.
@@ -164,6 +165,14 @@ Extension subprocesses communicate with Kodelet over stdio JSON-RPC using `Conte
 The TypeScript SDK's `runExtension(...)` helper implements this protocol for extensions. Non-SDK extensions can implement the same JSON-RPC methods directly. Shortcut handlers are invoked through `extension.shortcut.execute` and may return `{ "action": "submit", "message": "..." }` when the host advertises `capabilities.shortcuts.submit`. Kodelet supplies an opaque `context.uiScopeId` for conversation-scoped calls, and persistent UI messages carry it as `scopeId`, including an explicit empty string for host-global objects, parentless frame updates, and later surface close requests. Host input and resize arrive as `extension.ui.surface.input` and `extension.ui.surface.resize` notifications with the same scope. Positive sequence numbers reject stale frames/events per scoped object, and the TUI coalesces pending presentation frames to the latest snapshot.
 
 Shortcut keys are case-insensitive ASCII single chords. Supported forms are `ctrl+<ASCII letter>`, `alt+<ASCII letter-or-digit>`, `ctrl+alt+<ASCII letter>`, and an unmodified `f1` through `f12`; `control` and `option` are accepted aliases. `ctrl+i` and `ctrl+m`, including Ctrl+Alt variants, are rejected because terminals report them as Tab and Enter. Shift, Command/Meta/Super, modified function keys, punctuation, spaces, non-ASCII characters, and navigation-key combinations are unsupported. Invalid registrations are not advertised. The native TUI skips conflicts with reserved host keys, allows other built-in composer bindings to be overridden with a warning, and uses the later-loaded extension when two extensions register the same shortcut. Shortcuts currently run only in local native `kodelet chat` sessions.
+
+## Workspace RPC
+
+For a human action on the selected runner, pair the [web plugin](web-plugins.md#workspace-panels-and-runner-rpc) with a globally installed plugin extension. Use [TypeScript `ext.registerRPC`](sdk.md#runner-rpc) or [Go `extension.RegisterRPC`](go-sdk.md#runner-rpc). RPC is always runner-side: no host flag or new runner settings. Only the dedicated runner process can advertise these methods, not daemon extensions, inline callbacks or ordinary tool discovery.
+
+Install an executable `extensions/name/kodelet-extension-name` in the runner's global `owner@repo` plugin, not in the workspace or on `PATH`. The existing extension policy applies. The daemon must authenticate web users, an administrator approves the binding, and callers need the terminal or admin role. Validate every input and return one bounded JSON value. Don't log workspace data or expect agent lifecycle, UI or background APIs.
+
+For a language without an SDK, run `kodelet web-plugin source` and read `docs/web-plugins/files/extensions/files/kodelet-extension-files`. Return `rpcMethods` only when `extension.initialize` advertises `capabilities.workspaceRpc.version: 1`. Handle `extension.rpc.execute` with the matching name, version, input and context; honor `$/cancelRequest`.
 
 ## Where an extension runs
 

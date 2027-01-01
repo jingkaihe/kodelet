@@ -90,6 +90,39 @@ defer h.Close()
 result, err := h.ExecuteTool(ctx, "get_weather", map[string]any{"location": "London"})
 ```
 
+## Runner RPC
+
+In a standalone extension, register a method for a [web plugin](web-plugins.md#workspace-panels-and-runner-rpc) before `ext.Main()` or in `OnInitialize`:
+
+```go
+type countRequest struct {
+	Prefix string `json:"prefix"`
+}
+
+extension.RegisterRPC(ext, extension.RPC[countRequest, int]{
+	Name:    "files.count",
+	Version: 1,
+	Execute: func(ctx context.Context, in countRequest, rc *extension.RPCContext) (int, error) {
+		entries, err := os.ReadDir(rc.CWD)
+		if err != nil {
+			return 0, err
+		}
+		count := 0
+		for _, entry := range entries {
+			if err := ctx.Err(); err != nil {
+				return 0, err
+			}
+			if strings.HasPrefix(entry.Name(), in.Prefix) {
+				count++
+			}
+		}
+		return count, nil
+	},
+})
+```
+
+Return a JSON value, not a tool result. The SDK validates inferred schemas or explicit `InputSchema` and `OutputSchema` overrides. The [dedicated runner host](extensions.md#workspace-rpc) supplies `CWD`, `RunnerID`, `ConversationID` (empty for drafts), `UserID`, `Roles`, `Plugin` and trusted `Config()`. Honor context cancellation. For a UI that only needs the CWD use the web plugin's `useWorkspace()` instead.
+
 ## Agent sessions
 
 ```go
