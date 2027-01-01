@@ -4,7 +4,7 @@ For a page over shared project data, call `panel_get({})` first. It gives you th
 
 ## Fit the Web UI
 
-For either kind, start with the `kodelet-panel` example in the `panel_get` guide. Let the host supply the title, font and colors. Put the useful action or summary first, keep rows compact and make long values wrap. Prefer one clear primary action to a row of equally prominent buttons.
+For either kind, use the `kodelet-panel` defaults in the `panel_get` guide as a starting point. Keep the chat view compact and match its font, controls and theme. Design the standalone page too: give it a clear heading, a meaningful visual summary and a distinctive accent from the theme. Use `html[data-kodelet-standalone]` to adapt the same file. Make long values wrap and preserve room for the content on phones.
 
 Compare the page to a sample chat with `panel_check({path, width: 360, dark: true, beside_chat: true})`, then try a wide light page. Check the type scale, spacing, contrast, focus and empty state, not just whether the page fits. The sample never reads a real chat.
 

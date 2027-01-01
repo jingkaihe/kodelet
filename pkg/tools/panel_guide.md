@@ -19,16 +19,20 @@ If templates lists one that fits what the user asked for, publish it with panel_
 Fit the Web UI (also for templates):
 
     <main class="kodelet-panel">
+      <header class="panel-toolbar">
+        <h1>Upcoming releases</h1>
+        <span class="panel-note">2 scheduled</span>
+      </header>
       <form class="panel-toolbar">
-        <input aria-label="Task" placeholder="New task" required>
-        <button class="panel-primary">Add</button>
+        <input aria-label="Release" placeholder="Release name" required>
+        <button class="panel-primary">Schedule</button>
       </form>
-      <div class="panel-note">1 remaining</div>
-      <label class="panel-row"><input type="checkbox">Review changes</label>
+      <div class="panel-row">Web update <time class="panel-note">Friday</time></div>
     </main>
 
 - Opt in with kodelet-panel for compact controls beside chat, a roomier reading layout on its own page, and keyboard focus in both. Inside it, panel-toolbar wraps controls, panel-primary marks the main button, panel-row aligns content with a fine divider, and panel-note is muted metadata. Override as needed; html[data-kodelet-standalone] selects the full page even on a phone.
-- The host already shows the title. Lead with the task: the next action, a useful count or a selected item's name. Align related values, use space and dividers rather than boxes within boxes, and reserve emphasis for what matters. Keep a clear hierarchy when narrow. Use sentence case.
+- Design for the content, not the example. On the standalone page give the reader a clear heading, a focal point and breathing room between sections. Bring out useful information visually, e.g. a progress indicator, highlighted summary or selected item's name. Keep related values aligned. Use the theme accent to connect the main action and important state. Use sentence case.
+- Beside chat the host already shows the title. Keep the useful hierarchy but avoid repeating it or adding a second frame. Use the whole width on phones: reduce outer padding before shrinking text or controls.
 - In custom CSS inherit the font and use var(--kodelet-background), --kodelet-surface, --kodelet-text, --kodelet-muted, --kodelet-accent, --kodelet-line and --kodelet-font. They follow the user's theme. No host stylesheets are available.
 
 Writing it:
