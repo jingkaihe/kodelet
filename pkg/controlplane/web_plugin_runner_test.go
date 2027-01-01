@@ -232,6 +232,32 @@ func TestWebPluginRunnerRPCRejectsOlderRunner(t *testing.T) {
 	assert.Contains(t, w.Body.String(), "incompatible")
 }
 
+func TestWebPluginRunnerRPCWaitsForFirstHeartbeat(t *testing.T) {
+	f := newRunnerRPCFixture(t, true)
+	link := newRunnerAPITestLink()
+	reg, err := f.server.runnerRegistry.Register(protocol.RegisterParams{
+		Host:             protocol.Host{InstanceID: "warming-up"},
+		ProtocolVersions: []int{protocol.Version},
+		Capabilities:     protocol.RunnerCapabilities{WorkspaceRPC: true, WorkspaceCWD: true},
+		Workspace:        protocol.Workspace{Name: "start", Path: "/remote/start"},
+	}, link)
+	require.NoError(t, err)
+	body := strings.Replace(f.draft, f.runnerID, reg.RunnerID, 1)
+	w := servePluginRequest(t, f.server, f.request(body), http.StatusServiceUnavailable)
+	assert.Contains(t, w.Body.String(), `"code":"unavailable"`)
+	assert.NotContains(t, w.Body.String(), "install")
+
+	require.NoError(t, f.server.runnerRegistry.Heartbeat(reg.RunnerID, reg.ConnectionID, reg.Generation, protocol.HeartbeatParams{
+		RunnerID: reg.RunnerID, Generation: reg.Generation, State: protocol.RunnerStateIdle,
+	}))
+	link.call = func(_ context.Context, _ string, _, result any) error {
+		result.(*protocol.WorkspaceExtensionCallResult).Result = json.RawMessage(`"ready"`)
+		return nil
+	}
+	w = servePluginRequest(t, f.server, f.request(body), http.StatusOK)
+	assert.JSONEq(t, `{"result":"ready"}`, w.Body.String())
+}
+
 func TestWebPluginRunnerRPCPreservesEmptyResults(t *testing.T) {
 	f := newRunnerRPCFixture(t, true)
 	f.link.call = func(_ context.Context, _ string, params, result any) error {

@@ -151,6 +151,11 @@ func (s *Server) callWorkspaceExtension(r *http.Request, t webPluginRunnerTarget
 	if !runner.WorkspaceRPC {
 		return nil, "unsupported"
 	}
+	// Registration exposes a connected generation before its initial manifest
+	// probe and heartbeat. Match the workspace picker, including active turns.
+	if runner.Status != runnerregistry.RunnerStatusIdle && runner.Status != runnerregistry.RunnerStatusBusy {
+		return nil, "not_ready"
+	}
 	var target *workspaceRunnerTarget
 	var resolveErr *workspaceRunnerTargetError
 	if t.Kind == "saved" {
@@ -225,6 +230,8 @@ func (s *Server) writeRunnerRPCError(w http.ResponseWriter, code string) {
 		status, message = http.StatusConflict, "workspace changed; reselect the workspace"
 	case "offline":
 		code, status, message = "unavailable", http.StatusServiceUnavailable, "runner unavailable; reconnect the runner"
+	case "not_ready":
+		code, status, message = "unavailable", http.StatusServiceUnavailable, "runner not ready; check its status and try again"
 	case "unavailable":
 		status, message = http.StatusServiceUnavailable, "companion unavailable; install the extension globally on the selected runner"
 	case "unsupported":
