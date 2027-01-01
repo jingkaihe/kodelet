@@ -293,7 +293,16 @@ service.method('readme.size', z.object({}), async (_, ctx) => {
 await runService(service);
 ```
 
-Await each call before the next. Up to 32 share the service deadline. Validate results, handle errors by `error.code` and never retry automatically. The handle expires with the request. No runner selection, extension ID, directory, user credentials or background jobs. `projectId` still selects service storage, not a workspace. Use `check --extension` with a reviewed local companion to try a stdio service.
+Use `Promise.all` for independent operations. For example, after checking `ctx.runner`:
+
+```js
+const runner = ctx.runner;
+const files = await Promise.all(paths.map(path => runner.call('files.read', { path })));
+```
+
+The SDK keeps up to four calls in flight and queues the rest. There's no total call limit, but all calls share the original 30-second deadline. Overlapping operations may run in different companion processes and finish in any order. Await dependent operations in order, especially writes. Validate results, handle errors by `error.code` and never retry automatically. Use `Promise.allSettled` if you need every outcome even after an error.
+
+The handle expires with the request. No runner selection, extension ID, directory, user credentials or background jobs. `projectId` still selects service storage, not a workspace. Use `check --extension` with a reviewed local companion to try a stdio service.
 
 **HTTP and custom stdio services:** Only when the daemon sets `params.context.runner: true`, you can answer a service request (here ID `abc`) with a nested request instead of the final result. These are the service's request, the daemon's answer and the service's final response, in order:
 
@@ -303,7 +312,10 @@ Await each call before the next. Up to 32 share the service deadline. Validate r
 {"jsonrpc":"2.0","id":"abc","result":{"size":3}}
 ```
 
-Use the original ID plus `:1`, `:2`, … in sequence. On failure the daemon replaces `result` with e.g. `"error":{"code":-32000,"message":"forbidden"}`. For HTTP return each request or final reply with 2xx. Each answer arrives as a new authenticated POST to the same configured endpoint: validate the token on every POST, correlate by ID, resume the operation rather than rerunning it, and expire abandoned requests. Never send the daemon a callback URL.
+Send IDs in sequence by appending `:1`, `:2` and so on to the original ID. Match replies by ID, not arrival order. On failure the daemon replaces `result` with e.g. `"error":{"code":-32000,"message":"forbidden"}`. Respect `params.context.runnerConcurrency` (currently 4, assume 1 if absent) and collect all outstanding replies before sending the final response.
+
+- **Stdio:** Send one request per line. Each reply frees one slot, even if earlier requests are still running.
+- **HTTP:** Return a single request or a JSON-RPC array of up to that many independent requests with 2xx. The daemon POSTs a single answer or the array of answers together to the same configured endpoint. The whole array must fit in 1 MiB in each direction. Validate the token on every POST, resume the operation rather than rerunning it, and expire abandoned requests. Never send the daemon a callback URL.
 
 ## Try Jeeves, an assistant beside your chats
 
