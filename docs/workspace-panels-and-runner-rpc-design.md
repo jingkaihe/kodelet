@@ -31,7 +31,7 @@ The workspace lives on the runner, which may be on a different machine from the 
 | Web plugin service | It runs on the daemon or an external server, not necessarily on the selected runner. Keep it for server-side data and logic. |
 | Invoke an existing tool or slash command | Couples browsing to agent policy, hooks, history and run lifetime. A tool registration must never imply a browser-callable endpoint. |
 
-Keep the project panel bridge, tool cards, agent SDK sessions and service RPC unchanged. No runner-supplied JavaScript, generic shell endpoint, streaming, subscriptions or cross-runner calls in v1.
+Keep the project panel bridge, tool cards and agent SDK sessions separate. A plugin service can orchestrate runner calls only within a [workspace-bound request](#6-calling-the-runner-from-a-plugin-service). No runner-supplied JavaScript, generic shell endpoint, streaming, subscriptions or cross-runner calls.
 
 ## 1. Contributing a workspace panel
 
@@ -169,7 +169,39 @@ An agent's extension process may not exist, may be busy, or may be pinned to a r
 - Propagate aborts via HTTP cancellation, runner `operation.cancel` and extension `$/cancelRequest`. Remove queued work; retire a process that does not stop promptly. On disable, replacement or uninstall, reject new calls, cancel in-flight requests and discard late replies. An idle remote process can expire normally. The page still needs a reload to unload old JavaScript.
 - Never retry automatically. A lost response does not mean the handler did nothing. Return stable error codes: `invalid_input`, `forbidden`, `stale_target`, `unavailable`, `incompatible`, `busy`, `too_large`, `timeout`, `cancelled` or `failed`. Distinguish an offline runner, missing companion and version mismatch in safe recovery hints. No raw exception, stderr or stack trace in a response. Record method, installation, runner, duration and outcome, not payloads or file contents.
 
-## 6. Shipping Files
+## 6. Calling the runner from a plugin service
+
+Use `workspace.runner.call` for a direct operation. Use `workspace.service.call` when server-side logic needs to combine runner results with private state or external APIs. For example, a review service could read a file on the selected runner, join it with saved review comments and return only the matching comments. Files itself still needs no service.
+
+```ts
+// Browser: explicitly bind this service request to the current workspace.
+const review = await workspace.service.call('review.load', { path }, { signal });
+
+// Node service: the daemon supplies the capability, not the caller's input.
+service.method('review.load', z.object({ path: z.string() }), async ({ path }, ctx) => {
+  if (!ctx.runner) throw forbidden();
+  const file = FilePreview.parse(await ctx.runner.call('files.read', { path }));
+  return matchingComments(ctx.userId, file);
+});
+```
+
+**Authority.** The same installation must have both an approved service and an approved `runnerRpc` binding. No extra manifest permissions. The host adds the selected `target` to the existing service POST, outside `params`. Ordinary `api.service.call` has no target and grants no runner access, even for this plugin. A project ID governs service storage, never runner selection.
+
+The daemon checks the terminal or admin role and pins the resolved workspace, authenticated principal and installation digest for this request. Each nested call may supply only a method and JSON input. Check it against the same exact method list and live workspace as a direct call. Never redirect to another directory, profile or connection if the selection changes. The service receives neither browser credentials nor a daemon endpoint. The runner sees an ordinary workspace call, not an agent tool or a service identity. Approving both transports lets the service receive runner data; review its destination and retention accordingly.
+
+**One exchange, no callback server.** The daemon advertises `params.context.runner: true` only on a bound request. Instead of the final response the service may send a reserved JSON-RPC request, one at a time. For outer ID `abc`, the daemon accepts only `abc:1`, then `abc:2`, and so on. It returns a JSON result or error `-32000` with a stable runner error code as its message. The final service reply uses the original ID.
+
+```jsonl
+{"jsonrpc":"2.0","id":"abc:1","method":"rpc.runner.call","params":{"method":"files.read","input":{"path":"src/main.ts"}}}
+{"jsonrpc":"2.0","id":"abc:1","result":{"text":"example"}}
+{"jsonrpc":"2.0","id":"abc","result":{"comments":[]}}
+```
+
+With stdio these are successive lines on the existing pipes. With HTTP the service returns the nested request as a 2xx response; the daemon POSTs its answer to the **same configured endpoint** with the same service authentication. The service correlates that POST by ID, resumes the pending operation and returns the next request or final reply. Authenticate every POST and expire abandoned state. There is no inbound daemon route, reusable token or retry of the original method.
+
+**Lifetime.** Up to 32 sequential runner calls share the original 30-second service deadline, including queue time. Each encoded message is bounded at 1 MiB. Cancellation, plugin retirement and workspace changes invalidate access; malformed or out-of-order exchanges fail closed. No future service invocation, background job or stored handle can reuse this request.
+
+## 7. Shipping Files
 
 One repository, two independently deployed artifacts:
 
@@ -193,13 +225,14 @@ Use the existing [plugin installer](../cmd/kodelet/plugin.go). On a single machi
 
 No writes, uploads, downloads, indexing, file mentions that expand into model context, or migration of Terminal, Changes and Browser in the first release.
 
-## 7. Delivery and acceptance
+## 8. Delivery and acceptance
 
 | Step | What proves it works |
 | --- | --- |
 | Panel host | A UI-only plugin adds a keyboard-accessible view on desktop and mobile. Test ordering, activation rollback, render isolation, safe mode, hide/show and workspace changes. Existing slots and sandboxed project panels still work. |
 | Runner and SDKs | A globally installed echo fixture works with default extension settings. Test TypeScript and Go registrations, policy changes while queued, unregistered methods, schema failures, cancellation, process reuse and cleanup. Workspace and `PATH` executables never start through RPC. No RPC method appears in an agent catalog. |
 | Daemon and browser transport | Exercise a real remote runner, drafts, saved chats and a running turn. Test direct HTTP calls without the UI, denied roles, undeclared methods, stale digests, wrong generations, disconnects, timeouts, oversized replies and older peers. |
+| Service orchestration | Exercise stdio and HTTP continuations, successive calls, missing authority, stale IDs, denied methods, target changes, cancellation and bounds. An ordinary service call must never inherit the previous caller's workspace. |
 | Files reference plugin | Browse two runners with identical paths and different contents. Switch mid-read and verify no stale data appears. Test traversal, symlink swaps, special files, binary and large files, paging and permission failures. Confirm no new conversation, turn or project item is created by browsing. |
 
 When implementing, update the web plugin guide, source export, SDK references and install help together. Run the [web plugin evals](../evals/web-plugins/README.md) before and after changing the public contract, guide or trial harness. Exercise the reference plugin with a disposable runner and fixture directory, never a developer's home directory.
