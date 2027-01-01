@@ -12,6 +12,10 @@ export {
   DaemonAPI,
   generateConversationId,
   type PluginCallOptions,
+  type PluginRunner,
+  type PluginRunnerTarget,
+  type RunnerRPCCode,
+  RunnerRPCError,
   type PluginService,
   type WebPluginManifest,
 } from './web/transport.js';

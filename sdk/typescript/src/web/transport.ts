@@ -30,6 +30,28 @@ export interface WebPluginManifest {
   apiVersion: number;
   digest: string;
   service?: boolean;
+  runnerRpc?: boolean;
+}
+
+export type PluginRunnerTarget = { runnerId: string; generation: number } & (
+  | { kind: 'saved'; conversationId: string }
+  | { kind: 'draft'; draftId: string; cwd?: string; profile?: string; environmentProfile?: string }
+);
+
+export interface PluginRunner {
+  /** Calls an approved method on this snapshot only. No automatic retries. */
+  call(method: string, input: unknown, options?: { signal?: AbortSignal }): Promise<unknown>;
+}
+
+export type RunnerRPCCode =
+  | 'invalid_input' | 'forbidden' | 'stale_target' | 'unavailable' | 'incompatible'
+  | 'busy' | 'too_large' | 'timeout' | 'cancelled' | 'failed';
+
+export class RunnerRPCError extends Error {
+  constructor(readonly code: RunnerRPCCode, message: string) {
+    super(message);
+    this.name = 'RunnerRPCError';
+  }
 }
 
 export interface PluginCallOptions {
@@ -93,7 +115,7 @@ export class DaemonAPI {
         error = { error: `HTTP ${response.status}` };
       }
       const requestError = new Error(error.error || error.message || `HTTP ${response.status}`);
-      Object.assign(requestError, { status: response.status });
+      Object.assign(requestError, { status: response.status, code: error.code });
       throw requestError;
     }
 
@@ -170,6 +192,49 @@ export class DaemonAPI {
         return result;
       },
     };
+  }
+
+  /** The host, not the plugin component, supplies the target and its lifetime. */
+  pluginRunner(
+    { name, digest, runnerRpc }: WebPluginManifest,
+    selection: PluginRunnerTarget,
+    lifetime: AbortSignal,
+  ): PluginRunner {
+    if (!runnerRpc || !/^[a-z][a-z0-9-]{0,63}$/.test(name) || !/^[a-f0-9]{64}$/.test(digest)) {
+      throw new Error('Expected a versioned plugin with a runner RPC binding');
+    }
+    const endpoint = `/api/web-plugins/${name}/${digest}/runner-rpc`;
+    const target = { ...selection };
+    const check = (signal?: AbortSignal) => {
+      if (lifetime.aborted) throw new RunnerRPCError('stale_target', 'Workspace changed');
+      if (signal?.aborted) throw new RunnerRPCError('cancelled', 'Runner call cancelled');
+    };
+    return Object.freeze({
+      call: async (method: string, input: unknown, { signal }: { signal?: AbortSignal } = {}) => {
+        check(signal);
+        let body: string;
+        try {
+          body = JSON.stringify({ target, method, input });
+        } catch {
+          throw new RunnerRPCError('invalid_input', 'Expected JSON input');
+        }
+        try {
+          const { result } = await this.request<{ result: unknown }>(endpoint, {
+            method: 'POST', body, signal: signal ? AbortSignal.any([lifetime, signal]) : lifetime,
+          });
+          check(signal);
+          return result;
+        } catch (cause) {
+          check(signal);
+          const error = cause as { code?: RunnerRPCCode; status?: number; message?: string };
+          if (error.status === 401 || error.status === 403) {
+            throw new RunnerRPCError('forbidden', error.message || 'Runner call not permitted');
+          }
+          if (error.status && error.code) throw new RunnerRPCError(error.code, error.message || 'Runner call failed');
+          throw new RunnerRPCError('failed', 'Could not complete the runner call');
+        }
+      },
+    });
   }
 
   async getConversations(

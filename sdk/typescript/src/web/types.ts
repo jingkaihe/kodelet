@@ -239,6 +239,7 @@ export interface SearchFilters {
 
 export interface ApiError {
   error: string;
+  code?: string;
   message?: string;
 }
 
@@ -296,6 +297,7 @@ export interface Runner {
   workspaceBrowser?: boolean;
   workspaceDiscovery?: boolean;
   workspaceCwd?: boolean;
+  workspaceRpc?: boolean;
   workspaceInventory?: boolean;
   activeRunId?: string;
   activeRunIds?: string[];
