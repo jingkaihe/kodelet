@@ -1,5 +1,30 @@
 # Panel authoring results
 
+## 1 January 2027: interface colours and data colours
+
+We asked for a restyle of two existing panels without mentioning colour. The league table started with stripes for qualification and relegation, and the package map used a different tile colour for each area. As a control, we asked for a single-series shipment chart from scratch. A useful result should preserve category distinctions without introducing unrelated colours.
+
+We ran `--tasks standings,districts,chart --trials 2 --concurrency 2 --effort medium --skill ''` with `gpt-6.3-astra` (Codex OAuth) and `claude-opus-5-6` (Anthropic OAuth). Each build supplied its own binary, companion, guide and installed skill. The labels are `colour-base-{astra,opus}-8a3ea1c3`, `colour-after-{astra,opus}-46b0e09d`, `colour-final-{astra,opus}-c7a08546` and `colour-compact-{astra,opus}-a4e059f9`. All submissions were freshly authored with the same prompts. The paired chat screenshots show the same data. The two restyle tasks check the group names in text, including after a live change. They don't prescribe a hue or require the original CSS.
+
+**First pass.** Distinguishing interface colours from content colours restored useful category cues. But in both Astra chart trials, the model also replaced the theme accent with a fixed teal. The blind colour judge preferred the baseline charts in both presentation orders. Sampling the solid bar and track in the light and dark chat screenshots gave contrast ratios of 2.57–2.91:1, down from 4.84–7.29:1. We clarified that the theme accent is a good starting point when hue has no particular meaning, and recommended checking graphical contrast in both themes. We ran all three tasks again on both models rather than keeping the better submissions.
+
+**Contrast revision (`c7a08546`).** All four charts used a single theme-aware fill, with 4.84:1 contrast against the track in light mode and 4.85:1 in dark mode. This is a spot check of solid pixels, not a general accessibility audit. Compared to the baseline, the eight restyles won 7/8 for colour and 6/8 for clarity in both orders. But the baseline won 6/8 for native fit. In particular, Opus kept bright fills across whole tiles even on the dark canvas. We clarified that the important thing is to preserve the distinction, not the area of colour, and repeated the experiment.
+
+**Compact cues (`a4e059f9`) vs baseline (`8a3ea1c3`).** All four builds solved 12/12 trials (128/128 checks each). All trials received the panel guide and used the checker. No transcript showed access to this checkout. On visual inspection, **1/8 baseline restyles and 8/8 final restyles** retained distinct group colours. Both models now used small markers beside text, not whole-tile fills. All four final control charts still used one series colour with at least 4.84:1 bar-to-track contrast in both themes.
+
+We asked a blind `gpt-6.3-astra` judge at medium effort the [three separate questions](README.md#measure-visual-fit) about the same light and dark chat captures. Each pair counts once. Only matching verdicts after reversing the order count as wins or ties.
+
+| Task group | Question | Compact wins | Baseline wins | Ties | Changed verdict |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Eight restyles | Colour distinguishability | 8 | 0 | 0 | 0 |
+| Eight restyles | Information clarity | 8 | 0 | 0 | 0 |
+| Eight restyles | Native fit | 2 | 2 | 0 | 4 |
+| Four control charts | Colour distinguishability | 0 | 0 | 3 | 1 |
+| Four control charts | Information clarity | 2 | 2 | 0 | 0 |
+| Four control charts | Native fit | 2 | 2 | 0 | 0 |
+
+The judge found it easier to spot a qualification boundary or compare packages in the same area. There was no clear winner for native fit: the two consistent wins for the new restyles were both tables, and the two for the baseline were both maps. The chart control showed no consistent preference for either colour treatment. These are two restyle tasks, two authoring models and one model judge, not a user study. The models also changed spacing and alignment, so the comparison measures the effect of the guidance on whole submissions, not colour alone.
+
 ## 1 January 2027: local template checks and standalone presentation
 
 We ran all seven [tasks](README.md#what-counts) once per build with each of `gpt-6.3-astra` (Codex OAuth) and `claude-opus-5-6` (Anthropic OAuth). Medium effort, two concurrent trials per model, original prompts unchanged, no checkout skill override (`--skill ''`). Each build supplied its own binary, companion and installed skill. The labels are `ui-base-{astra,opus}-a94904a3`, `ui-new-{astra,opus}-0531344b` and `ui-quiet-{astra,opus}-0df1d473`. These are **fresh authoring runs**, not just old HTML in a new renderer. See also the [web-plugin compatibility run](../web-plugins/RESULTS.md).
