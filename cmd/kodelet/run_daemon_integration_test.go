@@ -979,7 +979,12 @@ func testDaemonFileRun(t *testing.T, f *daemonRunFixture) {
 	assert.Equal(t, "runner-file-evidence\n", string(output))
 	assert.EqualValues(t, 1, f.toolResults.Load())
 	assert.Zero(t, f.helperCalls.Load())
-	f.history(t, 1)
+	history := f.history(t, 1)
+	if f.sdk == "go" || f.sdk == "typescript" {
+		t.Run("workspace-rpc", func(t *testing.T) {
+			testDaemonWorkspaceRPC(t, f, history[0].ID)
+		})
+	}
 }
 
 func testDaemonToolFreeRun(t *testing.T, f *daemonRunFixture) {
