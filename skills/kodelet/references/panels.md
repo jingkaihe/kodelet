@@ -8,9 +8,13 @@ Start with the guide's `kodelet-panel` example. **Skip headings by default:** Ko
 
 Compare the panel to the surrounding chat, not a standalone dashboard. Match the small regular type and compact controls. Use neutral surfaces and fine separators rather than stacking cards. Keep repeated actions understated. Scope larger type, roomy spacing and extra decoration to `html[data-kodelet-standalone]`.
 
-Align values for comparison. Keep short lists to a readable measure, but let a board or chart use the available width. Use the theme variables, wrap long labels and stack content on a phone. Label controls and give the empty state an obvious next step.
+Align values for comparison. Keep short lists to a readable measure, but let a board or chart use the available width. Wrap long labels and stack content on a phone. Label controls and give the empty state an obvious next step.
 
-Compare the page to a sample chat with `panel_check({path, width: 360, dark: true, beside_chat: true})`, then try a wide light page. Check the type scale, spacing, contrast, focus and empty state, not just whether the page fits. The sample never reads a real chat.
+**Match the interface, not every colour.** Use theme variables for the canvas, text, separators, controls and focus. The accent is not a limit on the content palette. When restyling, first identify what the existing colours tell the reader. Keep useful distinctions and familiar meanings, such as a transit line's colour or a warning, even in the compact view.
+
+Use distinct hues for categories, a light-to-dark scale for magnitude and one colour for a single series unless exceptions matter. Tune lightness and saturation for the surrounding theme rather than recolouring everything to its accent. Pair colour with a label, symbol or shape. Don't add colour where there is nothing to distinguish.
+
+Compare the page to a sample chat with `panel_check({path, width: 360, dark: true, beside_chat: true})`, then try a wide light page. In both themes, can you spot the different groups or states at a glance and still identify them without colour? Check type, spacing, contrast, focus and empty states too. The sample never reads a real chat.
 
 ## Publish in one project
 
