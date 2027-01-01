@@ -12,7 +12,7 @@ Align values for comparison. Keep short lists to a readable measure, but let a b
 
 **Match the interface, not every colour.** Use theme variables for the canvas, text, separators, controls and focus. The accent is not a limit on the content palette. When restyling, first identify what the existing colours tell the reader. Keep useful distinctions and familiar meanings, such as a transit line's colour or a warning, even in the compact view.
 
-Use distinct hues for categories, a light-to-dark scale for magnitude and one colour for a single series unless exceptions matter. Tune lightness and saturation for the surrounding theme rather than recolouring everything to its accent. Pair colour with a label, symbol or shape. Don't add colour where there is nothing to distinguish.
+Use distinct hues for categories and a light-to-dark scale for magnitude. Tune lightness and saturation for the surrounding theme. If the hue itself carries no meaning, as in a single series of bars, start with the theme accent instead of inventing a fixed colour. Check each mark against its background or track in both themes; aim for at least 3:1 contrast. Pair colour with a label, symbol or shape.
 
 Compare the page to a sample chat with `panel_check({path, width: 360, dark: true, beside_chat: true})`, then try a wide light page. In both themes, can you spot the different groups or states at a glance and still identify them without colour? Check type, spacing, contrast, focus and empty states too. The sample never reads a real chat.
 

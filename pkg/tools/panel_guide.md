@@ -35,7 +35,8 @@ Fit the Web UI (also for templates):
 - Beside chat, match the host: small regular text, neutral surfaces, fine separators and compact controls. Keep repeated actions quiet; reserve panel-primary for one main action. Avoid nested cards and decorative badges. Put larger type or extra spacing only under html[data-kodelet-standalone].
 - Keep labels in sentence case. Align related values, let the main text take the available space, and use the accent sparingly. On a wide page, use extra width for meaningful comparisons, not stretched rows of short text. On phones, reduce padding before shrinking text or controls.
 - For the interface, inherit the font and use var(--kodelet-background), --kodelet-surface, --kodelet-text, --kodelet-muted, --kodelet-accent, --kodelet-line and --kodelet-font. They follow the user's theme. No host stylesheets are available.
-- Content can have its own palette. Preserve meaningful colours when restyling, including familiar cues for success, warnings and errors. Distinct hues help readers tell categories apart; a light-to-dark scale can show magnitude. One series rarely needs several colours. Check the distinctions in both themes rather than turning every cue into a shade of the accent. Pair colour with text, shape or symbols so the meaning survives without it.
+- Content can have its own palette. Preserve meaningful colours when restyling, including familiar cues for success, warnings and errors. Distinct hues help readers tell categories apart; a light-to-dark scale can show magnitude. Pair colour with text, shape or symbols so the meaning survives without it.
+- If hue has no special meaning, such as for a single series of bars, prefer the theme accent. Check that marks stand out against their tracks or backgrounds in both themes (aim for 3:1 contrast).
 
 Writing it:
 
