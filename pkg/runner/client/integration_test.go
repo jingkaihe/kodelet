@@ -16,6 +16,7 @@ import (
 	"github.com/jingkaihe/kodelet/pkg/agentenv"
 	conversationmeta "github.com/jingkaihe/kodelet/pkg/conversations"
 	"github.com/jingkaihe/kodelet/pkg/extensions"
+	"github.com/jingkaihe/kodelet/pkg/runner/localstate"
 	"github.com/jingkaihe/kodelet/pkg/runner/protocol"
 	runnerpayload "github.com/jingkaihe/kodelet/pkg/runner/protocol/payload"
 	runnerregistry "github.com/jingkaihe/kodelet/pkg/runner/registry"
@@ -73,11 +74,8 @@ func (f *integrationConversationForker) ForkConversation(ctx context.Context) (s
 	return "conversation-child", nil
 }
 
-func TestRunnerServiceRoundTripsThroughSymmetricWebsocketProtocol(t *testing.T) {
-	workspace := t.TempDir()
-	filePath := filepath.Join(workspace, "wire.txt")
-	require.NoError(t, os.WriteFile(filePath, []byte("over the wire\n"), 0o600))
-
+func newRunnerRegistryTestServer(t *testing.T) (*runnerregistry.Registry, *httptest.Server) {
+	t.Helper()
 	registry, err := runnerregistry.New(t.Context(), runnerregistry.Options{
 		HeartbeatInterval: time.Hour,
 		HeartbeatTimeout:  2 * time.Hour,
@@ -113,6 +111,86 @@ func TestRunnerServiceRoundTripsThroughSymmetricWebsocketProtocol(t *testing.T) 
 		session.Detach(peer.Err())
 	}))
 	t.Cleanup(server.Close)
+	return registry, server
+}
+
+func TestWorkspaceRPCRegistryToInstalledCompanion(t *testing.T) {
+	f := newRunnerRPCFixture(t, false)
+	registry, server := newRunnerRegistryTestServer(t)
+	store, err := localstate.NewStoreAt(t.TempDir())
+	require.NoError(t, err)
+	runtime := extensions.EmptyRuntime()
+	t.Cleanup(func() { require.NoError(t, runtime.Close()) })
+	registrations := make(chan protocol.RegisterResult, 1)
+	runner, err := NewRunner(t.Context(), RunnerConfig{
+		Server:    server.URL,
+		Workspace: f.params.CWD,
+		Store:     store,
+		ServiceOptions: ServiceOptions{
+			WorkspaceConfigLoader: f.service.workspaceConfigLoader,
+			RuntimeProvider:       staticRuntimeProvider{runtime: runtime},
+		},
+		OnRegistered: func(result protocol.RegisterResult) { registrations <- result },
+	})
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- runner.Run(ctx) }()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case err := <-done:
+			require.NoError(t, err)
+		case <-time.After(5 * time.Second):
+			t.Fatal("runner did not shut down")
+		}
+	})
+	var reg protocol.RegisterResult
+	select {
+	case reg = <-registrations:
+	case <-time.After(5 * time.Second):
+		t.Fatal("runner did not register")
+	}
+	require.Eventually(t, func() bool {
+		return registry.ValidateRunnerCall(reg.RunnerID, reg.Generation, protocol.MethodWorkspaceExtensionCall) == nil
+	}, 5*time.Second, 5*time.Millisecond)
+	var result protocol.WorkspaceExtensionCallResult
+	require.NoError(t, registry.CallRunner(ctx, reg.RunnerID, reg.Generation,
+		protocol.MethodWorkspaceExtensionCall, f.params, &result))
+	reply := unpackRunnerRPC(t, result)
+	assert.Equal(t, reg.RunnerID, reply.Context.RunnerID)
+	assert.Equal(t, "trusted", reply.Config["origin"])
+	assert.Equal(t, f.params.CWD, reply.Context.CWD)
+
+	request := f.params
+	request.Input = json.RawMessage(`{"action":"cancel"}`)
+	callCtx, abort := context.WithCancel(ctx)
+	defer abort()
+	pending := make(chan error, 1)
+	go func() {
+		pending <- registry.CallRunner(callCtx, reg.RunnerID, reg.Generation,
+			protocol.MethodWorkspaceExtensionCall, request, &protocol.WorkspaceExtensionCallResult{})
+	}()
+	f.waitMarker(t, "waiting")
+	abort()
+	select {
+	case err := <-pending:
+		require.ErrorIs(t, err, context.Canceled)
+	case <-time.After(5 * time.Second):
+		t.Fatal("aborted runner call did not return")
+	}
+	// operation.cancel must reach the same handler over $/cancelRequest.
+	f.waitMarker(t, "cancelled")
+	require.NoError(t, registry.CallRunner(ctx, reg.RunnerID, reg.Generation,
+		protocol.MethodWorkspaceExtensionCall, f.params, &result))
+	assert.NotEqual(t, reply.PID, unpackRunnerRPC(t, result).PID)
+}
+
+func TestRunnerServiceRoundTripsThroughSymmetricWebsocketProtocol(t *testing.T) {
+	workspace := t.TempDir()
+	filePath := filepath.Join(workspace, "wire.txt")
+	require.NoError(t, os.WriteFile(filePath, []byte("over the wire\n"), 0o600))
+	registry, server := newRunnerRegistryTestServer(t)
 
 	runtime := extensions.EmptyRuntime()
 	t.Cleanup(func() { require.NoError(t, runtime.Close()) })
