@@ -16,6 +16,46 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func pluginInstallRequest(body string) *http.Request {
+	r := httptest.NewRequest("POST", adminPluginAPI, strings.NewReader(body))
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("Authorization", "Bearer admin")
+	return r
+}
+
+func publicPluginList(t *testing.T, s *Server) string {
+	t.Helper()
+	r := httptest.NewRequest("GET", pluginAPI, nil)
+	r.Header.Set("Authorization", "Bearer admin")
+	return servePluginRequest(t, s, r, http.StatusOK).Body.String()
+}
+
+// Services and runner bindings both require explicit approval from an
+// authenticated administrator outside the browser.
+func installWithRPCAdmissionChecks(t *testing.T, s *Server, body string) string {
+	t.Helper()
+	r := pluginInstallRequest(body)
+	r.Header.Del("Authorization")
+	r.AddCookie(&http.Cookie{Name: webUIAuthCookieName, Value: "admin"})
+	servePluginRequest(t, s, r, http.StatusForbidden)
+	r = pluginInstallRequest(body)
+	r.Header.Set("Origin", "http://example.com")
+	servePluginRequest(t, s, r, http.StatusForbidden)
+	r = pluginInstallRequest(body)
+	r.Header.Set("Authorization", "Token admin")
+	servePluginRequest(t, s, r, http.StatusForbidden)
+
+	s.config.WebAuthMode = WebAuthModeNone
+	servePluginRequest(t, s, pluginInstallRequest(body), http.StatusForbidden)
+	installed, err := s.webPlugins.List()
+	require.NoError(t, err)
+	assert.Empty(t, installed, "a rejected installation must not be persisted")
+
+	s.config.WebAuthMode = WebAuthModeToken
+	servePluginRequest(t, s, pluginInstallRequest(body), http.StatusOK)
+	return publicPluginList(t, s)
+}
+
 func TestWebPluginRunnerRPCAdmission(t *testing.T) {
 	server := newWebPluginTestServer(t, &ServerConfig{AuthToken: "admin"})
 	const body = `{
@@ -24,33 +64,9 @@ func TestWebPluginRunnerRPCAdmission(t *testing.T) {
 		  "runnerRpc":{"extension":"org@repo/files","version":1,"methods":["files.list"]}},
 		"bundle":"Ly8="
 	}`
-	install := func(source, auth string, status int) {
-		t.Helper()
-		r := httptest.NewRequest("POST", adminPluginAPI, strings.NewReader(source))
-		r.Header.Set("Content-Type", "application/json")
-		if auth == "cookie" {
-			r.AddCookie(&http.Cookie{Name: webUIAuthCookieName, Value: "admin"})
-		} else {
-			r.Header.Set("Authorization", "Bearer admin")
-			if auth == "browser" {
-				r.Header.Set("Origin", "http://example.com")
-			}
-		}
-		servePluginRequest(t, server, r, status)
-	}
-	install(body, "cookie", http.StatusForbidden)
-	install(body, "browser", http.StatusForbidden)
-	install(strings.Replace(body, `"trustRunnerRpc":true,`, "", 1), "cli", http.StatusBadRequest)
-	server.config.WebAuthMode = WebAuthModeNone
-	install(body, "cli", http.StatusForbidden)
-	installed, err := server.webPlugins.List()
-	require.NoError(t, err)
-	assert.Empty(t, installed, "an unauthenticated daemon must not persist the rejected installation")
-	server.config.WebAuthMode = WebAuthModeToken
-	install(body, "cli", http.StatusOK) // No service or service opt-in.
-	r := httptest.NewRequest("GET", pluginAPI, nil)
-	r.Header.Set("Authorization", "Bearer admin")
-	public := servePluginRequest(t, server, r, http.StatusOK).Body.String()
+	unapproved := strings.Replace(body, `"trustRunnerRpc":true,`, "", 1)
+	servePluginRequest(t, server, pluginInstallRequest(unapproved), http.StatusBadRequest)
+	public := installWithRPCAdmissionChecks(t, server, body) // No service or service opt-in.
 	assert.Contains(t, public, `"runnerRpc":true`)
 	assert.NotContains(t, public, "org@repo")
 	assert.NotContains(t, public, "files.list")
@@ -58,11 +74,12 @@ func TestWebPluginRunnerRPCAdmission(t *testing.T) {
 	disabled, err := server.webPlugins.SetEnabled("files", false)
 	require.NoError(t, err)
 	server.config.WebAuthMode = WebAuthModeNone
-	install(strings.Replace(body, "files.list", "files.write", 1), "cli", http.StatusForbidden)
+	replacement := strings.Replace(body, "files.list", "files.write", 1)
+	servePluginRequest(t, server, pluginInstallRequest(replacement), http.StatusForbidden)
 	enable := httptest.NewRequest("POST", adminPluginAPI+"/files/enable", strings.NewReader("{}"))
 	enable.Header.Set("Content-Type", "application/json")
 	servePluginRequest(t, server, enable, http.StatusForbidden)
-	installed, err = server.webPlugins.List()
+	installed, err := server.webPlugins.List()
 	require.NoError(t, err)
 	assert.Equal(t, []webplugins.Installation{disabled}, installed, "denied replacement and enable must preserve the disabled installation")
 }
@@ -70,35 +87,10 @@ func TestWebPluginRunnerRPCAdmission(t *testing.T) {
 func TestWebPluginServiceAdmission(t *testing.T) {
 	t.Setenv("KODELET_ALLOW_WEB_PLUGIN_SERVICES", "1") // Legacy environment settings cannot enable services.
 	server := newWebPluginTestServer(t, &ServerConfig{AuthToken: "admin"})
-	install := func(check func(*http.Request), status int) {
-		t.Helper()
-		body := `{"trust":true,"trustService":true,"manifest":{"name":"worker","apiVersion":1,"service":{"transport":"stdio","command":"example-program","args":["private-argument"]}},"bundle":"Ly8="}`
-		r := httptest.NewRequest("POST", adminPluginAPI, strings.NewReader(body))
-		r.Header.Set("Content-Type", "application/json")
-		r.Header.Set("Authorization", "Bearer admin")
-		if check != nil {
-			check(r)
-		}
-		servePluginRequest(t, server, r, status)
-	}
-	install(nil, http.StatusForbidden)
+	const body = `{"trust":true,"trustService":true,"manifest":{"name":"worker","apiVersion":1,"service":{"transport":"stdio","command":"example-program","args":["private-argument"]}},"bundle":"Ly8="}`
+	servePluginRequest(t, server, pluginInstallRequest(body), http.StatusForbidden)
 	server.config.WebPluginServicesEnabled = true
-	install(func(r *http.Request) {
-		r.Header.Del("Authorization")
-		r.AddCookie(&http.Cookie{Name: webUIAuthCookieName, Value: "admin"})
-	}, http.StatusForbidden)
-	install(func(r *http.Request) { r.Header.Set("Origin", "http://example.com") }, http.StatusForbidden)
-	install(func(r *http.Request) { r.Header.Set("Authorization", "Token admin") }, http.StatusForbidden)
-	server.config.WebAuthMode = WebAuthModeNone
-	install(nil, http.StatusForbidden)
-	server.config.WebAuthMode = WebAuthModeToken
-	install(nil, http.StatusOK)
-	list := func() string {
-		r := httptest.NewRequest("GET", pluginAPI, nil)
-		r.Header.Set("Authorization", "Bearer admin")
-		return servePluginRequest(t, server, r, http.StatusOK).Body.String()
-	}
-	public := list()
+	public := installWithRPCAdmissionChecks(t, server, body)
 	assert.Contains(t, public, `"service":true`)
 	assert.NotContains(t, public, "example-program")
 	assert.NotContains(t, public, "private-argument")
@@ -113,41 +105,29 @@ func TestWebPluginServiceAdmission(t *testing.T) {
 		servePluginRequest(t, server, r, status)
 	}
 	set("disable", http.StatusOK)
-	assert.JSONEq(t, `{"plugins":[]}`, list())
+	assert.JSONEq(t, `{"plugins":[]}`, publicPluginList(t, server))
 	set("enable", http.StatusOK)
-	assert.Equal(t, public, list())
+	assert.Equal(t, public, publicPluginList(t, server))
 	server.config.WebPluginServicesEnabled = false
-	assert.JSONEq(t, `{"plugins":[]}`, list())
+	assert.JSONEq(t, `{"plugins":[]}`, publicPluginList(t, server))
 	set("enable", http.StatusForbidden)
 	set("disable", http.StatusOK)
 }
 
 func TestWebPluginHTTPRequiresConfiguredEndpoint(t *testing.T) {
 	s := newWebPluginTestServer(t, &ServerConfig{AuthToken: "admin", WebPluginServicesEnabled: true})
-	install := func(status int) {
-		t.Helper()
-		body := `{"trust":true,"trustService":true,"manifest":{"name":"notes","apiVersion":1,"service":{"transport":"http"}},"bundle":"Ly8="}`
-		r := httptest.NewRequest("POST", adminPluginAPI, strings.NewReader(body))
-		r.Header.Set("Content-Type", "application/json")
-		r.Header.Set("Authorization", "Bearer admin")
-		servePluginRequest(t, s, r, status)
-	}
-	install(http.StatusBadRequest)
+	const body = `{"trust":true,"trustService":true,"manifest":{"name":"notes","apiVersion":1,"service":{"transport":"http"}},"bundle":"Ly8="}`
+	servePluginRequest(t, s, pluginInstallRequest(body), http.StatusBadRequest)
 	endpoint, err := webplugins.NewHTTPService("https://example.org", "service-only")
 	require.NoError(t, err)
 	s.webPluginServices.HTTP = map[string]webplugins.HTTPService{"notes": endpoint}
-	install(http.StatusOK)
-	list := func() string {
-		r := httptest.NewRequest("GET", pluginAPI, nil)
-		r.Header.Set("Authorization", "Bearer admin")
-		return servePluginRequest(t, s, r, http.StatusOK).Body.String()
-	}
-	public := list()
+	servePluginRequest(t, s, pluginInstallRequest(body), http.StatusOK)
+	public := publicPluginList(t, s)
 	assert.Contains(t, public, `"service":true`)
 	assert.NotContains(t, public, "example.org")
 	assert.NotContains(t, public, "service-only")
 	s.webPluginServices.HTTP = nil
-	assert.JSONEq(t, `{"plugins":[]}`, list())
+	assert.JSONEq(t, `{"plugins":[]}`, publicPluginList(t, s))
 }
 
 func TestWebPluginServiceCalls(t *testing.T) {
