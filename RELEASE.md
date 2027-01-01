@@ -1,5 +1,13 @@
 # Kodelet
 
+## 0.11.0
+
+[Web plugins](docs/MANUAL.md#trusted-web-plugins) can now add [workspace panels](docs/web-plugins/README.md#add-a-workspace-panel) beside Terminal and Browser. With an administrator's approval, they can also [call an extension](docs/web-plugins/README.md#call-a-runner-extension) on the selected runner, directly or through the plugin's service. Try the [Files example](docs/web-plugins/files/README.md) to browse, search, and preview a runner's working directory.
+
+`kodelet panel source` and `kodelet panel check` let you build and test [project panels](docs/MANUAL.md#panels) locally without publishing them. Panels can also opt into Kodelet's own layout and controls.
+
+**Upgrade:** Update runners as well as the daemon to use runner calls. `kodelet-command-ui` replaces `kodelet-command-web-plugin`; the installer and Linux packages include it, but manual installs need to download it.
+
 ## 0.10.2
 
 In [code mode](docs/MANUAL.md#tool-calls-as-code), Kodelet could appear frozen for minutes while `gpt-6.3-astra` filled a tool call with whitespace. To prevent this, GPT-5 and GPT-6 models on OpenAI and Codex now write scripts as plain JavaScript instead of JSON. Existing conversations resume as before.
