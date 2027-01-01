@@ -13,9 +13,14 @@ export async function until(test, timeout = 4000) {
 }
 
 async function frameContext(page, url) {
+  // A standalone page and the chat can have the same document open at once.
+  // For out-of-process frames Chrome lists targets from both contexts.
+  const { targetInfo } = await page.send('Target.getTargetInfo');
   const context = await until(async () => {
     const { targetInfos } = await page.send('Target.getTargets');
-    const target = targetInfos.find((t) => t.type === 'iframe' && t.url === url);
+    const target = targetInfos.find(
+      (t) => t.type === 'iframe' && t.url === url && t.browserContextId === targetInfo.browserContextId
+    );
     if (target) {
       const { sessionId } = await page.send('Target.attachToTarget', {
         targetId: target.targetId,
@@ -35,6 +40,28 @@ async function frameContext(page, url) {
   }, 8000);
   if (!context) throw new Error('The panel frame did not load');
   return context;
+}
+
+// The host reserves the frame's space at opacity 0 until it connects. A box
+// with nonzero dimensions isn't enough, and the first watch can arrive later.
+export async function waitForChatPanel(page, url, scheme) {
+  const connected = await page.evaluate(`
+    return !!(await until(() => all('iframe').find(e =>
+      e.src === ${JSON.stringify(url)} && visible(e) && getComputedStyle(e).opacity === '1')));
+  `);
+  if (!connected) throw new Error('The chat panel did not connect');
+  const context = await frameContext(page, url);
+  const drawn = await page.evaluate(`
+    const root = document.documentElement;
+    const ready = await until(() => document.readyState === 'complete' && innerWidth && innerHeight &&
+      !root.hasAttribute('data-kodelet-standalone') && root.style.colorScheme === '${scheme}' &&
+      (document.body?.innerText.trim() || all('input,textarea,select,canvas,svg,img').some(visible)));
+    if (!ready) return false;
+    await document.fonts.ready;
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return true;
+  `, context);
+  if (!drawn) throw new Error('The chat panel did not render in ' + scheme);
 }
 
 // Capture the actual Web UI in a separate browser context. This is a normal
@@ -58,13 +85,11 @@ async function captureChat({ daemon, browser, panel, screenshots }) {
       const ready = await page.evaluate(`
         const tab = await until(() => document.querySelector('[data-testid="workspace-tools-panel:${panel.id}-tab"]'));
         if (tab?.getAttribute('aria-pressed') === 'false') tab.click();
-        const frame = await until(() => all('iframe').find(e => e.src === ${JSON.stringify(daemon.url + panel.document)} && visible(e)));
-        if (!frame) return false;
         await document.fonts.ready;
-        await sleep(600);
-        return visible(frame) && document.documentElement.dataset.theme === '${theme}';
+        return !!tab && document.documentElement.dataset.theme === '${theme}';
       `);
       if (!ready) throw new Error('Could not display the panel beside chat in ' + name);
+      await waitForChatPanel(page, daemon.url + panel.document, name);
       await page.screenshot(join(screenshots, name + '-chat.png'));
     }
   } finally {

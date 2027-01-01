@@ -4,9 +4,11 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
+import { openBrowser } from '../lib/browser.mjs';
 import { startDaemon } from '../lib/daemon.mjs';
 import { scriptedProfile, startModel } from '../lib/model.mjs';
 import { gradeSaved, measure, saveTrial } from '../lib/results.mjs';
+import { waitForChatPanel } from './browser.mjs';
 import { grade } from './grade.mjs';
 import * as suite from './suite.mjs';
 
@@ -170,6 +172,36 @@ function temp(t) {
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
+
+test('chat capture waits for a visible connected frame and its first render', async (t) => {
+  const browser = await openBrowser();
+  t.after(() => browser.close());
+  const page = await browser.openPage();
+  const url = 'data:text/html,' + encodeURIComponent(`
+    <body><script>
+      document.documentElement.style.colorScheme = 'light';
+      addEventListener('message', () => {
+        setTimeout(() => {
+          document.body.textContent = 'Ready';
+          parent.postMessage('drawn', '*');
+        }, 300);
+      });
+    </script>
+  `);
+  await page.evaluate(`
+    const frame = document.createElement('iframe');
+    frame.style.opacity = '0';
+    frame.src = ${JSON.stringify(url)};
+    frame.onload = () => setTimeout(() => {
+      frame.style.opacity = '1';
+      frame.contentWindow.postMessage('show', '*');
+    }, 750);
+    addEventListener('message', e => { if (e.data === 'drawn') window.drawn = true; });
+    document.body.append(frame);
+  `);
+  await waitForChatPanel(page, url, 'light');
+  assert.equal(await page.evaluate('return window.drawn'), true);
+});
 
 for (const task of suite.tasks) {
   test(task.id + ' accepts working behavior', async (t) => {
