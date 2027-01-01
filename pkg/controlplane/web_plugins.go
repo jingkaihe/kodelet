@@ -28,6 +28,7 @@ func (s *Server) setupWebPluginRoutes(api *mux.Router) {
 	api.HandleFunc("/web-plugins", s.requireRole(RoleUser, s.listWebPlugins(false))).Methods("GET")
 	api.HandleFunc("/web-plugins/{name}/{digest}.js", s.requireRole(RoleUser, s.handleWebPluginBundle)).Methods("GET")
 	api.HandleFunc("/web-plugins/{name}/{digest}/rpc", s.requireRole(RoleUser, s.handleWebPluginRPC)).Methods("POST")
+	api.HandleFunc("/web-plugins/{name}/{digest}/runner-rpc", s.requireRole(RoleTerminal, s.handleWebPluginRunnerRPC)).Methods("POST")
 	api.HandleFunc("/web-plugins/{name}/{digest}/errors", s.requireRole(RoleUser, s.reportWebPluginError)).Methods("POST")
 	api.HandleFunc("/admin/web-plugins", s.requireRole(RoleAdmin, s.listWebPlugins(true))).Methods("GET")
 	api.HandleFunc("/admin/web-plugins", s.requireRole(RoleAdmin, s.handleWebPluginInstall)).Methods("POST")
@@ -128,9 +129,13 @@ func (s *Server) requireWebPluginJSON(w http.ResponseWriter, r *http.Request) bo
 	return true
 }
 
-func (s *Server) readWebPluginJSON(w http.ResponseWriter, r *http.Request, dst any, limit int64, invalid, oversized string) bool {
+func decodeWebPluginJSON(w http.ResponseWriter, r *http.Request, dst any, limit int64) error {
 	body := http.MaxBytesReader(w, r.Body, limit)
-	err := json.UnmarshalRead(body, dst, json.RejectUnknownMembers(true))
+	return json.UnmarshalRead(body, dst, json.RejectUnknownMembers(true))
+}
+
+func (s *Server) readWebPluginJSON(w http.ResponseWriter, r *http.Request, dst any, limit int64, invalid, oversized string) bool {
+	err := decodeWebPluginJSON(w, r, dst, limit)
 	if err == nil {
 		return true
 	}
