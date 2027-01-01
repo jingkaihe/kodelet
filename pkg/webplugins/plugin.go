@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/jingkaihe/kodelet/pkg/pageerrors"
+	"github.com/jingkaihe/kodelet/pkg/pluginrpc"
 	"github.com/pkg/errors"
 )
 
@@ -27,8 +28,6 @@ const (
 
 var (
 	pluginName        = regexp.MustCompile(`^[a-z][a-z0-9-]{0,63}$`)
-	methodName        = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.-]{0,127}$`)
-	extensionID       = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*@[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$`)
 	repoName          = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9.-]*/)?[A-Za-z0-9][A-Za-z0-9_-]*/[A-Za-z0-9._-]+$`)
 	commitID          = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
 	ErrBundleTooLarge = errors.New("index.js exceeds 4 MiB")
@@ -91,13 +90,8 @@ type RunnerRPC struct {
 	Methods   []string `json:"methods"`
 }
 
-// ValidMethod is shared by plugin services and runner RPC.
-func ValidMethod(name string) bool {
-	return methodName.MatchString(name) && !strings.HasPrefix(name, "rpc.")
-}
-
 func (b RunnerRPC) validate() error {
-	if !extensionID.MatchString(b.Extension) {
+	if !pluginrpc.ValidExtension(b.Extension) {
 		return InvalidError("runnerRpc.extension must name a global plugin extension (owner@repo/name)")
 	}
 	if b.Version <= 0 || len(b.Methods) == 0 {
@@ -105,7 +99,7 @@ func (b RunnerRPC) validate() error {
 	}
 	seen := make(map[string]bool)
 	for _, method := range b.Methods {
-		if !ValidMethod(method) || seen[method] {
+		if !pluginrpc.ValidMethod(method) || seen[method] {
 			return InvalidError("runnerRpc methods must be valid, unique method names")
 		}
 		seen[method] = true

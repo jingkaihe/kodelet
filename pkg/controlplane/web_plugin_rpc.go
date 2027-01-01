@@ -7,11 +7,12 @@ import (
 	"time"
 
 	"github.com/gorilla/mux"
+	"github.com/jingkaihe/kodelet/pkg/pluginrpc"
 	"github.com/jingkaihe/kodelet/pkg/webplugins"
 	"github.com/pkg/errors"
 )
 
-const maxWebPluginCallBytes = 1 << 20
+const maxWebPluginCallBytes = pluginrpc.MaxBytes
 
 type webPluginCall struct {
 	Method    string          `json:"method"`
@@ -39,7 +40,7 @@ func (s *Server) handleWebPluginRPC(w http.ResponseWriter, r *http.Request) {
 	if !s.readWebPluginJSON(w, r, &request, maxWebPluginCallBytes, "invalid plugin call", "plugin call exceeds 1 MiB") {
 		return
 	}
-	if !webplugins.ValidMethod(request.Method) {
+	if !pluginrpc.ValidMethod(request.Method) {
 		s.writeErrorResponse(w, http.StatusBadRequest, "invalid plugin method", nil)
 		return
 	}

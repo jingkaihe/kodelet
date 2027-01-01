@@ -302,24 +302,31 @@ func (s *Store) DeleteData(name string) error {
 func (s *Store) Bundle(name, wantDigest string) ([]byte, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	r, err := openRegistry(false)
+	r, p, err := openActive(name, wantDigest)
 	if err != nil {
 		return nil, err
 	}
 	defer r.dir.Close()
-	p, ok := r.active(name, wantDigest)
-	if !ok {
-		return nil, ErrNotFound
-	}
 	return r.verifiedBundle(p)
 }
 
-func (r *registry) active(name, wantDigest string) (Installation, bool) {
-	i, found := r.lookup(name)
-	if !found || !r.Plugins[i].Enabled || r.Plugins[i].Digest != wantDigest {
-		return Installation{}, false
+// As with openInstalled, the caller holds the lock and closes the directory.
+// Check the active version before granting access to any of its transports.
+func openActive(name, wantDigest string) (*registry, Installation, error) {
+	r, i, err := openInstalled(name)
+	var invalid InvalidError
+	if errors.Is(err, os.ErrNotExist) || errors.As(err, &invalid) {
+		return nil, Installation{}, ErrNotFound
 	}
-	return r.Plugins[i], true
+	if err != nil {
+		return nil, Installation{}, err
+	}
+	p := r.Plugins[i]
+	if !p.Enabled || p.Digest != wantDigest {
+		r.dir.Close()
+		return nil, Installation{}, ErrNotFound
+	}
+	return r, p, nil
 }
 
 // All entry points verify the entire approved version, using only validated
@@ -355,16 +362,12 @@ func (r *registry) verifiedBundle(p Installation) ([]byte, error) {
 func (s *Store) BeginRunnerCall(name, digest, method string, cancel context.CancelFunc) (Manifest, func(), error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	r, err := openRegistry(false)
-	if errors.Is(err, os.ErrNotExist) {
-		return Manifest{}, nil, ErrNotFound
-	}
+	r, p, err := openActive(name, digest)
 	if err != nil {
 		return Manifest{}, nil, err
 	}
 	defer r.dir.Close()
-	p, ok := r.active(name, digest)
-	if !ok || p.RunnerRPC == nil || !slices.Contains(p.RunnerRPC.Methods, method) {
+	if p.RunnerRPC == nil || !slices.Contains(p.RunnerRPC.Methods, method) {
 		return Manifest{}, nil, ErrNotFound
 	}
 	if _, err := r.verifiedBundle(p); err != nil {
@@ -387,16 +390,12 @@ func (s *Store) BeginRunnerCall(name, digest, method string, cancel context.Canc
 func (s *Store) ResolveService(name, wantDigest string) (ServiceConfig, string, string, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	r, err := openRegistry(false)
-	if errors.Is(err, os.ErrNotExist) {
-		return ServiceConfig{}, "", "", ErrNotFound
-	}
+	r, p, err := openActive(name, wantDigest)
 	if err != nil {
 		return ServiceConfig{}, "", "", err
 	}
 	defer r.dir.Close()
-	p, ok := r.active(name, wantDigest)
-	if !ok || p.Service == nil {
+	if p.Service == nil {
 		return ServiceConfig{}, "", "", ErrNotFound
 	}
 	if _, err := r.verifiedBundle(p); err != nil {

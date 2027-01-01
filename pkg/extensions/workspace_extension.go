@@ -4,10 +4,10 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"regexp"
 	"strings"
 
 	"github.com/jingkaihe/kodelet/pkg/osutil"
+	"github.com/jingkaihe/kodelet/pkg/pluginrpc"
 )
 
 // WorkspaceRPCError is a safe failure code, never extension diagnostics or data.
@@ -23,8 +23,6 @@ const (
 	RPCTooLarge     WorkspaceRPCError = "too_large"
 	RPCFailed       WorkspaceRPCError = "failed"
 )
-
-var workspaceExtensionID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*@[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
 // WorkspaceExtension is an authorized installation snapshot. Only the runner's
 // own configuration is retained, never a config map merged with a repository.
@@ -43,7 +41,7 @@ type workspacePolicy struct {
 // ResolveWorkspaceExtension deliberately does not use normal discovery
 // precedence: an RPC binding names exactly one global plugin installation.
 func ResolveWorkspaceExtension(id, cwd string, trusted, effective Config) (*WorkspaceExtension, error) {
-	if !workspaceExtensionID.MatchString(id) || !trusted.Enabled || !effective.Enabled {
+	if !pluginrpc.ValidExtension(id) || !trusted.Enabled || !effective.Enabled {
 		return nil, RPCForbidden
 	}
 	home, err := os.UserHomeDir()

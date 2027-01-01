@@ -11,9 +11,9 @@ import (
 
 	"github.com/gorilla/mux"
 	"github.com/jingkaihe/kodelet/pkg/logger"
+	"github.com/jingkaihe/kodelet/pkg/pluginrpc"
 	"github.com/jingkaihe/kodelet/pkg/runner/protocol"
 	runnerregistry "github.com/jingkaihe/kodelet/pkg/runner/registry"
-	"github.com/jingkaihe/kodelet/pkg/webplugins"
 	"github.com/pkg/errors"
 )
 
@@ -85,7 +85,7 @@ func (s *Server) handleWebPluginRunnerRPC(w http.ResponseWriter, r *http.Request
 		return
 	}
 	query := call.Target.query()
-	if query == nil || len(call.Input) == 0 || !webplugins.ValidMethod(call.Method) {
+	if query == nil || len(call.Input) == 0 || !pluginrpc.ValidMethod(call.Method) {
 		s.writeRunnerRPCError(w, "invalid_input")
 		return
 	}

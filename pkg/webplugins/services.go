@@ -9,10 +9,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jingkaihe/kodelet/pkg/pluginrpc"
 	"github.com/pkg/errors"
 )
 
-const maxServiceMessage = 1 << 20
+const maxServiceMessage = pluginrpc.MaxBytes
 
 // Call contains the browser's arguments and the daemon's verified identity.
 type Call struct {

@@ -6,20 +6,17 @@ import (
 	"context"
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
-	"regexp"
-	"strings"
 	"time"
 
+	"github.com/jingkaihe/kodelet/pkg/pluginrpc"
 	"github.com/pkg/errors"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
 const (
-	workspaceRPCMaxBytes = 1 << 20
+	workspaceRPCMaxBytes = pluginrpc.MaxBytes
 	workspaceCancelGrace = 150 * time.Millisecond
 )
-
-var workspaceRPCName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.-]{0,127}$`)
 
 // WorkspaceRPCContext is the complete authority passed to an RPC handler.
 // It does not inherit an agent's session, capabilities or tool context.
@@ -120,7 +117,7 @@ func (r *WorkspaceRPC) initialize(ctx context.Context, dir string, config map[st
 			return err
 		}
 		_, duplicate := r.methods[m.Name]
-		if duplicate || !workspaceRPCName.MatchString(m.Name) || strings.HasPrefix(m.Name, "rpc.") || m.Version <= 0 {
+		if duplicate || !pluginrpc.ValidMethod(m.Name) || m.Version <= 0 {
 			return RPCIncompatible
 		}
 		input, err := workspaceSchema(m.InputSchema)

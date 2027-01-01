@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/jingkaihe/kodelet/pkg/pluginrpc"
 	"github.com/jingkaihe/kodelet/pkg/telemetry"
 	tooltypes "github.com/jingkaihe/kodelet/pkg/types/tools"
 	"github.com/pkg/errors"
@@ -23,7 +24,7 @@ import (
 const (
 	// WorkspaceRPCMaxBytes bounds each encoded workspace RPC message, including
 	// its JSON-RPC envelope, request ID and trace context.
-	WorkspaceRPCMaxBytes = 1 << 20
+	WorkspaceRPCMaxBytes = pluginrpc.MaxBytes
 
 	defaultControlQueueSize = 128
 	defaultUpdateQueueSize  = 64
