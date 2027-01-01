@@ -1,4 +1,4 @@
-import { Suspense, useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { createRef, Suspense, useCallback, useLayoutEffect, useMemo, useState } from 'react';
 import type { WorkspacePanelProps } from './api';
 import { PluginBoundary } from './WebPlugins';
 import type { RegisteredPanel } from './workspace';
@@ -11,16 +11,20 @@ export function PluginPanelDock({
   insertText,
 }: WorkspacePanelProps & { panel: RegisteredPanel }) {
   const [opened, setOpened] = useState(false);
-  const insert = useRef<WorkspacePanelProps['insertText'] | null>(null);
+  // Each opening owns a fresh ref. Never reconnect a callback from an earlier opening.
+  const insert = useMemo(
+    () => (visible ? createRef<WorkspacePanelProps['insertText']>() : null),
+    [visible]
+  );
   useLayoutEffect(() => {
-    if (!visible) return;
+    if (!insert) return;
     if (panel.keepMounted) setOpened(true);
     insert.current = insertText;
     return () => {
       insert.current = null;
     };
-  }, [visible, insertText, panel.keepMounted]);
-  const insertIfCurrent = useCallback((text: string) => insert.current?.(text) ?? false, []);
+  }, [insert, insertText, panel.keepMounted]);
+  const insertIfCurrent = useCallback((text: string) => insert?.current?.(text) ?? false, [insert]);
   if (!visible && (!panel.keepMounted || !opened)) return null;
   const Component = panel.component;
   return (
