@@ -1,0 +1,10 @@
+{
+  "name": "files",
+  "apiVersion": 1,
+  "build": { "index": "index.tsx" },
+  "runnerRpc": {
+    "extension": "kodelet@files/files",
+    "version": 1,
+    "methods": ["files.list", "files.read"]
+  }
+}
