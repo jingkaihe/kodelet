@@ -74,6 +74,15 @@ func (s *Service) workspaceExtensionCall(ctx context.Context, raw json.RawMessag
 	if slot.ctx.Err() != nil {
 		return protocol.WorkspaceExtensionCallResult{Error: "stale_target"}
 	}
+	// A queued caller's original path (including any symlinks) must still
+	// select this slot, even when reusing an already initialized companion.
+	currentCWD, err := s.instanceProvider.ResolveWorkingDirectory(ctx, params.CWD)
+	if ctx.Err() != nil {
+		return workspaceRPCFailure(ctx.Err())
+	}
+	if err != nil || currentCWD != key.cwd {
+		return protocol.WorkspaceExtensionCallResult{Error: "stale_target"}
+	}
 	if err := s.prepareWorkspaceRPC(ctx, pool, slot, params.Roles); err != nil {
 		slot.close()
 		return workspaceRPCFailure(err)

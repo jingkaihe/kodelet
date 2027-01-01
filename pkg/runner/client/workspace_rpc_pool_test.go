@@ -45,21 +45,47 @@ func waitWorkspaceRPC(t *testing.T, done <-chan protocol.WorkspaceExtensionCallR
 	}
 }
 
+func (f *runnerRPCFixture) users() int {
+	pool := f.service.workspaceRPC
+	pool.mu.Lock()
+	defer pool.mu.Unlock()
+	for key, slot := range pool.entries {
+		if key.conversation == f.params.ConversationID {
+			return slot.users
+		}
+	}
+	return 0
+}
+
+func TestWorkspaceRPCRechecksQueuedDirectory(t *testing.T) {
+	for _, mode := range []string{"removed", "redirected"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newRunnerRPCFixture(t, false)
+			owner := f.async(t.Context(), t, "hold")
+			f.waitMarker(t, "holding")
+			cwd := f.params.CWD
+			f.params.CWD = filepath.Join(t.TempDir(), "alias")
+			require.NoError(t, os.Symlink(cwd, f.params.CWD))
+			waiter := f.async(t.Context(), t, "list")
+			require.Eventually(t, func() bool { return f.users() == 2 }, time.Second, time.Millisecond)
+
+			require.NoError(t, os.Remove(f.params.CWD))
+			if mode == "redirected" {
+				require.NoError(t, os.Symlink(t.TempDir(), f.params.CWD))
+			}
+			require.NoError(t, os.WriteFile(filepath.Join(cwd, "release"), nil, 0o600))
+			unpackRunnerRPC(t, waitWorkspaceRPC(t, owner))
+			reply := waitWorkspaceRPC(t, waiter)
+			assert.Equal(t, "stale_target", reply.Error)
+			assert.Empty(t, reply.Result)
+		})
+	}
+}
+
 func TestWorkspaceRPCSerializesAndRechecksAfterWaiting(t *testing.T) {
 	f := newRunnerRPCFixture(t, false)
 	owner := f.async(t.Context(), t, "hold")
 	f.waitMarker(t, "holding")
-	pool := f.service.workspaceRPC
-	users := func() int {
-		pool.mu.Lock()
-		defer pool.mu.Unlock()
-		for key, slot := range pool.entries {
-			if key.conversation == "c1" {
-				return slot.users
-			}
-		}
-		return 0
-	}
 
 	// An unrelated target starts while the original is blocked.
 	other := f.params
@@ -69,7 +95,7 @@ func TestWorkspaceRPCSerializesAndRechecksAfterWaiting(t *testing.T) {
 	short, stop := context.WithTimeout(t.Context(), 40*time.Millisecond)
 	defer stop()
 	assert.Equal(t, "timeout", waitWorkspaceRPC(t, f.async(short, t, "never")).Error)
-	assert.Equal(t, 1, users())
+	assert.Equal(t, 1, f.users())
 
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -78,11 +104,11 @@ func TestWorkspaceRPCSerializesAndRechecksAfterWaiting(t *testing.T) {
 	for range workspaceRPCQueue - 1 {
 		queued = append(queued, f.async(t.Context(), t, "never"))
 	}
-	require.Eventually(t, func() bool { return users() == 1+workspaceRPCQueue }, time.Second, time.Millisecond)
+	require.Eventually(t, func() bool { return f.users() == 1+workspaceRPCQueue }, time.Second, time.Millisecond)
 	assert.Equal(t, "busy", f.call(t, f.params).Error)
 	cancel()
 	assert.Equal(t, "cancelled", waitWorkspaceRPC(t, waiter).Error)
-	assert.Equal(t, workspaceRPCQueue, users(), "cancelled waiter leaves the queue immediately")
+	assert.Equal(t, workspaceRPCQueue, f.users(), "cancelled waiter leaves the queue immediately")
 	require.NoError(t, os.WriteFile(f.configPath, []byte("extensions:\n  enabled: false\n"), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(f.params.CWD, "release"), nil, 0o600))
 	first := unpackRunnerRPC(t, waitWorkspaceRPC(t, owner))
@@ -90,7 +116,7 @@ func TestWorkspaceRPCSerializesAndRechecksAfterWaiting(t *testing.T) {
 	for _, done := range queued {
 		assert.Equal(t, "forbidden", waitWorkspaceRPC(t, done).Error)
 	}
-	assert.Zero(t, users())
+	assert.Zero(t, f.users())
 }
 
 func TestWorkspaceRPCSharesConcurrentStartup(t *testing.T) {
