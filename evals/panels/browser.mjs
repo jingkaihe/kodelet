@@ -42,14 +42,23 @@ async function frameContext(page, url) {
   return context;
 }
 
-// The host reserves the frame's space at opacity 0 until it connects. A box
-// with nonzero dimensions isn't enough, and the first watch can arrive later.
-export async function waitForChatPanel(page, url, scheme) {
+// The real host fades both kinds of frame in after the bridge connects.
+// A visible box and even a fully rendered document can still be transparent.
+async function waitForOpaqueFrame(page, url) {
   const connected = await page.evaluate(`
-    return !!(await until(() => all('iframe').find(e =>
-      e.src === ${JSON.stringify(url)} && visible(e) && getComputedStyle(e).opacity === '1')));
+    const frame = await until(() => all('iframe').find(e =>
+      e.src === ${JSON.stringify(url)} && visible(e) && getComputedStyle(e).opacity === '1'));
+    if (!frame) return false;
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return frame.isConnected && getComputedStyle(frame).opacity === '1';
   `);
-  if (!connected) throw new Error('The chat panel did not connect');
+  if (!connected) throw new Error('The panel did not become visible');
+}
+
+// Unlike a standalone shot, no interaction with the panel precedes a chat
+// capture. Wait for its first content as well as the surrounding page.
+export async function waitForChatPanel(page, url, scheme) {
+  await waitForOpaqueFrame(page, url);
   const context = await frameContext(page, url);
   const drawn = await page.evaluate(`
     const root = document.documentElement;
@@ -146,6 +155,7 @@ export async function openPanel({ daemon, browser, panel, errors, screenshots, d
         await evaluate('return document.documentElement.scrollWidth <= innerWidth + 1')
       );
       if (!screenshots) return;
+      await waitForOpaqueFrame(page, daemon.url + panel.document);
       await page.screenshot(join(screenshots, name + '.png'));
       const report = join(screenshots, name + '-style.json');
       try {

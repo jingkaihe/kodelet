@@ -191,6 +191,8 @@ test('chat capture waits for a visible connected frame and its first render', as
   await page.evaluate(`
     const frame = document.createElement('iframe');
     frame.style.opacity = '0';
+    // Render the label before the transition has finished.
+    frame.style.transition = 'opacity 600ms linear';
     frame.src = ${JSON.stringify(url)};
     frame.onload = () => setTimeout(() => {
       frame.style.opacity = '1';
@@ -201,6 +203,10 @@ test('chat capture waits for a visible connected frame and its first render', as
   `);
   await waitForChatPanel(page, url, 'light');
   assert.equal(await page.evaluate('return window.drawn'), true);
+  assert.equal(
+    await page.evaluate("return getComputedStyle(document.querySelector('iframe')).opacity"),
+    '1'
+  );
 });
 
 for (const task of suite.tasks) {
