@@ -1020,7 +1020,7 @@ Configure `kodelet serve` with flags or the trusted user-level `serve` namespace
 
 **Repository-level Configuration**
 
-Runners read `kodelet-config.yaml` from the conversation's working directory. It can configure workspace resources and narrow permissions, but cannot relax host restrictions, change daemon models, credentials, or endpoints, or define profiles. Changes apply to later runs, not active ones.
+Runners read `kodelet-config.yaml` from the selected working directory. It must be a regular file of at most 1 MiB. It can configure workspace resources and narrow permissions, but cannot relax host restrictions, change daemon models, credentials, or endpoints, or define profiles. Changes apply to later runs, not active ones. Workspace RPC checks the current extension policy on each call.
 
 ```yaml
 # Repository config (kodelet-config.yaml)
