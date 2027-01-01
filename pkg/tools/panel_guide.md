@@ -16,15 +16,29 @@ Data, through the global kodelet:
 
 If templates lists one that fits what the user asked for, publish it with panel_apply instead of writing a panel.
 
+Fit the Web UI (also for templates):
+
+    <main class="kodelet-panel">
+      <form class="panel-toolbar">
+        <input aria-label="Task" placeholder="New task" required>
+        <button class="panel-primary">Add</button>
+      </form>
+      <div class="panel-note">1 remaining</div>
+      <label class="panel-row"><input type="checkbox">Review changes</label>
+    </main>
+
+- Opt in with kodelet-panel for a centered reading width, 16px insets, compact headings, controls and keyboard focus. Inside it, panel-toolbar wraps controls, panel-primary marks the main button, panel-row aligns content with a fine divider, and panel-note is muted metadata. These defaults are easy to override.
+- The host already shows the title. Lead with the task: the next action, a useful count or a selected item's name. Align related values, use space and dividers rather than boxes within boxes, and reserve emphasis for what matters. Keep a clear hierarchy when narrow. Use sentence case.
+- In custom CSS inherit the font and use var(--kodelet-background), --kodelet-surface, --kodelet-text, --kodelet-muted, --kodelet-accent, --kodelet-line and --kodelet-font. They follow the user's theme. No host stylesheets are available.
+
 Writing it:
 
 - Redraw everything from the callback, and keep no other copy of the items.
 - Put item text on the page with textContent, never innerHTML: anyone in the project can write it.
 - Handle an empty collection, missing fields, long text, and a width from 320 to 2000 pixels.
-- Use the theme, which follows the user's: var(--kodelet-background), --kodelet-surface, --kodelet-text, --kodelet-muted, --kodelet-accent, --kodelet-line and --kodelet-font. The page already uses the background, text and font.
-- Label buttons and inputs, and keep them usable with a keyboard. Use sentence case.
+- Label buttons and inputs, and keep them usable with a keyboard.
 - Put everything in the one file. To load a library, list its host in sites, pin its exact version, and add an integrity hash and crossorigin="anonymous". The user must approve each site, so prefer plain HTML, CSS and JavaScript for simple panels.
 - These do not work: eval, alert, confirm, prompt, new windows, full screen, localStorage, cookies, and loading other files from Kodelet. A form's submit event works after preventDefault.
 - A panel cannot keep a secret. Fetch private data yourself and save it as items.
 
-Steps: write the file, try it with panel_check, look at the screenshot in both narrow and wide layouts, fix what is wrong, then publish it with panel_apply. In code mode, check and publish in separate scripts, because you see the screenshot only when a script ends.
+Steps: write the file, try it with panel_check (width: 360, dark: true, beside_chat: true for a sample chat alongside it, then wide in light mode). Look at the screenshots, fix what is wrong, then publish it with panel_apply. In code mode, check and publish in separate scripts, because you see the screenshot only when a script ends.

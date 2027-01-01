@@ -820,6 +820,8 @@ A panel is a web page that shows and changes the project's data, such as a board
 
 Panels appear as icons beside every chat in the project, and each can open on a page of its own. A panel's settings rename, reorder or delete it, or bring back an earlier version.
 
+For HTML files and extension templates, the guide returned by `panel_get` shows how to opt into Kodelet's layout and controls with `<main class="kodelet-panel">`. To compare the result with a sample chat, ask the agent to use `panel_check` with `beside_chat: true`. The preview doesn't read your conversations.
+
 A template can list items under the project in the sidebar. Click an item to open the panel, even when the runner is offline.
 
 [Runner extensions](extension-design.md#tool-cards-and-composer-buttons) can show a saved card above **Tool output** or add a composer button. A button runs a command on the connected runner without sending your draft or attachments.

@@ -20,6 +20,7 @@ import (
 const (
 	defaultCheckWidth = 720
 	checkHeight       = 900
+	sampleChatWidth   = 440
 )
 
 //go:embed check.html
@@ -41,6 +42,8 @@ type CheckOptions struct {
 	Script string
 	Width  int
 	Dark   bool
+	// BesideChat adds a static sample to the screenshot, outside the panel.
+	BesideChat bool
 	// Scope names who the check is for. It starts a browser of its own, not the
 	// one that the conversation shares with its user or with another check.
 	Scope browser.Scope
@@ -61,12 +64,12 @@ type CheckReport struct {
 // themes approximate the Web UI's default light and dark themes.
 var themes = map[bool]map[string]string{
 	false: {
-		"scheme": "light", "background": "#faf8ef", "surface": "#f8f5e9", "text": "#3c3836", "muted": "#7c6f64",
-		"accent": "#076678", "line": "rgb(60 56 54 / 0.14)", "font": "ui-monospace, Menlo, monospace",
+		"scheme": "light", "background": "#faf8ef", "surface": "#f8f5e9", "text": "#3c3836", "muted": "#665c54",
+		"accent": "#076678", "line": "rgb(60 56 54 / 0.14)", "font": "'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace",
 	},
 	true: {
-		"scheme": "dark", "background": "#282828", "surface": "#252525", "text": "#ebdbb2", "muted": "#a89984",
-		"accent": "#83a598", "line": "rgb(235 219 178 / 0.14)", "font": "ui-monospace, Menlo, monospace",
+		"scheme": "dark", "background": "#282828", "surface": "#252525", "text": "#ebdbb2", "muted": "#bdae93",
+		"accent": "#8ec07c", "line": "rgb(235 219 178 / 0.14)", "font": "'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace",
 	},
 }
 
@@ -85,8 +88,13 @@ func Check(ctx context.Context, chrome Browser, options CheckOptions) (CheckRepo
 		html = append(bytes.Clone(html), checkScript(options.Script)...)
 	}
 	document := NewDocument(html, options.Sites)
+	previewWidth := options.Width
+	if options.BesideChat {
+		previewWidth += sampleChatWidth
+	}
 	settings, err := json.Marshal(map[string]any{
-		"document": "document", "sandbox": sandbox, "width": options.Width, "height": checkHeight, "theme": themes[options.Dark],
+		"document": "document", "sandbox": sandbox, "width": options.Width,
+		"height": checkHeight, "theme": themes[options.Dark], "besideChat": options.BesideChat,
 	})
 	if err != nil {
 		return report, nil, errors.Wrap(err, "failed to prepare the check")
@@ -137,7 +145,7 @@ func Check(ctx context.Context, chrome Browser, options CheckOptions) (CheckRepo
 	// unless the scale stays the one that the runner's browser starts with.
 	tab := browser.NewPage(conn)
 	if err := tab.Call("Emulation.setDeviceMetricsOverride", map[string]any{
-		"width": options.Width, "height": checkHeight, "deviceScaleFactor": 0, "mobile": false,
+		"width": previewWidth, "height": checkHeight, "deviceScaleFactor": 0, "mobile": false,
 	}, nil); err != nil {
 		return report, nil, err
 	}
@@ -169,7 +177,7 @@ func Check(ctx context.Context, chrome Browser, options CheckOptions) (CheckRepo
 	var screenshot struct{ Data []byte }
 	if err := tab.Call("Page.captureScreenshot", map[string]any{
 		"format": "png",
-		"clip":   map[string]any{"x": 0, "y": 0, "width": options.Width, "height": checkHeight, "scale": 1 / browser.DeviceScaleFactor},
+		"clip":   map[string]any{"x": 0, "y": 0, "width": previewWidth, "height": checkHeight, "scale": 1 / browser.DeviceScaleFactor},
 	}, &screenshot); err != nil {
 		return report, nil, err
 	}

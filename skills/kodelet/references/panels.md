@@ -2,6 +2,12 @@
 
 For a page over shared project data, call `panel_get({})` first. It gives you the current HTML guide, existing panels and available templates. For a view beside Terminal and Browser that follows the selected runner, build a [workspace panel](web-plugins.md#workspace-panels-and-runner-rpc) instead.
 
+## Fit the Web UI
+
+For either kind, start with the `kodelet-panel` example in the `panel_get` guide. Let the host supply the title, font and colors. Put the useful action or summary first, keep rows compact and make long values wrap. Prefer one clear primary action to a row of equally prominent buttons.
+
+Compare the page to a sample chat with `panel_check({path, width: 360, dark: true, beside_chat: true})`, then try a wide light page. Check the type scale, spacing, contrast, focus and empty state, not just whether the page fits. The sample never reads a real chat.
+
 ## Publish in one project
 
 1. Inspect the collections with `project_data_describe`. Reuse what exists. If a template fits, use `panel_apply` with its template ID.

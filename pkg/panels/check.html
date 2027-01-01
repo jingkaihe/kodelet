@@ -9,12 +9,73 @@
     display: block;
     border: 0;
   }
+  /* A scale and palette reference only. Never load a user's chat here. */
+  body.preview {
+    display: flex;
+    background: var(--background);
+    color: var(--text);
+    font: 13px/1.5 var(--font);
+  }
+  aside {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    border-right: 1px solid var(--line);
+  }
+  header {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding-inline: 16px;
+    height: 40px;
+    box-sizing: border-box;
+    border-bottom: 1px solid var(--line);
+  }
+  small {
+    color: var(--muted);
+    font-size: 12px;
+  }
+  blockquote, footer {
+    padding: 12px;
+    margin: 20px 16px;
+    border: 1px solid var(--line);
+    background: var(--surface);
+    border-radius: 4px;
+  }
+  p {
+    margin: 0 16px;
+    font: 18px/1.5 Georgia, serif;
+  }
+  footer {
+    margin-top: auto;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    color: var(--muted);
+  }
+  footer span {
+    padding: 6px 10px;
+    color: var(--background);
+    background: var(--text);
+    font-size: 12px;
+    border-radius: 2px;
+  }
 </style>
-<body></body>
+<body>
+  <template id="sample">
+    <aside>
+      <header>Project review <small>Sample chat</small></header>
+      <blockquote>What's left to review?</blockquote>
+      <p>Two items are still open. I've put the details in the panel so you can review them together.</p>
+      <footer>Send a message… <span>Send</span></footer>
+    </aside>
+    <section><header>Panel <small>Project</small></header></section>
+  </template>
+</body>
 <script>
   // Stands in for Kodelet's page while a panel is tried. Changes are kept here
   // and reported, never saved.
-  const { document: address, sandbox, width, height, theme } = JSON.parse(CHECK_OPTIONS);
+  const { document: address, sandbox, width, height, theme, besideChat } = JSON.parse(CHECK_OPTIONS);
   const report = { errors: [], blocked: [], changes: [], result: undefined };
   const collections = new Map();
   const add = (list, value) => {
@@ -128,7 +189,16 @@
   const loaded = new Promise((resolve) => {
     frame.addEventListener("load", resolve, { once: true });
   });
-  document.body.append(frame);
+  if (besideChat) {
+    for (const [key, value] of Object.entries(theme)) document.body.style.setProperty("--" + key, value);
+    document.body.className = "preview";
+    document.body.append(document.getElementById("sample").content);
+    const panel = document.querySelector("section");
+    frame.style.height = (height - panel.querySelector("header").offsetHeight) + "px";
+    panel.append(frame);
+  } else {
+    document.body.append(frame);
+  }
 
   window.runCheck = async (hasScript) => {
     await Promise.race([loaded, pause(10000).then(() => add(report.errors, "The panel did not finish loading within 10 seconds."))]);

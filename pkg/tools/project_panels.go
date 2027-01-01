@@ -52,11 +52,12 @@ type PanelApplyInput struct {
 
 // PanelCheckInput tries a file before it is published.
 type PanelCheckInput struct {
-	Path   string   `json:"path" jsonschema:"description=The HTML file to try\\, relative to the workspace or absolute."`
-	Sites  []string `json:"sites,omitempty" jsonschema:"description=The HTTPS hosts that the panel loads from."`
-	Script string   `json:"script,omitempty" jsonschema:"description=JavaScript to run in the panel once it has loaded\\, for example to click a button. It can await\\, and what it returns is reported."`
-	Width  int      `json:"width,omitempty" jsonschema:"description=The panel's width in pixels\\, 720 by default. Beside a chat it is often about 400."`
-	Dark   bool     `json:"dark,omitempty" jsonschema:"description=Use the dark theme."`
+	Path       string   `json:"path" jsonschema:"description=The HTML file to try\\, relative to the workspace or absolute."`
+	Sites      []string `json:"sites,omitempty" jsonschema:"description=The HTTPS hosts that the panel loads from."`
+	Script     string   `json:"script,omitempty" jsonschema:"description=JavaScript to run in the panel once it has loaded\\, for example to click a button. It can await\\, and what it returns is reported."`
+	Width      int      `json:"width,omitempty" jsonschema:"description=The panel's width in pixels\\, 720 by default. Beside a chat it is often about 400."`
+	Dark       bool     `json:"dark,omitempty" jsonschema:"description=Use the dark theme."`
+	BesideChat bool     `json:"beside_chat,omitempty" jsonschema:"description=Include a sample chat beside the panel for visual comparison. Width still sets the panel width."`
 }
 
 // PanelGetOutput lists a project's panels, or describes one.
@@ -291,6 +292,7 @@ func checkPanel(ctx context.Context, state tooltypes.State, chrome panels.Browse
 	defer cancel()
 	report, screenshot, err := panels.Check(ctx, chrome, panels.CheckOptions{
 		HTML: html, Sites: sites, Script: input.Script, Width: input.Width, Dark: input.Dark,
+		BesideChat: input.BesideChat,
 		Scope: browser.Scope{
 			ConversationID: ToolContextFromContext(ctx).ConversationID,
 			CWD:            state.WorkingDirectory(),

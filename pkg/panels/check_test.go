@@ -66,11 +66,49 @@ func check(t *testing.T, chrome *browser.Manager, options CheckOptions) CheckRep
 	if options.Width == 0 {
 		options.Width = defaultCheckWidth
 	}
+	if options.BesideChat {
+		options.Width += sampleChatWidth
+		assert.NotEqual(t, image.At(20, 39), image.At(20, 40), "sample chat header divider")
+	}
 	assert.Equal(t, options.Width, image.Bounds().Dx())
 	// The panel's background must reach the far corner.
 	corner := image.At(options.Width-1, checkHeight-1)
-	assert.Equal(t, color.NRGBAModel.Convert(color.NRGBA{R: 0xfa, G: 0xf8, B: 0xef, A: 0xff}), color.NRGBAModel.Convert(corner))
+	want := color.NRGBA{R: 0xfa, G: 0xf8, B: 0xef, A: 0xff}
+	if options.Dark {
+		want = color.NRGBA{R: 0x28, G: 0x28, B: 0x28, A: 0xff}
+	}
+	assert.Equal(t, want, color.NRGBAModel.Convert(corner))
 	return report
+}
+
+func TestCheckPanelStylesBesideChat(t *testing.T) {
+	chrome := realBrowser(t)
+	for _, dark := range []bool{false, true} {
+		report := check(t, chrome, CheckOptions{
+			Width: 320, Dark: dark, BesideChat: true,
+			HTML: []byte(`<!doctype html>
+<style>.panel-note { font-size: 14px }</style>
+<main class="kodelet-panel">
+  <form class="panel-toolbar"><input><button class="panel-primary">Add</button></form>
+  <label class="panel-row"><input type="checkbox"><span class="panel-note"></span></label>
+  <div class="panel-row" hidden>Hidden</div>
+</main>
+<div class="panel-row" id="plain">Unstyled</div>`),
+			Script: `
+				const style = selector => getComputedStyle(document.querySelector(selector));
+				document.querySelector("span").textContent = "x".repeat(100);
+				return [
+					innerWidth, innerHeight, document.documentElement.scrollWidth,
+					style("button").backgroundColor === style("html").color,
+					style("button").color === style("html").backgroundColor,
+					style("button").height, style("label").display, style("span").fontSize,
+					style("[hidden]").display, style("#plain").display
+				];
+			`,
+		})
+		assert.Empty(t, report.Errors)
+		assert.JSONEq(t, `[320,860,320,true,true,"30px","flex","14px","none","block"]`, string(report.Result))
+	}
 }
 
 func TestCheckRunsAPanelInTheSandbox(t *testing.T) {
