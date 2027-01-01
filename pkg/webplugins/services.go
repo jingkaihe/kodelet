@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
 	"maps"
+	"strconv"
 	"sync"
 	"time"
 
@@ -13,13 +14,21 @@ import (
 	"github.com/pkg/errors"
 )
 
-const maxServiceMessage = pluginrpc.MaxBytes
+const (
+	maxServiceMessage = pluginrpc.MaxBytes
+	maxRunnerCalls    = 32
+)
+
+// ServiceRunner is bound to one authenticated service request. The second
+// return value is a public runner error code, empty on success.
+type ServiceRunner func(context.Context, string, json.RawMessage) (json.RawMessage, string)
 
 // Call contains the browser's arguments and the daemon's verified identity.
 type Call struct {
 	Method  string
 	Input   json.RawMessage
 	Context CallContext
+	Runner  ServiceRunner
 }
 
 // CallContext is supplied by the daemon, never decoded from browser input.
@@ -28,6 +37,7 @@ type CallContext struct {
 	Roles     []string `json:"roles"`
 	ProjectID string   `json:"projectId,omitempty"`
 	Plugin    string   `json:"plugin"`
+	Runner    bool     `json:"runner,omitzero"`
 }
 
 // RPCError is a service method error, not a transport or protocol failure.
@@ -127,8 +137,8 @@ func (s *Services) Close() {
 	}
 }
 
-// Call sends at most one request. Even a failed exchange may have committed
-// changes in the service, so only a subsequent call may start another child.
+// Call never retries a service method or any of its runner calls. Even a
+// failed exchange may have committed changes.
 func (s *Services) Call(ctx context.Context, store *Store, name, digest string, call Call) (json.RawMessage, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -172,7 +182,7 @@ func (s *Services) Call(ctx context.Context, store *Store, name, digest string, 
 		p.stop()
 		slot.child = nil
 	}
-	var reply []byte
+	var exchange func(context.Context, []byte) ([]byte, error)
 	switch config.Transport {
 	case "stdio":
 		if slot.child == nil {
@@ -181,18 +191,13 @@ func (s *Services) Call(ctx context.Context, store *Store, name, digest string, 
 				return nil, err
 			}
 		}
-		reply, err = slot.child.exchange(ctx, request)
+		exchange = slot.child.exchange
 	case "http":
-		reply, err = s.HTTP[name].call(ctx, request)
+		exchange = s.HTTP[name].call
 	default:
 		return nil, errors.New("unsupported web plugin service transport")
 	}
-	var result json.RawMessage
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		err = ctxErr
-	} else if err == nil {
-		result, err = serviceResult(id, reply)
-	}
+	result, err := exchangeService(ctx, exchange, id, request, call.Runner)
 	var methodErr *RPCError
 	if err != nil && slot.child != nil && !errors.As(err, &methodErr) {
 		slot.child.stop()
@@ -203,6 +208,7 @@ func (s *Services) Call(ctx context.Context, store *Store, name, digest string, 
 
 func serviceRequest(id string, call Call) ([]byte, error) {
 	const tooLarge = InvalidError("web plugin service request exceeds 1 MiB")
+	call.Context.Runner = call.Runner != nil
 	if len(call.Input) == 0 {
 		call.Input = json.RawMessage(`{}`)
 	}
@@ -224,17 +230,73 @@ func serviceRequest(id string, call Call) ([]byte, error) {
 	return request, nil
 }
 
-func serviceResult(id string, data []byte) (json.RawMessage, error) {
-	// A null result is valid. Preserve both raw members to distinguish it
-	// from an absent result and reject envelopes that contain both.
-	var reply struct {
-		Version string          `json:"jsonrpc"`
-		ID      string          `json:"id"`
-		Result  json.RawMessage `json:"result"`
-		Error   json.RawMessage `json:"error"`
+// A service either finishes the original call or asks for one runner result.
+// Keep the same gate, transport, deadline and caller throughout the dialogue.
+func exchangeService(ctx context.Context, exchange func(context.Context, []byte) ([]byte, error), id string, request []byte, runner ServiceRunner) (json.RawMessage, error) {
+	for n := 1; ; n++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		data, err := exchange(ctx, request)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if err != nil {
+			return nil, err
+		}
+		var reply serviceReply
+		if err := jsonv2.Unmarshal(data, &reply, jsonv2.RejectUnknownMembers(runner != nil)); err != nil || reply.Version != "2.0" {
+			return nil, errors.New("invalid web plugin service response")
+		}
+		if reply.ID == id {
+			return reply.result()
+		}
+		// The unpredictable parent ID also fences late stdio frames from
+		// earlier callers of this same long-lived process.
+		call := reply.Call
+		if runner == nil || n > maxRunnerCalls || reply.ID != id+":"+strconv.Itoa(n) ||
+			call == nil || call.Method != "rpc.runner.call" || reply.Result != nil || reply.Error != nil ||
+			!pluginrpc.ValidMethod(call.Params.Method) || call.Params.Input == nil {
+			return nil, errors.New("invalid web plugin service runner request")
+		}
+		result, code := runner(ctx, call.Params.Method, call.Params.Input)
+		request, err = runnerResponse(reply.ID, result, code)
+		if err != nil {
+			return nil, err
+		}
 	}
-	if err := jsonv2.Unmarshal(data, &reply); err != nil || reply.Version != "2.0" ||
-		reply.ID != id || (reply.Result == nil) == (reply.Error == nil) {
+}
+
+type serviceReply struct {
+	Version string          `json:"jsonrpc"`
+	ID      string          `json:"id"`
+	Result  json.RawMessage `json:"result"`
+	Error   json.RawMessage `json:"error"`
+	Call    *struct {
+		Method string `json:"method"`
+		Params struct {
+			Method string          `json:"method"`
+			Input  json.RawMessage `json:"input"`
+		} `json:"params"`
+	} `json:",embed"`
+}
+
+func runnerResponse(id string, result json.RawMessage, code string) ([]byte, error) {
+	if code == "" {
+		data, err := jsonv2.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, "result": result})
+		if err != nil || len(data) <= maxServiceMessage {
+			return data, err
+		}
+		code = "too_large"
+	}
+	return jsonv2.Marshal(map[string]any{
+		"jsonrpc": "2.0", "id": id, "error": RPCError{Code: -32000, Message: code},
+	})
+}
+
+func (reply serviceReply) result() (json.RawMessage, error) {
+	// An explicit null is a result, not an absent member.
+	if reply.Call != nil || (reply.Result == nil) == (reply.Error == nil) {
 		return nil, errors.New("invalid web plugin service response")
 	}
 	if reply.Result != nil {

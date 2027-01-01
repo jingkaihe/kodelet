@@ -70,6 +70,18 @@ func TestServiceHelper(t *testing.T) {
 		}
 		reply := map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result}
 		switch req.Method {
+		case "read":
+			require.JSONEq(t, `{"context":{"userId":"alice","roles":["terminal"],"plugin":"worker","runner":true},"input":{}}`, string(req.Params))
+			id := req.ID + ":1"
+			fmt.Fprintf(os.Stdout, `{"jsonrpc":"2.0","id":%q,"method":"rpc.runner.call","params":{"method":"files.read","input":null}}`+"\n", id)
+			require.True(t, scanner.Scan())
+			var response struct {
+				ID     string
+				Result json.RawMessage
+			}
+			require.NoError(t, json.Unmarshal(scanner.Bytes(), &response))
+			require.Equal(t, id, response.ID)
+			reply["result"] = response.Result
 		case "conflict":
 			delete(reply, "result")
 			reply["error"] = RPCError{Code: -32009, Message: "changed"}
@@ -186,6 +198,30 @@ func TestServicesStdio(t *testing.T) {
 	require.ErrorIs(t, err, ErrNotFound)
 	services.Close()
 	assert.ErrorIs(t, unix.Kill(restarted.PID, 0), unix.ESRCH)
+}
+
+func TestServiceRunnerStdio(t *testing.T) {
+	upload := helperUpload(t, "worker")
+	upload.Manifest.RunnerRPC = &RunnerRPC{Extension: "org@repo/files", Version: 1, Methods: []string{"files.read"}}
+	upload.Approve()
+	services, store, p := installTestService(t, upload)
+	first := callHelper(t, services, store, p, Call{Method: "ready"})
+	result, err := services.Call(t.Context(), store, p.Name, p.Digest, Call{
+		Method:  "read",
+		Context: CallContext{UserID: "alice", Roles: []string{"terminal"}},
+		Runner: func(ctx context.Context, method string, input json.RawMessage) (json.RawMessage, string) {
+			_, bounded := ctx.Deadline()
+			assert.True(t, bounded)
+			assert.Equal(t, "files.read", method)
+			assert.Equal(t, "null", string(input))
+			return json.RawMessage(`[9007199254740993,null]`), ""
+		},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "[9007199254740993,null]", string(result))
+	next := callHelper(t, services, store, p, Call{Method: "ready"})
+	assert.Equal(t, first.PID, next.PID)
+	assert.NotContains(t, string(next.Request.Params), "runner")
 }
 
 func TestServicesFailuresAndRestart(t *testing.T) {
@@ -365,6 +401,11 @@ func TestHTTPServiceConfig(t *testing.T) {
 }
 
 func TestServiceWireLimitsAndErrors(t *testing.T) {
+	serviceResult := func(id string, data []byte) (json.RawMessage, error) {
+		return exchangeService(t.Context(), func(context.Context, []byte) ([]byte, error) {
+			return data, nil
+		}, id, nil, nil)
+	}
 	for _, input := range []string{
 		`{`, "\"\xff\"", `"` + strings.Repeat("x", maxServiceMessage-2) + `"`,
 		`"` + strings.Repeat("🚀", maxServiceMessage/4) + `"`,
@@ -391,4 +432,56 @@ func TestServiceWireLimitsAndErrors(t *testing.T) {
 		var rpc *RPCError
 		assert.NotErrorAs(t, err, &rpc)
 	}
+}
+
+func TestServiceRunnerExchangeRejectsUnboundOrMalformedRequests(t *testing.T) {
+	const frame = `{"jsonrpc":"2.0","id":"id:1","method":"rpc.runner.call","params":{"method":"files.read","input":null}}`
+	calls := 0
+	run := func(context.Context, string, json.RawMessage) (json.RawMessage, string) {
+		calls++
+		return nil, "forbidden"
+	}
+	check := func(data string, runner ServiceRunner) {
+		t.Helper()
+		_, err := exchangeService(t.Context(), func(context.Context, []byte) ([]byte, error) {
+			return []byte(data), nil
+		}, "id", nil, runner)
+		require.Error(t, err)
+	}
+	check(frame, nil)
+	for _, bad := range []string{
+		strings.Replace(frame, "id:1", "previous:1", 1),
+		strings.Replace(frame, "id:1", "id:2", 1),
+		strings.Replace(frame, "rpc.runner.call", "rpc.other", 1),
+		strings.Replace(frame, "files.read", "rpc.reserved", 1),
+		strings.Replace(frame, `,"input":null`, "", 1),
+		strings.Replace(frame, `"input"`, `"target":{},"input"`, 1),
+		strings.Replace(frame, `"params"`, `"result":null,"params"`, 1),
+	} {
+		check(bad, run)
+	}
+	assert.Zero(t, calls)
+	check(frame, run) // The same callback ID is sent twice.
+	assert.Equal(t, 1, calls)
+}
+
+func TestServiceRunnerExchangeLimits(t *testing.T) {
+	large := json.RawMessage(`"` + strings.Repeat("x", maxServiceMessage-2) + `"`)
+	calls := 0
+	exchange := func(_ context.Context, data []byte) ([]byte, error) {
+		if calls == 1 {
+			assert.JSONEq(t, fmt.Sprintf(`{"jsonrpc":"2.0","id":"p:%d","error":{"code":-32000,"message":"too_large"}}`, calls), string(data))
+		}
+		return fmt.Appendf(nil, `{"jsonrpc":"2.0","id":"p:%d","method":"rpc.runner.call","params":{"method":"read","input":{}}}`, calls+1), nil
+	}
+	_, err := exchangeService(t.Context(), exchange, "p", nil, func(context.Context, string, json.RawMessage) (json.RawMessage, string) {
+		calls++
+		require.LessOrEqual(t, calls, maxRunnerCalls)
+		if calls == 1 {
+			return large, ""
+		}
+		return json.RawMessage("null"), ""
+	})
+	require.Error(t, err)
+	assert.Equal(t, maxRunnerCalls, calls)
 }
