@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { testBoard } from './board.mjs';
 import { until } from './browser.mjs';
 import { roadmap, shipments, testChart, testTimeline } from './reports.mjs';
+import { restyles } from './restyle.mjs';
 
 const packing = {
   collection: 'packing',
@@ -288,4 +289,5 @@ export const tasks = [
     ],
     test: testTimeline,
   },
+  ...restyles,
 ];

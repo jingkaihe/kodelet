@@ -1,13 +1,6 @@
 import { randomInt } from 'node:crypto';
 import { until } from './browser.mjs';
-import { seed } from './project.mjs';
-
-// Compare every ID and version, allowing only the grader's own corrections.
-async function unchanged(project, collection, initial, corrections) {
-  const versions = new Map([...initial, ...corrections].map(({ id, version }) => [id, version]));
-  const rows = await project.items(collection);
-  return rows.length === versions.size && rows.every((r) => r.version === versions.get(r.id));
-}
+import { seed, unchanged } from './project.mjs';
 
 export function shipments(depots) {
   return Array.from({ length: 900 }, (_, i) => {

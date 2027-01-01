@@ -94,6 +94,8 @@ function timeline({ reset = false } = {}) {
 }
 
 const fixtures = {
+  standings: suite.tasks.find((t) => t.id === 'standings').existing.html,
+  districts: suite.tasks.find((t) => t.id === 'districts').existing.html,
   board: board(),
   chart: chart(),
   timeline: timeline(),
@@ -241,6 +243,23 @@ for (const [id, mistake, html, failure, success] of [
   ['board', 'silent rollback', board({ silent: true }), 'shows Move failed', 'retry saves'],
   ['chart', 'only 200 items', chart({ limit: 200 }), 'charts all 900', 'does not write'],
   ['chart', 'all bars full', chart({ flat: true }), 'charts all 900', 'does not write'],
+  [
+    'standings',
+    'zone stripes without zone names',
+    fixtures.standings.replace('data.points, data.zone]', 'data.points]'),
+    'pairs every name',
+    'does not write',
+  ],
+  [
+    'districts',
+    'a stale area label after a live move',
+    fixtures.districts.replace(
+      "data.area + ' · '",
+      "(data.name === 'bridge' ? 'Runtime' : data.area) + ' · '"
+    ),
+    'updates the changed',
+    'keeps the group',
+  ],
   [
     'timeline',
     'losing the filter on refresh',

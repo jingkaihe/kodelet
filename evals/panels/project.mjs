@@ -34,6 +34,13 @@ export async function seed(project, collection, items, definition) {
   return saved;
 }
 
+// Compare every ID and version, allowing only the grader's own corrections.
+export async function unchanged(project, collection, initial, corrections) {
+  const versions = new Map([...initial, ...corrections].map(({ id, version }) => [id, version]));
+  const rows = await project.items(collection);
+  return rows.length === versions.size && rows.every((r) => r.version === versions.get(r.id));
+}
+
 // Archive the actual published version, not a draft left in the workspace. The HTTP
 // document includes an injected bridge and would get a second one on re-upload.
 function publishedHTML(state, panel) {
