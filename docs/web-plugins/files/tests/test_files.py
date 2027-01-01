@@ -225,11 +225,12 @@ class Files(unittest.TestCase):
         with self.assertRaises(ValueError):
             next(files.frames(io.BytesIO(b"Content-Length: 1048577\r\n\r\n")))
 
-    def test_cancel_interrupts_inflight_execution(self):
+    def test_cancel_acknowledges_original_request_without_returning_data(self):
         outcome = []
 
         def block(params, cancelled):
             outcome.append(cancelled.wait(2))
+            return {"text": "discard this late result"}
 
         stream = initialize() + frame({"id": 2, "method": "extension.rpc.execute", "params": {}})
         stream += frame({"method": "$/cancelRequest", "params": {"id": 2}}) + initialize()
@@ -238,8 +239,12 @@ class Files(unittest.TestCase):
             sink.buffer = io.BytesIO()
             with patch.object(files, "execute", block):
                 files.serve()
-            replies = files.frames(io.BytesIO(sink.buffer.getvalue()))
-            self.assertEqual([m["id"] for m in replies], [1, 1])
+            replies = list(files.frames(io.BytesIO(sink.buffer.getvalue())))
+            self.assertEqual([m["id"] for m in replies], [1, 2, 1])
+            self.assertEqual(
+                replies[1],
+                {"jsonrpc": "2.0", "id": 2, "error": {"code": -32603, "message": "Request failed"}},
+            )
         self.assertEqual(outcome, [True])
 
 

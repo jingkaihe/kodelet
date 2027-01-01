@@ -229,8 +229,11 @@ def answer(request, cancelled):
             result = {"error": "denied"}
         else:
             return respond(request, error=-32603)
-    if not cancelled.is_set():
-        respond(request, result=result)
+    if cancelled.is_set():
+        # Complete the original request so the host knows the worker stopped.
+        # Never return the result of a superseded read or directory scan.
+        return respond(request, error=-32603)
+    respond(request, result=result)
 
 
 def serve():
