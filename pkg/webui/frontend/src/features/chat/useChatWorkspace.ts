@@ -130,11 +130,16 @@ export function useChatWorkspace(
       // Only the live runner listing carries the server's effective browser permission.
       runners.some((runner) => runner.id === currentRunnerID && runner.workspaceBrowser)
   );
+  // A first turn can stream for minutes. Its canonical directory confirms the
+  // saved target before the optimistic chat summary is replaced at turn end.
+  const savedWorkspaceReady =
+    conversationMatchesRoute &&
+    (!hasOptimisticRemoteConversation || optimisticRemoteConversationRef.current?.confirmed);
   const { scope: pluginWorkspace, pluginPanels } = useWebWorkspace({
     runner: runners.find((runner) => runner.id === currentRunnerID),
     id: sessionConversationId,
     kind: conversationId
-      ? conversationMatchesRoute && !hasOptimisticRemoteConversation
+      ? savedWorkspaceReady
         ? 'saved'
         : 'pending'
       : contextSettings.loaded

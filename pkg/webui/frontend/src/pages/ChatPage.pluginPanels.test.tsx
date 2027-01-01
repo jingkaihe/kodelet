@@ -1,5 +1,5 @@
 import './ChatPage.testSupport';
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { DaemonAPI } from 'kodelet/web';
 import { useState } from 'react';
@@ -9,6 +9,7 @@ import * as loader from '../plugins/loader';
 import { WebPlugins } from '../plugins/WebPlugins';
 import {
   ChatPage,
+  captureSubmittedStreams,
   flushAsyncUpdates,
   makeConversation,
   makeRunner,
@@ -20,6 +21,7 @@ import {
   mockReportWebPluginError,
   mockStreamChat,
   renderChatWithRunner,
+  sendChatMessage,
   setRouteParams,
   setupChatPageTests,
 } from './ChatPage.testSupport';
@@ -233,6 +235,39 @@ describe('workspace plugin panels in chat', () => {
     expect(mockReportWebPluginError).toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Show Local' }));
     expect(screen.getByLabelText('Local state')).toBeVisible();
+  });
+
+  it('rebinds to the confirmed saved workspace before the first turn finishes', async () => {
+    const streams = captureSubmittedStreams();
+    const chat = await openChat();
+    fireEvent.click(await screen.findByRole('button', { name: 'Show Files' }));
+    const draft = chat.snapshot();
+    sendChatMessage('first turn');
+    await waitFor(() => expect(streams).toHaveLength(1));
+    const { conversationId, onEvent } = streams[0];
+    setRouteParams({ id: conversationId });
+    chat.update();
+    await expect(draft?.runner?.call('files.list', {})).rejects.toMatchObject({
+      code: 'stale_target',
+    });
+    const event = { kind: 'conversation' as const, conversation_id: conversationId };
+    await act(async () => onEvent(event));
+    expect(screen.queryByTestId('file')).toBeNull();
+    await act(async () => onEvent({ ...event, cwd: chat.runner.workspace.path }));
+    expect(await screen.findByTestId('file')).toBeVisible();
+    expect(chat.snapshot()?.conversationId).toBe(conversationId);
+    expect(chat.snapshot()?.key).not.toBe(draft?.key);
+    expect(screen.getByRole('button', { name: 'Stop' })).toBeEnabled();
+    expect(mockPluginRunner).toHaveBeenLastCalledWith(
+      manifest,
+      {
+        kind: 'saved',
+        runnerId: chat.runner.id,
+        generation: chat.runner.generation,
+        conversationId,
+      },
+      expect.any(AbortSignal)
+    );
   });
 
   it('does not offer runner views on older peers', async () => {
