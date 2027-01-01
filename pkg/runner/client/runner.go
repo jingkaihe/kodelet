@@ -360,6 +360,7 @@ func (r *Runner) runConnection(ctx context.Context) (bool, error) {
 			WorkspaceMessageHistory: true,
 			WorkspaceCWD:            true,
 			WorkspaceInventory:      true,
+			WorkspaceRPC:            r.service.supportsWorkspaceRPC(),
 			RunCheckpoint:           true,
 			Projects:                true,
 		},

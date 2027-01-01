@@ -12,6 +12,7 @@ import (
 
 // ProfileConfigLoader resolves a run's environment using separate model and
 // runner profile names. Only embedded runners install this trusted local hook.
+// An empty cwd must skip all workspace settings, as in WorkspaceConfigLoader.
 // No model configuration or credentials are accepted from the runner protocol.
 type ProfileConfigLoader func(cwd, modelProfile, environmentProfile string) (llmtypes.Config, error)
 

@@ -19,6 +19,8 @@ import (
 // daemon endpoints, or authentication policy from repository configuration.
 // A non-nil resources loader replaces the trusted resource sections before
 // workspace settings and the pinned environment profile apply.
+// An empty cwd explicitly selects only the trusted layers, never the runner
+// process's current directory.
 func NewWorkspaceConfigLoader(defaults map[string]any, resources ResourceSettingsLoader) (WorkspaceConfigLoader, error) {
 	snapshot, err := json.Marshal(environmentSettings(defaults))
 	if err != nil {
@@ -36,6 +38,9 @@ func NewWorkspaceConfigLoader(defaults map[string]any, resources ResourceSetting
 		host, err := llm.GetConfigFromSettingsWithEnvironmentProfile(settings, profile)
 		if err != nil {
 			return llmtypes.Config{}, err
+		}
+		if cwd == "" {
+			return host, nil
 		}
 		v := viper.New()
 		if err := v.MergeConfigMap(settings); err != nil {

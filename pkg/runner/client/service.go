@@ -75,6 +75,7 @@ type isolatedRuntimeDiscoveryProvider interface {
 type ConfigLoader func(profile string) (llmtypes.Config, error)
 
 // WorkspaceConfigLoader resolves settings for the canonical execution directory.
+// An empty cwd must return only trusted runner settings, without any repository.
 type WorkspaceConfigLoader func(cwd, profile string) (llmtypes.Config, error)
 
 // EnvironmentFactory creates one agent environment inside a provisioned execution instance.
@@ -125,6 +126,7 @@ type Service struct {
 	peer                  Peer
 	runnerID              string
 	generation            int64
+	workspaceRPC          *workspaceRPCPool
 	remoteProfiles        bool
 	conversationHierarchy bool
 	scriptToolCalls       bool
@@ -293,16 +295,27 @@ func (s *Service) SetRegistration(result protocol.RegisterResult) error {
 		return errors.New("runner registration identity is incomplete")
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	if s.closed {
+		s.mu.Unlock()
+		return errors.New("cannot register a closed runner service")
+	}
 	if len(s.runs) > 0 {
+		s.mu.Unlock()
 		return errors.New("cannot replace runner registration during active runs")
 	}
+	previous := s.workspaceRPC
+	s.workspaceRPC = nil
 	s.runnerID = strings.TrimSpace(result.RunnerID)
 	s.generation = result.Generation
+	if s.supportsWorkspaceRPC() {
+		s.workspaceRPC = newWorkspaceRPCPool(s.ctx, s.runnerID)
+	}
 	s.remoteProfiles = result.RemoteProfiles
 	s.conversationHierarchy = result.ConversationHierarchy
 	s.scriptToolCalls = result.ScriptToolCalls
 	s.lastManifestDigest = ""
+	s.mu.Unlock()
+	previous.close()
 	return nil
 }
 
@@ -312,6 +325,8 @@ func (s *Service) HandleRequest(ctx context.Context, method string, params json.
 		return nil, &protocol.RPCError{Code: protocol.ErrorCodeInternal, Message: "runner service is unavailable"}
 	}
 	switch method {
+	case protocol.MethodWorkspaceExtensionCall:
+		return s.workspaceExtensionCall(ctx, params), nil
 	case protocol.MethodWorkspaceSessionsDiscard:
 		value, rpcErr := decodeParams[protocol.WorkspaceSessionsDiscardParams](params)
 		if rpcErr != nil {
@@ -911,6 +926,7 @@ func (s *Service) reloadRun(ctx context.Context, params protocol.RunReloadParams
 		if err := s.refreshResources(); err != nil {
 			return runnerpayload.RunReloadResult{Refusal: errors.Wrap(err, "failed to load runner configuration").Error()}, nil
 		}
+		s.refreshWorkspaceRPC()
 	}
 	config, extensionConfig, err := s.loadRunConfig(resources.workingDirectory, openParams)
 	if err != nil {
@@ -2069,6 +2085,7 @@ func (s *Service) AbortActiveRun(ctx context.Context) error {
 	if s == nil {
 		return nil
 	}
+	s.closeWorkspaceRPC()
 	activeErr := s.abortActiveRuns(ctx, true)
 	// A lost connection also invalidates retained workers' connection-scoped
 	// authority, even when their foreground run already completed.
@@ -2163,6 +2180,7 @@ func (s *Service) Close() error {
 			terminals = append(terminals, manager)
 		}
 		s.mu.Unlock()
+		s.closeWorkspaceRPC()
 		s.closeBrowserRelays()
 		cleanupCtx := context.Background()
 		if s.ctx != nil {
