@@ -50,7 +50,8 @@ func ResolveWorkspaceExtension(id, cwd string, trusted, effective Config) (*Work
 	if err != nil || !filepath.IsAbs(home) {
 		return nil, RPCUnavailable
 	}
-	base, err := filepath.EvalSymlinks(filepath.Join(home, ".kodelet"))
+	installation := filepath.Join(home, ".kodelet")
+	base, err := filepath.EvalSymlinks(installation)
 	if err != nil {
 		return nil, RPCUnavailable
 	}
@@ -97,8 +98,8 @@ func ResolveWorkspaceExtension(id, cwd string, trusted, effective Config) (*Work
 			config:    trusted.Config[strings.ToLower(id)],
 		}
 		for i, config := range []Config{trusted, effective} {
-			allow := newMatcher(config.Allow, cwd)
-			deny := newMatcher(config.Deny, cwd)
+			allow := workspaceMatcher(config.Allow, cwd, installation, base)
+			deny := workspaceMatcher(config.Deny, cwd, installation, base)
 			if !allow.allows(selected) || deny.matches(selected) || deny.matches(resolved) {
 				return nil, RPCForbidden
 			}
@@ -111,6 +112,23 @@ func ResolveWorkspaceExtension(id, cwd string, trusted, effective Config) (*Work
 		return snapshot, nil
 	}
 	return nil, RPCUnavailable
+}
+
+// Ordinary discovery uses the spelling under HOME. Also match that spelling
+// against the verified root, without resolving arbitrary policy paths or
+// collapsing a symlinked entry point into its executable for allow checks.
+func workspaceMatcher(patterns []string, cwd, installation, base string) matcher {
+	m := newMatcher(patterns, cwd)
+	installation = osutil.CanonicalizePath(installation)
+	base = osutil.CanonicalizePath(base)
+	if installation != base {
+		for path := range m.paths {
+			if rel, ok := strings.CutPrefix(path, installation+string(filepath.Separator)); ok {
+				m.paths[filepath.Join(base, rel)] = struct{}{}
+			}
+		}
+	}
+	return m
 }
 
 // Matches determines whether a previously initialized process can be reused.

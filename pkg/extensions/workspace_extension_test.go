@@ -71,6 +71,37 @@ func TestWorkspaceExtensionResolvesOnlyApprovedGlobalInstallation(t *testing.T) 
 	require.ErrorIs(t, err, RPCIncompatible)
 }
 
+func TestWorkspaceExtensionPolicyWithLinkedInstallation(t *testing.T) {
+	home, base, cwd := t.TempDir(), t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	require.NoError(t, os.Symlink(base, filepath.Join(home, ".kodelet")))
+	pkg := filepath.Join("plugins", "acme@repo")
+	entry := filepath.Join(pkg, "extensions", "files", "kodelet-extension-files")
+	target := filepath.Join(pkg, "bin", "files")
+	writeExecutable(t, filepath.Join(base, target), "global")
+	require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(base, entry)), 0o755))
+	require.NoError(t, os.Symlink(filepath.Join(base, target), filepath.Join(base, entry)))
+
+	const id = "acme@repo/files"
+	trusted, workspace := DefaultConfig(), DefaultConfig()
+	trusted.Allow = []string{filepath.Join("~", ".kodelet", entry)}
+	workspace.Allow = []string{filepath.Join(base, filepath.Dir(entry))}
+	snapshot, err := ResolveWorkspaceExtension(id, cwd, trusted, workspace)
+	require.NoError(t, err)
+	assert.Equal(t, normalizePath(filepath.Join(base, target), ""), snapshot.extension.ExecPath)
+
+	for _, config := range []*Config{&trusted, &workspace} {
+		for _, root := range []string{base, filepath.Join(home, ".kodelet"), "~/.kodelet"} {
+			for _, path := range []string{entry, filepath.Dir(entry), target} {
+				config.Deny = []string{filepath.Join(root, path)}
+				_, err := ResolveWorkspaceExtension(id, cwd, trusted, workspace)
+				require.ErrorIs(t, err, RPCForbidden, "deny %s", config.Deny)
+			}
+		}
+		config.Deny = nil
+	}
+}
+
 func TestWorkspaceExtensionRejectsRedirects(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
