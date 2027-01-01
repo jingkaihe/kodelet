@@ -178,6 +178,27 @@ class Files(unittest.TestCase):
             (self.root / "dir").symlink_to("..")
             self.assertEqual(files.preview(fd, "file")["text"], "safe")
 
+    def test_replaced_ancestor_of_the_workspace_is_not_followed(self):
+        (self.root / "dir").mkdir()
+        (self.root / "dir/file").write_bytes(b"private")
+        alias = self.root.parent / "alias"
+        alias.symlink_to(self.root)
+        call = self.call("read", "file")
+        call["context"]["cwd"] = str(alias / "dir")
+        self.assertEqual(self.request(call)[1]["result"], {"error": "unsupported"})
+
+    @unittest.skipIf(os.geteuid() == 0, "root can read mode 000 files")
+    def test_permission_errors_do_not_disclose_paths(self):
+        locked = self.root / "locked"
+        locked.mkdir()
+        (self.root / "private").write_bytes(b"private")
+        (self.root / "private").chmod(0)
+        locked.chmod(0)
+        self.addCleanup(locked.chmod, 0o700)
+        responses = self.request(self.call("list", "locked"), self.call("read", "private"))
+        for reply in responses[1:]:
+            self.assertEqual(reply["result"], {"error": "denied"})
+
     def test_no_follow_even_after_a_stat(self):
         (self.root / "file").touch()
         (self.root.parent / "private").write_bytes(b"secret")

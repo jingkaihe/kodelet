@@ -17,6 +17,10 @@ SCAN_LIMIT = 20_000
 PAGE = 200
 READ = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOCTTY
 DIRECTORY = READ | os.O_DIRECTORY
+# Require search, not read access to the ancestors of the requested folder.
+SEARCH = (
+    os.O_DIRECTORY | os.O_NOFOLLOW | getattr(os, "O_SEARCH", getattr(os, "O_PATH", os.O_RDONLY))
+)
 
 
 def record(required, **properties):
@@ -67,10 +71,19 @@ METHODS = [
 @contextmanager
 def directory(root, parts):
     """Open one segment at a time. A renamed directory stays pinned by its handle."""
-    fd = os.open(root, DIRECTORY)
+    # Pin the canonical workspace components too: even a parent of the CWD
+    # could have been replaced since resolution. Undo Kodelet's macOS aliases.
+    components = [part for part in os.fspath(root).split("/") if part]
+    if sys.platform == "darwin" and components and components[0] in ("tmp", "var"):
+        components.insert(0, "private")
+    components.extend(parts)
+    fd = os.open("/", DIRECTORY)
     try:
-        for part in parts:
-            child = os.open(part, DIRECTORY, dir_fd=fd)
+        for index, part in enumerate(components):
+            if part in ("", ".", ".."):
+                raise ValueError
+            flags = DIRECTORY if index + 1 == len(components) else SEARCH
+            child = os.open(part, flags, dir_fd=fd)
             os.close(fd)
             fd = child
         yield fd
