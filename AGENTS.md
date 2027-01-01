@@ -10,6 +10,8 @@ Repositories share web plugins in `web-plugins/<name>/`; after approval, `plugin
 
 Workspace panels are web plugin views, not project panel templates. A panel or slot can use an approved `runnerRpc` binding to call an exact global extension on the selected runner. Only `workspace.service.call` delegates that binding to the same plugin's service for one request; ordinary service calls, agent tools and turns stay separate. See the [design](docs/workspace-panels-and-runner-rpc-design.md). Run `mise run files-test` for the [Files example](docs/web-plugins/files/README.md).
 
+The [panel authoring evals](evals/panels/README.md) cover project panels and extension templates. They share the trial runner in `evals/lib/` with the web plugin evals. After building, check the graders with `node --test evals/panels/grade.test.mjs` without model quota. Agent trials and visual judging use quota; extension submissions run as your OS user.
+
 Optional web plugin services require a separate daemon opt-in, and an administrator install with a bearer credential and `--trust`. Keep identity and service resolution on the daemon, and plugin state in the service, not the core database. Keep Node-only `kodelet/service` out of the browser graph. Run `mise run jeeves-test` to build and test the [Jeeves example](docs/web-plugins/jeeves/) (Node 22.13+).
 
 SDKs live in `sdk/typescript/` and `sdk/go/`. Keep their wire types aligned with `pkg/extensions` and `pkg/acp`.

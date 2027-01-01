@@ -5,7 +5,7 @@ import { basename, join } from 'node:path';
 import { startAgents } from './agent.mjs';
 import { savedTrials } from './results.mjs';
 
-export async function judge({ defaultResults, tasks }) {
+export async function judge({ defaultResults, tasks, subject = 'add-on for a chat page' }) {
   const [a, b, binary = 'bin/kodelet', model = 'gpt-6.3-astra'] = process.argv.slice(2);
   const shots = (label, name) =>
     ['light', 'dark']
@@ -25,11 +25,11 @@ export async function judge({ defaultResults, tasks }) {
           [...name].reduce((sum, char) => sum + char.charCodeAt(0), 0) % 2 ? [a, b] : [b, a];
         const images = order.flatMap((label) => shots(label, name));
         const request = tasks.find(({ id }) => name.startsWith(`${id}-`)).prompt.split('\n')[0];
-        const prompt = `Two people built the same add-on for a chat page. The first ${images.length / 2} screenshot(s) show version 1, the rest show version 2, in light and dark themes.
+        const prompt = `Two people built the same ${subject}. The first ${images.length / 2} screenshot(s) show version 1, the rest show version 2, in light and dark themes.
 
 The request was: "${request}"
 
-  Judge only what the add-on adds: placement, spacing, size and color next to the page around it, readability in both themes, and whether anything overlaps or looks broken. Ignore the sample text, and features that you can't see. Answer with one line: "1", "2" or "tie", then a dash and the main reason in under 25 words.`;
+Judge only what the add-on adds: placement, spacing, size and color next to the page around it, readability in both themes, and whether anything overlaps or looks broken. Ignore the sample text, and features that you can't see. Answer with one line: "1", "2" or "tie", then a dash and the main reason in under 25 words.`;
         const { output } = await daemon.cli([
           'run',
           '--result-only',

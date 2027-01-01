@@ -1,0 +1,38 @@
+# Panel authoring evals
+
+Can an agent publish a working panel in one project, or deliver the same feature as a reusable extension? Run this suite before and after changing panel instructions, tooling or the sandbox. For workspace panels beside Terminal and Browser, use the [web plugin suite](../web-plugins/README.md) instead.
+
+## Check the graders locally
+
+Build Kodelet first. The graders use Node.js 22.13+, Chrome or Chromium (set `CHROME` if necessary), a temporary Kodelet server and a scripted model. They do not need a model sign-in.
+
+```sh
+mise run build
+node --test evals/panels/grade.test.mjs
+node evals/panels/grade.mjs ledger ./report.html
+node evals/panels/grade.mjs inbox ./kodelet-extension-inbox
+```
+
+**Extension trials and graders run the submitted executable as your OS user.** Temporary homes are not a sandbox. Review saved or external submissions before grading them. To avoid running submitted extensions, select only `packing,ledger` and don't regrade extension trials.
+
+## Run trials
+
+Like the web plugin suite, `run.mjs` and `judge.mjs` use your model quota and need a Codex or Anthropic sign-in. Start with a baseline on the unchanged binary and skill. Use the same tasks, model, effort and trial count on both sides.
+
+```sh
+node evals/panels/run.mjs --label before --effort medium --trials 2
+node evals/panels/run.mjs --label after --effort medium --trials 2 --binary bin/kodelet --skill skills/kodelet
+node evals/panels/compare.mjs before after
+node evals/panels/judge.mjs before after
+node evals/panels/regrade.mjs ~/.cache/kodelet/panel-evals/before
+```
+
+An agent gets an empty working folder, an isolated project and the installed skill. The trial saves its answer, workspace, tool events, delivery checks and, for project panels, the published HTML from the trial database. A leftover draft is not a publication. Results go in `~/.cache/kodelet/panel-evals/<label>/<task>-<trial>/`. Regrading uses the saved submission without another agent run. Grading a file directly skips the authoring-project checks.
+
+## What counts
+
+- **packing** and **kit** ask for the same checklist as a project panel and an extension template respectively. Enter adds an item, another writer adds a literal title, and ticks must survive reopening. Compare the two to isolate packaging failures from problems with the panel itself.
+- **ledger** tests discovery of an existing collection, refunds, missing amounts, literal text, live recalculation and read-only behavior.
+- **inbox** checks the project sidebar, filtered links, opening a specific ticket, resolving it and handling older items.
+
+The [graders](tasks.mjs) use a fresh daemon and Chrome, not source matching. The extension cases go through the real template list and add endpoints in both empty and existing projects. The grader interacts with the sandboxed frame, checks saved project data and captures a wide light view and a 360-pixel dark view. A trial is solved only if **all** checks pass. Inspect failures, screenshots and transcripts before interpreting score changes; use the blind visual comparison separately from functional success. Keep grader details out of the authoring guide.

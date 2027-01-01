@@ -95,7 +95,8 @@ export async function startDaemon({ binary, root, config, env = {} }) {
       url = JSON.parse(readFileSync(join(state, 'server/connection.json'), 'utf8')).url;
       token = readFileSync(join(state, 'server/client-token'), 'utf8').trim();
       const { runners } = await (await request('/api/runners')).json();
-      if (runners.some((runner) => runner.connected)) break;
+      // A connected runner cannot accept project or workspace requests until its first heartbeat.
+      if (runners.some((runner) => runner.connected && runner.status === 'idle')) break;
     } catch {
       // Not ready yet.
     }

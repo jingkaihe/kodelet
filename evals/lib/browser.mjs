@@ -74,7 +74,7 @@ export async function openBrowser() {
   if (!port) throw new Error('Chrome did not start');
 
   /** Opens a page in a new browser context, which shares no storage or cookies. */
-  const openPage = async ({ width = 1280, height = 900 } = {}) => {
+  const openPage = async ({ width = 1280, height = 900, onEvent } = {}) => {
     const { webSocketDebuggerUrl } = await (
       await fetch(`http://127.0.0.1:${port}/json/version`)
     ).json();
@@ -89,7 +89,9 @@ export async function openBrowser() {
     let session;
     socket.onmessage = ({ data }) => {
       const message = JSON.parse(data);
+      if (message.method) onEvent?.(message.method, message.params);
       if (message.id) {
+        if (!pending.has(message.id)) return;
         const { resolve, reject } = pending.get(message.id);
         pending.delete(message.id);
         if (message.error) reject(new Error(message.error.message));
@@ -106,12 +108,13 @@ export async function openBrowser() {
         );
       }
     };
-    const send = (method, params = {}) =>
+    const send = (method, params = {}, sessionId = session) =>
       new Promise((resolve, reject) => {
-        pending.set(++last, { resolve, reject });
-        socket.send(JSON.stringify({ id: last, method, params, sessionId: session }));
+        const id = ++last;
+        pending.set(id, { resolve, reject });
+        socket.send(JSON.stringify({ id, method, params, sessionId }));
         setTimeout(
-          () => pending.delete(last) && reject(new Error(`${method} timed out`)),
+          () => pending.delete(id) && reject(new Error(`${method} timed out`)),
           60_000
         ).unref();
       });
@@ -131,18 +134,24 @@ export async function openBrowser() {
         mobile: false,
       });
     await resize(width, height);
-    const evaluate = async (body) => {
-      const { result, exceptionDetails } = await send('Runtime.evaluate', {
-        expression: `(async () => { ${helpers}\n${body}\n})()`,
-        awaitPromise: true,
-        returnByValue: true,
-        userGesture: true,
-      });
+    const evaluate = async (body, { contextId, sessionId } = {}) => {
+      const { result, exceptionDetails } = await send(
+        'Runtime.evaluate',
+        {
+          contextId,
+          expression: `(async () => { ${helpers}\n${body}\n})()`,
+          awaitPromise: true,
+          returnByValue: true,
+          userGesture: true,
+        },
+        sessionId
+      );
       if (exceptionDetails)
         throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
       return result.value;
     };
     const page = {
+      send,
       errors,
       evaluate,
       resize,
