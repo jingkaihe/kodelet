@@ -213,7 +213,16 @@ export default function activate({ React, replace }) {
 	require.NoError(t, writeWebPluginSource(source))
 	files := filepath.Join(source, "docs/web-plugins/files")
 	fixture := t.TempDir()
+	require.NoError(t, prepareTrialWorkspace(fixture, ""))
 	require.NoError(t, os.WriteFile(filepath.Join(fixture, "trial.txt"), []byte("found on the runner"), 0o600))
+	_, example, ok := strings.Cut(string(guide), "### Try both parts together")
+	require.True(t, ok)
+	_, example, ok = strings.Cut(example, "<<'EOF'\n")
+	require.True(t, ok)
+	example, _, ok = strings.Cut(example, "EOF\n")
+	require.True(t, ok)
+	browse := filepath.Join(scripts, "browse.js")
+	require.NoError(t, os.WriteFile(browse, []byte(example), 0o600))
 	preview := filepath.Join(scripts, "preview.js")
 	require.NoError(t, os.WriteFile(preview, []byte(`
 const panel = await openPanel('files');
@@ -226,10 +235,11 @@ return document.querySelector('.composer-editor').value;
 	check := exec.CommandContext(t.Context(), filepath.Join(bin, "kodelet"),
 		"web-plugin", "check", filepath.Join(files, "web-plugins/files"),
 		"--extension", filepath.Join(files, "extensions/files"),
-		"--fixture", fixture, "--script", preview, "--out", shots)
+		"--fixture", fixture, "--script", browse, "--script", preview, "--out", shots)
 	output, err = check.CombinedOutput()
 	require.NoError(t, err, "%s", output)
 	assert.Contains(t, string(output), "panels: files")
+	assert.Contains(t, string(output), "browse.js returned:\n  \"src/main.ts\"")
 	assert.Contains(t, string(output), "Inspect trial.txt")
 	assert.NotContains(t, string(output), "Other errors")
 	for _, name := range []string{"panel-files", "phone-panel-files"} {
