@@ -42,28 +42,22 @@ func TestInstalledFiles(t *testing.T) {
 	})
 	require.NoError(t, err)
 	defer rpc.Close()
-	raw, err := rpc.Call(ctx, "files.list", 1, json.RawMessage(`{"path":"."}`))
-	require.NoError(t, err)
-	require.JSONEq(t, `{"entries":[{"name":"a.txt","kind":"file"}]}`, string(raw))
-
-	raw, err = rpc.Call(ctx, "files.read", 1, json.RawMessage(`{"path":"a.txt"}`))
-	require.NoError(t, err)
-	require.JSONEq(t, `{"size":5,"binary":false,"text":"Hello","truncated":false}`, string(raw))
-
-	raw, err = rpc.Call(ctx, "files.read", 1, json.RawMessage(`{"path":"missing"}`))
-	require.NoError(t, err)
-	require.JSONEq(t, `{"error":"missing"}`, string(raw))
-
-	_, err = rpc.Call(ctx, "files.read", 1, json.RawMessage(`{"path":"../escape"}`))
-	require.ErrorIs(t, err, extensions.RPCInvalidInput)
-
-	raw, err = rpc.Call(ctx, "files.search", 1, json.RawMessage(`{"name":"*.TXT"}`))
-	require.NoError(t, err)
-	require.JSONEq(t, `{"matches":[{"path":"a.txt"}],"limited":false}`, string(raw))
-
-	_, err = rpc.Call(ctx, "files.search", 1, json.RawMessage(`{"name":"*","path":"/"}`))
-	require.ErrorIs(t, err, extensions.RPCInvalidInput)
-
-	_, err = rpc.Call(ctx, "files.search", 1, json.RawMessage(`{}`))
-	require.ErrorIs(t, err, extensions.RPCInvalidInput)
+	for _, tc := range []struct{ method, input, want string }{
+		{"files.list", `{"path":"."}`, `{"entries":[{"name":"a.txt","kind":"file"}]}`},
+		{"files.read", `{"path":"a.txt"}`, `{"size":5,"binary":false,"text":"Hello","truncated":false}`},
+		{"files.read", `{"path":"missing"}`, `{"error":"missing"}`},
+		{"files.search", `{"name":"*.TXT"}`, `{"matches":[{"path":"a.txt"}],"limited":false}`},
+	} {
+		raw, err := rpc.Call(ctx, tc.method, 1, json.RawMessage(tc.input))
+		require.NoError(t, err, "%s %s", tc.method, tc.input)
+		require.JSONEq(t, tc.want, string(raw))
+	}
+	for _, tc := range []struct{ method, input string }{
+		{"files.read", `{"path":"../escape"}`},
+		{"files.search", `{"name":"*","path":"/"}`},
+		{"files.search", `{}`},
+	} {
+		_, err = rpc.Call(ctx, tc.method, 1, json.RawMessage(tc.input))
+		require.ErrorIs(t, err, extensions.RPCInvalidInput, "%s %s", tc.method, tc.input)
+	}
 }

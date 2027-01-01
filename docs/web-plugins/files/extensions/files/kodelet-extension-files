@@ -42,6 +42,15 @@ def record(required, **properties):
     }
 
 
+def method(name, inputs, output, *errors):
+    return {
+        "name": "files." + name,
+        "version": 1,
+        "inputSchema": inputs,
+        "outputSchema": {"type": "object", "oneOf": [output, FAILURE, *errors]},
+    }
+
+
 PATH = {"type": "string", "minLength": 1, "maxLength": 4096}
 CURSOR = {"type": "string", "pattern": "^[1-9][0-9]{0,4}$"}
 ENTRY = record(
@@ -78,41 +87,19 @@ RESULTS = record(
     },
     limited={"type": "boolean"},
 )
+SEARCH_INPUT = record(
+    [], name=PATTERN, content=PATTERN, regex={"type": "boolean"}, hidden={"type": "boolean"}
+)
+SEARCH_INPUT["anyOf"] = [{"required": ["name"]}, {"required": ["content"]}]
 METHODS = [
-    {
-        "name": "files.list",
-        "version": 1,
-        "inputSchema": record(["path"], path=PATH, cursor=CURSOR, hidden={"type": "boolean"}),
-        "outputSchema": {"type": "object", "oneOf": [LISTING, FAILURE]},
-    },
-    {
-        "name": "files.read",
-        "version": 1,
-        "inputSchema": record(["path"], path=PATH),
-        "outputSchema": {"type": "object", "oneOf": [PREVIEW, FAILURE]},
-    },
-    {
-        "name": "files.search",
-        "version": 1,
-        "inputSchema": {
-            **record(
-                [],
-                name=PATTERN,
-                content=PATTERN,
-                regex={"type": "boolean"},
-                hidden={"type": "boolean"},
-            ),
-            "anyOf": [{"required": ["name"]}, {"required": ["content"]}],
-        },
-        "outputSchema": {
-            "type": "object",
-            "oneOf": [
-                RESULTS,
-                FAILURE,
-                record(["error"], error={"enum": ["invalid_pattern", "no_rg"]}),
-            ],
-        },
-    },
+    method("list", record(["path"], path=PATH, cursor=CURSOR, hidden={"type": "boolean"}), LISTING),
+    method("read", record(["path"], path=PATH), PREVIEW),
+    method(
+        "search",
+        SEARCH_INPUT,
+        RESULTS,
+        record(["error"], error={"enum": ["invalid_pattern", "no_rg"]}),
+    ),
 ]
 
 
@@ -234,10 +221,14 @@ def ripgrep():
     return None
 
 
-def grep(command, data, paths, starts, remaining):
+class InvalidPattern(Exception):
+    pass
+
+
+def grep(command, data, files):
     # Feed only verified preview bytes to rg. It never opens a search path.
     result = subprocess.run(
-        command + [f"--max-count={remaining + 1}", "-"],
+        command,
         input=data,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
@@ -248,22 +239,19 @@ def grep(command, data, paths, starts, remaining):
         raise InvalidPattern
     # --max-columns bounds stdout even for a single very long line. Use the
     # reported byte offsets to cut a snippet near the first match ourselves.
+    starts = list(files)  # Insertion order is byte order within this batch.
     for row in result.stdout.splitlines():
         _, column, offset, _ = row.split(b":", 3)
         start = int(offset)
-        i = bisect_right(starts, start) - 1
+        file_start = starts[bisect_right(starts, start) - 1]
         hit = start + int(column) - 1
         left = max(start, hit - 48)
         right = min(data.index(b"\n", start), hit + 144)
         yield {
-            "path": paths[i],
-            "line": data.count(b"\n", starts[i], start) + 1,
+            "path": files[file_start],
+            "line": data.count(b"\n", file_start, start) + 1,
             "snippet": data[left:right].decode("utf-8", "ignore").strip(),
         }
-
-
-class InvalidPattern(Exception):
-    pass
 
 
 class Scan:
@@ -313,8 +301,7 @@ class Scan:
 
     def contents(self, candidates, command):
         scanned = 0
-        paths, starts, data = [], [], bytearray()
-        remaining = MATCH_LIMIT
+        files, data = {}, bytearray()
         for fd, name, path in candidates:
             try:
                 file = preview(fd, name)
@@ -327,35 +314,30 @@ class Scan:
                 break
             if not file.get("text"):
                 continue
-            paths.append(path)
-            starts.append(len(data))
+            files[len(data)] = path
             data.extend(file["text"].encode())
             # Separate files even when the last line has no terminator.
             if not data.endswith(b"\n"):
                 data.extend(b"\n")
-            if len(data) >= BATCH_BYTES or len(paths) >= 512:
-                for match in grep(command, data, paths, starts, remaining):
-                    yield match
-                    remaining -= 1
-                paths.clear()
-                starts.clear()
+            if len(data) >= BATCH_BYTES or len(files) >= 512:
+                yield from grep(command, data, files)
+                files.clear()
                 data.clear()
         if not self.cancelled.is_set() and (data or not scanned):
-            yield from grep(command, data, paths, starts, remaining)
+            yield from grep(command, data, files)
 
 
 def search(root, args, cancelled):
-    if not args.keys() <= {"name", "content", "hidden", "regex"}:
+    if not args.keys() <= SEARCH_INPUT["properties"].keys():
         raise ValueError
-    for key in ("name", "content"):
-        if key in args:
-            value = args[key]
-            if (
-                not isinstance(value, str)
-                or not 1 <= len(value) <= 256
-                or any(c in value for c in "\0\r\n")
-            ):
-                raise ValueError
+    for key in args.keys() & {"name", "content"}:
+        value = args[key]
+        if (
+            not isinstance(value, str)
+            or not 1 <= len(value) <= PATTERN["maxLength"]
+            or any(c in value for c in "\0\r\n")
+        ):
+            raise ValueError
     hidden = args.get("hidden", False)
     regex = args.get("regex", False)
     if not isinstance(hidden, bool) or not isinstance(regex, bool):
@@ -379,11 +361,12 @@ def search(root, args, cancelled):
             "-inb",
             "--column",
             "--max-columns=1",
+            f"--max-count={MATCH_LIMIT + 1}",  # One extra hit signals truncation across batches.
             "--regex-size-limit=1M",
         ]
         if not regex:
             command.append("--fixed-strings")
-        command.extend(["-e", content])
+        command.extend(["-e", content, "-"])
 
     scan = Scan(name, hidden, cancelled)
     matches = []
