@@ -1,6 +1,6 @@
 ---
 name: kodelet
-description: Use for Kodelet CLI usage, configuration, recipes, skills, plugins, extensions, runner RPC, the TypeScript and Go SDKs, or changing Kodelet's own chat page (themes, buttons, sidebar, message box, workspace panels).
+description: Use for Kodelet CLI usage, configuration, recipes, skills, plugins, extensions, project panels and reusable panel templates, runner RPC, the TypeScript and Go SDKs, or changing Kodelet's own chat page (themes, buttons, sidebar, message box, workspace panels).
 ---
 
 # Kodelet guide
@@ -16,6 +16,7 @@ Read only the reference relevant to the task. Prefer current repository docs/sou
 - [Skills](references/skills.md) — discovery, layout, configuration, and skill plugins.
 - [CLI command plugins](references/commands.md) — add a `kodelet <name>` command with an executable, test it locally and share it.
 - [Extensions](references/extensions.md) — authoring, discovery, runtime, configuration, and extension plugins.
+- [Project panels](references/panels.md) — publish an HTML page over one project's data or offer it in **Add a panel** as a reusable extension template.
 - [Web plugins](references/web-plugins.md) — build themes, chat controls, workspace panels, bots and plugin services; call runner RPC directly or through a service; test in Chrome with screenshots.
 - [MCP](references/mcp.md) — native MCP extension installation, migration, server configuration, OAuth, and tool filtering.
 - [TypeScript SDK](references/sdk.md) — agent sessions, tools, commands, events, and TUI integration.
