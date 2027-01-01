@@ -145,14 +145,19 @@ export function usePluginWorkspace(plugin: WebPluginManifest) {
   return useMemo<PluginWorkspace | null>(() => {
     if (!scope?.target || !scope.installed(plugin)) return null;
     const { target, cwd, key, signal } = scope;
+    const runner =
+      plugin.runnerRpc && scope.callable
+        ? apiService.pluginRunner(plugin, target, signal)
+        : undefined;
     return Object.freeze({
       key,
       cwd,
       runnerId: target.runnerId,
       conversationId: target.kind === 'saved' ? target.conversationId : null,
-      runner:
-        plugin.runnerRpc && scope.callable
-          ? apiService.pluginRunner(plugin, target, signal)
+      runner,
+      service:
+        runner && plugin.service
+          ? apiService.pluginWorkspaceService(plugin, target, signal)
           : undefined,
     });
   }, [scope, plugin]);

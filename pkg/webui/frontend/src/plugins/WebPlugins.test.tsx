@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, renderHook, screen } from '@testing-library/react';
 import React, { StrictMode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import apiService from '../services/api';
@@ -6,6 +6,13 @@ import { getThemeOptions, setTheme } from '../theme';
 import { definePlugin } from './api';
 import * as loader from './loader';
 import { WebPlugins, WebSlot } from './WebPlugins';
+import {
+  usePluginWorkspace,
+  useWebWorkspace,
+  WorkspaceContext,
+  WorkspacePluginsContext,
+  workspacePlugins,
+} from './workspace';
 
 const manifest = { name: 'budget', apiVersion: 1, digest: 'a'.repeat(64) };
 const realLoader = loader.loadPlugins;
@@ -135,6 +142,77 @@ describe('daemon web plugins', () => {
     expect(activated).toEqual([`/api/web-plugins/notebook/${manifest.digest}.js`]);
     expect(bind).toHaveBeenCalledExactlyOnceWith(withService);
     expect(call).toHaveBeenCalledExactlyOnceWith('notes.list');
+  });
+
+  it('binds service calls to the current workspace only with both approvals and live RPC', async () => {
+    const both = { ...manifest, runnerRpc: true, service: true };
+    const serviceOnly = { ...manifest, name: 'notes', service: true };
+    const runnerOnly = { ...manifest, name: 'files', runnerRpc: true };
+    const registry = workspacePlugins('v1', [both, serviceOnly, runnerOnly], []);
+    const runner = { runnerId: 'peer', generation: 4 };
+    const settings = { cwd: '/work', profile: 'model', environmentProfile: 'env' };
+    let selection: Parameters<typeof useWebWorkspace>[1] = {
+      ...runner,
+      ...settings,
+      kind: 'draft',
+      id: 'draft-1',
+      available: true,
+      rpc: true,
+    };
+    function Chat({ children }: React.PropsWithChildren) {
+      const scope = useWebWorkspace({ id: 'person', roles: ['terminal'] }, selection);
+      return <WorkspaceContext.Provider value={scope}>{children}</WorkspaceContext.Provider>;
+    }
+    const { result, rerender } = renderHook(
+      () => ({
+        both: usePluginWorkspace(both),
+        serviceOnly: usePluginWorkspace(serviceOnly),
+        runnerOnly: usePluginWorkspace(runnerOnly),
+      }),
+      {
+        wrapper: ({ children }) => (
+          <WorkspacePluginsContext.Provider value={registry}>
+            <Chat>{children}</Chat>
+          </WorkspacePluginsContext.Provider>
+        ),
+      }
+    );
+    expect(result.current.serviceOnly?.runnerId).toBe(runner.runnerId);
+    expect(result.current.serviceOnly?.service).toBeUndefined();
+    expect(result.current.runnerOnly?.service).toBeUndefined();
+    expect(result.current.runnerOnly?.runner).toBeDefined();
+
+    const fetch = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(async () => Response.json({ result: 1 }));
+    const draft = result.current.both?.service;
+    await expect(draft?.call('review')).resolves.toBe(1);
+    expect(JSON.parse(String(fetch.mock.calls[0][1]?.body)).target).toEqual({
+      ...runner,
+      ...settings,
+      kind: 'draft',
+      draftId: 'draft-1',
+    });
+
+    selection = { ...selection, kind: 'saved', id: 'chat' };
+    rerender();
+    await expect(draft?.call('review')).rejects.toMatchObject({ code: 'stale_target' });
+    const saved = result.current.both?.service;
+    const pending = saved?.call('review');
+    expect(JSON.parse(String(fetch.mock.calls[1][1]?.body)).target).toEqual({
+      ...runner,
+      kind: 'saved',
+      conversationId: 'chat',
+    });
+
+    selection = { ...selection, rpc: false };
+    rerender();
+    expect(result.current.both?.conversationId).toBe('chat');
+    expect(result.current.both?.service).toBeUndefined();
+    expect(fetch.mock.calls[1][1]?.signal?.aborted).toBe(true);
+    await expect(pending).rejects.toMatchObject({ code: 'stale_target' });
+    await expect(saved?.call('review')).rejects.toMatchObject({ code: 'stale_target' });
+    expect(fetch).toHaveBeenCalledTimes(2);
   });
 
   it('registers panels in order, and rolls back the whole plugin on invalid or duplicate panels', async () => {

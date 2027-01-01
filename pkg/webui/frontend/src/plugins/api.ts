@@ -226,6 +226,13 @@ export interface PluginWorkspace {
    * Calls are aborted on a workspace change; an old handle cannot call the new workspace.
    */
   readonly runner?: PluginRunner;
+  /**
+   * Present only with both an approved service and a callable workspace.runner.
+   * Unlike api.service.call, permits the service to call this runner during the request.
+   * The host binds the target and cancels calls on workspace changes. projectId selects
+   * service storage, not the runner.
+   */
+  readonly service?: PluginService;
 }
 
 export interface WorkspacePanelProps {

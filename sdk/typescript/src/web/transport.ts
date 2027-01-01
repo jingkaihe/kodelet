@@ -200,41 +200,69 @@ export class DaemonAPI {
   }
 
   /** The host, not the plugin component, supplies the target and its lifetime. */
-  pluginRunner(
+  private workspaceRPC(
     plugin: WebPluginManifest,
+    binding: 'service' | 'runnerRpc',
     selection: PluginRunnerTarget,
     lifetime: AbortSignal,
-  ): PluginRunner {
-    const post = this.pluginRPC(plugin, 'runnerRpc');
+  ) {
+    const post = this.pluginRPC(plugin, binding);
     const target = { ...selection };
     const check = (signal?: AbortSignal) => {
       if (lifetime.aborted) throw new RunnerRPCError('stale_target', 'Workspace changed');
       if (signal?.aborted) throw new RunnerRPCError('cancelled', 'Runner call cancelled');
     };
+    return async <T>(
+      request: { method: string; input: unknown } | { method: string; params: unknown; projectId?: string },
+      signal?: AbortSignal,
+    ): Promise<T> => {
+      check(signal);
+      let body: string;
+      try {
+        body = JSON.stringify({ target, ...request });
+      } catch {
+        throw new RunnerRPCError('invalid_input', 'Expected JSON input');
+      }
+      // Serializing plugin-supplied input can run getters or toJSON.
+      check(signal);
+      try {
+        return await post<T>(body, signal ? AbortSignal.any([lifetime, signal]) : lifetime);
+      } catch (cause) {
+        if (binding === 'service') throw cause;
+        const error = cause as { code?: RunnerRPCCode; status?: number; message?: string };
+        if (error.status === 401 || error.status === 403) {
+          throw new RunnerRPCError('forbidden', error.message || 'Runner call not permitted');
+        }
+        if (error.status && error.code) throw new RunnerRPCError(error.code, error.message || 'Runner call failed');
+        throw new RunnerRPCError('failed', 'Could not complete the runner call');
+      } finally {
+        check(signal);
+      }
+    };
+  }
+
+  pluginWorkspaceService(
+    plugin: WebPluginManifest,
+    selection: PluginRunnerTarget,
+    lifetime: AbortSignal,
+  ): PluginService {
+    if (!plugin.runnerRpc) throw new Error('A workspace service requires a runner RPC binding');
+    const post = this.workspaceRPC(plugin, 'service', selection, lifetime);
     return Object.freeze({
-      call: async (method: string, input: unknown, { signal }: { signal?: AbortSignal } = {}) => {
-        check(signal);
-        let body: string;
-        try {
-          body = JSON.stringify({ target, method, input });
-        } catch {
-          throw new RunnerRPCError('invalid_input', 'Expected JSON input');
-        }
-        let result: unknown;
-        try {
-          result = await post(body, signal ? AbortSignal.any([lifetime, signal]) : lifetime);
-        } catch (cause) {
-          check(signal);
-          const error = cause as { code?: RunnerRPCCode; status?: number; message?: string };
-          if (error.status === 401 || error.status === 403) {
-            throw new RunnerRPCError('forbidden', error.message || 'Runner call not permitted');
-          }
-          if (error.status && error.code) throw new RunnerRPCError(error.code, error.message || 'Runner call failed');
-          throw new RunnerRPCError('failed', 'Could not complete the runner call');
-        }
-        check(signal);
-        return result;
-      },
+      call: <T>(method: string, params: unknown = {}, { projectId, signal }: PluginCallOptions = {}) =>
+        post<T>({ method, params, projectId }, signal),
+    });
+  }
+
+  pluginRunner(
+    plugin: WebPluginManifest,
+    selection: PluginRunnerTarget,
+    lifetime: AbortSignal,
+  ): PluginRunner {
+    const post = this.workspaceRPC(plugin, 'runnerRpc', selection, lifetime);
+    return Object.freeze({
+      call: (method: string, input: unknown, { signal }: { signal?: AbortSignal } = {}) =>
+        post({ method, input }, signal),
     });
   }
 
