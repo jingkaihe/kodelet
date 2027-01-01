@@ -2,12 +2,12 @@ package extension
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -80,7 +80,6 @@ type Extension struct {
 
 type registeredTool struct {
 	declaration ToolDeclaration
-	schema      *inputSchema
 	execute     func(context.Context, json.RawMessage, *ToolContext) (ToolResult, error)
 }
 
@@ -153,36 +152,23 @@ func RegisterTool[In any](e *Extension, tool Tool[In]) {
 	if tool.Execute == nil {
 		panic(fmt.Sprintf("extension: tool %q has no Execute handler", tool.Name))
 	}
-	var schema *inputSchema
-	inputType := reflect.TypeFor[In]()
-	switch {
-	case tool.InputSchema != nil:
-		schema = &inputSchema{document: mustCloneMap(tool.InputSchema)}
-	case isRawInputType(inputType):
-		schema = &inputSchema{document: map[string]any{"type": "object", "additionalProperties": true}}
-	default:
-		inferred, err := inferInputSchema(inputType)
-		if err != nil {
-			panic(fmt.Sprintf("extension: tool %q input schema: %v", tool.Name, err))
-		}
-		schema = inferred
+	schema := agentInputSchema[In]("tool", tool.Name, tool.InputSchema)
+	if schema.document == nil {
+		schema.document = map[string]any{"type": "object", "additionalProperties": true}
 	}
 	handler := tool.Execute
 	registered := &registeredTool{
 		declaration: ToolDeclaration{
 			Name:         tool.Name,
 			Description:  tool.Description,
+			InputSchema:  schema.document,
 			OutputSchema: mustCloneMap(tool.OutputSchema),
 			Group:        tool.Group,
 			Short:        tool.Short,
 			TimeoutInSec: timeoutSeconds(tool.Timeout),
 		},
-		schema: schema,
 		execute: func(ctx context.Context, raw json.RawMessage, tc *ToolContext) (ToolResult, error) {
-			if err := schema.validate(raw); err != nil {
-				return ToolResult{}, fmt.Errorf("invalid input for tool %s: %w", tool.Name, err)
-			}
-			input, err := decodeInput[In](raw)
+			input, err := decodeInput[In](schema, raw)
 			if err != nil {
 				return ToolResult{}, fmt.Errorf("invalid input for tool %s: %w", tool.Name, err)
 			}
@@ -265,21 +251,14 @@ func RegisterCommand[In any](e *Extension, command Command[In]) {
 			names = append(names, name)
 		}
 	}
-	var schema *inputSchema
-	inputType := reflect.TypeFor[In]()
-	if !isRawInputType(inputType) {
-		inferred, err := inferInputSchema(inputType)
-		if err != nil {
-			panic(fmt.Sprintf("extension: command %q input schema: %v", command.Name, err))
-		}
-		schema = inferred
-	}
+	schema := agentInputSchema[In]("command", command.Name, nil)
 	handler := command.Execute
 	registered := &registeredCommand{
 		declaration: CommandDeclaration{
 			Name:         command.Name,
 			Aliases:      slices.Clone(command.Aliases),
 			Description:  command.Description,
+			InputSchema:  schema.document,
 			Kind:         command.Kind,
 			TimeoutInSec: timeoutSeconds(command.Timeout),
 		},
@@ -287,18 +266,12 @@ func RegisterCommand[In any](e *Extension, command Command[In]) {
 			if !jsonrpc.HasValue(raw) {
 				raw = json.RawMessage("{}")
 			}
-			if err := schema.validate(raw); err != nil {
-				return Pass(), nil
-			}
-			input, err := decodeInput[In](raw)
+			input, err := decodeInput[In](schema, raw)
 			if err != nil {
 				return Pass(), nil
 			}
 			return handler(ctx, input, cc)
 		},
-	}
-	if schema != nil {
-		registered.declaration.InputSchema = schema.document
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -504,38 +477,47 @@ func (e *Extension) runInitHooks(ctx context.Context, params InitializeParams) e
 	return e.initErr
 }
 
-func (e *Extension) initialize(ctx context.Context, params InitializeParams) (InitializeResult, error) {
+func (e *Extension) initialize(ctx context.Context, params InitializeParams, rpc *workspaceRPC) (InitializeResult, error) {
+	if rpc != nil && params.Extension.Host != "" && params.Extension.Host != HostRunner {
+		return InitializeResult{}, errRPCFailed
+	}
 	if err := e.runInitHooks(ctx, params); err != nil {
 		return InitializeResult{}, err
 	}
 	e.mu.RLock()
 	defer e.mu.RUnlock()
+	result := InitializeResult{
+		Name:    cmp.Or(e.metadata.Name, params.Extension.ID),
+		Version: e.metadata.Version,
+		Host:    e.metadata.Host,
+	}
+	if rpc != nil {
+		if result.Host != "" && result.Host != HostRunner {
+			return InitializeResult{}, errRPCFailed
+		}
+		rpc.methods = slices.Clone(e.rpcMethods)
+		for _, method := range rpc.methods {
+			result.RPCMethods = append(result.RPCMethods, method.declaration)
+		}
+		return result, nil
+	}
 	if len(e.profiles) > 0 && !capabilityTrue(params.Capabilities, "profiles", "remote") {
 		return InitializeResult{}, errors.New("remote extension profiles are not supported by this host; update the Kodelet daemon and runner (capabilities.profiles.remote is required)")
 	}
-	name := e.metadata.Name
-	if name == "" {
-		name = params.Extension.ID
-	}
-	result := InitializeResult{
-		Name:            name,
-		Version:         e.metadata.Version,
-		Host:            e.metadata.Host,
-		Tools:           make([]ToolDeclaration, 0, len(e.tools)),
-		Commands:        make([]CommandDeclaration, 0, len(e.commands)),
-		Shortcuts:       make([]ShortcutDeclaration, 0, len(e.shortcuts)),
-		Subscriptions:   e.subscriptions(),
-		PanelTemplates:  slices.Clone(e.panelTemplates),
-		ToolCards:       slices.Clone(e.toolCards),
-		ComposerButtons: slices.Clone(e.composerButtons),
-	}
+	result.Tools = make([]ToolDeclaration, 0, len(e.tools))
+	result.Commands = make([]CommandDeclaration, 0, len(e.commands))
+	result.Shortcuts = make([]ShortcutDeclaration, 0, len(e.shortcuts))
+	result.Subscriptions = e.subscriptions()
+	result.PanelTemplates = slices.Clone(e.panelTemplates)
+	result.ToolCards = slices.Clone(e.toolCards)
+	result.ComposerButtons = slices.Clone(e.composerButtons)
 	for _, profile := range e.profiles {
 		profile.Options = mustCloneMap(profile.Options)
 		result.Profiles = append(result.Profiles, profile)
 	}
 	for _, tool := range e.tools {
 		declaration := tool.declaration
-		declaration.InputSchema = mustCloneMap(tool.schema.document)
+		declaration.InputSchema = mustCloneMap(declaration.InputSchema)
 		declaration.OutputSchema = mustCloneMap(declaration.OutputSchema)
 		result.Tools = append(result.Tools, declaration)
 	}

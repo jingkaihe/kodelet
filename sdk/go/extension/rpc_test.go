@@ -22,6 +22,7 @@ const (
 		"name":"files.list","version":2,"input":{"path":"src"},
 		"context":{"cwd":"/work","runnerId":"r1","userId":"u1","roles":["admin"],"plugin":"files","config":{"limit":99}}
 	}}`
+	toolRequest = `{"jsonrpc":"2.0","id":3,"method":"extension.tool.execute","params":{"name":"files.list"}}`
 )
 
 type rpcInput struct {
@@ -31,9 +32,8 @@ type rpcInput struct {
 func TestWorkspaceRPCStdio(t *testing.T) {
 	ext := extension.New(extension.Metadata{})
 	ext.RegisterProfile(extension.ProfileRegistration{Name: "example", Provider: "openai", Model: "example"})
-	var ended atomic.Bool
 	extension.On(ext, extension.EventSessionEnd, func(context.Context, extension.SessionEndEvent, *extension.EventContext) (extension.EventResult, error) {
-		ended.Store(true)
+		t.Error("workspace connections must not run session.end")
 		return extension.EventResult{}, nil
 	})
 	contexts := make(chan *extension.RPCContext, 2)
@@ -49,8 +49,7 @@ func TestWorkspaceRPCStdio(t *testing.T) {
 		return nil
 	})
 	w := serveWire(t, ext)
-	w.send(rpcInitialize)
-	init := w.next()
+	init := w.call(rpcInitialize)
 	require.Nil(t, init.Error)
 	var result extension.InitializeResult
 	require.NoError(t, json.Unmarshal(init.Result, &result))
@@ -65,8 +64,7 @@ func TestWorkspaceRPCStdio(t *testing.T) {
 	assert.Equal(t, m.InputSchema, m.OutputSchema)
 	assert.NotContains(t, string(init.Result), `"host"`)
 
-	w.send(rpcRequest)
-	response := w.next()
+	response := w.call(rpcRequest)
 	require.Nil(t, response.Error)
 	assert.JSONEq(t, `{"path":"src"}`, string(response.Result))
 	rc := receive(t, contexts)
@@ -78,66 +76,73 @@ func TestWorkspaceRPCStdio(t *testing.T) {
 	assert.Equal(t, "files", rc.Plugin)
 	assert.Equal(t, float64(12), rc.Config()["limit"])
 
-	w.send(strings.Replace(rpcRequest, `"cwd"`, `"conversationId":"c1","cwd"`, 1))
-	require.Nil(t, w.next().Error)
+	saved := strings.Replace(rpcRequest, `"cwd"`, `"conversationId":"c1","cwd"`, 1)
+	require.Nil(t, w.call(saved).Error)
 	assert.Equal(t, "c1", receive(t, contexts).ConversationID)
-	w.send(`{"jsonrpc":"2.0","id":3,"method":"extension.tool.execute","params":{"name":"files.list"}}`)
-	require.Equal(t, jsonrpc.CodeMethodNotFound, w.next().Error.Code)
+	require.Equal(t, jsonrpc.CodeMethodNotFound, w.call(toolRequest).Error.Code)
 	require.NoError(t, w.closeInput())
 	require.NoError(t, receive(t, w.served))
-	assert.False(t, ended.Load())
+}
+
+func rpcProbe(t *testing.T) extension.RPC[rpcInput, bool] {
+	return extension.RPC[rpcInput, bool]{
+		Name:    "files.list",
+		Version: 2,
+		Execute: func(context.Context, rpcInput, *extension.RPCContext) (bool, error) {
+			t.Error("unexpected workspace RPC execution")
+			return false, nil
+		},
+	}
 }
 
 func TestWorkspaceRPCRequiresDedicatedRunner(t *testing.T) {
-	for _, tc := range []struct {
-		name   string
-		init   string
-		inline bool
-		host   extension.Host
-		reject bool
-	}{
-		{name: "ordinary", init: strings.Replace(rpcInitialize, "workspaceRpc", "other", 1)},
-		{name: "transport version", init: strings.Replace(rpcInitialize, `"version":1`, `"version":2`, 1)},
-		{name: "inline", init: rpcInitialize, inline: true},
-		{name: "daemon", init: strings.Replace(rpcInitialize, `"id":"files"`, `"id":"files","host":"daemon"`, 1), reject: true},
-		{name: "daemon extension", init: rpcInitialize, host: extension.HostDaemon, reject: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			ext := extension.New(extension.Metadata{Host: tc.host})
-			var called atomic.Bool
-			extension.RegisterRPC(ext, extension.RPC[rpcInput, bool]{
-				Name:    "files.list",
-				Version: 2,
-				Execute: func(context.Context, rpcInput, *extension.RPCContext) (bool, error) {
-					called.Store(true)
-					return true, nil
-				},
-			})
-			var w *wire
-			if tc.inline {
-				w = runtimeWire(t, ext, extension.RuntimeOptions{}, nil)
-			} else {
-				w = serveWire(t, ext)
-			}
-			w.send(tc.init)
-			response := w.next()
-			if tc.reject {
-				require.Equal(t, jsonrpc.CodeInternalError, response.Error.Code)
-			} else {
-				require.Nil(t, response.Error)
-				assert.NotContains(t, string(response.Result), "rpcMethods")
-				assert.NotContains(t, string(response.Result), "files.list")
-				// Reinitialization cannot repurpose a running agent process.
-				w.send(rpcInitialize)
-				second := w.next()
-				require.Nil(t, second.Error)
-				assert.NotContains(t, string(second.Result), "rpcMethods")
-			}
-			w.send(rpcRequest)
-			require.NotNil(t, w.next().Error)
-			assert.False(t, called.Load())
-		})
+	ext := extension.New(extension.Metadata{})
+	extension.RegisterRPC(ext, rpcProbe(t))
+	checkAgent := func(w *wire, first string) {
+		t.Helper()
+		// Reinitialization cannot repurpose a running agent process.
+		for _, init := range []string{first, rpcInitialize} {
+			response := w.call(init)
+			require.Nil(t, response.Error)
+			assert.NotContains(t, string(response.Result), "rpcMethods")
+			assert.NotContains(t, string(response.Result), "files.list")
+		}
+		require.Equal(t, jsonrpc.CodeMethodNotFound, w.call(rpcRequest).Error.Code)
 	}
+	checkAgent(serveWire(t, ext), strings.Replace(rpcInitialize, "workspaceRpc", "other", 1))
+	checkAgent(serveWire(t, ext), strings.Replace(rpcInitialize, `"version":1`, `"version":2`, 1))
+	checkAgent(runtimeWire(t, ext, extension.RuntimeOptions{}, nil), rpcInitialize)
+
+	// Either the host or the extension can declare daemon placement.
+	checkDaemon := func(host extension.Host, init string) {
+		t.Helper()
+		daemon := extension.New(extension.Metadata{Host: host})
+		extension.RegisterRPC(daemon, rpcProbe(t))
+		w := serveWire(t, daemon)
+		require.Equal(t, jsonrpc.CodeInternalError, w.call(init).Error.Code)
+		require.Equal(t, jsonrpc.CodeInvalidParams, w.call(rpcRequest).Error.Code)
+	}
+	checkDaemon("", strings.Replace(rpcInitialize, `"id":"files"`, `"id":"files","host":"daemon"`, 1))
+	checkDaemon(extension.HostDaemon, rpcInitialize)
+}
+
+func TestWorkspaceRPCCancelDuringInitialize(t *testing.T) {
+	ext := extension.New(extension.Metadata{})
+	extension.RegisterRPC(ext, rpcProbe(t))
+	cancelled := make(chan struct{})
+	ext.OnInitialize(func(ctx context.Context, _ extension.InitializeParams) error {
+		<-ctx.Done()
+		close(cancelled)
+		return nil // A late success must not publish the methods.
+	})
+	w := serveWire(t, ext)
+	w.send(rpcInitialize)
+	require.Equal(t, jsonrpc.CodeMethodNotFound, w.call(toolRequest).Error.Code)
+	require.Equal(t, jsonrpc.CodeInvalidParams, w.call(rpcRequest).Error.Code)
+	w.send(`{"jsonrpc":"2.0","method":"$/cancelRequest","params":{"id":1}}`)
+	receive(t, cancelled)
+	require.Equal(t, jsonrpc.CodeInvalidParams, w.call(rpcRequest).Error.Code)
+	require.Equal(t, jsonrpc.CodeMethodNotFound, w.call(rpcInitialize).Error.Code)
 }
 
 func TestWorkspaceRPCValidationAndSafeErrors(t *testing.T) {
@@ -164,27 +169,25 @@ func TestWorkspaceRPCValidationAndSafeErrors(t *testing.T) {
 		},
 	})
 	w := serveWire(t, ext)
-	w.send(rpcInitialize)
-	require.Nil(t, w.next().Error)
-	for _, req := range []string{
-		strings.Replace(rpcRequest, "files.list", "other", 1),
-		strings.Replace(rpcRequest, `"version":2`, `"version":1`, 1),
-		strings.Replace(rpcRequest, `"input":{"path":"src"},`, "", 1),
-		strings.Replace(rpcRequest, `{"path":"src"}`, `{}`, 1),
-		strings.Replace(rpcRequest, `{"path":"src"}`, "null", 1),
-		strings.Replace(rpcRequest, `"src"`, "42", 1),
-		strings.Replace(rpcRequest, `"plugin":"files",`, "", 1),
+	require.Nil(t, w.call(rpcInitialize).Error)
+	for _, change := range []struct{ from, to string }{
+		{"files.list", "other"},
+		{`"version":2`, `"version":1`},
+		{`"input":{"path":"src"},`, ""},
+		{`{"path":"src"}`, `{}`},
+		{`{"path":"src"}`, "null"},
+		{`"src"`, "42"},
+		{`"plugin":"files",`, ""},
 	} {
-		w.send(req)
-		require.Equal(t, &jsonrpc.Error{Code: -32602, Message: "Invalid workspace RPC input"}, w.next().Error)
+		req := strings.Replace(rpcRequest, change.from, change.to, 1)
+		require.Equal(t, &jsonrpc.Error{Code: -32602, Message: "Invalid workspace RPC input"}, w.call(req).Error, req)
 	}
 	assert.Zero(t, calls.Load())
 	for _, path := range []string{"error", "panic", "invalid", "marshal"} {
-		w.send(strings.Replace(rpcRequest, "src", path, 1))
-		require.Equal(t, &jsonrpc.Error{Code: -32603, Message: "Workspace RPC failed"}, w.next().Error)
+		response := w.call(strings.Replace(rpcRequest, "src", path, 1))
+		require.Equal(t, &jsonrpc.Error{Code: -32603, Message: "Workspace RPC failed"}, response.Error, path)
 	}
-	w.send(rpcRequest)
-	assert.Equal(t, "false", string(w.next().Result))
+	assert.Equal(t, "false", string(w.call(rpcRequest).Result))
 }
 
 func TestWorkspaceRPCCancel(t *testing.T) {
@@ -204,30 +207,24 @@ func TestWorkspaceRPCCancel(t *testing.T) {
 		},
 	})
 	w := serveWire(t, ext)
-	w.send(rpcInitialize)
-	require.Nil(t, w.next().Error)
+	require.Nil(t, w.call(rpcInitialize).Error)
 	w.send(rpcRequest)
 	receive(t, started)
 	w.send(`{"jsonrpc":"2.0","method":"$/cancelRequest","params":{"id":2}}`)
 	require.ErrorIs(t, receive(t, cancelled), context.Canceled)
-	w.send(strings.NewReplacer(`"id":2`, `"id":3`, `{"path":"src"}`, "null").Replace(rpcRequest))
-	response := w.next()
+	response := w.call(strings.NewReplacer(`"id":2`, `"id":3`, `{"path":"src"}`, "null").Replace(rpcRequest))
 	assert.Equal(t, "3", string(response.ID))
 	assert.Equal(t, "null", string(response.Result))
 }
 
 func TestWorkspaceRPCRegistration(t *testing.T) {
 	ext := extension.New(extension.Metadata{})
-	method := extension.RPC[rpcInput, bool]{
-		Name:    "files.list",
-		Version: 1,
-		Execute: func(context.Context, rpcInput, *extension.RPCContext) (bool, error) { return true, nil },
-	}
+	method := rpcProbe(t)
 	extension.RegisterRPC(ext, method)
 	for _, name := range []string{"", "1bad", "rpc.list", "files.*", strings.Repeat("x", 129), "files.list"} {
 		invalid := method
 		invalid.Name = name
-		invalid.Version = 2
+		invalid.Version = 1
 		assert.Panics(t, func() { extension.RegisterRPC(ext, invalid) }, name)
 	}
 	method.Name = "files.read"

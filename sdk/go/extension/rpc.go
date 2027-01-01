@@ -124,34 +124,6 @@ type workspaceRPC struct {
 	config  map[string]any
 }
 
-func (r *Runtime) initializeWorkspaceRPC(ctx context.Context, params InitializeParams) (json.RawMessage, error) {
-	if host := params.Extension.Host; host != "" && host != HostRunner {
-		return nil, errRPCFailed
-	}
-	e := r.ext
-	if err := e.runInitHooks(ctx, params); err != nil {
-		return nil, errRPCFailed
-	}
-	e.mu.RLock()
-	metadata := e.metadata
-	methods := slices.Clone(e.rpcMethods)
-	e.mu.RUnlock()
-	if metadata.Host != "" && metadata.Host != HostRunner {
-		return nil, errRPCFailed
-	}
-	result := InitializeResult{Name: metadata.Name, Version: metadata.Version, Host: metadata.Host}
-	if result.Name == "" {
-		result.Name = params.Extension.ID
-	}
-	for _, method := range methods {
-		result.RPCMethods = append(result.RPCMethods, method.declaration)
-	}
-	r.mu.Lock()
-	r.rpc = &workspaceRPC{methods: methods, config: params.Extension.Config}
-	r.mu.Unlock()
-	return json.Marshal(result)
-}
-
 func (rpc *workspaceRPC) dispatch(ctx context.Context, msg jsonrpc.Message) (json.RawMessage, error) {
 	if msg.Method != "extension.rpc.execute" {
 		return nil, &RPCError{Code: jsonrpc.CodeMethodNotFound, Message: "Unknown JSON-RPC method"}

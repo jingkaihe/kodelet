@@ -130,6 +130,12 @@ func (w *wire) next() jsonrpc.Message {
 	return receive(w.t, w.messages)
 }
 
+func (w *wire) call(message string) jsonrpc.Message {
+	w.t.Helper()
+	w.send(message)
+	return w.next()
+}
+
 // serveWire runs ext.Serve over in-memory pipes with Content-Length framing.
 func serveWire(t *testing.T, ext *extension.Extension) *wire {
 	t.Helper()

@@ -1,7 +1,6 @@
 package extension
 
 import (
-	"reflect"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -49,15 +48,15 @@ type nestedInput struct {
 }
 
 func TestInferredSchemasCollapseNullableTypes(t *testing.T) {
-	schema, err := inferInputSchema(reflect.TypeFor[nestedInput]())
-	require.NoError(t, err)
+	schema := agentInputSchema[nestedInput]("tool", "nested", nil)
 	properties := schema.document["properties"].(map[string]any)
 	items := properties["items"].(map[string]any)
 	assert.Equal(t, "array", items["type"])
 	assert.Equal(t, "string", items["items"].(map[string]any)["properties"].(map[string]any)["name"].(map[string]any)["type"])
 	assert.Equal(t, "integer", properties["optional"].(map[string]any)["type"])
 	assert.Equal(t, "object", properties["labels"].(map[string]any)["type"])
-	require.NoError(t, schema.validate([]byte(`{"items":[{"name":"a"}],"optional":3}`)))
-	require.Error(t, schema.validate([]byte(`{"items":[{"name":1}]}`)))
-	require.Error(t, schema.validate(nil), "missing input is validated as an empty object")
+	require.NoError(t, schema.validateJSON([]byte(`{"items":[{"name":"a"}],"optional":3}`)))
+	require.Error(t, schema.validateJSON([]byte(`{"items":[{"name":1}]}`)))
+	_, err := decodeInput[nestedInput](schema, nil)
+	require.Error(t, err, "missing input is validated as an empty object")
 }

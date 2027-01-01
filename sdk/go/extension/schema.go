@@ -21,15 +21,18 @@ type inputSchema struct {
 	resolved *jsonschema.Resolved
 }
 
-func isRawInputType(t reflect.Type) bool {
-	return t == rawMessageType || t == anyMapType || t == anyType
-}
-
-// inferInputSchema derives a schema from a Go type. Nullable type unions
-// produced for slices and pointers are collapsed to their non-null type so the
-// result matches ordinary hand-written tool schemas.
-func inferInputSchema(t reflect.Type) (*inputSchema, error) {
-	return inferSchema(t, true)
+// Tools and commands validate inferred inputs only. Unlike RPC schemas,
+// they collapse nullable unions to match hand-written argument schemas.
+func agentInputSchema[In any](kind, name string, override map[string]any) *inputSchema {
+	t := reflect.TypeFor[In]()
+	if override != nil || t == rawMessageType || t == anyMapType || t == anyType {
+		return &inputSchema{document: mustCloneMap(override)}
+	}
+	schema, err := inferSchema(t, true)
+	if err != nil {
+		panic(fmt.Sprintf("extension: %s %q input schema: %v", kind, name, err))
+	}
+	return schema
 }
 
 func inferSchema(t reflect.Type, collapseNullable bool) (*inputSchema, error) {
@@ -117,18 +120,10 @@ func normalizeSchema(node any) {
 	}
 }
 
-func (s *inputSchema) validate(raw json.RawMessage) error {
-	if s == nil || s.resolved == nil {
+func (s *inputSchema) validateJSON(raw json.RawMessage) error {
+	if s.resolved == nil {
 		return nil
 	}
-	if !jsonrpc.HasValue(raw) {
-		raw = json.RawMessage("{}")
-	}
-	return s.validateJSON(raw)
-}
-
-// Unlike tool arguments, an RPC input or output may be the JSON value null.
-func (s *inputSchema) validateJSON(raw json.RawMessage) error {
 	var instance any
 	if err := json.Unmarshal(raw, &instance); err != nil {
 		return err
@@ -136,13 +131,17 @@ func (s *inputSchema) validateJSON(raw json.RawMessage) error {
 	return s.resolved.Validate(instance)
 }
 
-func decodeInput[In any](raw json.RawMessage) (In, error) {
+// Missing tool arguments validate as an empty object. RPC nulls stay null.
+func decodeInput[In any](schema *inputSchema, raw json.RawMessage) (In, error) {
 	var input In
 	if !jsonrpc.HasValue(raw) {
 		if reflect.TypeFor[In]() == anyMapType {
 			return any(map[string]any{}).(In), nil
 		}
-		return input, nil
+		return input, schema.validateJSON(json.RawMessage("{}"))
+	}
+	if err := schema.validateJSON(raw); err != nil {
+		return input, err
 	}
 	err := json.Unmarshal(raw, &input)
 	return input, err
