@@ -36,6 +36,7 @@ Fit the Web UI (also for templates):
 - Keep labels in sentence case. Align related values, let the main text take the available space, and use the accent sparingly. On a wide page, use extra width for meaningful comparisons, not stretched rows of short text. On phones, reduce padding before shrinking text or controls.
 - For the interface, inherit the font and use var(--kodelet-background), --kodelet-surface, --kodelet-text, --kodelet-muted, --kodelet-accent, --kodelet-line and --kodelet-font. They follow the user's theme. No host stylesheets are available.
 - Content can have its own palette. Preserve meaningful colours when restyling, including familiar cues for success, warnings and errors. Distinct hues help readers tell categories apart; a light-to-dark scale can show magnitude. Pair colour with text, shape or symbols so the meaning survives without it.
+- Preserve the distinction, not necessarily the area of colour. In lists and grids, prefer a small coloured mark beside a muted label on a neutral surface. Keep values aligned. Larger fills make sense when the region itself carries information, as on a map or diagram.
 - If hue has no special meaning, such as for a single series of bars, prefer the theme accent. Check that marks stand out against their tracks or backgrounds in both themes (aim for 3:1 contrast).
 
 Writing it:
