@@ -344,6 +344,7 @@ type ToolListPatch struct {
 }
 
 type rpcClient struct {
+	workspaceRPC   bool
 	reader         *bufio.Reader
 	writer         io.Writer
 	writeMu        sync.Mutex
@@ -409,7 +410,12 @@ func (c *rpcClient) callWithHostHandler(ctx context.Context, method string, para
 
 	select {
 	case <-ctx.Done():
-		if c.removePending(req.ID, pending) {
+		if c.workspaceRPC {
+			// Keep the response pending until the handler acknowledges the
+			// cancellation or the workspace host kills the process.
+			_ = c.cancel(req.ID)
+			<-pending.response
+		} else if c.removePending(req.ID, pending) {
 			_ = c.cancel(req.ID)
 		}
 		return ctx.Err()
@@ -419,6 +425,12 @@ func (c *rpcClient) callWithHostHandler(ctx context.Context, method string, para
 		}
 		resp := callResult.response
 		if resp.Error != nil {
+			if c.workspaceRPC {
+				if resp.Error.Code == -32602 {
+					return RPCInvalidInput
+				}
+				return RPCFailed
+			}
 			return errors.Errorf("extension rpc error %d: %s", resp.Error.Code, resp.Error.Message)
 		}
 		if result == nil || len(resp.Result) == 0 {
@@ -459,8 +471,12 @@ func (c *rpcClient) removePending(id int64, expected *rpcPendingCall) bool {
 }
 
 func (c *rpcClient) readLoop() {
+	read := readIncomingMessage
+	if c.workspaceRPC {
+		read = readWorkspaceResponse
+	}
 	for {
-		msg, err := readIncomingMessage(c.reader)
+		msg, err := read(c.reader)
 		if err != nil {
 			c.fail(err)
 			return
@@ -529,7 +545,7 @@ func (c *rpcClient) dispatchResponse(msg rpcIncomingMessage) error {
 		pending.response <- rpcCallResult{response: resp}
 		return nil
 	}
-	if resp.ID > nextID {
+	if c.workspaceRPC || resp.ID > nextID {
 		return errors.Errorf("unexpected rpc response id %d", resp.ID)
 	}
 	return nil
@@ -738,6 +754,9 @@ func (c *rpcClient) notify(method string, params any) error {
 }
 
 func (c *rpcClient) writePayload(payload []byte) error {
+	if c.workspaceRPC && len(payload) > workspaceRPCMaxBytes {
+		return RPCTooLarge
+	}
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
 	return writeFrame(c.writer, payload)
@@ -783,9 +802,26 @@ func incomingResponse(msg rpcIncomingMessage) (rpcResponse, error) {
 }
 
 func readFrame(reader *bufio.Reader) ([]byte, error) {
+	return readFrameLimited(reader, 0)
+}
+
+func readFrameLimited(reader *bufio.Reader, limit int) ([]byte, error) {
 	contentLength := -1
+	headerBytes := 0
 	for {
-		line, err := reader.ReadString('\n')
+		var line string
+		var err error
+		if limit > 0 {
+			var raw []byte
+			raw, err = reader.ReadSlice('\n')
+			headerBytes += len(raw)
+			if errors.Is(err, bufio.ErrBufferFull) || headerBytes > 4096 {
+				return nil, RPCTooLarge
+			}
+			line = string(raw)
+		} else {
+			line, err = reader.ReadString('\n')
+		}
 		if err != nil {
 			return nil, errors.Wrap(err, "failed to read rpc header")
 		}
@@ -798,11 +834,17 @@ func readFrame(reader *bufio.Reader) ([]byte, error) {
 			continue
 		}
 		if strings.EqualFold(strings.TrimSpace(key), "Content-Length") {
+			if limit > 0 && contentLength != -1 {
+				return nil, RPCFailed
+			}
 			parsed, err := strconv.Atoi(strings.TrimSpace(value))
 			if err != nil {
 				return nil, errors.Wrap(err, "invalid Content-Length header")
 			}
 			contentLength = parsed
+			if limit > 0 && contentLength > limit {
+				return nil, RPCTooLarge
+			}
 		}
 	}
 	if contentLength < 0 {

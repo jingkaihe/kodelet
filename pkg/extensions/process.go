@@ -36,6 +36,7 @@ type Process struct {
 	attachCancel context.CancelFunc
 	config       Config
 	workspaceCWD string
+	workspaceRPC bool
 	runtimeCtx   context.Context
 	lifecycleMu  sync.Mutex
 	mu           sync.Mutex
@@ -175,8 +176,10 @@ func (p *Process) start() error {
 	cmd.Env = extensionProcessEnv(p.workspaceCWD)
 	// Keep extension diagnostics on the host's configured log sink so a
 	// full-screen UI can redirect them without replacing the process stderr.
-	p.stderr = newExtensionStderrWriter(runtimeCtx, p.Extension.ID, logger.G(runtimeCtx).Logger.Out)
-	cmd.Stderr = p.stderr
+	if !p.workspaceRPC {
+		p.stderr = newExtensionStderrWriter(runtimeCtx, p.Extension.ID, logger.G(runtimeCtx).Logger.Out)
+		cmd.Stderr = p.stderr
+	}
 	osutil.SetProcessGroup(cmd)
 	cmd.WaitDelay = extensionProcessWaitDelay
 
@@ -201,6 +204,13 @@ func (p *Process) start() error {
 
 func (p *Process) bindRPC(reader io.Reader, writer io.Writer) {
 	client := newRPCClient(reader, writer)
+	client.setTerminalHandler(func(error) { p.failClientGeneration(client) })
+	p.client = client
+	p.closed = false
+	if p.workspaceRPC {
+		client.workspaceRPC = true
+		return
+	}
 	generation := extensionProcessGeneration.Add(1)
 	source := &processExtensionUISource{
 		process: p,
@@ -208,10 +218,7 @@ func (p *Process) bindRPC(reader io.Reader, writer io.Writer) {
 		owner:   UIExtensionOwner{ExtensionID: p.Extension.ID, Generation: generation},
 	}
 	client.setHostRequestHandler(source)
-	client.setTerminalHandler(func(error) { p.failClientGeneration(client) })
-	p.client = client
 	p.uiSource = source
-	p.closed = false
 }
 
 func extensionProcessEnv(workspaceCWD string) []string {
