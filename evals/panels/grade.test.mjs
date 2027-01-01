@@ -111,6 +111,12 @@ test('a working extension fails if it omits the sidebar declaration', async (t) 
   assert.ok(checks.some((c) => c.passed && c.name.startsWith('opens the linked ticket')));
 });
 
+test('looking up a tool is not the same as running a check', () => {
+  assert.ok(!suite.checkPattern.test("await catalog.describe('panel_check')"));
+  assert.ok(suite.checkPattern.test('await tools.panel_check({ path })'));
+  assert.ok(suite.checkPattern.test("await tools['panel_check']({ path })"));
+});
+
 test('a static published report fails regrading despite matching the initial total', async (t) => {
   const root = temp(t);
   const model = await startModel();
@@ -137,8 +143,9 @@ test('a static published report fails regrading despite matching the initial tot
   );
   assert.equal(response.code, 0, response.output);
   assert.ok(model.requests.some((r) => r.system.includes('panel_get')));
-  const measured = measure(daemon.state, '/work/ledger-1', suite.checkPattern);
+  const measured = await measure(daemon, '/work/ledger-1', suite.checkPattern);
   assert.equal(measured.checked, 0);
+  assert.equal(measured.events.at(-1).content, 'A plain reply from the scripted model.');
   const html =
     '<main>Ferry &lt;b&gt;return&lt;/b&gt; Refund Pending fare £11.82</main><script>throw Error("bad report")</script>';
   await daemon.request('/api/projects/' + setup.args[1] + '/panels/report?title=Report', {

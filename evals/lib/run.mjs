@@ -55,7 +55,7 @@ export async function run(suite) {
     });
     writeFileSync(join(folder, 'answer.md'), output);
     const delivery = await setup?.save(folder);
-    const { events, ...measured } = measure(daemon.state, `/work/${name}`, checkPattern);
+    const { events, ...measured } = await measure(daemon, `/work/${name}`, checkPattern);
     saveTrial(
       folder,
       { task: task.id, trial, minutes, timedOut, code, delivery, ...measured },

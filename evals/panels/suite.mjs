@@ -6,7 +6,8 @@ export { prepare } from './project.mjs';
 
 export const defaultResults = join(homedir(), '.cache/kodelet/panel-evals');
 export const subject = 'project panel for wide and narrow screens';
-export const checkPattern = /panel_check|panel check/;
+// Count check invocations in code mode, not catalog.describe('panel_check').
+export const checkPattern = /(?:\.panel_check|\[['"]panel_check['"]\])\s*\(|\bkodelet panel check\b/;
 
 export const grade = ({ task, trial, folder, ...options }) =>
   gradePanel({

@@ -2,6 +2,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { setTimeout as sleep } from 'node:timers/promises';
 
 const repo = join(import.meta.dirname, '../..');
 
@@ -9,7 +10,8 @@ const readJSON = (path) => JSON.parse(readFileSync(path, 'utf8'));
 const writeJSON = (path, value) => writeFileSync(path, JSON.stringify(value, null, 2));
 
 /** Reads what an agent did in a folder from its daemon's saved chats. */
-export function measure(state, workspace, checkPattern) {
+export async function measure(daemon, workspace, checkPattern) {
+  const { state } = daemon;
   const store = new DatabaseSync(join(state, 'storage.db'), { readOnly: true });
   const chat = store
     .prepare(
@@ -18,6 +20,17 @@ export function measure(state, workspace, checkPattern) {
     .get(`%${workspace}`);
   store.close();
   if (!chat) return { events: [] };
+  // The background indexer runs only every 30s. A read-only query asks the
+  // daemon to catch up before we archive the full, untruncated event bodies.
+  for (let attempt = 0; ; attempt++) {
+    const { indexPending } = await daemon.request('/api/conversations/query', {
+      method: 'POST',
+      body: JSON.stringify({ sql: 'SELECT 1' }),
+    });
+    if (!indexPending) break;
+    if (attempt >= 9) throw new Error('Event log still catching up for ' + workspace);
+    await sleep(100);
+  }
   const log = new DatabaseSync(join(state, 'conversation-events.db'), { readOnly: true });
   const events = log
     .prepare(
