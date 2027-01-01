@@ -312,16 +312,9 @@ Use `--server` to target another daemon. `install` shows what the plugin would r
 
 To install [plugins shared on GitHub](web-plugins/README.md#share-plugins-on-github), use `kodelet plugin add owner/repo[@ref]`, which also installs the repository's skills, recipes and extensions, or `kodelet web-plugin install owner/repo[@ref]` for only its web plugins. Both ask before building or installing web plugins, unless given `--trust`. Without a terminal to ask on, `plugin add` skips them and installs the rest. Building them needs Bun, or Node.js with npm. `kodelet plugin remove owner/repo` offers to uninstall them too, keeping their services' data.
 
-**Workspace panels** appear in the right rail next to Terminal, Changes and Browser. Unlike saved project panels, they belong to the web plugin and can follow a draft or a saved chat. For a working file browser, use the [Files example](web-plugins/files/README.md) from `kodelet web-plugin source`:
+[Workspace panels](web-plugins/README.md#add-a-workspace-panel) such as [Files](web-plugins/files/README.md) appear beside Terminal and Browser. With [runner RPC](web-plugins/README.md#call-a-runner-extension), users with the `terminal` or `admin` role can call approved methods on an extension installed globally on the selected runner.
 
-```bash
-cd "$(kodelet web-plugin source)/docs/web-plugins/files"
-kodelet web-plugin check web-plugins/files --extension extensions/files
-```
-
-Review the code first. `--extension` copies and runs the specified companion on the temporary runner **as your OS user**, not in a sandbox. It never searches for a companion on your own runner. Omit it to test the missing-extension case. Use `--fixture <dir>` for a small folder of plain test files instead of the sample project, and `--script <file.js>` with `await openPanel('files')` to check real interactions. The report includes separate desktop and phone screenshots of up to four panels.
-
-**Runner RPC** lets a web plugin call specific methods on a globally installed extension on the selected runner. Review the extension ID, version and methods in the installation prompt or `kodelet web-plugin list`. Installing the web plugin requires token or OIDC web authentication and an administrator bearer credential. Approval covers the listed methods, not installing an executable on another machine. Install the matching plugin globally (`kodelet plugin add owner/repo -g`) on each runner. Existing extension restrictions apply; no extra runner configuration or daemon service is needed. Only users with the `terminal` or `admin` role may call these methods.
+See the [TypeScript](../sdk/typescript/README.md#runner-rpc-for-web-plugins) or [Go](../sdk/go/README.md#runner-rpc-for-web-plugins) SDK to write an extension. Review it before [testing with `web-plugin check --extension`](web-plugins/README.md#try-both-parts-together): it runs **as your OS user**, not in a sandbox.
 
 [Plugin services](web-plugins/README.md#add-a-plugin-service) are off by default. They can run commands **as the daemon OS user** or call an [external HTTP service](web-plugins/README.md#external-http-service). To opt in, add this to the trusted daemon configuration and restart with token or OIDC web authentication:
 
@@ -333,7 +326,7 @@ serve:
 
 Review a plugin's service as well as its JavaScript: approving it covers both. Installing one needs an administrator bearer credential. Safe mode doesn't stop services; disabling or uninstalling the plugin blocks calls but keeps its data. Use `uninstall --purge` to also delete what a local service saved, permanently and for every user.
 
-If a plugin declares both a service and runner RPC, **the service can receive runner data** during a [workspace-bound request](web-plugins/README.md#call-the-runner-from-a-service), including when hosted externally. The daemon restricts it to the calling user's selected workspace and approved methods. An ordinary service request, a project ID or a background job grants no runner access.
+If you approve both a service and runner RPC, [workspace-bound requests](web-plugins/README.md#call-the-runner-from-a-service) can send **runner data to the service**, even if it runs externally.
 
 #### Web UI authentication
 
