@@ -70,6 +70,41 @@ ext.RegisterPanelTemplate(extension.PanelTemplate{
 
 See [card limits, button names and sidebar filters](../../docs/extension-design.md#tool-cards-and-composer-buttons).
 
+### Runner RPC for web plugins
+
+Use `extension.RegisterRPC` for a human-facing workspace operation, not a model tool. Install the extension globally as a plugin on each runner and approve the web plugin's `runnerRpc` binding for the exact extension, method names and positive contract version. There is no host option: only a dedicated runner stdio process advertises these methods, never a daemon extension, inline session or ordinary agent discovery.
+
+```go
+type countRequest struct {
+	Prefix string `json:"prefix"`
+}
+
+extension.RegisterRPC(ext, extension.RPC[countRequest, int]{
+	Name:    "files.count",
+	Version: 1,
+	Execute: func(ctx context.Context, in countRequest, rc *extension.RPCContext) (int, error) {
+		entries, err := os.ReadDir(rc.CWD)
+		if err != nil {
+			return 0, err
+		}
+		count := 0
+		for _, entry := range entries {
+			if err := ctx.Err(); err != nil {
+				return 0, err
+			}
+			if strings.HasPrefix(entry.Name(), in.Prefix) {
+				count++
+			}
+		}
+		return count, nil
+	},
+})
+```
+
+Register before `ext.Main()` or in `OnInitialize`. The SDK validates the input and the returned JSON value against inferred schemas or explicit `InputSchema` and `OutputSchema` overrides. Invalid inputs never reach the handler; handler errors, panics and invalid outputs become generic failures. Return the value itself, not a tool result.
+
+`RPCContext` carries canonical `CWD`, `RunnerID`, `ConversationID` (empty for drafts), `UserID`, `Roles`, `Plugin` and trusted `Config()`. Honor cancellation through `ctx`; there are no UI, host-call or agent lifecycle APIs. Treat the input as untrusted and enforce operation-specific permissions and path restrictions in the handler.
+
 ## Running agent sessions
 
 The `agent` package requires `kodelet` on `PATH` and a configured daemon and runner. Credentials stay on the daemon; session working directories refer to the runner's machine.

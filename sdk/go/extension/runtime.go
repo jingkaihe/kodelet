@@ -59,6 +59,7 @@ type RuntimeOptions struct {
 // extensions do not need it directly.
 type Runtime struct {
 	ext        *Extension
+	stdio      bool
 	transport  Transport
 	local      LocalRequestFunc
 	logOutput  io.Writer
@@ -72,6 +73,7 @@ type Runtime struct {
 	closed    bool
 	closeDone chan struct{}
 	init      *InitializeParams
+	rpc       *workspaceRPC
 	active    map[string]*activeRequest
 	pending   map[int64]*pendingCall
 	nextID    int64
@@ -176,6 +178,7 @@ func (r *Runtime) Close(cause error) {
 		return
 	}
 	r.closed = true
+	rpcOnly := r.rpc != nil
 	pending := r.pending
 	r.pending = map[int64]*pendingCall{}
 	active := r.active
@@ -192,6 +195,9 @@ func (r *Runtime) Close(cause error) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
+		if rpcOnly {
+			return
+		}
 		env := r.env(&requestClient{rt: r})
 		_, _ = r.sessionEnd(ctx, env, handleEventParams{ID: "host-disconnected", Event: EventSessionEnd.name})
 	}()
@@ -294,10 +300,11 @@ func (r *Runtime) startRequest(msg jsonrpc.Message) {
 	}
 	r.active[key] = request
 	init := r.init
+	rpc := r.rpc
 	r.mu.Unlock()
 
 	go func() {
-		result, err := r.dispatch(ctx, request, init, msg)
+		result, err := r.dispatch(ctx, request, init, rpc, msg)
 		r.mu.Lock()
 		respond := request.active
 		r.finishLocked(request, errRequestCompleted)
@@ -318,12 +325,19 @@ func (r *Runtime) startRequest(msg jsonrpc.Message) {
 	}()
 }
 
-func (r *Runtime) dispatch(ctx context.Context, request *activeRequest, init *InitializeParams, msg jsonrpc.Message) (result json.RawMessage, err error) {
+func (r *Runtime) dispatch(ctx context.Context, request *activeRequest, init *InitializeParams, rpc *workspaceRPC, msg jsonrpc.Message) (result json.RawMessage, err error) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
+			if rpc != nil {
+				err = errRPCFailed
+				return
+			}
 			err = fmt.Errorf("extension handler panicked: %v\n%s", recovered, debug.Stack())
 		}
 	}()
+	if rpc != nil {
+		return rpc.dispatch(ctx, msg)
+	}
 	env := &callEnv{rt: r, client: &requestClient{rt: r, owner: request}, init: init}
 	var value any
 	switch msg.Method {
@@ -331,6 +345,17 @@ func (r *Runtime) dispatch(ctx context.Context, request *activeRequest, init *In
 		var params InitializeParams
 		if err := decodeParams(msg.Params, &params); err != nil {
 			return nil, err
+		}
+		if !r.stdio {
+			delete(params.Capabilities, "workspaceRpc")
+		}
+		if capabilityVersion(params.Capabilities, "workspaceRpc", "version") == 1 {
+			// Suppress agent lifecycle handlers even if RPC initialization fails.
+			rpc = &workspaceRPC{}
+			r.mu.Lock()
+			r.rpc = rpc
+			r.mu.Unlock()
+			return r.initializeWorkspaceRPC(ctx, params)
 		}
 		initialized, err := r.ext.initialize(ctx, params)
 		if err != nil {

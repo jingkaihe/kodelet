@@ -11,7 +11,8 @@ import (
 const ProtocolVersion = "2026-05-30"
 
 // RPCError is a JSON-RPC error. Host RPC failures are returned as *RPCError,
-// and a handler may return one to choose the error code sent to Kodelet.
+// and an agent handler may return one to choose the error code sent to Kodelet.
+// Workspace RPC handler errors are always private.
 type RPCError = jsonrpc.Error
 
 // NoTimeout disables the host timeout for a tool, command, or event handler.
@@ -47,6 +48,7 @@ type InitializeResult struct {
 	ToolCards       []ToolCard                `json:"toolCards,omitempty"`
 	ComposerButtons []ComposerButton          `json:"composerButtons,omitempty"`
 	Tools           []ToolDeclaration         `json:"tools"`
+	RPCMethods      []RPCDeclaration          `json:"rpcMethods,omitempty"`
 	Commands        []CommandDeclaration      `json:"commands"`
 	Shortcuts       []ShortcutDeclaration     `json:"shortcuts"`
 	Subscriptions   []SubscriptionDeclaration `json:"subscriptions"`

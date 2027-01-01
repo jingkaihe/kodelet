@@ -15,6 +15,7 @@ const Version = "2.0"
 const (
 	CodeParseError     = -32700
 	CodeInvalidParams  = -32602
+	CodeInternalError  = -32603
 	CodeMethodNotFound = -32601
 	CodeServerError    = -32000
 )

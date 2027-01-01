@@ -64,6 +64,7 @@ type Extension struct {
 	profiles        []ProfileDeclaration
 	panelTemplates  []PanelTemplate
 	tools           []*registeredTool
+	rpcMethods      []registeredRPC
 	toolCards       []ToolCard
 	commands        []*registeredCommand
 	composerButtons []ComposerButton

@@ -29,6 +29,10 @@ func isRawInputType(t reflect.Type) bool {
 // produced for slices and pointers are collapsed to their non-null type so the
 // result matches ordinary hand-written tool schemas.
 func inferInputSchema(t reflect.Type) (*inputSchema, error) {
+	return inferSchema(t, true)
+}
+
+func inferSchema(t reflect.Type, collapseNullable bool) (*inputSchema, error) {
 	schema, err := jsonschema.ForType(t, &jsonschema.ForOptions{
 		TypeSchemas: map[reflect.Type]*jsonschema.Schema{rawMessageType: {}},
 	})
@@ -46,7 +50,9 @@ func inferInputSchema(t reflect.Type) (*inputSchema, error) {
 	if document == nil {
 		return nil, fmt.Errorf("schema for %s is not an object", t)
 	}
-	normalizeSchema(document)
+	if collapseNullable {
+		normalizeSchema(document)
+	}
 	return newValidatedSchema(document)
 }
 
@@ -115,11 +121,17 @@ func (s *inputSchema) validate(raw json.RawMessage) error {
 	if s == nil || s.resolved == nil {
 		return nil
 	}
-	var instance any = map[string]any{}
-	if jsonrpc.HasValue(raw) {
-		if err := json.Unmarshal(raw, &instance); err != nil {
-			return err
-		}
+	if !jsonrpc.HasValue(raw) {
+		raw = json.RawMessage("{}")
+	}
+	return s.validateJSON(raw)
+}
+
+// Unlike tool arguments, an RPC input or output may be the JSON value null.
+func (s *inputSchema) validateJSON(raw json.RawMessage) error {
+	var instance any
+	if err := json.Unmarshal(raw, &instance); err != nil {
+		return err
 	}
 	return s.resolved.Validate(instance)
 }

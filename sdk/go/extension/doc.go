@@ -29,7 +29,9 @@
 // functions panic on invalid or duplicate registrations, like http.Handle.
 //
 // Handlers receive a context.Context that is cancelled when Kodelet cancels the
-// request or the runtime closes, and a call context with workspace metadata,
-// storage, structured logging, UI, and host RPC helpers. Handlers run
-// concurrently; protect shared state accordingly.
+// request or the runtime closes. Agent handlers also receive a call context with
+// workspace metadata, storage, structured logging, UI, and host RPC helpers.
+// [RegisterRPC] instead exposes a method to a web plugin through a dedicated
+// runner process with a narrow [RPCContext], never an inline SDK session.
+// Handlers run concurrently; protect shared state accordingly.
 package extension
