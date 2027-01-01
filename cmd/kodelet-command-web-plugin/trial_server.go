@@ -33,20 +33,20 @@ type trialServer struct {
 	token      string
 }
 
-func startTrialServer(ctx context.Context, manifest webplugins.Manifest) (*trialServer, error) {
+func startTrialServer(ctx context.Context, manifest webplugins.Manifest, extension, fixture string) (*trialServer, error) {
 	root, err := os.MkdirTemp("", "kodelet-trial-")
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to create the temporary server")
 	}
 	s := &trialServer{root: root, exited: make(chan struct{})}
-	if err := s.start(ctx, manifest); err != nil {
+	if err := s.start(ctx, manifest, extension, fixture); err != nil {
 		s.stop()
 		return nil, errors.Wrap(err, "failed to start the temporary server")
 	}
 	return s, nil
 }
 
-func (s *trialServer) start(ctx context.Context, manifest webplugins.Manifest) error {
+func (s *trialServer) start(ctx context.Context, manifest webplugins.Manifest, extension, fixture string) error {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return err
@@ -60,14 +60,28 @@ func (s *trialServer) start(ctx context.Context, manifest webplugins.Manifest) e
 			return err
 		}
 	}
-	// The server would otherwise download ripgrep and fd to its empty home each time.
-	binaries.EnsureDepsInstalled(ctx)
-	if bin, err := binaries.GetBinDir(); err == nil {
-		if err := os.Mkdir(filepath.Join(s.root, "home", ".kodelet"), 0o700); err != nil {
-			return err
+	// Avoid repeat downloads without linking a trial's writable home back to
+	// the real one. In particular, do not expose unrelated binaries there.
+	bin := filepath.Join(s.root, "home", ".kodelet", "bin")
+	if err := os.MkdirAll(bin, 0o700); err != nil {
+		return err
+	}
+	for _, name := range []string{"rg", "fd"} {
+		if path, err := binaries.GetBinaryPath(name); err == nil {
+			if data, err := os.ReadFile(path); err == nil {
+				if err := os.WriteFile(filepath.Join(bin, name), data, 0o700); err != nil {
+					return err
+				}
+			}
 		}
-		if err := os.Symlink(bin, filepath.Join(s.root, "home", ".kodelet", "bin")); err != nil {
-			return err
+	}
+	if err := prepareTrialWorkspace(workspace, fixture); err != nil {
+		return errors.Wrap(err, "could not prepare the temporary workspace")
+	}
+	extensions := map[string]any{"enabled": true, "discover_path": false}
+	if extension != "" {
+		if err := copyTrialExtension(filepath.Join(s.root, "home"), manifest.RunnerRPC.Extension, extension); err != nil {
+			return errors.Wrap(err, "could not install the trial companion")
 		}
 	}
 	config, err := json.Marshal(map[string]any{
@@ -81,8 +95,7 @@ func (s *trialServer) start(ctx context.Context, manifest webplugins.Manifest) e
 				"base_url": "http://" + listener.Addr().String() + "/v1", "api_key_env_var": "KODELET_TRIAL_KEY",
 			},
 		}},
-		// The plugin's own chats can attach live extensions. The empty home has no others.
-		"extensions": map[string]any{"enabled": true},
+		"extensions": extensions,
 		"skills":     map[string]any{"enabled": false},
 		"serve": map[string]any{
 			"host": "127.0.0.1", "port": 0, "web_auth_mode": "token", "runner_auth_mode": "token",
@@ -160,7 +173,7 @@ func (s *trialServer) start(ctx context.Context, manifest webplugins.Manifest) e
 // Resolve Node before switching HOME, where version managers lose their settings.
 func servicePath(ctx context.Context, manifest webplugins.Manifest) string {
 	path := os.Getenv("PATH")
-	if manifest.Service == nil || manifest.Service.Command != "node" {
+	if manifest.RunnerRPC == nil && (manifest.Service == nil || manifest.Service.Command != "node") {
 		return path
 	}
 	node, err := exec.CommandContext(ctx, "node", "-p", "process.execPath").Output()

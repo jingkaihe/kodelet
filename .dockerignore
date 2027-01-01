@@ -9,6 +9,8 @@ Dockerfile
 /dist/
 /docs/
 !/docs/web-plugins/
+/docs/web-plugins/files/tests/
+/docs/web-plugins/files/**/node_modules/
 /examples/
 /extensions/
 /recipes/

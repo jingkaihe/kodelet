@@ -35,6 +35,7 @@ COPY cmd/ ./cmd/
 COPY pkg/ ./pkg/
 COPY sdk/typescript/src/ ./sdk/typescript/src/
 COPY source.go ./
+# Includes the Files workspace panel and its runner companion.
 COPY docs/web-plugins/ ./docs/web-plugins/
 COPY skills/kodelet/ ./skills/kodelet/
 

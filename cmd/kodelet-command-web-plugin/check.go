@@ -28,11 +28,14 @@ func newWebPluginCheckCommand() *cobra.Command {
 		Short: "Try a Web UI plugin on a temporary server, with screenshots",
 		Long: `Build a plugin and open it in headless Chrome on a temporary server, without touching your own server or needing its credentials. This runs the plugin's code on this machine, including its local service.
 
-It reports the slots and themes that the plugin added and any errors, and saves screenshots of a new chat, a sample chat, a dark theme and a phone. A plugin with themes is shown in each of them. Look at the screenshots: many mistakes are only visible there.
+It reports the slots, themes and workspace panels that the plugin added and any errors. Screenshots show a new chat, a sample chat, a dark theme and a phone. A plugin with themes is shown in each of them. Up to four panels are opened on desktop and phone. Look at the screenshots: many mistakes are only visible there.
+
+For runnerRpc, pass --extension with the reviewed companion directory. This copies and runs native code as you on the temporary runner. It is not sandboxed. Without this flag no companion is installed. Use --fixture to copy a small folder of test data into the runner workspace instead of the sample files.
 
 Use --script to do what a user would. Each script is the body of an async function that runs in the page, on the sample chat, after a fresh load. Browser storage and the plugin's service keep their data between scripts, so a second one can check what the first one saved. What a script returns is printed, and a screenshot is saved when it ends. Scripts can use:
 
   await click('Send')              click a control by its accessible name, or how that starts
+  await openPanel('files')         open by registration ID and return the visible panel element
   await type('hello')              fill the message box; pass a field to fill another
   await send('hello')              send a message and wait for the turn to end
   await until(() => value, 5000)   wait for something, up to 5 seconds by default
@@ -43,11 +46,14 @@ A scripted model answers every chat, including the plugin's own. It sends a samp
 
 Needs Chrome or Chromium. Set KODELET_BROWSER_EXECUTABLE if it is not found.`,
 		Example: `  kodelet web-plugin check ./notes
-  kodelet web-plugin check ./notes --script open.js --script after-reload.js --out /tmp/notes`,
+  kodelet web-plugin check ./notes --script open.js --script after-reload.js --out /tmp/notes
+  kodelet web-plugin check web-plugins/files --extension extensions/files --fixture ./samples`,
 		Args: cobra.ExactArgs(1),
 		RunE: runWebPluginCheck,
 	}
 	cmd.Flags().StringArray("script", nil, "JavaScript file to run on the sample chat (can be repeated)")
+	cmd.Flags().String("extension", "", "Copy and run this trusted runnerRpc companion directory on the temporary runner")
+	cmd.Flags().String("fixture", "", "Copy this test directory into the temporary workspace instead of sample files")
 	cmd.Flags().String("out", "", "Folder for the screenshots (default: a new temporary folder)")
 	cmd.Flags().Int("width", 1280, "Page width in pixels")
 	return cmd
@@ -60,6 +66,11 @@ func runWebPluginCheck(cmd *cobra.Command, args []string) error {
 	}
 	if plugin.Manifest.Service != nil && plugin.Manifest.Service.Transport == "http" {
 		return errors.New("check can't reach a plugin's HTTP service; try the plugin on a test server instead")
+	}
+	extension, _ := cmd.Flags().GetString("extension")
+	fixture, _ := cmd.Flags().GetString("fixture")
+	if extension != "" && plugin.Manifest.RunnerRPC == nil {
+		return errors.New("--extension requires a runnerRpc binding in plugin.json")
 	}
 	width, _ := cmd.Flags().GetInt("width")
 	if width < 320 || width > 2560 {
@@ -96,6 +107,13 @@ func runWebPluginCheck(cmd *cobra.Command, args []string) error {
 	if warning := plugin.Warning(); warning != "" {
 		presenter.NewWithOptions(cmd.OutOrStdout(), cmd.ErrOrStderr(), presenter.ColorAuto).Warning(plugin.Manifest.Name + ": " + warning)
 	}
+	if binding := plugin.Manifest.RunnerRPC; binding != nil {
+		if extension == "" {
+			fmt.Fprintf(cmd.OutOrStdout(), "No companion installed. Pass --extension <directory> to exercise %s.\n", binding.Extension)
+		} else {
+			fmt.Fprintf(cmd.OutOrStdout(), "Running %s as %s on the temporary runner.\n", extension, binding.Extension)
+		}
+	}
 	if plugin.Build != nil {
 		fmt.Fprintf(cmd.OutOrStdout(), "Building %s...\n", plugin.Manifest.Name)
 	}
@@ -104,7 +122,7 @@ func runWebPluginCheck(cmd *cobra.Command, args []string) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
-	server, err := startTrialServer(ctx, plugin.Manifest)
+	server, err := startTrialServer(ctx, plugin.Manifest, extension, fixture)
 	if err != nil {
 		return err
 	}
@@ -161,7 +179,7 @@ func printTrialReport(cmd *cobra.Command, name string, report trial.Report) {
 		list("Failed", []string{report.Error})
 	} else {
 		fmt.Fprintf(out, "\n%s loaded.\n", name)
-		added := []string{"slots: " + orNone(report.Slots), "themes: " + orNone(report.Themes)}
+		added := []string{"slots: " + orNone(report.Slots), "themes: " + orNone(report.Themes), "panels: " + orNone(report.Panels)}
 		fmt.Fprintf(out, "  Added %s\n", strings.Join(added, "; "))
 	}
 	failure, _, _ := strings.Cut(report.Error, "\n")

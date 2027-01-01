@@ -22,6 +22,7 @@ const (
 	phoneWidth = 390
 	darkTheme  = "gruvbox-dark"
 	maxThemes  = 4
+	maxPanels  = 4
 )
 
 //go:embed page.js
@@ -54,6 +55,7 @@ type ScriptResult struct {
 type Report struct {
 	Slots       []string `json:"slots"`
 	Themes      []string `json:"themes"`
+	Panels      []string `json:"panels"`
 	Error       string   `json:"error"` // Activation or render failure.
 	Console     []string
 	Problems    []string // Layout warnings.
@@ -133,6 +135,24 @@ func Run(ctx context.Context, options Options) (Report, error) {
 			return s.report, err
 		}
 	}
+	for _, id := range s.report.Panels[:min(len(s.report.Panels), maxPanels)] {
+		for _, v := range []view{
+			{name: "panel-" + id, path: chat, width: options.Width},
+			{name: "phone-panel-" + id, path: chat, width: phoneWidth},
+		} {
+			if err := s.open(v); err != nil {
+				return s.report, err
+			}
+			_, failure, err := s.run(fmt.Sprintf("await openPanel(%q); await sleep(600)", id))
+			if err != nil {
+				return s.report, err
+			}
+			s.report.Error = cmp.Or(s.report.Error, failure)
+			if err := s.capture(v.name); err != nil {
+				return s.report, err
+			}
+		}
+	}
 	for i, script := range options.Scripts {
 		if err := s.open(view{path: chat, width: options.Width}); err != nil {
 			return s.report, err
@@ -191,7 +211,7 @@ func (s *session) readStatus() error {
 	if failure != "" || json.Unmarshal([]byte(result), &status) != nil {
 		return errors.New("the page did not load the plugin")
 	}
-	s.report.Slots, s.report.Themes = status.Slots, status.Themes
+	s.report.Slots, s.report.Themes, s.report.Panels = status.Slots, status.Themes, status.Panels
 	s.report.Error = cmp.Or(s.report.Error, shortenStack(status.Error))
 	return nil
 }
@@ -268,6 +288,9 @@ func (s *session) run(body string) (result, failure string, err error) {
 }
 
 func (s *session) capture(name string) error {
+	if filepath.Base(name) != name || !filepath.IsLocal(name) {
+		return errors.New("invalid screenshot name")
+	}
 	var screenshot struct{ Data []byte }
 	if err := s.page.Call("Page.captureScreenshot", map[string]any{"format": "png"}, &screenshot); err != nil {
 		return err

@@ -16,7 +16,7 @@ func newWebPluginSourceCommand() *cobra.Command {
 	return &cobra.Command{
 		Use:   "source",
 		Short: "Write out the guide and source code for building Web UI plugins",
-		Long:  `Write the plugin guide, the Web UI's components and styles, the browser and service SDKs and a complete example to a new temporary folder, and print where it is. They match this version of Kodelet, unlike what is on GitHub.`,
+		Long:  `Write the plugin guide, the Web UI's components and styles, the browser, service and runner extension SDK source and the Jeeves and Files examples to a new temporary folder, and print where it is. They match this version of Kodelet, unlike what is on GitHub.`,
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			dir, err := os.MkdirTemp("", "kodelet-source-")
@@ -47,6 +47,10 @@ func writeWebPluginSource(dir string) error {
 		if err != nil {
 			return err
 		}
-		return os.WriteFile(target, data, 0o600)
+		mode := fs.FileMode(0o600)
+		if strings.HasPrefix(entry.Name(), "kodelet-extension-") {
+			mode = 0o700
+		}
+		return os.WriteFile(target, data, mode)
 	})
 }

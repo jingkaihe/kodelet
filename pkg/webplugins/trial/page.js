@@ -29,6 +29,19 @@ const click = async (name) => {
   await sleep(150);
   return control;
 };
+/** Use the host rail (including its collapsed phone version), not plugin internals. */
+const openPanel = async (id) => {
+  const plugin = window.kodeletWebPlugins[0];
+  if (!plugin?.panels?.includes(id)) throw new Error(`No workspace panel registered: ${id}`);
+  const view = `plugin:${plugin.name}:${id}`;
+  const button = () => document.querySelector(`[data-testid="workspace-tools-${view}-tab"]`);
+  if (!button() && innerWidth <= 1180) await click('Show workspace panel');
+  const tab = await until(button).catch(() => {
+    throw new Error(`Panel ${id} has no button. Check requiresRunner and the runnerRpc binding.`);
+  });
+  if (tab.getAttribute('aria-pressed') !== 'true') tab.click();
+  return until(() => document.querySelector(`[data-web-plugin-panel="${view}"]:not([hidden])`));
+};
 /** Replaces what a field holds, the way that typing would. The message box by default. */
 const type = async (text, field = document.querySelector('.composer-editor')) => {
   const owner = field instanceof HTMLTextAreaElement ? HTMLTextAreaElement : HTMLInputElement;

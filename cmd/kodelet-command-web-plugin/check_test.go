@@ -54,6 +54,11 @@ func TestWebPluginSourceMatchesTheGuide(t *testing.T) {
 	const ui = "pkg/webui/frontend/src/"
 	for _, path := range []string{
 		"docs/web-plugins/jeeves/avatars/bob.webp",
+		"docs/web-plugins/files/web-plugins/files/plugin.json",
+		"docs/web-plugins/files/web-plugins/files/index.tsx",
+		"docs/web-plugins/files/web-plugins/files/client.ts",
+		"docs/web-plugins/files/web-plugins/files/files.module.css",
+		"sdk/typescript/src/workspace-rpc.ts",
 		"sdk/typescript/src/web/client.ts",
 		"sdk/typescript/src/web/transport.ts",
 		"sdk/typescript/src/web/types.ts",
@@ -76,6 +81,9 @@ func TestWebPluginSourceMatchesTheGuide(t *testing.T) {
 		assert.NoError(t, err)
 	}
 	assert.NoDirExists(t, filepath.Join(dir, "docs/web-plugins/jeeves/dist"))
+	launcher, err := os.Stat(filepath.Join(guideDir, "files/extensions/files/kodelet-extension-files"))
+	require.NoError(t, err)
+	assert.NotZero(t, launcher.Mode().Perm()&0o100)
 	assert.NoFileExists(t, filepath.Join(dir, ui+"plugins/WebPlugins.test.tsx"))
 }
 
@@ -88,6 +96,42 @@ func TestWebPluginCheckRejectsWhatItCannotTry(t *testing.T) {
 	require.ErrorContains(t, err, "--width")
 	_, err = runWebPlugin(t, "check", dir, "--script", filepath.Join(dir, "missing.js"))
 	require.ErrorContains(t, err, "missing.js")
+	_, err = runWebPlugin(t, "check", dir, "--extension", dir)
+	require.ErrorContains(t, err, "runnerRpc")
+}
+
+func TestTrialRunnerCopiesOnlyAnExplicitCompanionAndPlainData(t *testing.T) {
+	home, dir := t.TempDir(), t.TempDir()
+	const id = "example@package/notes"
+	const name = "kodelet-extension-notes"
+	require.ErrorContains(t, copyTrialExtension(home, id, dir), "one executable")
+	launcher := filepath.Join(dir, name)
+	require.NoError(t, os.WriteFile(launcher, []byte("sample"), 0o600))
+	require.ErrorContains(t, copyTrialExtension(home, id, dir), "regular executable")
+	require.NoError(t, os.Chmod(launcher, 0o700))
+	require.NoError(t, copyTrialExtension(home, id, dir))
+	copied := filepath.Join(home, ".kodelet/plugins/example@package/extensions/notes", name)
+	stat, err := os.Lstat(copied)
+	require.NoError(t, err)
+	assert.True(t, stat.Mode().IsRegular())
+	assert.NotZero(t, stat.Mode().Perm()&0o100)
+	require.NoError(t, os.Remove(launcher))
+	assert.FileExists(t, copied)
+	require.NoError(t, os.Symlink(copied, launcher))
+	require.ErrorContains(t, copyTrialExtension(home, id, dir), "regular executable")
+
+	workspace := t.TempDir()
+	require.NoError(t, prepareTrialWorkspace(workspace, ""))
+	assert.FileExists(t, filepath.Join(workspace, "src/main.ts"))
+	require.ErrorContains(t, prepareTrialWorkspace(t.TempDir(), dir), "link")
+	require.NoError(t, os.Remove(launcher))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "one.txt"), []byte("from fixture"), 0o600))
+	other := t.TempDir()
+	require.NoError(t, prepareTrialWorkspace(other, dir))
+	assert.FileExists(t, filepath.Join(other, "one.txt"))
+	assert.NoFileExists(t, filepath.Join(other, "src/main.ts"))
+	require.NoError(t, os.Mkdir(filepath.Join(dir, ".kodelet"), 0o700))
+	require.ErrorContains(t, prepareTrialWorkspace(t.TempDir(), dir), "plain test data")
 }
 
 // This is the guide's example, in a real browser and against a real server.
@@ -163,4 +207,32 @@ export default function activate({ React, replace }) {
 	out = checkFailure(broken, "--out", shots, "--script", first, "--script", second)
 	assert.Contains(t, out, "Failed:\n  Error: Crash after click")
 	assert.Contains(t, out, "reload.js returned:\n  1")
+
+	// Exercise the exported pair, not a mock RPC client or an installed extension.
+	source := t.TempDir()
+	require.NoError(t, writeWebPluginSource(source))
+	files := filepath.Join(source, "docs/web-plugins/files")
+	fixture := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(fixture, "trial.txt"), []byte("found on the runner"), 0o600))
+	preview := filepath.Join(scripts, "preview.js")
+	require.NoError(t, os.WriteFile(preview, []byte(`
+const panel = await openPanel('files');
+await click('trial.txt');
+await until(() => panel.innerText.includes('found on the runner'));
+await type('Inspect ');
+await click('Insert path');
+return document.querySelector('.composer-editor').value;
+`), 0o600))
+	check := exec.CommandContext(t.Context(), filepath.Join(bin, "kodelet"),
+		"web-plugin", "check", filepath.Join(files, "web-plugins/files"),
+		"--extension", filepath.Join(files, "extensions/files"),
+		"--fixture", fixture, "--script", preview, "--out", shots)
+	output, err = check.CombinedOutput()
+	require.NoError(t, err, "%s", output)
+	assert.Contains(t, string(output), "panels: files")
+	assert.Contains(t, string(output), "Inspect trial.txt")
+	assert.NotContains(t, string(output), "Other errors")
+	for _, name := range []string{"panel-files", "phone-panel-files"} {
+		assert.FileExists(t, filepath.Join(shots, name+".png"))
+	}
 }

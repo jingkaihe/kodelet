@@ -42,6 +42,7 @@ COPY cmd/ ./cmd/
 COPY pkg/ ./pkg/
 # source.go embeds these for agents to read.
 COPY source.go ./
+# Includes the Files workspace panel and its runner companion.
 COPY docs/web-plugins/ ./docs/web-plugins/
 COPY sdk/typescript/src/ ./sdk/typescript/src/
 COPY skills/kodelet/ ./skills/kodelet/
