@@ -89,6 +89,7 @@ func TestCheckPanelStylesBesideChat(t *testing.T) {
 			HTML: []byte(`<!doctype html>
 <style>.panel-note { font-size: 14px }</style>
 <main class="kodelet-panel">
+  <div class="panel-summary"><strong>3</strong> due today<progress value="2" max="5"></progress></div>
   <form class="panel-toolbar"><input><button class="panel-primary">Add</button></form>
   <label class="panel-row"><input type="checkbox"><span class="panel-note"></span></label>
   <div class="panel-row" hidden>Hidden</div>
@@ -102,12 +103,14 @@ func TestCheckPanelStylesBesideChat(t *testing.T) {
 					style("button").backgroundColor === style("html").color,
 					style("button").color === style("html").backgroundColor,
 					style("button").height, style("label").display, style("span").fontSize,
-					style("[hidden]").display, style("#plain").display
+					style("[hidden]").display, style("#plain").display,
+					style("strong").fontSize, style("strong").fontWeight,
+					style("strong").color === style(".panel-note").color, style("progress").height
 				];
 			`,
 		})
 		assert.Empty(t, report.Errors)
-		assert.JSONEq(t, `[320,860,320,true,true,"30px","flex","14px","none","block"]`, string(report.Result))
+		assert.JSONEq(t, `[320,860,320,true,true,"30px","flex","14px","none","block","12px","400",true,"6px"]`, string(report.Result))
 	}
 }
 

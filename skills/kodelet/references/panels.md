@@ -4,9 +4,11 @@ For one project's page, call `panel_get({})` first for the current HTML guide, e
 
 ## Fit the Web UI
 
-Start with the guide's `kodelet-panel` example. **Skip headings by default:** Kodelet already shows the title in both views. Keep chat compact. On a standalone page, make the main content easy to spot without a second title: a live `<div class="panel-summary"><strong>3</strong> due today</div>`, progress with a labelled `<progress>`, or the selected item and its next action. Only include a summary if it answers a real question. Recompute it from the watch callback. Use `panel-note` for secondary details, not the most important value.
+Start with the guide's `kodelet-panel` example. **Skip headings by default:** Kodelet already shows the title in both views. Lead with a useful action or the selected item. When a live value helps, use `<div class="panel-summary"><strong>3</strong> due today</div>` and recompute it from the watch callback. Put an optional labelled `<progress>` inside that line. Let the defaults do the work: quiet metadata beside chat, stronger emphasis on its own page.
 
-Align values for comparison. Keep short lists to a readable measure, but let a board or chart use the available width. For custom layout use `html[data-kodelet-standalone]` and theme variables. Make long labels wrap and stack content on a phone. Label controls and give the empty state an obvious next step.
+Compare the panel to the surrounding chat, not a standalone dashboard. Match the small regular type and compact controls. Use neutral surfaces and fine separators rather than stacking cards. Keep repeated actions understated. Scope larger type, roomy spacing and extra decoration to `html[data-kodelet-standalone]`.
+
+Align values for comparison. Keep short lists to a readable measure, but let a board or chart use the available width. Use the theme variables, wrap long labels and stack content on a phone. Label controls and give the empty state an obvious next step.
 
 Compare the page to a sample chat with `panel_check({path, width: 360, dark: true, beside_chat: true})`, then try a wide light page. Check the type scale, spacing, contrast, focus and empty state, not just whether the page fits. The sample never reads a real chat.
 

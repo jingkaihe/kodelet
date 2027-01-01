@@ -33,21 +33,23 @@
   color: var(--kodelet-muted);
   font-size: 12px;
 }
-/* Give a changing value priority, not the title already shown by the host. */
+/* A live value is metadata beside chat, not another title. */
 :where(.kodelet-panel .panel-summary) {
-  margin: 0 0 12px;
+  margin: 0 0 8px;
   font-variant-numeric: tabular-nums;
 }
-:where(.kodelet-panel .panel-summary strong) {
-  font-size: 15px;
-  line-height: 1.3;
-  color: color-mix(in srgb, var(--kodelet-accent) 75%, var(--kodelet-text));
+:where(html:not([data-kodelet-standalone]) .kodelet-panel .panel-summary) {
+  color: var(--kodelet-muted);
+  font-size: 12px;
+}
+:where(html:not([data-kodelet-standalone]) .kodelet-panel .panel-summary strong) {
+  font-weight: inherit;
 }
 :where(.kodelet-panel .panel-summary progress) {
-  display: block;
-  width: 100%;
-  height: 8px;
-  margin-top: 6px;
+  vertical-align: middle;
+  width: min(28%, 7em);
+  height: 6px;
+  margin-inline-start: 6px;
 }
 :where(.kodelet-panel :is(.panel-toolbar, .panel-row):not([hidden])) {
   display: flex;
@@ -120,9 +122,14 @@
 }
 :where([data-kodelet-standalone] .kodelet-panel .panel-summary strong) {
   font-size: clamp(18px, 3vw, 24px);
+  line-height: 1.3;
+  color: color-mix(in srgb, var(--kodelet-accent) 75%, var(--kodelet-text));
 }
-:where([data-kodelet-standalone] .kodelet-panel .panel-summary progress) {
+:where([data-kodelet-standalone] .kodelet-panel .panel-summary progress:not([hidden])) {
+  display: block;
+  width: 100%;
   height: 12px;
+  margin: 6px 0 0;
 }
 :where([data-kodelet-standalone] .kodelet-panel .panel-note) {
   font-size: 13px;
