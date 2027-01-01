@@ -333,6 +333,8 @@ serve:
 
 Review a plugin's service as well as its JavaScript: approving it covers both. Installing one needs an administrator bearer credential. Safe mode doesn't stop services; disabling or uninstalling the plugin blocks calls but keeps its data. Use `uninstall --purge` to also delete what a local service saved, permanently and for every user.
 
+If a plugin declares both a service and runner RPC, **the service can receive runner data** during a [workspace-bound request](web-plugins/README.md#call-the-runner-from-a-service), including when hosted externally. The daemon restricts it to the calling user's selected workspace and approved methods. An ordinary service request, a project ID or a background job grants no runner access.
+
 #### Web UI authentication
 
 By default, `kodelet serve` uses token authentication and generates separate browser/API and runner tokens when they are not supplied. A generated browser token is not printed for loopback servers; run `kodelet server url [--open]` to get the `?token=...` address, which stores the token in an HTTP-only cookie. Non-loopback servers still print it at startup. To use a stable browser/API token:

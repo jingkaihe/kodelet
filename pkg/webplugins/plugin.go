@@ -307,7 +307,11 @@ func (m Manifest) RunnerRPCSummary() string {
 		return ""
 	}
 	b := m.RunnerRPC
-	return fmt.Sprintf("Runner RPC: %s v%d (%s)", b.Extension, b.Version, strings.Join(b.Methods, ", "))
+	summary := fmt.Sprintf("Runner RPC: %s v%d (%s)", b.Extension, b.Version, strings.Join(b.Methods, ", "))
+	if m.Service != nil {
+		summary += "; the service can receive runner data during workspace requests"
+	}
+	return summary
 }
 
 // ServiceSummary says what a plugin's service does on the server, or is empty

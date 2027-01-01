@@ -107,6 +107,8 @@ func TestRunnerRPCManifest(t *testing.T) {
 	require.NoError(t, p.validate())
 	assert.False(t, p.TrustService)
 	assert.Equal(t, "Runner RPC: owner@repo/files v1 (files.list, files.read)", p.Manifest.RunnerRPCSummary())
+	p.Manifest.Service = &ServiceConfig{Transport: "http"}
+	assert.Contains(t, p.Manifest.RunnerRPCSummary(), "service can receive runner data")
 }
 
 func TestWebPluginServiceManifest(t *testing.T) {

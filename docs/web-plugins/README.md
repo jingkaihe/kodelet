@@ -37,6 +37,7 @@ export default function activate({ React, replace }) {
 | Give a chat its own instructions or persona | `actions.setSession` in `composer.footer`, before the first message |
 | Ask the model something outside the user's chat | The injected [`client`](#use-the-browser-sdk-in-a-plugin) |
 | Keep data across devices | A [plugin service](#add-a-plugin-service) |
+| Combine server-side data with a runner operation | [Call the runner from a service](#call-the-runner-from-a-service) |
 | Save a page with one project's items | A sandboxed project panel, not a web plugin |
 | Give the agent a tool, or show its result as a card | A runner extension, not a web plugin |
 
@@ -273,6 +274,36 @@ The injected `service.call('notes.add', { text: 'Hello' }, { projectId, signal }
 Any chat user can call the service without its UI. Validate `input` and authorize against daemon-provided `context`. A shared web token means a shared identity. Callers select optional `projectId`; the daemon checks read access. Reject missing scope for project operations.
 
 Calls run serially per plugin: 30 seconds including queue time, 1 MiB per message. Method names match `[A-Za-z][A-Za-z0-9_.-]{0,127}` excluding `rpc.`. Only errors `-32601`, `-32602`, `-32003` and `-32009` expose messages; keep them public. Failed writes may have completed and aren't replayed, so read back before you retry. Send a change, such as one item to add, not the whole list, so that two open pages can't undo each other. A failed process restarts on the next call. Reinstalling, disabling or uninstalling stops it and rejects stale clients.
+
+### Call the runner from a service
+
+Use this when your service needs the runner's answer, for example to compare a file with a saved baseline. If only the UI needs it, [call the runner directly](#call-a-runner-extension). Declare both `service` and `runnerRpc` in the **same** manifest and review what data the service receives and keeps.
+
+Inside a panel or slot, get `const workspace = api.useWorkspace()`. In your event handler, check for `workspace?.service` and call `await workspace.service.call('readme.size', {}, { signal })`. This opts **one request** into the selected workspace. Ordinary `api.service.call` never grants runner access. In a Node service with the Files companion's `files.read` binding:
+
+```js
+import { defineService, forbidden, runService, z } from 'kodelet/service';
+
+const service = defineService();
+service.method('readme.size', z.object({}), async (_, ctx) => {
+  if (!ctx.runner) throw forbidden();
+  const file = await ctx.runner.call('files.read', { path: 'README.md' });
+  return z.object({ size: z.number() }).parse(file);
+});
+await runService(service);
+```
+
+Await each call before the next. Up to 32 share the service deadline. Validate results, handle errors by `error.code` and never retry automatically. The handle expires with the request. No runner selection, extension ID, directory, user credentials or background jobs. `projectId` still selects service storage, not a workspace. Use `check --extension` with a reviewed local companion to try a stdio service.
+
+**HTTP and custom stdio services:** Only when the daemon sets `params.context.runner: true`, you can answer a service request (here ID `abc`) with a nested request instead of the final result. These are the service's request, the daemon's answer and the service's final response, in order:
+
+```jsonl
+{"jsonrpc":"2.0","id":"abc:1","method":"rpc.runner.call","params":{"method":"files.read","input":{"path":"README.md"}}}
+{"jsonrpc":"2.0","id":"abc:1","result":{"binary":false,"size":3,"text":"Hi!","truncated":false}}
+{"jsonrpc":"2.0","id":"abc","result":{"size":3}}
+```
+
+Use the original ID plus `:1`, `:2`, … in sequence. On failure the daemon replaces `result` with e.g. `"error":{"code":-32000,"message":"forbidden"}`. For HTTP return each request or final reply with 2xx. Each answer arrives as a new authenticated POST to the same configured endpoint: validate the token on every POST, correlate by ID, resume the operation rather than rerunning it, and expire abandoned requests. Never send the daemon a callback URL.
 
 ## Try Jeeves, an assistant beside your chats
 

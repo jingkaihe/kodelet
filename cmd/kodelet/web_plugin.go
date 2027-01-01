@@ -39,7 +39,7 @@ This shows what would be installed and asks first. If there is no terminal to as
 Approval also covers any service in plugin.json. A stdio command runs unsandboxed as the daemon user. An exact server.mjs argument uploads that self-contained script (up to 4 MiB). HTTP service endpoints and tokens are configured only on the daemon.
 Service installs require an admin bearer token, authenticated web mode and serve.web_plugin_services.enabled: true on the daemon.
 
-Approval also covers the listed runnerRpc methods. These require authenticated web mode and an admin bearer token to install. Install the matching global plugin extension separately on each runner. Only terminal users and admins can call it.`,
+Approval also covers the listed runnerRpc methods. These require authenticated web mode and an admin bearer token to install. Install the matching global plugin extension separately on each runner. Only terminal users and admins can call it. During a workspace-bound request the plugin's service can also call those methods and receive runner data.`,
 		Args: cobra.ExactArgs(1),
 		RunE: runWebPluginCommand,
 	}

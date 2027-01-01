@@ -233,6 +233,8 @@ try {
 
 Bundle with `npx esbuild server.ts --bundle --platform=node --format=esm --outfile=server.mjs`. From the plugin call `await service.call("name.set", { name: "Ada" })`. Omitted input defaults to `{}`. Return JSON, pass `ctx.signal` to cancellable work, and use stderr for logs. Throw `forbidden()` to deny access or `conflict(message)` with public text only.
 
+When both a service and a runner binding are approved, a panel can use `workspace.service.call` to grant that service request access to the selected runner. Check `if (!ctx.runner) throw forbidden()` before `await ctx.runner.call("files.read", { path: "README.md" })`. Validate the unknown result. Await each call in order; the next call cannot overlap it, use a different workspace, or outlive the handler. Plain `api.service.call` has no runner. See [service runner RPC](../../docs/web-plugins/README.md#call-the-runner-from-a-service) for limits and the wire protocol.
+
 Optional `sqlite()` requires Node.js 22.13+ and opens `kv.sqlite` under `ctx.dataDir`. Both stores support synchronous `get(key, schema?)`, `set(key, value)` and `delete(key)`. The `user` store spans projects. The `project` store isolates each user by project and requires `{ projectId }` as the third argument to `service.call`.
 
 ## Development
