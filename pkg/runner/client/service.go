@@ -315,8 +315,7 @@ func (s *Service) SetRegistration(result protocol.RegisterResult) error {
 	s.scriptToolCalls = result.ScriptToolCalls
 	s.lastManifestDigest = ""
 	s.mu.Unlock()
-	previous.close()
-	return nil
+	return previous.close(s.cleanupTimeout)
 }
 
 // HandleRequest implements protocol.RequestHandler for control-plane requests.
@@ -2085,8 +2084,8 @@ func (s *Service) AbortActiveRun(ctx context.Context) error {
 	if s == nil {
 		return nil
 	}
-	s.closeWorkspaceRPC()
-	activeErr := s.abortActiveRuns(ctx, true)
+	activeErr := s.closeWorkspaceRPC()
+	activeErr = combineCleanupErrors(activeErr, s.abortActiveRuns(ctx, true))
 	// A lost connection also invalidates retained workers' connection-scoped
 	// authority, even when their foreground run already completed.
 	return combineCleanupErrors(activeErr, s.closeAllBackgroundResources(ctx))
@@ -2180,7 +2179,7 @@ func (s *Service) Close() error {
 			terminals = append(terminals, manager)
 		}
 		s.mu.Unlock()
-		s.closeWorkspaceRPC()
+		activeErr := s.closeWorkspaceRPC()
 		s.closeBrowserRelays()
 		cleanupCtx := context.Background()
 		if s.ctx != nil {
@@ -2188,7 +2187,7 @@ func (s *Service) Close() error {
 		}
 		// Graceful shutdown keeps reverse RPC available while extensions release
 		// UI routing; connection-loss aborts detach the dead peer.
-		activeErr := s.abortActiveRuns(cleanupCtx, false)
+		activeErr = combineCleanupErrors(activeErr, s.abortActiveRuns(cleanupCtx, false))
 		if s.browserManager != nil {
 			activeErr = combineCleanupErrors(activeErr, s.browserManager.Close())
 		}

@@ -2,6 +2,7 @@ package client
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -274,6 +275,39 @@ func TestWorkspaceRPCConfigLimitAndRegularSymlink(t *testing.T) {
 	assert.Equal(t, "forbidden", f.call(t, f.params).Error)
 	_, err := f.service.loadConfig(f.params.CWD, "", "")
 	require.ErrorContains(t, err, "exceeds 1 MiB")
+}
+
+func TestWorkspaceRPCDisconnectBoundsStalledPolicyLookup(t *testing.T) {
+	f := newRunnerRPCFixture(t, false)
+	f.service.cleanupTimeout = 50 * time.Millisecond
+	loader := f.service.workspaceConfigLoader
+	started := make(chan struct{})
+	release := make(chan struct{})
+	f.service.workspaceConfigLoader = func(cwd, profile string) (llmtypes.Config, error) {
+		if cwd != "" {
+			close(started)
+			<-release
+		}
+		return loader(cwd, profile)
+	}
+	call := f.async(t.Context(), t, "list")
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		close(release)
+		t.Fatal("workspace policy lookup did not start")
+	}
+	disconnected := make(chan error, 1)
+	go func() { disconnected <- f.service.AbortActiveRun(t.Context()) }()
+	select {
+	case err := <-disconnected:
+		assert.ErrorIs(t, err, context.DeadlineExceeded)
+		assert.NoError(t, f.service.SetRegistration(protocol.RegisterResult{RunnerID: "runner-verified", Generation: 2}))
+	case <-time.After(time.Second):
+		t.Error("disconnect waited indefinitely for a stalled loader")
+	}
+	close(release)
+	assert.Equal(t, "cancelled", waitWorkspaceRPC(t, call).Error)
 }
 
 func TestWorkspaceRPCConnectionAndTargetIsolation(t *testing.T) {

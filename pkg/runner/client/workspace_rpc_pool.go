@@ -159,12 +159,18 @@ func (slot *workspaceRPCSlot) close() {
 	}
 }
 
-func (p *workspaceRPCPool) close() {
+func (p *workspaceRPCPool) close(timeout time.Duration) error {
 	if p == nil {
-		return
+		return nil
 	}
-	p.mu.Lock()
+	// Revoke this connection immediately. A stalled filesystem or custom
+	// loader must not prevent ordinary run cleanup or runner reconnection.
 	p.cancel()
+	return runBoundedCleanup(p.ctx, timeout, "workspace RPC pool", p.drain)
+}
+
+func (p *workspaceRPCPool) drain(context.Context) error {
+	p.mu.Lock()
 	var idle []*workspaceRPCSlot
 	for _, slot := range p.entries {
 		if slot.users == 0 {
@@ -178,14 +184,15 @@ func (p *workspaceRPCPool) close() {
 	}
 	// Cancellation drains waiters and lets each owner close its process.
 	p.active.Wait()
+	return nil
 }
 
-func (s *Service) closeWorkspaceRPC() {
+func (s *Service) closeWorkspaceRPC() error {
 	s.mu.Lock()
 	pool := s.workspaceRPC
 	s.workspaceRPC = nil
 	s.mu.Unlock()
-	pool.close()
+	return pool.close(s.cleanupTimeout)
 }
 
 // Refresh only affected installations, independently of pinned agent runtimes.
