@@ -2,6 +2,7 @@ package webplugins
 
 import (
 	"bytes"
+	"context"
 	"encoding/json/v2"
 	"fmt"
 	"os"
@@ -78,6 +79,58 @@ func TestWebPluginStoreFiles(t *testing.T) {
 	require.NoError(t, err)
 	_, err = store.SetEnabled("unknown", true)
 	assert.ErrorIs(t, err, ErrNotFound)
+}
+
+func TestRunnerCallFollowsApprovedInstallation(t *testing.T) {
+	store, dir := newTestStore(t)
+	request := testUpload("files", "// files")
+	request.Manifest.RunnerRPC = &RunnerRPC{
+		Extension: "org@repo/files", Version: 1, Methods: []string{"files.list"},
+	}
+	request.Approve()
+	p, err := store.Install(request)
+	require.NoError(t, err)
+	assert.NotEqual(t, digest(request.Bundle), p.Digest)
+
+	begin := func() context.Context {
+		t.Helper()
+		ctx, cancel := context.WithCancel(t.Context())
+		t.Cleanup(cancel)
+		manifest, release, err := store.BeginRunnerCall(p.Name, p.Digest, "files.list", cancel)
+		require.NoError(t, err)
+		t.Cleanup(release)
+		assert.Equal(t, p.Manifest, manifest)
+		return ctx
+	}
+	deny := func(version, method string) {
+		t.Helper()
+		_, _, err := store.BeginRunnerCall(p.Name, version, method, func() {})
+		assert.ErrorIs(t, err, ErrNotFound)
+	}
+
+	deny(p.Digest, "files.read")
+	ctx := begin()
+	old := p.Digest
+	request.Manifest.RunnerRPC.Methods = append(request.Manifest.RunnerRPC.Methods, "files.read")
+	p, err = store.Install(request)
+	require.NoError(t, err)
+	assert.NotEqual(t, old, p.Digest)
+	assert.ErrorIs(t, ctx.Err(), context.Canceled)
+	deny(old, "files.list")
+
+	ctx = begin()
+	_, err = store.SetEnabled(p.Name, false)
+	require.NoError(t, err)
+	assert.ErrorIs(t, ctx.Err(), context.Canceled)
+	deny(p.Digest, "files.list")
+	_, err = store.SetEnabled(p.Name, true)
+	require.NoError(t, err)
+	ctx = begin()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, p.filename()), []byte("// changed"), 0o600))
+	_, _, err = store.BeginRunnerCall(p.Name, p.Digest, "files.list", func() {})
+	assert.ErrorContains(t, err, "digest mismatch")
+	require.NoError(t, store.Uninstall(p.Name))
+	assert.ErrorIs(t, ctx.Err(), context.Canceled)
 }
 
 func TestWebPluginSource(t *testing.T) {

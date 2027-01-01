@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"regexp"
-	"strings"
 	"time"
 
 	"github.com/gorilla/mux"
@@ -14,8 +12,6 @@ import (
 )
 
 const maxWebPluginCallBytes = 1 << 20
-
-var pluginMethodName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.-]{0,127}$`)
 
 type webPluginCall struct {
 	Method    string          `json:"method"`
@@ -43,7 +39,7 @@ func (s *Server) handleWebPluginRPC(w http.ResponseWriter, r *http.Request) {
 	if !s.readWebPluginJSON(w, r, &request, maxWebPluginCallBytes, "invalid plugin call", "plugin call exceeds 1 MiB") {
 		return
 	}
-	if !pluginMethodName.MatchString(request.Method) || strings.HasPrefix(request.Method, "rpc.") {
+	if !webplugins.ValidMethod(request.Method) {
 		s.writeErrorResponse(w, http.StatusBadRequest, "invalid plugin method", nil)
 		return
 	}

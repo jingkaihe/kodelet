@@ -1,6 +1,7 @@
 package webplugins
 
 import (
+	"context"
 	"encoding/json/v2"
 	"os"
 	"path/filepath"
@@ -26,7 +27,24 @@ var (
 
 // Store serializes registry changes on the daemon. Its zero value is ready to use.
 type Store struct {
-	mu sync.RWMutex
+	mu    sync.RWMutex
+	calls map[*runnerCall]struct{}
+}
+
+type runnerCall struct {
+	name   string
+	cancel context.CancelFunc
+}
+
+// cancelCalls runs under mu after a registry change has committed, even when
+// the new installation has the same digest. No runner I/O occurs under mu.
+func (s *Store) cancelCalls(name string) {
+	for call := range s.calls {
+		if call.name == name {
+			call.cancel()
+			delete(s.calls, call)
+		}
+	}
 }
 
 // Only the registry grants access to a bundle. Never discover plugins by
@@ -192,6 +210,7 @@ func (s *Store) Install(request InstallRequest) (Installation, error) {
 	if old.Digest != "" && old.Digest != p.Digest {
 		r.removeFiles(old)
 	}
+	s.cancelCalls(p.Name)
 	return p, nil
 }
 
@@ -222,7 +241,13 @@ func (s *Store) SetEnabled(name string, enabled bool) (Installation, error) {
 	}
 	defer r.dir.Close()
 	r.Plugins[i].Enabled = enabled
-	return r.Plugins[i], r.save()
+	if err := r.save(); err != nil {
+		return Installation{}, err
+	}
+	if !enabled {
+		s.cancelCalls(name)
+	}
+	return r.Plugins[i], nil
 }
 
 // Uninstall removes a plugin's registration and code but keeps its data, so that
@@ -240,6 +265,7 @@ func (s *Store) Uninstall(name string) error {
 	if err := r.save(); err != nil {
 		return err
 	}
+	s.cancelCalls(name)
 	r.removeFiles(p)
 	return nil
 }
@@ -296,7 +322,7 @@ func (r *registry) active(name, wantDigest string) (Installation, bool) {
 	return r.Plugins[i], true
 }
 
-// Both entry points verify the entire approved version, using only validated
+// All entry points verify the entire approved version, using only validated
 // registry fields (never URL parts) for file access.
 func (r *registry) verifiedBundle(p Installation) ([]byte, error) {
 	bundle, err := readFile(r.dir, p.filename(), MaxBundleBytes)
@@ -321,6 +347,39 @@ func (r *registry) verifiedBundle(p Installation) ([]byte, error) {
 		return nil, errors.New("web plugin digest mismatch")
 	}
 	return bundle, nil
+}
+
+// BeginRunnerCall resolves and tracks one method on the active installation
+// atomically with respect to disable, uninstall and replacement. The caller
+// supplies its request's cancel function and must defer the returned release.
+func (s *Store) BeginRunnerCall(name, digest, method string, cancel context.CancelFunc) (Manifest, func(), error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, err := openRegistry(false)
+	if errors.Is(err, os.ErrNotExist) {
+		return Manifest{}, nil, ErrNotFound
+	}
+	if err != nil {
+		return Manifest{}, nil, err
+	}
+	defer r.dir.Close()
+	p, ok := r.active(name, digest)
+	if !ok || p.RunnerRPC == nil || !slices.Contains(p.RunnerRPC.Methods, method) {
+		return Manifest{}, nil, ErrNotFound
+	}
+	if _, err := r.verifiedBundle(p); err != nil {
+		return Manifest{}, nil, err
+	}
+	if s.calls == nil {
+		s.calls = make(map[*runnerCall]struct{})
+	}
+	call := &runnerCall{name: name, cancel: cancel}
+	s.calls[call] = struct{}{}
+	return p.Manifest, func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		delete(s.calls, call)
+	}, nil
 }
 
 // ResolveService returns the approved config, optional absolute script path,

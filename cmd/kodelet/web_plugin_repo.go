@@ -124,6 +124,9 @@ func describeWebPlugin(cmd *cobra.Command, manifest webplugins.Manifest, source 
 	if service := manifest.ServiceSummary(); service != "" {
 		fmt.Fprintf(out, "  • Its service %s\n", service)
 	}
+	if rpc := manifest.RunnerRPCSummary(); rpc != "" {
+		fmt.Fprintf(out, "  • %s (requires the global extension on each runner)\n", rpc)
+	}
 	if note != "" {
 		fmt.Fprintf(out, "  • %s\n", note)
 	}

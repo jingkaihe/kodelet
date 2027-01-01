@@ -312,6 +312,8 @@ Use `--server` to target another daemon. `install` shows what the plugin would r
 
 To install [plugins shared on GitHub](web-plugins/README.md#share-plugins-on-github), use `kodelet plugin add owner/repo[@ref]`, which also installs the repository's skills, recipes and extensions, or `kodelet web-plugin install owner/repo[@ref]` for only its web plugins. Both ask before building or installing web plugins, unless given `--trust`. Without a terminal to ask on, `plugin add` skips them and installs the rest. Building them needs Bun, or Node.js with npm. `kodelet plugin remove owner/repo` offers to uninstall them too, keeping their services' data.
 
+**Runner RPC** lets a web plugin call specific methods on a globally installed extension on the selected runner. Review the extension ID, version and methods in the installation prompt or `kodelet web-plugin list`. Installing the web plugin requires token or OIDC web authentication and an administrator bearer credential. Approval covers the listed methods, not installing an executable on another machine. Install the matching plugin globally (`kodelet plugin add owner/repo -g`) on each runner. Existing extension restrictions apply; no extra runner configuration or daemon service is needed. Only users with the `terminal` or `admin` role may call these methods.
+
 [Plugin services](web-plugins/README.md#add-a-plugin-service) are off by default. They can run commands **as the daemon OS user** or call an [external HTTP service](web-plugins/README.md#external-http-service). To opt in, add this to the trusted daemon configuration and restart with token or OIDC web authentication:
 
 ```yaml

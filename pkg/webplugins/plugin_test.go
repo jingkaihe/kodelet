@@ -73,6 +73,42 @@ func TestWebPluginReadDirectory(t *testing.T) {
 	assert.ErrorContains(t, err, "regular file")
 }
 
+func TestRunnerRPCManifest(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "index.js"), []byte("// UI"), 0o600))
+	const binding = `{"extension":"owner@repo/files","version":1,"methods":["files.list","files.read"]}`
+	read := func(value string) (*Package, error) {
+		t.Helper()
+		manifest := fmt.Sprintf(`{"name":"files","apiVersion":1,"runnerRpc":%s}`, value)
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "plugin.json"), []byte(manifest), 0o600))
+		return ReadDirectory(dir)
+	}
+	for _, bad := range []string{
+		"null", "{}", strings.ReplaceAll(binding, "owner@repo/files", "files"),
+		strings.ReplaceAll(binding, "owner@repo/files", "../bin/files"),
+		strings.ReplaceAll(binding, "owner@repo/files", "owner@repo/../files"),
+		strings.ReplaceAll(binding, ":1", ":0"),
+		strings.ReplaceAll(binding, `["files.list","files.read"]`, "[]"),
+		strings.ReplaceAll(binding, "files.list", "files.read"),
+		strings.ReplaceAll(binding, "files.list", "rpc.call"),
+		strings.ReplaceAll(binding, "files.list", "*"),
+		strings.ReplaceAll(binding, "files.list", "bad name"),
+		strings.ReplaceAll(binding, "files.list", strings.Repeat("a", 129)),
+		strings.ReplaceAll(binding, "}", `,"command":"run"}`),
+	} {
+		_, err := read(bad)
+		assert.Error(t, err, bad)
+	}
+	p, err := read(binding)
+	require.NoError(t, err)
+	p.Trust = true
+	require.ErrorContains(t, p.validate(), "trustRunnerRpc")
+	p.Approve()
+	require.NoError(t, p.validate())
+	assert.False(t, p.TrustService)
+	assert.Equal(t, "Runner RPC: owner@repo/files v1 (files.list, files.read)", p.Manifest.RunnerRPCSummary())
+}
+
 func TestWebPluginServiceManifest(t *testing.T) {
 	dir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "index.js"), []byte("// UI"), 0o600))

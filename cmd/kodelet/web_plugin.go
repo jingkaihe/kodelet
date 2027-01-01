@@ -37,11 +37,13 @@ If plugin.json has "build":{"index":"main.jsx"}, this first bundles that source 
 This shows what would be installed and asks first. If there is no terminal to ask on, review that and pass --trust. The bundle runs unsandboxed on every user's page and can read data and act with that user's signed-in privileges, including an admin's. Installing the same name replaces it, and a disabled plugin stays disabled. Replacing one that came from somewhere else needs --force.
 
 Approval also covers any service in plugin.json. A stdio command runs unsandboxed as the daemon user. An exact server.mjs argument uploads that self-contained script (up to 4 MiB). HTTP service endpoints and tokens are configured only on the daemon.
-Service installs require an admin bearer token, authenticated web mode and serve.web_plugin_services.enabled: true on the daemon.`,
+Service installs require an admin bearer token, authenticated web mode and serve.web_plugin_services.enabled: true on the daemon.
+
+Approval also covers the listed runnerRpc methods. These require authenticated web mode and an admin bearer token to install. Install the matching global plugin extension separately on each runner. Only terminal users and admins can call it.`,
 		Args: cobra.ExactArgs(1),
 		RunE: runWebPluginCommand,
 	}
-	install.Flags().Bool("trust", false, "Install without asking: the plugin runs with every signed-in user's privileges, and its service on the server")
+	install.Flags().Bool("trust", false, "Approve the plugin, including any service and runner RPC methods, without asking")
 	install.Flags().Bool("force", false, "Replace a plugin of the same name that came from somewhere else")
 	install.Flags().Bool("trust-service", false, "")
 	_ = install.Flags().MarkDeprecated("trust-service", "--trust covers services too")
@@ -150,6 +152,9 @@ func printInstalledWebPlugin(cmd *cobra.Command, p webplugins.Installation) {
 	if service := p.ServiceSummary(); service != "" {
 		details = append(details, "Its service "+service)
 	}
+	if rpc := p.RunnerRPCSummary(); rpc != "" {
+		details = append(details, rpc)
+	}
 	printWebPluginDone(cmd, done, p.Name, details...)
 }
 
@@ -175,6 +180,9 @@ func printWebPlugins(out io.Writer, plugins []webplugins.Installation) error {
 		return err
 	}
 	for _, p := range plugins {
+		if rpc := p.RunnerRPCSummary(); rpc != "" {
+			fmt.Fprintf(out, "%s: %s\n", p.Name, rpc)
+		}
 		for _, report := range p.Errors {
 			// Any signed-in user can report one, so it can't be trusted in a terminal.
 			message, _, _ := strings.Cut(report.Message, "\n")

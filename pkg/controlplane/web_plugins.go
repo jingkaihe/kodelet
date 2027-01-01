@@ -21,6 +21,7 @@ type webPluginDescriptor struct {
 	APIVersion int    `json:"apiVersion"`
 	Digest     string `json:"digest"`
 	Service    bool   `json:"service,omitempty"`
+	RunnerRPC  bool   `json:"runnerRpc,omitempty"`
 }
 
 func (s *Server) setupWebPluginRoutes(api *mux.Router) {
@@ -44,8 +45,8 @@ func (s *Server) hasServiceEndpoint(m webplugins.Manifest) bool {
 	return m.Service.Transport != "http" || configured
 }
 
-// RoleAdmin is already required. A browser session must not authorize a service install.
-func serviceInstallAuthorized(r *http.Request) bool {
+// RoleAdmin is already required. Browser sessions may not add server or runner access.
+func privilegedInstallAuthorized(r *http.Request) bool {
 	authorization, ok := explicitAuthorizationHeader(r)
 	scheme, token, _ := strings.Cut(authorization, " ")
 	return ok && strings.EqualFold(scheme, "Bearer") && token != "" && len(r.Header.Values("Origin")) == 0
@@ -69,9 +70,11 @@ func (s *Server) listWebPlugins(admin bool) http.HandlerFunc {
 		servicesAllowed := s.webPluginServicesAllowed()
 		active := []webPluginDescriptor{}
 		for _, p := range installed {
-			if p.Enabled && (p.Service == nil || servicesAllowed && s.hasServiceEndpoint(p.Manifest)) {
+			if p.Enabled && (p.Service == nil || servicesAllowed && s.hasServiceEndpoint(p.Manifest)) &&
+				(p.RunnerRPC == nil || s.config.resolvedWebAuthMode() != WebAuthModeNone) {
 				active = append(active, webPluginDescriptor{
 					Name: p.Name, APIVersion: p.APIVersion, Digest: p.Digest, Service: p.Service != nil,
+					RunnerRPC: p.RunnerRPC != nil,
 				})
 			}
 		}
@@ -140,9 +143,11 @@ func (s *Server) readWebPluginJSON(w http.ResponseWriter, r *http.Request, dst a
 	return false
 }
 
-// requireWebPluginService checks that the daemon can run a plugin's service, if any.
-func (s *Server) requireWebPluginService(w http.ResponseWriter, m webplugins.Manifest) bool {
+// requireWebPluginAccess checks the configured transports at install and enable time.
+func (s *Server) requireWebPluginAccess(w http.ResponseWriter, m webplugins.Manifest) bool {
 	switch {
+	case m.RunnerRPC != nil && s.config.resolvedWebAuthMode() == WebAuthModeNone:
+		s.writeErrorResponse(w, http.StatusForbidden, "runner RPC requires authenticated web access", nil)
 	case m.Service == nil:
 		return true
 	case !s.webPluginServicesAllowed():
@@ -163,11 +168,11 @@ func (s *Server) handleWebPluginInstall(w http.ResponseWriter, r *http.Request) 
 	if !s.readWebPluginJSON(w, r, &request, maxWebPluginRequestBytes, "invalid web plugin upload", "web plugin request exceeds 12 MiB") {
 		return
 	}
-	if !s.requireWebPluginService(w, request.Manifest) {
+	if !s.requireWebPluginAccess(w, request.Manifest) {
 		return
 	}
-	if request.Manifest.Service != nil && !serviceInstallAuthorized(r) {
-		s.writeErrorResponse(w, http.StatusForbidden, "install services with the CLI and an administrator bearer credential", nil)
+	if (request.Manifest.Service != nil || request.Manifest.RunnerRPC != nil) && !privilegedInstallAuthorized(r) {
+		s.writeErrorResponse(w, http.StatusForbidden, "install services or runner RPC with the CLI and an administrator bearer credential", nil)
 		return
 	}
 	plugin, err := s.webPlugins.Install(request)
@@ -195,7 +200,7 @@ func (s *Server) setWebPluginEnabled(enabled bool) http.HandlerFunc {
 				return
 			}
 			for _, p := range installed {
-				if p.Name == name && !s.requireWebPluginService(w, p.Manifest) {
+				if p.Name == name && !s.requireWebPluginAccess(w, p.Manifest) {
 					return
 				}
 			}

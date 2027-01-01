@@ -129,6 +129,29 @@ func TestWebPluginCommand(t *testing.T) {
 	}, requests)
 }
 
+func TestWebPluginRunnerRPCReview(t *testing.T) {
+	dir := t.TempDir()
+	const manifest = `{"name":"files","apiVersion":1,"runnerRpc":{"extension":"org@repo/files","version":1,"methods":["files.list"]}}`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "plugin.json"), []byte(manifest), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "index.js"), []byte("// UI"), 0o600))
+	var calls int
+	run := webPluginCLI(t, "https://example.test", "admin", func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		body, err := io.ReadAll(r.Body)
+		require.NoError(t, err)
+		assert.JSONEq(t, fmt.Sprintf(`{"trust":true,"trustRunnerRpc":true,"manifest":%s,"bundle":"Ly8gVUk="}`, manifest), string(body))
+		fmt.Fprint(w, manifest)
+	})
+	out, err := run("install", dir)
+	require.ErrorContains(t, err, "--trust")
+	assert.Zero(t, calls)
+	assert.Contains(t, out, "Runner RPC: org@repo/files v1 (files.list)")
+	out, err = run("install", "--trust", dir)
+	require.NoError(t, err)
+	assert.Equal(t, 1, calls)
+	assert.Contains(t, out, "Runner RPC: org@repo/files v1 (files.list)")
+}
+
 func TestWebPluginCommandService(t *testing.T) {
 	dir := t.TempDir()
 	const manifest = `{"name":"budget","apiVersion":1,"service":{"transport":"stdio","command":"node","args":["server.mjs"]}}`

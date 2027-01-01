@@ -16,6 +16,43 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestWebPluginRunnerRPCAdmission(t *testing.T) {
+	server := newWebPluginTestServer(t, &ServerConfig{AuthToken: "admin"})
+	const body = `{
+		"trust":true,"trustRunnerRpc":true,
+		"manifest":{"name":"files","apiVersion":1,
+		  "runnerRpc":{"extension":"org@repo/files","version":1,"methods":["files.list"]}},
+		"bundle":"Ly8="
+	}`
+	install := func(source, auth string, status int) {
+		t.Helper()
+		r := httptest.NewRequest("POST", adminPluginAPI, strings.NewReader(source))
+		r.Header.Set("Content-Type", "application/json")
+		if auth == "cookie" {
+			r.AddCookie(&http.Cookie{Name: webUIAuthCookieName, Value: "admin"})
+		} else {
+			r.Header.Set("Authorization", "Bearer admin")
+			if auth == "browser" {
+				r.Header.Set("Origin", "http://example.com")
+			}
+		}
+		servePluginRequest(t, server, r, status)
+	}
+	install(body, "cookie", http.StatusForbidden)
+	install(body, "browser", http.StatusForbidden)
+	install(strings.Replace(body, `"trustRunnerRpc":true,`, "", 1), "cli", http.StatusBadRequest)
+	server.config.WebAuthMode = WebAuthModeNone
+	install(body, "cli", http.StatusForbidden)
+	server.config.WebAuthMode = WebAuthModeToken
+	install(body, "cli", http.StatusOK) // No service or service opt-in.
+	r := httptest.NewRequest("GET", pluginAPI, nil)
+	r.Header.Set("Authorization", "Bearer admin")
+	public := servePluginRequest(t, server, r, http.StatusOK).Body.String()
+	assert.Contains(t, public, `"runnerRpc":true`)
+	assert.NotContains(t, public, "org@repo")
+	assert.NotContains(t, public, "files.list")
+}
+
 func TestWebPluginServiceAdmission(t *testing.T) {
 	t.Setenv("KODELET_ALLOW_WEB_PLUGIN_SERVICES", "1") // Legacy environment settings cannot enable services.
 	server := newWebPluginTestServer(t, &ServerConfig{AuthToken: "admin"})

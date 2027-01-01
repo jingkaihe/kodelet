@@ -27,6 +27,8 @@ const (
 
 var (
 	pluginName        = regexp.MustCompile(`^[a-z][a-z0-9-]{0,63}$`)
+	methodName        = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.-]{0,127}$`)
+	extensionID       = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*@[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$`)
 	repoName          = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9.-]*/)?[A-Za-z0-9][A-Za-z0-9_-]*/[A-Za-z0-9._-]+$`)
 	commitID          = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
 	ErrBundleTooLarge = errors.New("index.js exceeds 4 MiB")
@@ -81,11 +83,42 @@ func (s *ServiceConfig) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// Manifest is the complete plugin.json format.
+// RunnerRPC binds the installation to a single global runner plugin. It cannot
+// name an executable path or make a tool callable from the browser.
+type RunnerRPC struct {
+	Extension string   `json:"extension"`
+	Version   int      `json:"version"`
+	Methods   []string `json:"methods"`
+}
+
+// ValidMethod is shared by plugin services and runner RPC.
+func ValidMethod(name string) bool {
+	return methodName.MatchString(name) && !strings.HasPrefix(name, "rpc.")
+}
+
+func (b RunnerRPC) validate() error {
+	if !extensionID.MatchString(b.Extension) {
+		return InvalidError("runnerRpc.extension must name a global plugin extension (owner@repo/name)")
+	}
+	if b.Version <= 0 || len(b.Methods) == 0 {
+		return InvalidError("runnerRpc requires a positive version and a nonempty methods list")
+	}
+	seen := make(map[string]bool)
+	for _, method := range b.Methods {
+		if !ValidMethod(method) || seen[method] {
+			return InvalidError("runnerRpc methods must be valid, unique method names")
+		}
+		seen[method] = true
+	}
+	return nil
+}
+
+// Manifest is the installed part of plugin.json. Build settings stay on the client.
 type Manifest struct {
 	Name       string         `json:"name"`
 	APIVersion int            `json:"apiVersion"`
 	Service    *ServiceConfig `json:"service,omitempty"`
+	RunnerRPC  *RunnerRPC     `json:"runnerRpc,omitempty"`
 }
 
 // Source records the GitHub repository that a plugin was installed from.
@@ -122,12 +155,13 @@ func (s *Source) String() string {
 }
 
 type InstallRequest struct {
-	Trust        bool     `json:"trust"`
-	TrustService bool     `json:"trustService,omitempty"`
-	Manifest     Manifest `json:"manifest"`
-	Bundle       []byte   `json:"bundle"`
-	Server       []byte   `json:"server,omitempty"`
-	Source       *Source  `json:"source,omitempty"`
+	Trust          bool     `json:"trust"`
+	TrustService   bool     `json:"trustService,omitempty"`
+	TrustRunnerRPC bool     `json:"trustRunnerRpc,omitempty"`
+	Manifest       Manifest `json:"manifest"`
+	Bundle         []byte   `json:"bundle"`
+	Server         []byte   `json:"server,omitempty"`
+	Source         *Source  `json:"source,omitempty"`
 	// Force replaces a plugin of the same name from another source.
 	Force bool `json:"force,omitempty"`
 }
@@ -166,6 +200,16 @@ func (m Manifest) validate() error {
 	if m.APIVersion != 1 {
 		return InvalidError("web plugin apiVersion must be 1")
 	}
+	// Bound direct API uploads, not just the CLI's plugin.json read.
+	data, err := json.Marshal(m)
+	if err != nil || len(data) > maxManifestBytes {
+		return InvalidError("web plugin manifest must be valid UTF-8 JSON of at most 16 KiB")
+	}
+	if m.RunnerRPC != nil {
+		if err := m.RunnerRPC.validate(); err != nil {
+			return err
+		}
+	}
 	s := m.Service
 	if s == nil {
 		return nil
@@ -187,11 +231,6 @@ func (m Manifest) validate() error {
 	default:
 		return InvalidError("web plugin service transport must be stdio or http")
 	}
-	// Also bound direct API uploads, not just the CLI's plugin.json read.
-	data, err := json.Marshal(m)
-	if err != nil || len(data) > maxManifestBytes {
-		return InvalidError("web plugin manifest must be valid UTF-8 JSON of at most 16 KiB")
-	}
 	return nil
 }
 
@@ -208,6 +247,9 @@ func (r InstallRequest) validate() error {
 	}
 	if r.Manifest.Service != nil && !r.TrustService {
 		return InvalidError("trustService must be true: web plugin services require separate approval")
+	}
+	if r.Manifest.RunnerRPC != nil && !r.TrustRunnerRPC {
+		return InvalidError("trustRunnerRpc must be true: review the extension and its methods first")
 	}
 	if err := r.Source.validate(); err != nil {
 		return err
@@ -241,7 +283,7 @@ func digest(bundle []byte) string {
 }
 
 func (m Manifest) versionDigest(bundle, server []byte) (string, error) {
-	if m.Service == nil {
+	if m.Service == nil && m.RunnerRPC == nil {
 		return digest(bundle), nil
 	}
 	config, err := json.Marshal(m)
@@ -253,10 +295,20 @@ func (m Manifest) versionDigest(bundle, server []byte) (string, error) {
 	return digest([]byte("\xffkodelet-service-v1:" + digest(bundle) + digest(server) + string(config))), nil
 }
 
-// Approve records that an administrator trusts the plugin, including any service.
+// Approve covers exactly the capabilities reviewed with this installation.
 func (r *InstallRequest) Approve() {
 	r.Trust = true
 	r.TrustService = r.Manifest.Service != nil
+	r.TrustRunnerRPC = r.Manifest.RunnerRPC != nil
+}
+
+// RunnerRPCSummary lists all approved methods, including in noninteractive reviews.
+func (m Manifest) RunnerRPCSummary() string {
+	if m.RunnerRPC == nil {
+		return ""
+	}
+	b := m.RunnerRPC
+	return fmt.Sprintf("Runner RPC: %s v%d (%s)", b.Extension, b.Version, strings.Join(b.Methods, ", "))
 }
 
 // ServiceSummary says what a plugin's service does on the server, or is empty
