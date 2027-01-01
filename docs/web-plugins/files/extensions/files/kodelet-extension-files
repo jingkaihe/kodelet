@@ -1,0 +1,263 @@
+#!/usr/bin/env -S python3 -IS
+"""Read-only companion for the Files workspace panel. Python 3.9+, standard library only."""
+
+import codecs
+import errno
+import json
+import os
+import re
+import stat
+import sys
+import threading
+from contextlib import contextmanager
+
+FRAME_LIMIT = 1 << 20
+TEXT_LIMIT = 128 << 10
+SCAN_LIMIT = 20_000
+PAGE = 200
+READ = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOCTTY
+DIRECTORY = READ | os.O_DIRECTORY
+
+
+def record(required, **properties):
+    return {
+        "type": "object",
+        "properties": properties,
+        "required": required,
+        "additionalProperties": False,
+    }
+
+
+PATH = {"type": "string", "minLength": 1, "maxLength": 4096}
+CURSOR = {"type": "string", "pattern": "^[1-9][0-9]{0,4}$"}
+ENTRY = record(
+    ["name", "kind"],
+    name={"type": "string", "minLength": 1, "maxLength": 1024},
+    kind={"enum": ["directory", "file", "symlink", "special"]},
+)
+LISTING = record(
+    ["entries"],
+    entries={"type": "array", "maxItems": PAGE, "items": ENTRY},
+    nextCursor=CURSOR,
+)
+PREVIEW = record(
+    ["binary", "size"],
+    binary={"type": "boolean"},
+    size={"type": "integer", "minimum": 0},
+    text={"type": "string", "maxLength": TEXT_LIMIT},
+    truncated={"type": "boolean"},
+)
+FAILURE = record(["error"], error={"enum": ["missing", "denied", "unsupported", "too_many"]})
+METHODS = [
+    {
+        "name": "files.list",
+        "version": 1,
+        "inputSchema": record(["path"], path=PATH, cursor=CURSOR, hidden={"type": "boolean"}),
+        "outputSchema": {"type": "object", "oneOf": [LISTING, FAILURE]},
+    },
+    {
+        "name": "files.read",
+        "version": 1,
+        "inputSchema": record(["path"], path=PATH),
+        "outputSchema": {"type": "object", "oneOf": [PREVIEW, FAILURE]},
+    },
+]
+
+
+@contextmanager
+def directory(root, parts):
+    """Open one segment at a time. A renamed directory stays pinned by its handle."""
+    fd = os.open(root, DIRECTORY)
+    try:
+        for part in parts:
+            child = os.open(part, DIRECTORY, dir_fd=fd)
+            os.close(fd)
+            fd = child
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def kind(entry):
+    if entry.is_symlink():
+        return "symlink"
+    if entry.is_dir(follow_symlinks=False):
+        return "directory"
+    if entry.is_file(follow_symlinks=False):
+        return "file"
+    return "special"
+
+
+def listing(fd, hidden, cursor, cancelled):
+    # Limit work even when most names are hidden. Do not silently sort a partial scan.
+    rows = []
+    with os.scandir(fd) as entries:
+        for index, entry in enumerate(entries):
+            if cancelled.is_set():
+                return None
+            if index >= SCAN_LIMIT:
+                return {"error": "too_many"}
+            name = entry.name
+            if not hidden and name.startswith("."):
+                continue
+            # POSIX names can contain bytes that cannot round-trip through JSON.
+            try:
+                name.encode("utf-8")
+            except UnicodeEncodeError:
+                continue
+            if len(name) <= 1024:
+                rows.append({"name": name, "kind": kind(entry)})
+    rows.sort(key=lambda row: (row["kind"] != "directory", row["name"].casefold(), row["name"]))
+    end = cursor + PAGE
+    result = {"entries": rows[cursor:end]}
+    if end < len(rows):
+        result["nextCursor"] = str(end)
+    return result
+
+
+def preview(parent, name):
+    before = os.stat(name, dir_fd=parent, follow_symlinks=False)
+    if not stat.S_ISREG(before.st_mode):
+        return {"error": "unsupported"}
+    # A swap after stat cannot follow a link or block on a pipe. Recheck the open file.
+    with os.fdopen(os.open(name, READ, dir_fd=parent), "rb") as file:
+        info = os.fstat(file.fileno())
+        if not stat.S_ISREG(info.st_mode) or not os.path.samestat(before, info):
+            return {"error": "unsupported"}
+        data = file.read(TEXT_LIMIT + 1)
+    truncated = len(data) > TEXT_LIMIT
+    try:
+        # A partial final code point is withheld only when there are more bytes.
+        text = codecs.getincrementaldecoder("utf-8")().decode(
+            data[:TEXT_LIMIT], final=not truncated
+        )
+    except UnicodeDecodeError:
+        text = None
+    if text is None or "\0" in text:
+        return {"binary": True, "size": info.st_size}
+    return {"binary": False, "size": info.st_size, "text": text, "truncated": truncated}
+
+
+def execute(params, cancelled):
+    method = params["name"]
+    root = params["context"]["cwd"]
+    args = params["input"]
+    path = args["path"]
+    if not isinstance(root, str) or not os.path.isabs(root):
+        raise ValueError
+    if not isinstance(path, str) or "\0" in path or len(path.encode()) > 4096:
+        raise ValueError
+    parts = [] if path == "." else path.split("/")
+    if any(part in ("", ".", "..") for part in parts):
+        raise ValueError
+    if params["version"] != 1 or type(params["version"]) is not int:
+        raise ValueError
+
+    if method == "files.list" and args.keys() <= {"path", "hidden", "cursor"}:
+        hidden = args.get("hidden", False)
+        if not isinstance(hidden, bool):
+            raise ValueError
+        cursor = 0
+        if "cursor" in args:
+            if not re.fullmatch(CURSOR["pattern"], args["cursor"]):
+                raise ValueError
+            cursor = int(args["cursor"])
+            if cursor % PAGE or cursor >= SCAN_LIMIT:
+                raise ValueError
+        with directory(root, parts) as fd:
+            return listing(fd, hidden, cursor, cancelled)
+    if method == "files.read" and args.keys() == {"path"} and parts:
+        with directory(root, parts[:-1]) as fd:
+            return preview(fd, parts[-1])
+    raise ValueError
+
+
+def frames(stream):
+    while True:
+        header = stream.readline(128)
+        if not header:
+            return
+        match = re.fullmatch(rb"Content-Length: ([0-9]+)\r?\n", header, re.IGNORECASE)
+        if not match or stream.readline(3) not in (b"\r\n", b"\n"):
+            raise ValueError
+        size = int(match[1])
+        if not 0 < size <= FRAME_LIMIT:
+            raise ValueError
+        payload = stream.read(size)
+        if len(payload) != size:
+            raise ValueError
+        yield json.loads(payload)
+
+
+def respond(request, *, result=None, error=None):
+    message = {"jsonrpc": "2.0", "id": request["id"]}
+    if error:
+        message["error"] = {"code": error, "message": "Request failed"}
+    else:
+        message["result"] = result
+    data = json.dumps(message, ensure_ascii=False, separators=(",", ":")).encode()
+    if len(data) > FRAME_LIMIT:
+        return respond(request, error=-32603)
+    sys.stdout.buffer.write(b"Content-Length: %d\r\n\r\n" % len(data) + data)
+    sys.stdout.buffer.flush()
+
+
+def answer(request, cancelled):
+    try:
+        result = execute(request["params"], cancelled)
+    except (KeyError, TypeError, ValueError):
+        return respond(request, error=-32602)
+    except OSError as error:
+        if error.errno in (errno.ELOOP, errno.ENOTDIR, errno.EISDIR):
+            result = {"error": "unsupported"}
+        elif isinstance(error, FileNotFoundError):
+            result = {"error": "missing"}
+        elif isinstance(error, PermissionError):
+            result = {"error": "denied"}
+        else:
+            return respond(request, error=-32603)
+    if not cancelled.is_set():
+        respond(request, result=result)
+
+
+def serve():
+    enabled = False
+    worker = None
+    active = None
+    cancelled = threading.Event()
+    for request in frames(sys.stdin.buffer):
+        method = request.get("method")
+        params = request.get("params", {})
+        if method == "$/cancelRequest":
+            if worker and params.get("id") == active:
+                cancelled.set()
+            continue
+        if "id" not in request:
+            continue
+        if type(request["id"]) is not int or not 0 < request["id"] < (1 << 63):
+            return
+        # The host serializes calls. Keep reading stdin to accept cancellation mid-scan.
+        if worker:
+            worker.join()
+            worker = None
+        if method == "extension.initialize":
+            version = params.get("capabilities", {}).get("workspaceRpc", {}).get("version")
+            enabled = version == 1 and params.get("extension", {}).get("host", "runner") == "runner"
+            result = {"name": "files", "version": "1.0.0"}
+            if enabled:
+                result["rpcMethods"] = METHODS
+            respond(request, result=result)
+        elif method == "extension.rpc.execute" and enabled:
+            active = request["id"]
+            cancelled.clear()
+            worker = threading.Thread(target=answer, args=(request, cancelled))
+            worker.start()
+        else:
+            respond(request, error=-32601)
+
+
+if __name__ == "__main__":
+    try:
+        serve()
+    except (ValueError, BrokenPipeError):
+        sys.exit(1)
