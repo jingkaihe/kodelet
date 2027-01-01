@@ -375,67 +375,51 @@ func (p *Process) initialize(ctx context.Context, cwd string, client *rpcClient,
 	runtimeCapabilities := RuntimeCapabilitiesFromContext(ctx)
 	runnerID, _ := ctx.Value(runnerIDContextKey{}).(string)
 
-	dataDir, err := extensionDataDir(p.Extension.ID)
+	config := p.config.Config[strings.ToLower(p.Extension.ID)]
+	params, err := p.Extension.initializeParams(cwd, runnerID, config)
 	if err != nil {
 		return nil, err
 	}
-	config := p.config.Config[strings.ToLower(p.Extension.ID)]
-	if config == nil {
-		config = map[string]any{}
-	}
-	params := initializeParams{
-		ProtocolVersion: protocolVersion,
-		Kodelet: map[string]any{
-			"version": "dev",
+	params.Capabilities = map[string]any{
+		"tools":       true,
+		"toolUpdates": true,
+		"commands":    true,
+		"profiles": map[string]any{
+			"remote": runtimeCapabilities.RemoteProfiles,
 		},
-		Extension: initializeExtensionInfo{
-			ID:       p.Extension.ID,
-			RunnerID: runnerID,
-			Config:   config,
-			CWD:      cwd,
-			DataDir:  dataDir,
+		"runtime": map[string]any{
+			"backgroundTasks": runtimeCapabilities.BackgroundTasks,
 		},
-		Capabilities: map[string]any{
-			"tools":       true,
-			"toolUpdates": true,
-			"commands":    true,
-			"profiles": map[string]any{
-				"remote": runtimeCapabilities.RemoteProfiles,
-			},
-			"runtime": map[string]any{
-				"backgroundTasks": runtimeCapabilities.BackgroundTasks,
-			},
-			"shortcuts": map[string]any{
-				"submit": true,
-			},
-			"conversations": map[string]any{
-				"fork":      true,
-				"hierarchy": runtimeCapabilities.ConversationHierarchy,
-			},
-			"ui": map[string]any{
-				"input":      true,
-				"confirm":    true,
-				"select":     true,
-				"notify":     true,
-				"widgets":    hasExtensionWidgets,
-				"surfaces":   hasExtensionSurfaces,
-				"transcript": hasExtensionTranscript,
-			},
-			"events": []string{
-				"session.start",
-				"resources.discover",
-				"user.message",
-				"agent.init",
-				"agent.start",
-				"turn.start",
-				"tool.call",
-				"tool.update",
-				"tool.result",
-				"turn.end",
-				"agent.end",
-				"agent.finished",
-				"session.end",
-			},
+		"shortcuts": map[string]any{
+			"submit": true,
+		},
+		"conversations": map[string]any{
+			"fork":      true,
+			"hierarchy": runtimeCapabilities.ConversationHierarchy,
+		},
+		"ui": map[string]any{
+			"input":      true,
+			"confirm":    true,
+			"select":     true,
+			"notify":     true,
+			"widgets":    hasExtensionWidgets,
+			"surfaces":   hasExtensionSurfaces,
+			"transcript": hasExtensionTranscript,
+		},
+		"events": []string{
+			"session.start",
+			"resources.discover",
+			"user.message",
+			"agent.init",
+			"agent.start",
+			"turn.start",
+			"tool.call",
+			"tool.update",
+			"tool.result",
+			"turn.end",
+			"agent.end",
+			"agent.finished",
+			"session.end",
 		},
 	}
 
@@ -453,6 +437,28 @@ func (p *Process) initialize(ctx context.Context, cwd string, client *rpcClient,
 		return nil, err
 	}
 	return &result, nil
+}
+
+// Each host supplies its own trusted configuration and capabilities.
+func (e Extension) initializeParams(cwd, runnerID string, config map[string]any) (initializeParams, error) {
+	dir, err := extensionDataDir(e.ID)
+	if err != nil {
+		return initializeParams{}, err
+	}
+	if config == nil {
+		config = map[string]any{}
+	}
+	return initializeParams{
+		ProtocolVersion: protocolVersion,
+		Kodelet:         map[string]any{"version": "dev"},
+		Extension: initializeExtensionInfo{
+			ID:       e.ID,
+			RunnerID: runnerID,
+			CWD:      cwd,
+			DataDir:  dir,
+			Config:   config,
+		},
+	}, nil
 }
 
 func extensionDataDir(extensionID string) (string, error) {

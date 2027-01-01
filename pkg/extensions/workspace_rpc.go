@@ -56,7 +56,7 @@ func (s *WorkspaceExtension) Start(ctx context.Context, caller WorkspaceRPCConte
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	dir, err := extensionDataDir(s.extension.ID)
+	params, err := s.extension.initializeParams(s.cwd, caller.RunnerID, s.config)
 	if err != nil {
 		return nil, RPCUnavailable
 	}
@@ -73,29 +73,15 @@ func (s *WorkspaceExtension) Start(ctx context.Context, caller WorkspaceRPCConte
 		return nil, RPCUnavailable
 	}
 	rpc := &WorkspaceRPC{process: p, caller: caller}
-	if err := rpc.initialize(ctx, dir, s.config); err != nil {
+	if err := rpc.initialize(ctx, params); err != nil {
 		rpc.Close()
 		return nil, err
 	}
 	return rpc, nil
 }
 
-func (r *WorkspaceRPC) initialize(ctx context.Context, dir string, config map[string]any) error {
-	if config == nil {
-		config = map[string]any{}
-	}
-	params := initializeParams{
-		ProtocolVersion: protocolVersion,
-		Kodelet:         map[string]any{"version": "dev"},
-		Extension: initializeExtensionInfo{
-			ID:       r.process.Extension.ID,
-			RunnerID: r.caller.RunnerID,
-			CWD:      r.caller.CWD,
-			DataDir:  dir,
-			Config:   config,
-		},
-		Capabilities: map[string]any{"workspaceRpc": map[string]int{"version": 1}},
-	}
+func (r *WorkspaceRPC) initialize(ctx context.Context, params initializeParams) error {
+	params.Capabilities = map[string]any{"workspaceRpc": map[string]int{"version": 1}}
 	raw, err := r.exchange(ctx, "extension.initialize", params)
 	if err != nil {
 		if errors.Is(err, RPCInvalidInput) {
