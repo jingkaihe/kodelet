@@ -153,6 +153,7 @@ func (s *Server) requireWebPluginAccess(w http.ResponseWriter, m webplugins.Mani
 	switch {
 	case m.RunnerRPC != nil && s.config.resolvedWebAuthMode() == WebAuthModeNone:
 		s.writeErrorResponse(w, http.StatusForbidden, "runner RPC requires authenticated web access", nil)
+		return false
 	case m.Service == nil:
 		return true
 	case !s.webPluginServicesAllowed():

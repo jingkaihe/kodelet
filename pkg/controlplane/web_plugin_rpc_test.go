@@ -43,6 +43,9 @@ func TestWebPluginRunnerRPCAdmission(t *testing.T) {
 	install(strings.Replace(body, `"trustRunnerRpc":true,`, "", 1), "cli", http.StatusBadRequest)
 	server.config.WebAuthMode = WebAuthModeNone
 	install(body, "cli", http.StatusForbidden)
+	installed, err := server.webPlugins.List()
+	require.NoError(t, err)
+	assert.Empty(t, installed, "an unauthenticated daemon must not persist the rejected installation")
 	server.config.WebAuthMode = WebAuthModeToken
 	install(body, "cli", http.StatusOK) // No service or service opt-in.
 	r := httptest.NewRequest("GET", pluginAPI, nil)
@@ -51,6 +54,17 @@ func TestWebPluginRunnerRPCAdmission(t *testing.T) {
 	assert.Contains(t, public, `"runnerRpc":true`)
 	assert.NotContains(t, public, "org@repo")
 	assert.NotContains(t, public, "files.list")
+
+	disabled, err := server.webPlugins.SetEnabled("files", false)
+	require.NoError(t, err)
+	server.config.WebAuthMode = WebAuthModeNone
+	install(strings.Replace(body, "files.list", "files.write", 1), "cli", http.StatusForbidden)
+	enable := httptest.NewRequest("POST", adminPluginAPI+"/files/enable", strings.NewReader("{}"))
+	enable.Header.Set("Content-Type", "application/json")
+	servePluginRequest(t, server, enable, http.StatusForbidden)
+	installed, err = server.webPlugins.List()
+	require.NoError(t, err)
+	assert.Equal(t, []webplugins.Installation{disabled}, installed, "denied replacement and enable must preserve the disabled installation")
 }
 
 func TestWebPluginServiceAdmission(t *testing.T) {
