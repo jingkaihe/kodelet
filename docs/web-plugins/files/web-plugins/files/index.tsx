@@ -130,13 +130,15 @@ export default function activate(api: Host) {
           const item = child(path, entry.name);
           const folder = entry.kind === 'directory';
           const expanded = folder && !mobile && tree.expanded.has(item);
-          const blocked = !folder && entry.kind !== 'file';
+          const blocked =
+            entry.kind === 'symlink' ? 'Symlink' : entry.kind === 'special' ? 'Special file' : '';
           return (
             <li key={entry.name}>
               <button
                 type="button"
                 className={styles.row}
-                disabled={blocked}
+                disabled={!!blocked}
+                aria-label={blocked ? `${entry.name} ${blocked}` : undefined}
                 title={item}
                 data-entry={item}
                 aria-expanded={folder && !mobile ? expanded : undefined}
@@ -150,7 +152,7 @@ export default function activate(api: Host) {
                 )}
                 <Icon name={entryIcon(entry, expanded)} />
                 <bdi className={styles.label}>{entry.name}</bdi>
-                {blocked && <small>{entry.kind === 'symlink' ? 'Symlink' : 'Special file'}</small>}
+                {blocked && <small>{blocked}</small>}
                 {mobile && folder && <Icon name="right" />}
               </button>
               {expanded && <Folder path={item} tree={tree} />}
