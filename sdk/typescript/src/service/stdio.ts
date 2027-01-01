@@ -74,54 +74,92 @@ function runnerRequest(id: string, method: string, input: unknown): string {
   return json;
 }
 
+interface RunnerCall {
+  method: string;
+  input: unknown;
+  resolve(value: unknown): void;
+  reject(error: unknown): void;
+}
+
 function runnerExchange(outer: string, incoming: ReturnType<typeof frames>) {
   const signal = AbortSignal.timeout(30_000);
+  const queued: RunnerCall[] = [];
+  const pending = new Map<string, RunnerCall>();
+  let limit = 1;
   let sequence = 0;
   let closed = false;
-  let pending: Promise<void> | undefined;
+  let reader: Promise<void> | undefined;
 
-  async function send(method: string, input: unknown): Promise<unknown> {
-    if (closed) throw new RunnerError("stale_target", "Service request has ended");
-    if (signal.aborted) throw new RunnerError("timeout");
-    if (sequence >= 32) throw new RunnerError("too_large", "Runner call limit reached");
-    const id = `${outer}:${sequence + 1}`;
-    const json = runnerRequest(id, method, input);
-    sequence++;
-    let reply;
+  // Only one consumer may advance the shared frame buffer. A fast reply frees
+  // its slot immediately, even when the oldest call is still running.
+  async function readReplies() {
     try {
-      await write(json);
-      const { value } = await incoming.next();
-      if (value) reply = runnerReply.parse(JSON.parse(decoder.decode(value)));
+      while (pending.size) {
+        const { value } = await incoming.next();
+        if (!value) throw new Error();
+        const reply = runnerReply.parse(JSON.parse(decoder.decode(value)));
+        const call = pending.get(reply.id);
+        if (!call) throw new Error();
+        pending.delete(reply.id);
+        if (signal.aborted) call.reject(new RunnerError("timeout"));
+        else if ("error" in reply) call.reject(new RunnerError(reply.error.message));
+        else call.resolve(reply.result);
+        flush();
+      }
     } catch {
-      // Never expose transport or parsing details to the handler.
-    }
-    if (!reply || reply.id !== id) {
       closed = true;
-      throw new RunnerError("failed", "Invalid runner reply");
+      for (const call of [...pending.values(), ...queued]) {
+        call.reject(new RunnerError("failed", "Invalid runner reply"));
+      }
+      pending.clear();
+      queued.length = 0;
+    } finally {
+      reader = undefined;
     }
-    if (signal.aborted) throw new RunnerError("timeout");
-    if ("error" in reply) throw new RunnerError(reply.error.message);
-    return reply.result;
   }
 
-  function clear() { pending = undefined; }
+  function flush() {
+    while (!closed && queued.length && pending.size < limit) {
+      const call = queued.shift()!;
+      const id = `${outer}:${sequence + 1}`;
+      try {
+        if (signal.aborted) throw new RunnerError("timeout");
+        const json = runnerRequest(id, call.method, call.input);
+        // Buffer at most one window of frames. Don't wait for drain before
+        // reading: the daemon may itself be blocked writing a large reply.
+        process.stdout.write(json + "\n");
+        sequence++;
+        pending.set(id, call);
+      } catch (error) {
+        call.reject(error);
+      }
+    }
+    if (pending.size && !reader) reader = readReplies();
+  }
 
   function call(method: string, input: unknown): Promise<unknown> {
-    if (pending) return Promise.reject(new RunnerError("busy", "Await the previous runner call"));
-    // Reserve the reader before any user-supplied toJSON can re-enter call.
-    const result = Promise.resolve().then(() => send(method, input));
-    pending = result.then(clear, clear);
-    return result;
+    if (closed) return Promise.reject(new RunnerError("stale_target"));
+    return new Promise((resolve, reject) => {
+      queued.push({ method, input, resolve, reject });
+      // Don't re-enter serialization from a user-provided toJSON.
+      if (queued.length === 1) queueMicrotask(flush);
+    });
   }
 
   async function close() {
     closed = true;
-    // Even if the handler didn't await its call, consume its reply before
-    // handing the reader back to the outer request loop.
-    await pending;
+    for (const call of queued) call.reject(new RunnerError("stale_target"));
+    queued.length = 0;
+    // Never send queued work after handler exit. Drain already sent calls
+    // before returning the input stream to the outer request loop.
+    await reader;
   }
 
-  return { signal, runner: Object.freeze({ call }), close };
+  function runner(concurrency: number) {
+    limit = concurrency;
+    return Object.freeze({ call });
+  }
+  return { signal, runner, close };
 }
 
 function failure(id: string | null, code: number, message: string): string {

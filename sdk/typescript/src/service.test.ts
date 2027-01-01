@@ -40,10 +40,11 @@ service.method("run", z.array(z.unknown()), async (inputs, { runner }) => {
   }
   return results;
 });
-service.method("overlap", z.unknown(), async (_, { runner }) => {
-  const first = runner.call("files.list", null);
-  const second = await runner.call("files.list", 2).catch(e => e.code);
-  return [await first, second];
+service.method("overlap", z.array(z.unknown()), (inputs, { runner }) =>
+  Promise.all(inputs.map(input => runner.call("files.list", input).catch(e => e.code))));
+service.method("early", z.unknown(), (_, { runner }) => {
+  for (const input of [1, 2, 3]) runner.call("files.list", input).catch(() => {});
+  return true;
 });
 service.method("bytes", z.number(), async (n, { runner }) => {
   const input = "é".repeat(Math.floor(n / 2)) + "x".repeat(n % 2);
@@ -224,15 +225,45 @@ test("runner access ends at handler return or throw, even for unfinished calls a
   ]);
 });
 
-test("overlapping calls and the 33rd runner call never reach stdout", async () => {
-  const inputs = Array.from({ length: 32 }, (_, i) => i);
-  const replies = await exchange(call("a", "overlap", {}, bound) + result("a:1", 1) +
-    call("b", "run", [...inputs, 32], bound) + inputs.map(i => result(`b:${i + 1}`, i)).join(""));
+test("Promise.all refills the advertised window and correlates out-of-order replies past 32 calls", async t => {
+  const { child, done } = start();
+  t.after(() => { child.kill(); });
+  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+  const read = async () => JSON.parse((await lines.next()).value!);
+  const inputs = Array.from({ length: 40 }, (_, i) => i + 1);
+  child.stdin.write(call("a", "overlap", inputs, { ...bound, runnerConcurrency: 2 }));
+  assert.deepEqual(await read(), runnerRequest("a:1", 1));
+  for (const i of inputs.slice(1)) {
+    assert.deepEqual(await read(), runnerRequest(`a:${i}`, i));
+    child.stdin.write(i === 3
+      ? '{"jsonrpc":"2.0","id":"a:3","error":{"code":-32000,"message":"forbidden"}}\n'
+      : result(`a:${i}`, i));
+  }
+  child.stdin.end(result("a:1", "last"));
+  assert.deepEqual(await read(), {
+    jsonrpc: "2.0", id: "a", result: ["last", 2, "forbidden", ...inputs.slice(3)],
+  });
+  assert.ok((await lines.next()).done);
+  const [[code], stderr] = await done;
+  assert.equal(code, 0, stderr);
+});
+
+test("handler exit drains active calls, drops queued work and never lends replies to the next request", async () => {
+  const replies = await exchange(call("a", "early", {}, { ...bound, runnerConcurrency: 2 }) +
+    result("a:2", 2) + result("a:1", 1) + call("b", "echo", "next"));
   assert.deepEqual(replies, [
-    runnerRequest("a:1", null),
-    { jsonrpc: "2.0", id: "a", result: [1, "busy"] },
-    ...inputs.map(i => runnerRequest(`b:${i + 1}`, i)),
-    { jsonrpc: "2.0", id: "b", result: [...inputs, "too_large"] },
+    runnerRequest("a:1", 1), runnerRequest("a:2", 2),
+    { jsonrpc: "2.0", id: "a", result: true },
+    { jsonrpc: "2.0", id: "b", result: "next" },
+  ]);
+});
+
+test("a duplicate reply fails all outstanding and queued calls", async () => {
+  const replies = await exchange(call("a", "overlap", [1, 2, 3, 4], { ...bound, runnerConcurrency: 2 }) +
+    result("a:2", "ok") + result("a:2", "duplicate"));
+  assert.deepEqual(replies, [
+    runnerRequest("a:1", 1), runnerRequest("a:2", 2), runnerRequest("a:3", 3),
+    { jsonrpc: "2.0", id: "a", result: ["failed", "ok", "failed", "failed"] },
   ]);
 });
 
