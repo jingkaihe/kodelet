@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import apiService from '../services/api';
 import { isSafeMode, setPluginThemes } from '../theme';
 import { showToast } from '../utils';
@@ -11,7 +12,7 @@ import {
   type Replacements,
 } from './loader';
 import { PluginDictation } from './voice';
-import { type WorkspacePlugins, WorkspacePluginsContext } from './workspace';
+import { WorkspaceContext, type WorkspacePlugins, WorkspacePluginsContext } from './workspace';
 
 const Slots = createContext<Replacements>({});
 const NativeControls = createContext<React.ReactNode>(null);
@@ -62,6 +63,62 @@ export function useHasWebSlot(name: SlotName) {
   return Boolean(useContext(Slots)[name]);
 }
 
+// Reset only the runner wrapper on snapshot changes. Its BuiltIn may itself
+// contain stateful ordinary plugins; keep that subtree outside the keyed
+// boundary and move its stable portal to wherever the wrapper renders BuiltIn.
+function RunnerSlot({
+  plugin,
+  digest,
+  controls,
+  children,
+}: {
+  plugin: string;
+  digest: string;
+  controls: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  const scope = useContext(WorkspaceContext);
+  const installed = useContext(WorkspacePluginsContext)?.versions.get(plugin) === digest;
+  const [root] = useState(() => {
+    const element = document.createElement('div');
+    element.style.display = 'contents';
+    return element;
+  });
+  const [attached, setAttached] = useState(false);
+  const focus = useRef<HTMLElement | null>(null);
+  const attach = React.useCallback(
+    (host: HTMLDivElement | null) => {
+      if (!host) {
+        const active = document.activeElement;
+        focus.current = active instanceof HTMLElement && root.contains(active) ? active : null;
+        root.remove();
+      } else {
+        host.append(root);
+        // Restore focus only for a moved control, never over the composer or another new target.
+        if (document.activeElement === document.body && focus.current?.isConnected) {
+          focus.current.focus({ preventScroll: true });
+        }
+        focus.current = null;
+      }
+      setAttached(!!host);
+    },
+    [root]
+  );
+
+  return (
+    <>
+      <NativeControls.Provider value={<div ref={attach} style={{ display: 'contents' }} />}>
+        {scope && installed ? (
+          <React.Fragment key={scope.key}>{children}</React.Fragment>
+        ) : (
+          <BuiltIn />
+        )}
+      </NativeControls.Provider>
+      {attached && createPortal(controls, root)}
+    </>
+  );
+}
+
 export function WebSlot<K extends SlotName>({
   name,
   children,
@@ -71,15 +128,20 @@ export function WebSlot<K extends SlotName>({
   const replacements = useContext(Slots)[name] ?? [];
   let content = children;
   // To each plugin, the built-in control is whatever the plugins before it made of it.
-  for (const { component: Component, plugin, runnerBound } of replacements) {
-    content = (
-      <NativeControls.Provider value={content}>
-        <PluginBoundary plugin={plugin} runnerBound={runnerBound}>
-          <React.Suspense fallback={<BuiltIn />}>
-            <Component BuiltIn={BuiltIn} data={data} actions={actions} />
-          </React.Suspense>
-        </PluginBoundary>
-      </NativeControls.Provider>
+  for (const { component: Component, plugin, runnerDigest } of replacements) {
+    const wrapper = (
+      <PluginBoundary plugin={plugin} runnerBound={!!runnerDigest}>
+        <React.Suspense fallback={<BuiltIn />}>
+          <Component BuiltIn={BuiltIn} data={data} actions={actions} />
+        </React.Suspense>
+      </PluginBoundary>
+    );
+    content = runnerDigest ? (
+      <RunnerSlot plugin={plugin} digest={runnerDigest} controls={content}>
+        {wrapper}
+      </RunnerSlot>
+    ) : (
+      <NativeControls.Provider value={content}>{wrapper}</NativeControls.Provider>
     );
   }
   return content;

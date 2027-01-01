@@ -1,5 +1,5 @@
-import { render, renderHook, screen } from '@testing-library/react';
-import type { PropsWithChildren } from 'react';
+import { fireEvent, render, renderHook, screen } from '@testing-library/react';
+import { type PropsWithChildren, StrictMode } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import apiService from '../services/api';
 import type { AuthPrincipal } from '../types';
@@ -101,6 +101,7 @@ function mount(activations: Record<string, WebPlugin>) {
     const { scope, pluginPanels } = useSelection(user, id);
     return (
       <WorkspaceContext.Provider value={scope}>
+        <textarea aria-label="Composer" />
         <WebSlot
           name="message.footer"
           data={{ conversationId: id, role: 'assistant', text: 'Hello', streaming: false }}
@@ -115,13 +116,124 @@ function mount(activations: Record<string, WebPlugin>) {
     );
   }
   const page = (id: string, user: AuthPrincipal | null) => (
-    <WebPlugins>
-      <Host id={id} user={user} />
-    </WebPlugins>
+    <StrictMode>
+      <WebPlugins>
+        <Host id={id} user={user} />
+      </WebPlugins>
+    </StrictMode>
   );
   const view = render(page('first', principal));
   return (id: string, user: AuthPrincipal | null = principal) => view.rerender(page(id, user));
 }
+
+it('clears completed runner results without resetting the inner slot or native focus', async () => {
+  const call = vi.fn().mockResolvedValue('private preview');
+  vi.spyOn(apiService, 'pluginRunner').mockReturnValue({ call });
+  const select = mount({
+    ordinary: ({ React, replace }) => {
+      replace('message.footer', function Ordinary({ BuiltIn }) {
+        const [count, setCount] = React.useState(0);
+        return (
+          <>
+            <BuiltIn />
+            <button type="button" onClick={() => setCount(count + 1)}>
+              Count {count}
+            </button>
+          </>
+        );
+      });
+    },
+    runner: ({ React, replace, useWorkspace }) => {
+      if (!useWorkspace) throw new Error('Missing workspace hook');
+      replace('message.footer', function Preview({ BuiltIn }) {
+        const workspace = useWorkspace();
+        const [preview, setPreview] = React.useState('');
+        return (
+          <section aria-label="Runner wrapper">
+            <BuiltIn />
+            <button
+              type="button"
+              disabled={!workspace?.runner}
+              onClick={async () => setPreview(String(await workspace?.runner?.call('preview', {})))}
+            >
+              Read {workspace?.conversationId}
+            </button>
+            <output>{preview}</output>
+          </section>
+        );
+      });
+    },
+  });
+
+  fireEvent.click(await screen.findByText('Count 0'));
+  fireEvent.click(screen.getByText('Read first'));
+  await screen.findByText('private preview');
+  const input = screen.getByLabelText('Native control');
+  input.focus();
+  select('first');
+  expect(screen.getByText('private preview')).toBeVisible();
+
+  select('second');
+  expect(screen.queryByText('private preview')).toBeNull();
+  expect(screen.getByText('Count 1')).toBeVisible();
+  expect(screen.getByLabelText('Native control')).toBe(input);
+  expect(input).toHaveFocus();
+  expect(screen.getByLabelText('Runner wrapper')).toContainElement(input);
+
+  fireEvent.click(screen.getByText('Read second'));
+  await screen.findByText('private preview');
+  const other = { ...principal, id: 'other' };
+  select('second', other);
+  expect(screen.queryByText('private preview')).toBeNull();
+  expect(input).toHaveFocus();
+
+  fireEvent.click(screen.getByText('Read second'));
+  await screen.findByText('private preview');
+  select('second', { ...other, roles: ['user'] });
+  expect(screen.queryByText('private preview')).toBeNull();
+  expect(screen.getByText('Read second')).toBeDisabled();
+  expect(screen.getByText('Count 1')).toBeVisible();
+  expect(input).toHaveFocus();
+  select('second', null);
+  expect(screen.queryByLabelText('Runner wrapper')).toBeNull();
+  expect(screen.getByText('Count 1')).toBeVisible();
+  expect(input).toHaveFocus();
+});
+
+it('retires replaced runner slots without stealing composer focus or reviving their results', async () => {
+  const select = mount({
+    runner: ({ React, replace }) => {
+      replace('message.footer', function Wrapper({ BuiltIn }) {
+        const [shown, setShown] = React.useState(false);
+        return (
+          <>
+            <button type="button" onClick={() => setShown(true)}>
+              Show native
+            </button>
+            {shown && <BuiltIn />}
+          </>
+        );
+      });
+    },
+  });
+  const show = await screen.findByText('Show native');
+  expect(screen.queryByLabelText('Native control')).toBeNull();
+  fireEvent.click(show);
+  expect(screen.getByLabelText('Native control')).toBeVisible();
+  const composer = screen.getByLabelText('Composer');
+  composer.focus();
+  select('next');
+  expect(screen.queryByLabelText('Native control')).toBeNull();
+  expect(composer).toHaveFocus();
+  vi.mocked(apiService.getWebPlugins).mockResolvedValue([
+    { name: 'runner', apiVersion: 1, digest: 'b'.repeat(64), runnerRpc: true },
+  ]);
+  fireEvent.focus(window);
+  await screen.findByText('Reload');
+  expect(screen.queryByText('Show native')).toBeNull();
+  expect(screen.getByLabelText('Native control')).toBeVisible();
+  expect(composer).toHaveFocus();
+});
 
 it('reports runner-bound render failures without sending private data from panels or slots', async () => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
