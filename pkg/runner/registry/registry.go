@@ -125,6 +125,7 @@ type Runner struct {
 	WorkspaceMessageHistory bool               `json:"workspaceMessageHistory"`
 	WorkspaceCWD            bool               `json:"workspaceCwd"`
 	WorkspaceInventory      bool               `json:"workspaceInventory"`
+	WorkspaceRPC            bool               `json:"workspaceRpc,omitempty"`
 	RunCheckpoint           bool               `json:"runCheckpoint"`
 	SessionExtensions       bool               `json:"sessionExtensions"`
 	Reload                  bool               `json:"reload"`
@@ -644,6 +645,7 @@ func (r *Registry) register(params protocol.RegisterParams, link Link, principal
 	entry.WorkspaceMessageHistory = params.Capabilities.WorkspaceMessageHistory
 	entry.WorkspaceCWD = params.Capabilities.WorkspaceCWD
 	entry.WorkspaceInventory = params.Capabilities.WorkspaceInventory
+	entry.WorkspaceRPC = params.Capabilities.WorkspaceRPC
 	entry.RunCheckpoint = params.Capabilities.RunCheckpoint
 	entry.SessionExtensions = params.Capabilities.SessionExtensions
 	entry.Reload = params.Capabilities.Reload
@@ -785,6 +787,7 @@ func (r *Registry) recordIncompatibleLocked(params protocol.RegisterParams, iden
 	entry.WorkspaceMessageHistory = params.Capabilities.WorkspaceMessageHistory
 	entry.WorkspaceCWD = params.Capabilities.WorkspaceCWD
 	entry.WorkspaceInventory = params.Capabilities.WorkspaceInventory
+	entry.WorkspaceRPC = params.Capabilities.WorkspaceRPC
 	entry.RunCheckpoint = params.Capabilities.RunCheckpoint
 	entry.SessionExtensions = params.Capabilities.SessionExtensions
 	entry.Reload = params.Capabilities.Reload
@@ -1509,6 +1512,8 @@ func runnerSupportsWorkspaceMethod(entry *runnerEntry, method string) bool {
 		return entry.WorkspaceInventory
 	case protocol.MethodWorkspacePanelTemplates:
 		return entry.Projects
+	case protocol.MethodWorkspaceExtensionCall:
+		return entry.WorkspaceRPC
 	case protocol.MethodWorkspaceGitDiff:
 		return entry.WorkspaceGitDiff
 	case protocol.MethodWorkspaceGitPrepare, protocol.MethodWorkspaceGitCommit:

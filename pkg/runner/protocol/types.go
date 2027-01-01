@@ -58,6 +58,7 @@ const (
 	MethodWorkspaceCWDHints          = "workspace.cwdHints"
 	MethodWorkspaceInventory         = "workspace.inventory"
 	MethodWorkspacePanelTemplates    = "workspace.panelTemplates"
+	MethodWorkspaceExtensionCall     = "workspace.extension.call"
 	MethodWorkspaceTerminalOpen      = "workspace.terminal.open"
 	MethodWorkspaceTerminalClose     = "workspace.terminal.close"
 	MethodWorkspaceTerminalRead      = "workspace.terminal.read"
@@ -234,6 +235,7 @@ type RunnerCapabilities struct {
 	WorkspaceMessageHistory bool `json:"workspaceMessageHistory,omitempty"`
 	WorkspaceCWD            bool `json:"workspaceCwd,omitempty"`
 	WorkspaceInventory      bool `json:"workspaceInventory,omitempty"`
+	WorkspaceRPC            bool `json:"workspaceRpc,omitempty"`
 	Projects                bool `json:"projects,omitempty"`
 }
 
@@ -651,6 +653,32 @@ type WorkspaceMessageHistoryResult struct {
 	CWD      string   `json:"cwd"`
 	ScopeCWD string   `json:"scopeCwd"`
 	Messages []string `json:"messages,omitempty"`
+}
+
+// WorkspaceExtensionCallParams carries one approved web plugin call. The daemon
+// supplies the binding and identity; the runner supplies its own ID. Exactly one
+// of ConversationID and DraftID identifies the workspace.
+type WorkspaceExtensionCallParams struct {
+	Plugin             string          `json:"plugin"`
+	Digest             string          `json:"digest"`
+	Extension          string          `json:"extension"`
+	Method             string          `json:"method"`
+	Version            int             `json:"version"`
+	Input              json.RawMessage `json:"input"`
+	UserID             string          `json:"userId"`
+	Roles              []string        `json:"roles"`
+	ConversationID     string          `json:"conversationId,omitempty"`
+	DraftID            string          `json:"draftId,omitempty"`
+	CWD                string          `json:"cwd"`
+	Profile            string          `json:"profile,omitempty"`
+	EnvironmentProfile string          `json:"environmentProfile,omitempty"`
+}
+
+// WorkspaceExtensionCallResult contains either a JSON value (including null)
+// or a stable public error code, never extension diagnostics.
+type WorkspaceExtensionCallResult struct {
+	Result json.RawMessage `json:"result,omitempty"`
+	Error  string          `json:"error,omitempty"`
 }
 
 // WorkspaceGitDiffParams asks a runner to inspect the selected directory.

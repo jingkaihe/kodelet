@@ -33,6 +33,43 @@ func TestReloadWireContract(t *testing.T) {
 	}
 }
 
+func TestWorkspaceExtensionCallWireContract(t *testing.T) {
+	assert.Equal(t, "workspace.extension.call", MethodWorkspaceExtensionCall)
+	wire, err := json.Marshal(RunnerCapabilities{WorkspaceRPC: true})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"workspaceRpc":true}`, string(wire))
+
+	params := WorkspaceExtensionCallParams{
+		Plugin:             "files",
+		Digest:             "digest",
+		Extension:          "acme@tools/files",
+		Method:             "files.list",
+		Version:            1,
+		Input:              json.RawMessage(`{"path":"src"}`),
+		UserID:             "alice",
+		Roles:              []string{"terminal"},
+		DraftID:            "draft",
+		CWD:                "/selected",
+		Profile:            "balanced",
+		EnvironmentProfile: "work",
+	}
+	wire, err = json.Marshal(params)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{
+		"plugin":"files", "digest":"digest", "extension":"acme@tools/files",
+		"method":"files.list", "version":1, "input":{"path":"src"},
+		"userId":"alice", "roles":["terminal"], "draftId":"draft",
+		"cwd":"/selected", "profile":"balanced", "environmentProfile":"work"
+	}`, string(wire))
+
+	wire, err = json.Marshal(WorkspaceExtensionCallResult{Result: json.RawMessage("null")})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"result":null}`, string(wire))
+	wire, err = json.Marshal(WorkspaceExtensionCallResult{Error: "forbidden"})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"error":"forbidden"}`, string(wire))
+}
+
 func TestWorkspaceTerminalTabWireContract(t *testing.T) {
 	assert.Equal(t, "workspace.terminal.close", MethodWorkspaceTerminalClose)
 	open := WorkspaceTerminalOpenParams{

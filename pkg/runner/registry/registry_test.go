@@ -240,6 +240,7 @@ func TestCallRunnerRoutesWorkspaceMethodsAndFencesReconnects(t *testing.T) {
 	params.Capabilities.WorkspaceGitDiff = true
 	params.Capabilities.WorkspaceTerminal = true
 	params.Capabilities.WorkspaceSessionCleanup = true
+	params.Capabilities.WorkspaceRPC = true
 	registration, err := registry.Register(params, link)
 	require.NoError(t, err)
 	require.NoError(t, registry.Heartbeat(registration.RunnerID, registration.ConnectionID, registration.Generation, protocol.HeartbeatParams{
@@ -263,6 +264,8 @@ func TestCallRunnerRoutesWorkspaceMethodsAndFencesReconnects(t *testing.T) {
 	assert.True(t, runner.WorkspaceGitDiff)
 	assert.True(t, runner.WorkspaceTerminal)
 	assert.True(t, runner.WorkspaceSessionCleanup)
+	assert.True(t, runner.WorkspaceRPC)
+	require.NoError(t, registry.ValidateRunnerCall(registration.RunnerID, registration.Generation, protocol.MethodWorkspaceExtensionCall))
 	require.NoError(t, registry.ValidateRunnerCall(registration.RunnerID, registration.Generation, protocol.MethodWorkspaceSessionsDiscard))
 	require.NoError(t, registry.ValidateRunnerCall(registration.RunnerID, registration.Generation, protocol.MethodWorkspaceSessionsHeartbeat))
 	link.call = func(_ context.Context, method string, params, _ any) error {
@@ -288,11 +291,13 @@ func TestCallRunnerRoutesWorkspaceMethodsAndFencesReconnects(t *testing.T) {
 	replacement := newFakeLink()
 	params.RunnerID = registration.RunnerID
 	params.Capabilities.WorkspaceSessionCleanup = false
+	params.Capabilities.WorkspaceRPC = false
 	replacementRegistration, err := registry.Register(params, replacement)
 	require.NoError(t, err)
 	runner, found = registry.Runner(replacementRegistration.RunnerID)
 	require.True(t, found)
 	assert.False(t, runner.WorkspaceSessionCleanup)
+	assert.False(t, runner.WorkspaceRPC)
 	require.NoError(t, registry.Heartbeat(replacementRegistration.RunnerID, replacementRegistration.ConnectionID, replacementRegistration.Generation, protocol.HeartbeatParams{
 		RunnerID:   replacementRegistration.RunnerID,
 		Generation: replacementRegistration.Generation,
@@ -300,6 +305,7 @@ func TestCallRunnerRoutesWorkspaceMethodsAndFencesReconnects(t *testing.T) {
 	}))
 	close(release)
 	require.ErrorContains(t, <-callDone, "connection changed")
+	require.ErrorIs(t, registry.ValidateRunnerCall(replacementRegistration.RunnerID, replacementRegistration.Generation, protocol.MethodWorkspaceExtensionCall), ErrRunnerCapabilityUnsupported)
 	require.ErrorIs(t, registry.ValidateRunnerCall(replacementRegistration.RunnerID, replacementRegistration.Generation, protocol.MethodWorkspaceSessionsDiscard), ErrRunnerCapabilityUnsupported)
 	require.ErrorIs(t, registry.ValidateRunnerCall(replacementRegistration.RunnerID, replacementRegistration.Generation, protocol.MethodWorkspaceSessionsHeartbeat), ErrRunnerCapabilityUnsupported)
 	require.ErrorContains(t, registry.ValidateRunnerCall(replacementRegistration.RunnerID, registration.Generation, protocol.MethodWorkspaceTerminalOpen), "connection changed")
