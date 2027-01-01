@@ -57,11 +57,14 @@ export async function openPanel({ daemon, browser, panel, errors, screenshots, d
   await page.send('Page.navigate', { url: url.href });
   const context = await frameContext(page, daemon.url + panel.document);
   const evaluate = (body) => page.evaluate(body, context);
+  // Chrome may attach to the fully loaded frame before its first layout.
+  // A zero-width viewport can both hide real overflow and flag a valid page.
   const ready = await evaluate(`
-    return await until(() => document.readyState === 'complete' &&
+    return await until(() => innerWidth === ${dark ? 360 : 1280} && innerHeight > 0 &&
+      document.readyState === 'complete' &&
       document.documentElement.style.colorScheme === '${dark ? 'dark' : 'light'}')
   `);
-  if (!ready) throw new Error('The panel did not receive the requested theme');
+  if (!ready) throw new Error('The panel did not receive the requested viewport and theme');
   return {
     evaluate,
     page,

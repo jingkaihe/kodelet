@@ -147,7 +147,7 @@ test('a static published report fails regrading despite matching the initial tot
   assert.equal(measured.checked, 0);
   assert.equal(measured.events.at(-1).content, 'A plain reply from the scripted model.');
   const html =
-    '<main>Ferry &lt;b&gt;return&lt;/b&gt; Refund Pending fare £11.82</main><script>throw Error("bad report")</script>';
+    '<main style="min-width:640px">Ferry &lt;b&gt;return&lt;/b&gt; Refund Pending fare £11.82</main><script>throw Error("bad report")</script>';
   await daemon.request('/api/projects/' + setup.args[1] + '/panels/report?title=Report', {
     method: 'PUT',
     body: html,
@@ -163,6 +163,8 @@ test('a static published report fails regrading despite matching the initial tot
     JSON.stringify(result)
   );
   assert.ok(result.failed.includes('no reported errors or sandbox violations'));
+  assert.ok(result.failed.includes('fits the narrow page'));
+  assert.ok(!result.failed.includes('fits the wide page'));
   assert.match(result.errors.join(' '), /bad report/);
   assert.ok(!result.failed.includes('includes refunds, missing amounts and literal titles'));
 });
