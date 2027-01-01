@@ -21,13 +21,15 @@ import (
 type runnerRPCFixture struct {
 	server       *Server
 	link         *runnerAPITestLink
-	runnerID     string
+	reg          protocol.RegisterResult
+	calls        []protocol.WorkspaceExtensionCallParams
+	reply        protocol.WorkspaceExtensionCallResult
 	path         string
 	draft, saved string
 	token, csrf  string
 }
 
-func newRunnerRPCFixture(t *testing.T, capable bool) runnerRPCFixture {
+func newRunnerRPCFixture(t *testing.T, capable bool) *runnerRPCFixture {
 	t.Helper()
 	s := newWebPluginTestServer(t, &ServerConfig{WebAuthMode: WebAuthModeOIDC, AuthToken: "admin"})
 	s.runnerRegistry = newRunnerTestServer(t, "").runnerRegistry
@@ -47,9 +49,6 @@ func newRunnerRPCFixture(t *testing.T, capable bool) runnerRPCFixture {
 		Workspace:        protocol.Workspace{Name: "start", Path: "/remote/start"},
 	}, link)
 	require.NoError(t, err)
-	require.NoError(t, s.runnerRegistry.Heartbeat(reg.RunnerID, reg.ConnectionID, reg.Generation, protocol.HeartbeatParams{
-		RunnerID: reg.RunnerID, Generation: reg.Generation, State: protocol.RunnerStateIdle,
-	}))
 	require.NoError(t, s.runnerRegistry.BindConversation(t.Context(), "saved-1", reg.RunnerID))
 	require.NoError(t, s.runnerRegistry.BindConversation(t.Context(), "reserved", reg.RunnerID))
 	installation, err := s.webPlugins.Install(webplugins.InstallRequest{
@@ -67,15 +66,33 @@ func newRunnerRPCFixture(t *testing.T, capable bool) runnerRPCFixture {
 		[]string{string(RoleUser), string(RoleTerminal)}, time.Hour)
 	require.NoError(t, err)
 	target := fmt.Sprintf(`"runnerId":%q,"generation":%d`, reg.RunnerID, reg.Generation)
-	return runnerRPCFixture{
-		server: s, link: link, runnerID: reg.RunnerID, token: token, csrf: csrf,
+	f := &runnerRPCFixture{
+		server: s, link: link, reg: reg, token: token, csrf: csrf,
 		path:  pluginAPI + "/files/" + installation.Digest + "/runner-rpc",
 		saved: `{"target":{"kind":"saved","conversationId":"saved-1",` + target + `},"method":"files.list","input":{"path":"."}}`,
 		draft: `{"target":{"kind":"draft","draftId":"draft-2","cwd":"/remote/draft",` + target + `},"method":"files.list","input":null}`,
 	}
+	f.reply.Result = json.RawMessage(`{"file":"<b>"}`)
+	link.call = func(ctx context.Context, method string, params, result any) error {
+		_, bounded := ctx.Deadline()
+		assert.True(t, bounded)
+		assert.Equal(t, protocol.MethodWorkspaceExtensionCall, method)
+		f.calls = append(f.calls, params.(protocol.WorkspaceExtensionCallParams))
+		*result.(*protocol.WorkspaceExtensionCallResult) = f.reply
+		return nil
+	}
+	return f
 }
 
-func (f runnerRPCFixture) request(body string) *http.Request {
+func (f *runnerRPCFixture) heartbeat(t *testing.T) {
+	t.Helper()
+	reg := f.reg
+	require.NoError(t, f.server.runnerRegistry.Heartbeat(reg.RunnerID, reg.ConnectionID, reg.Generation, protocol.HeartbeatParams{
+		RunnerID: reg.RunnerID, Generation: reg.Generation, State: protocol.RunnerStateIdle,
+	}))
+}
+
+func (f *runnerRPCFixture) request(body string) *http.Request {
 	r := httptest.NewRequest(http.MethodPost, f.path+"?runnerId=spoof&cwd=/spoof&profile=spoof", strings.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")
 	addUserAuthSessionCookies(r, f.token, f.csrf)
@@ -84,13 +101,16 @@ func (f runnerRPCFixture) request(body string) *http.Request {
 
 func TestWebPluginRunnerRPCTargetAndIdentity(t *testing.T) {
 	f := newRunnerRPCFixture(t, true)
-	var calls []protocol.WorkspaceExtensionCallParams
-	f.link.call = func(ctx context.Context, method string, params, result any) error {
-		_, bounded := ctx.Deadline()
-		assert.True(t, bounded)
-		assert.Equal(t, protocol.MethodWorkspaceExtensionCall, method)
-		p := params.(protocol.WorkspaceExtensionCallParams)
-		calls = append(calls, p)
+	f.heartbeat(t)
+	for _, body := range []string{f.saved, f.draft, strings.Replace(f.draft, "draft-2", "reserved", 1)} {
+		w := servePluginRequest(t, f.server, f.request(body), http.StatusOK)
+		assert.Equal(t, "private, no-store", w.Header().Get("Cache-Control"))
+		assert.Equal(t, "nosniff", w.Header().Get("X-Content-Type-Options"))
+		assert.JSONEq(t, `{"result":{"file":"<b>"}}`, w.Body.String())
+	}
+	calls := f.calls
+	require.Len(t, calls, 3)
+	for _, p := range calls {
 		assert.Equal(t, "files", p.Plugin)
 		assert.Contains(t, f.path, "/"+p.Digest+"/")
 		assert.Equal(t, "owner@repo/files", p.Extension)
@@ -98,16 +118,7 @@ func TestWebPluginRunnerRPCTargetAndIdentity(t *testing.T) {
 		assert.Equal(t, "files.list", p.Method)
 		assert.Equal(t, "issuer|person", p.UserID)
 		assert.ElementsMatch(t, []string{"user", "terminal"}, p.Roles)
-		result.(*protocol.WorkspaceExtensionCallResult).Result = json.RawMessage(`{"file":"<b>"}`)
-		return nil
 	}
-	for _, body := range []string{f.saved, f.draft, strings.Replace(f.draft, "draft-2", "reserved", 1)} {
-		w := servePluginRequest(t, f.server, f.request(body), http.StatusOK)
-		assert.Equal(t, "private, no-store", w.Header().Get("Cache-Control"))
-		assert.Equal(t, "nosniff", w.Header().Get("X-Content-Type-Options"))
-		assert.JSONEq(t, `{"result":{"file":"<b>"}}`, w.Body.String())
-	}
-	require.Len(t, calls, 3)
 	assert.Equal(t, "saved-1", calls[0].ConversationID)
 	assert.Empty(t, calls[0].DraftID)
 	assert.Equal(t, "/remote/saved", calls[0].CWD)
@@ -122,7 +133,8 @@ func TestWebPluginRunnerRPCTargetAndIdentity(t *testing.T) {
 
 func TestWebPluginRunnerRPCRespectsReservedDraftProfile(t *testing.T) {
 	f := newRunnerRPCFixture(t, true)
-	require.NoError(t, f.server.runnerRegistry.BindConversationWithEnvironmentProfile(t.Context(), "pinned", f.runnerID, "restricted"))
+	f.heartbeat(t)
+	require.NoError(t, f.server.runnerRegistry.BindConversationWithEnvironmentProfile(t.Context(), "pinned", f.reg.RunnerID, "restricted"))
 	// Terminal and browser sessions keep their existing runner-only reservation check.
 	session := httptest.NewRequest(http.MethodPost, "/?conversationId=pinned&environmentProfile=other", nil)
 	target, saved, targetErr := f.server.resolveConversationWorkspaceTarget(session)
@@ -144,34 +156,26 @@ func TestWebPluginRunnerRPCRespectsReservedDraftProfile(t *testing.T) {
 		{"unreserved", "draft-2", `,"environmentProfile":" other "`, "other", false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			var calls []protocol.WorkspaceExtensionCallParams
-			f.link.call = func(_ context.Context, _ string, params, result any) error {
-				calls = append(calls, params.(protocol.WorkspaceExtensionCallParams))
-				result.(*protocol.WorkspaceExtensionCallResult).Result = json.RawMessage("true")
-				return nil
-			}
+			f.calls = nil
 			body := strings.Replace(f.draft, `"draft-2"`, fmt.Sprintf("%q%s", tt.draft, tt.selection), 1)
 			if tt.conflict {
 				w := servePluginRequest(t, f.server, f.request(body), http.StatusConflict)
 				assert.Contains(t, w.Body.String(), "stale_target")
-				assert.Empty(t, calls)
+				assert.Empty(t, f.calls)
 				return
 			}
 			servePluginRequest(t, f.server, f.request(body), http.StatusOK)
-			require.Len(t, calls, 1)
-			assert.Equal(t, tt.want, calls[0].EnvironmentProfile)
-			assert.Equal(t, tt.draft, calls[0].DraftID)
-			assert.Equal(t, "/remote/draft", calls[0].CWD)
+			require.Len(t, f.calls, 1)
+			assert.Equal(t, tt.want, f.calls[0].EnvironmentProfile)
+			assert.Equal(t, tt.draft, f.calls[0].DraftID)
+			assert.Equal(t, "/remote/draft", f.calls[0].CWD)
 		})
 	}
 }
 
 func TestWebPluginRunnerRPCRejectsOverridesAndStaleBindings(t *testing.T) {
 	f := newRunnerRPCFixture(t, true)
-	f.link.call = func(context.Context, string, any, any) error {
-		t.Fatal("unapproved request reached runner")
-		return nil
-	}
+	f.heartbeat(t)
 	for _, test := range []struct {
 		from, to string
 		status   int
@@ -183,6 +187,7 @@ func TestWebPluginRunnerRPCRejectsOverridesAndStaleBindings(t *testing.T) {
 		{`"input":{"path":"."}`, `"Input":{}`, 400},
 		{`,"input":{"path":"."}`, ``, 400},
 		{`"conversationId"`, `"cwd":"","conversationId"`, 400},
+		{`"conversationId"`, `"environmentProfile":null,"conversationId"`, 400},
 		{`"conversationId"`, `"profile":"override","conversationId"`, 400},
 		{`"conversationId"`, `"environmentProfile":"override","conversationId"`, 400},
 		{`"conversationId"`, `"draftId":"draft","conversationId"`, 400},
@@ -191,7 +196,7 @@ func TestWebPluginRunnerRPCRejectsOverridesAndStaleBindings(t *testing.T) {
 		{"saved-1", "deleted", 409},
 		{"saved-1", "reserved", 409},
 		{"files.list", "files.write", 403},
-		{f.runnerID, "", 400},
+		{f.reg.RunnerID, "", 400},
 		{`"generation":1`, `"generation":2`, 409},
 		{`"generation":1`, `"generation":0`, 400},
 		{`{"path":"."}`, `"` + strings.Repeat("A", maxWebPluginCallBytes) + `"`, 413},
@@ -200,6 +205,7 @@ func TestWebPluginRunnerRPCRejectsOverridesAndStaleBindings(t *testing.T) {
 		require.NotEqual(t, f.saved, body)
 		servePluginRequest(t, f.server, f.request(body), test.status)
 	}
+	servePluginRequest(t, f.server, f.request(strings.Replace(f.draft, `"draftId"`, `"conversationId":null,"draftId"`, 1)), 400)
 	servePluginRequest(t, f.server, f.request(strings.Replace(f.draft, "draft-2", "saved-1", 1)), 409)
 	r := f.request(f.saved)
 	r.URL.Path = pluginAPI + "/files/" + strings.Repeat("0", 64) + "/runner-rpc"
@@ -224,55 +230,45 @@ func TestWebPluginRunnerRPCRejectsOverridesAndStaleBindings(t *testing.T) {
 	_, err = f.server.webPlugins.SetEnabled("files", false)
 	require.NoError(t, err)
 	servePluginRequest(t, f.server, f.request(f.saved), 403)
+	assert.Empty(t, f.calls, "unapproved request reached runner")
 }
 
 func TestWebPluginRunnerRPCRejectsOlderRunner(t *testing.T) {
 	f := newRunnerRPCFixture(t, false)
+	f.heartbeat(t)
 	w := servePluginRequest(t, f.server, f.request(f.saved), 501)
 	assert.Contains(t, w.Body.String(), "incompatible")
 }
 
 func TestWebPluginRunnerRPCWaitsForFirstHeartbeat(t *testing.T) {
 	f := newRunnerRPCFixture(t, true)
-	link := newRunnerAPITestLink()
-	reg, err := f.server.runnerRegistry.Register(protocol.RegisterParams{
-		Host:             protocol.Host{InstanceID: "warming-up"},
-		ProtocolVersions: []int{protocol.Version},
-		Capabilities:     protocol.RunnerCapabilities{WorkspaceRPC: true, WorkspaceCWD: true},
-		Workspace:        protocol.Workspace{Name: "start", Path: "/remote/start"},
-	}, link)
-	require.NoError(t, err)
-	body := strings.Replace(f.draft, f.runnerID, reg.RunnerID, 1)
-	w := servePluginRequest(t, f.server, f.request(body), http.StatusServiceUnavailable)
+	w := servePluginRequest(t, f.server, f.request(f.draft), http.StatusServiceUnavailable)
 	assert.Contains(t, w.Body.String(), `"code":"unavailable"`)
 	assert.NotContains(t, w.Body.String(), "install")
+	assert.Empty(t, f.calls)
 
-	require.NoError(t, f.server.runnerRegistry.Heartbeat(reg.RunnerID, reg.ConnectionID, reg.Generation, protocol.HeartbeatParams{
-		RunnerID: reg.RunnerID, Generation: reg.Generation, State: protocol.RunnerStateIdle,
-	}))
-	link.call = func(_ context.Context, _ string, _, result any) error {
-		result.(*protocol.WorkspaceExtensionCallResult).Result = json.RawMessage(`"ready"`)
-		return nil
-	}
-	w = servePluginRequest(t, f.server, f.request(body), http.StatusOK)
+	f.heartbeat(t)
+	f.reply.Result = json.RawMessage(`"ready"`)
+	w = servePluginRequest(t, f.server, f.request(f.draft), http.StatusOK)
 	assert.JSONEq(t, `{"result":"ready"}`, w.Body.String())
 }
 
 func TestWebPluginRunnerRPCPreservesEmptyResults(t *testing.T) {
 	f := newRunnerRPCFixture(t, true)
-	f.link.call = func(_ context.Context, _ string, params, result any) error {
-		result.(*protocol.WorkspaceExtensionCallResult).Result = params.(protocol.WorkspaceExtensionCallParams).Input
-		return nil
-	}
-	for _, value := range []string{`null`, `""`, `[]`, `{}`, `false`, `0`} {
+	f.heartbeat(t)
+	for i, value := range []string{`null`, `""`, `[]`, `{}`, `false`, `0`} {
+		f.reply.Result = json.RawMessage(value)
 		body := strings.Replace(f.draft, `"input":null`, `"input":`+value, 1)
 		w := servePluginRequest(t, f.server, f.request(body), http.StatusOK)
+		require.Len(t, f.calls, i+1)
+		assert.JSONEq(t, value, string(f.calls[i].Input))
 		assert.JSONEq(t, `{"result":`+value+`}`, w.Body.String(), "input %s", value)
 	}
 }
 
 func TestWebPluginRunnerRPCSafeReplies(t *testing.T) {
 	f := newRunnerRPCFixture(t, true)
+	f.heartbeat(t)
 	for _, tt := range []struct {
 		result, err, code string
 		status            int
@@ -286,12 +282,7 @@ func TestWebPluginRunnerRPCSafeReplies(t *testing.T) {
 		{"invalid JSON", "", "failed", 502},
 		{`"` + strings.Repeat("x", maxWebPluginCallBytes-3) + `"`, "", "too_large", 413},
 	} {
-		f.link.call = func(_ context.Context, _ string, _, result any) error {
-			*result.(*protocol.WorkspaceExtensionCallResult) = protocol.WorkspaceExtensionCallResult{
-				Result: json.RawMessage(tt.result), Error: tt.err,
-			}
-			return nil
-		}
+		f.reply = protocol.WorkspaceExtensionCallResult{Result: json.RawMessage(tt.result), Error: tt.err}
 		w := servePluginRequest(t, f.server, f.request(f.draft), tt.status)
 		assert.Contains(t, w.Body.String(), `"code":"`+tt.code+`"`)
 		assert.NotContains(t, w.Body.String(), "private")

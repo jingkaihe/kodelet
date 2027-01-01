@@ -18,7 +18,7 @@ type gitDiffResponse struct {
 }
 
 func (s *Server) handleGetGitDiff(w http.ResponseWriter, r *http.Request) {
-	target, targetErr := s.resolveWorkspaceRunnerTarget(r)
+	target, targetErr := s.resolveWorkspaceRunnerTarget(r.Context(), r.URL.Query())
 	if targetErr != nil {
 		s.writeWorkspaceRunnerTargetError(w, targetErr)
 		return

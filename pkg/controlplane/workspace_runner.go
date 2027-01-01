@@ -190,8 +190,8 @@ func (s *Server) handleDraftWorkspaceHeartbeat(w http.ResponseWriter, r *http.Re
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (s *Server) resolveWorkspaceRunnerTarget(r *http.Request) (*workspaceRunnerTarget, *workspaceRunnerTargetError) {
-	target, err := s.resolveRunnerTarget(r)
+func (s *Server) resolveWorkspaceRunnerTarget(ctx context.Context, query url.Values) (*workspaceRunnerTarget, *workspaceRunnerTargetError) {
+	target, err := s.resolveRunnerDiscoveryTarget(ctx, query, false)
 	if err != nil {
 		return target, err
 	}
@@ -205,32 +205,30 @@ func (s *Server) resolveWorkspaceRunnerTarget(r *http.Request) (*workspaceRunner
 // conversations must use their persisted workspace; drafts resolve on the runner.
 // The boolean distinguishes saved workspaces from unresolved draft paths.
 func (s *Server) resolveConversationWorkspaceTarget(r *http.Request) (*workspaceRunnerTarget, bool, *workspaceRunnerTargetError) {
-	return s.resolveConversationWorkspaceTargetWithPolicy(r, false)
+	return s.resolveConversationWorkspaceTargetWithPolicy(r.Context(), r.URL.Query(), false)
 }
 
 // Runner RPC uses the environment profile to authorize an extension. Unlike
 // terminal and browser sessions, it must honor both parts of a draft reservation.
-func (s *Server) resolveConversationWorkspaceTargetWithPolicy(r *http.Request, pinDraftProfile bool) (*workspaceRunnerTarget, bool, *workspaceRunnerTargetError) {
-	conversationID := r.URL.Query().Get("conversationId")
+func (s *Server) resolveConversationWorkspaceTargetWithPolicy(ctx context.Context, query url.Values, pinDraftProfile bool) (*workspaceRunnerTarget, bool, *workspaceRunnerTargetError) {
+	conversationID := query.Get("conversationId")
 	if !validReceiptID(conversationID) {
 		return nil, false, &workspaceRunnerTargetError{status: http.StatusBadRequest, message: "a valid conversationId is required for workspace sessions"}
 	}
 	if s.runnerRegistry == nil || s.conversationService == nil {
 		return nil, false, &workspaceRunnerTargetError{status: http.StatusServiceUnavailable, message: "conversation workspace is unavailable"}
 	}
-	affinity, found, err := s.runnerRegistry.ResolveConversationAffinity(r.Context(), conversationID)
+	affinity, found, err := s.runnerRegistry.ResolveConversationAffinity(ctx, conversationID)
 	if err != nil {
 		return nil, false, &workspaceRunnerTargetError{status: http.StatusInternalServerError, message: "failed to resolve conversation runner", err: err}
 	}
-	if _, err := s.conversationService.GetConversation(r.Context(), conversationID); !errors.Is(err, convtypes.ErrConversationNotFound) {
+	if _, err := s.conversationService.GetConversation(ctx, conversationID); !errors.Is(err, convtypes.ErrConversationNotFound) {
 		if err != nil {
 			return nil, false, &workspaceRunnerTargetError{status: http.StatusInternalServerError, message: "failed to load workspace conversation", err: err}
 		}
-		target, targetErr := s.resolveWorkspaceRunnerTarget(r)
+		target, targetErr := s.resolveWorkspaceRunnerTarget(ctx, query)
 		return target, true, targetErr
 	}
-	check := r.Clone(r.Context())
-	query := r.URL.Query()
 	query.Del("conversationId")
 	if found {
 		if runnerID := strings.TrimSpace(query.Get("runnerId")); runnerID != "" && runnerID != affinity.RunnerID {
@@ -244,8 +242,7 @@ func (s *Server) resolveConversationWorkspaceTargetWithPolicy(r *http.Request, p
 			query.Set("environmentProfile", affinity.EnvironmentProfile)
 		}
 	}
-	check.URL = &url.URL{RawQuery: query.Encode()}
-	target, targetErr := s.resolveWorkspaceRunnerTarget(check)
+	target, targetErr := s.resolveWorkspaceRunnerTarget(ctx, query)
 	if targetErr != nil {
 		return nil, false, targetErr
 	}
@@ -256,15 +253,15 @@ func (s *Server) resolveConversationWorkspaceTargetWithPolicy(r *http.Request, p
 }
 
 func (s *Server) resolveRunnerTarget(r *http.Request) (*workspaceRunnerTarget, *workspaceRunnerTargetError) {
-	return s.resolveRunnerDiscoveryTarget(r, false)
-}
-
-func (s *Server) resolveRunnerDiscoveryTarget(r *http.Request, discoverProfiles bool) (*workspaceRunnerTarget, *workspaceRunnerTargetError) {
 	if r == nil {
 		return nil, &workspaceRunnerTargetError{status: http.StatusBadRequest, message: "invalid workspace target", err: errors.New("request is required")}
 	}
-	runnerID := strings.TrimSpace(r.URL.Query().Get("runnerId"))
-	conversationID := strings.TrimSpace(r.URL.Query().Get("conversationId"))
+	return s.resolveRunnerDiscoveryTarget(r.Context(), r.URL.Query(), false)
+}
+
+func (s *Server) resolveRunnerDiscoveryTarget(ctx context.Context, query url.Values, discoverProfiles bool) (*workspaceRunnerTarget, *workspaceRunnerTargetError) {
+	runnerID := strings.TrimSpace(query.Get("runnerId"))
+	conversationID := strings.TrimSpace(query.Get("conversationId"))
 	if runnerID == "" && conversationID == "" {
 		status := s.EmbeddedRunnerStatus()
 		if !status.Ready || status.RunnerID == "" {
@@ -272,19 +269,19 @@ func (s *Server) resolveRunnerDiscoveryTarget(r *http.Request, discoverProfiles 
 		}
 		runnerID = status.RunnerID
 	}
-	cwd := strings.TrimSpace(r.URL.Query().Get("cwd"))
-	profile := strings.TrimSpace(r.URL.Query().Get("profile"))
+	cwd := strings.TrimSpace(query.Get("cwd"))
+	profile := strings.TrimSpace(query.Get("profile"))
 	if conversationID == "" && profile == "" {
 		profile = getCurrentWebUIProfile()
 	}
-	environmentProfile := chat.NormalizeEnvironmentProfile(r.URL.Query().Get("environmentProfile"))
+	environmentProfile := chat.NormalizeEnvironmentProfile(query.Get("environmentProfile"))
 	extensionProfile := false
 	if s == nil || s.runnerRegistry == nil {
 		return nil, &workspaceRunnerTargetError{status: http.StatusServiceUnavailable, message: "runner registry is unavailable"}
 	}
 
 	if conversationID != "" {
-		affinity, found, err := s.runnerRegistry.ResolveConversationAffinity(r.Context(), conversationID)
+		affinity, found, err := s.runnerRegistry.ResolveConversationAffinity(ctx, conversationID)
 		if err != nil {
 			return nil, &workspaceRunnerTargetError{status: http.StatusInternalServerError, message: "failed to resolve conversation runner", err: err}
 		}
@@ -293,14 +290,14 @@ func (s *Server) resolveRunnerDiscoveryTarget(r *http.Request, discoverProfiles 
 				return nil, &workspaceRunnerTargetError{status: http.StatusBadRequest, message: "invalid workspace target", err: errors.New("the runner differs from the conversation's saved runner")}
 			}
 			runnerID = affinity.RunnerID
-			if r.URL.Query().Has("environmentProfile") && environmentProfile != affinity.EnvironmentProfile {
+			if query.Has("environmentProfile") && environmentProfile != affinity.EnvironmentProfile {
 				return nil, &workspaceRunnerTargetError{status: http.StatusBadRequest, message: "the runner profile differs from the conversation's saved profile"}
 			}
 			environmentProfile = affinity.EnvironmentProfile
 			if s.conversationService == nil {
 				return nil, &workspaceRunnerTargetError{status: http.StatusServiceUnavailable, message: "conversation store is unavailable"}
 			}
-			record, err := s.conversationService.GetConversation(r.Context(), conversationID)
+			record, err := s.conversationService.GetConversation(ctx, conversationID)
 			if err != nil {
 				return nil, &workspaceRunnerTargetError{status: http.StatusNotFound, message: "conversation not found", err: err}
 			}
@@ -344,7 +341,7 @@ func (s *Server) resolveRunnerDiscoveryTarget(r *http.Request, discoverProfiles 
 	}
 	if conversationID == "" && chat.NormalizeRequestedProfile(profile) != "" && !llm.HasConfiguredProfile(profile) {
 		if !discoverProfiles {
-			if _, err := s.resolveModelProfile(r.Context(), runnerID, profile, ""); err != nil {
+			if _, err := s.resolveModelProfile(ctx, runnerID, profile, ""); err != nil {
 				return nil, &workspaceRunnerTargetError{status: http.StatusBadRequest, message: "could not resolve model profile", err: err}
 			}
 		}
@@ -390,7 +387,7 @@ func (s *Server) handleRunnerDiscovery(w http.ResponseWriter, r *http.Request, m
 			return
 		}
 	}
-	target, targetErr := s.resolveRunnerDiscoveryTarget(r, method == protocol.MethodWorkspaceDiscover)
+	target, targetErr := s.resolveRunnerDiscoveryTarget(r.Context(), r.URL.Query(), method == protocol.MethodWorkspaceDiscover)
 	if targetErr != nil {
 		s.writeWorkspaceRunnerTargetError(w, targetErr)
 		return

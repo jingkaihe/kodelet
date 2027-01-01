@@ -17,56 +17,49 @@ import (
 	"github.com/pkg/errors"
 )
 
-// The tagged target has two distinct sets of fields. Even an empty directory
-// or profile override on a saved conversation is a malformed request.
+type webPluginRunnerCall struct {
+	Target webPluginRunnerTarget `json:"target"`
+	Method string                `json:"method"`
+	Input  jsontext.Value        `json:"input"`
+}
+
+// JSON v2 allocates an embedded pointer when any of its fields is present.
+// This rejects even null or empty draft overrides on a saved conversation.
 type webPluginRunnerTarget struct {
 	Kind       string `json:"kind"`
 	RunnerID   string `json:"runnerId"`
 	Generation int64  `json:"generation"`
+	Saved      *struct {
+		ConversationID string `json:"conversationId"`
+	} `json:",embed"`
+	Draft *struct {
+		DraftID            string  `json:"draftId"`
+		CWD                string  `json:"cwd"`
+		Profile            string  `json:"profile"`
+		EnvironmentProfile *string `json:"environmentProfile"`
+	} `json:",embed"`
 }
 
-type webPluginRunnerCall struct {
-	Target jsontext.Value `json:"target"`
-	Method string         `json:"method"`
-	Input  jsontext.Value `json:"input"`
-}
-
-func (t *webPluginRunnerTarget) parse(data jsontext.Value) (url.Values, bool) {
-	if json.Unmarshal(data, t) != nil || t.Generation < 1 || t.RunnerID == "" || strings.TrimSpace(t.RunnerID) != t.RunnerID {
-		return nil, false
+// Only the validated target, never the request query, can select the workspace.
+func (t webPluginRunnerTarget) query() url.Values {
+	if t.Generation < 1 || t.RunnerID == "" || strings.TrimSpace(t.RunnerID) != t.RunnerID {
+		return nil
 	}
 	q := url.Values{"runnerId": {t.RunnerID}}
-	switch t.Kind {
-	case "saved":
-		var saved struct {
-			webPluginRunnerTarget
-			ConversationID string `json:"conversationId"`
-		}
-		if json.Unmarshal(data, &saved, json.RejectUnknownMembers(true)) != nil || !validReceiptID(saved.ConversationID) {
-			return nil, false
-		}
-		q.Set("conversationId", saved.ConversationID)
-	case "draft":
-		var draft struct {
-			webPluginRunnerTarget
-			DraftID            string  `json:"draftId"`
-			CWD                string  `json:"cwd"`
-			Profile            string  `json:"profile"`
-			EnvironmentProfile *string `json:"environmentProfile"`
-		}
-		if json.Unmarshal(data, &draft, json.RejectUnknownMembers(true)) != nil || !validReceiptID(draft.DraftID) {
-			return nil, false
-		}
-		q.Set("conversationId", draft.DraftID)
-		q.Set("cwd", draft.CWD)
-		q.Set("profile", draft.Profile)
-		if draft.EnvironmentProfile != nil {
-			q.Set("environmentProfile", *draft.EnvironmentProfile)
+	switch {
+	case t.Kind == "saved" && t.Saved != nil && t.Draft == nil && validReceiptID(t.Saved.ConversationID):
+		q.Set("conversationId", t.Saved.ConversationID)
+	case t.Kind == "draft" && t.Draft != nil && t.Saved == nil && validReceiptID(t.Draft.DraftID):
+		q.Set("conversationId", t.Draft.DraftID)
+		q.Set("cwd", t.Draft.CWD)
+		q.Set("profile", t.Draft.Profile)
+		if t.Draft.EnvironmentProfile != nil {
+			q.Set("environmentProfile", *t.Draft.EnvironmentProfile)
 		}
 	default:
-		return nil, false
+		return nil
 	}
-	return q, true
+	return q
 }
 
 func (s *Server) handleWebPluginRunnerRPC(w http.ResponseWriter, r *http.Request) {
@@ -91,9 +84,8 @@ func (s *Server) handleWebPluginRunnerRPC(w http.ResponseWriter, r *http.Request
 		}
 		return
 	}
-	var target webPluginRunnerTarget
-	query, ok := target.parse(call.Target)
-	if !ok || len(call.Input) == 0 || !webplugins.ValidMethod(call.Method) {
+	query := call.Target.query()
+	if query == nil || len(call.Input) == 0 || !webplugins.ValidMethod(call.Method) {
 		s.writeRunnerRPCError(w, "invalid_input")
 		return
 	}
@@ -111,15 +103,12 @@ func (s *Server) handleWebPluginRunnerRPC(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	// Resolve with only the validated target, never query-string overrides.
-	check := r.Clone(ctx)
-	check.URL.RawQuery = query.Encode()
 	params := protocol.WorkspaceExtensionCallParams{
 		Plugin: manifest.Name, Digest: vars["digest"], Extension: manifest.RunnerRPC.Extension,
 		Version: manifest.RunnerRPC.Version, Method: call.Method, Input: []byte(call.Input),
 		UserID: principal.ID, Roles: principal.Roles,
 	}
-	payload, code := s.callWorkspaceExtension(check, target, params)
+	payload, code := s.callWorkspaceExtension(ctx, call.Target, query, params)
 	if ctx.Err() != nil {
 		code = "cancelled"
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
@@ -127,7 +116,7 @@ func (s *Server) handleWebPluginRunnerRPC(w http.ResponseWriter, r *http.Request
 		}
 	}
 	logger.G(ctx).WithField("plugin", manifest.Name).WithField("digest", params.Digest).
-		WithField("method", call.Method).WithField("runner_id", target.RunnerID).
+		WithField("method", call.Method).WithField("runner_id", call.Target.RunnerID).
 		WithField("duration", time.Since(start)).WithField("outcome", code).Debug("web plugin runner RPC")
 	if code != "ok" {
 		s.writeRunnerRPCError(w, code)
@@ -137,7 +126,7 @@ func (s *Server) handleWebPluginRunnerRPC(w http.ResponseWriter, r *http.Request
 	_, _ = w.Write(payload)
 }
 
-func (s *Server) callWorkspaceExtension(r *http.Request, t webPluginRunnerTarget, params protocol.WorkspaceExtensionCallParams) ([]byte, string) {
+func (s *Server) callWorkspaceExtension(ctx context.Context, t webPluginRunnerTarget, query url.Values, params protocol.WorkspaceExtensionCallParams) ([]byte, string) {
 	if s.runnerRegistry == nil || s.conversationService == nil {
 		return nil, "offline"
 	}
@@ -159,12 +148,12 @@ func (s *Server) callWorkspaceExtension(r *http.Request, t webPluginRunnerTarget
 	var target *workspaceRunnerTarget
 	var resolveErr *workspaceRunnerTargetError
 	if t.Kind == "saved" {
-		params.ConversationID = r.URL.Query().Get("conversationId")
-		target, resolveErr = s.resolveWorkspaceRunnerTarget(r)
+		params.ConversationID = t.Saved.ConversationID
+		target, resolveErr = s.resolveWorkspaceRunnerTarget(ctx, query)
 	} else {
-		params.DraftID = r.URL.Query().Get("conversationId")
+		params.DraftID = t.Draft.DraftID
 		var saved bool
-		target, saved, resolveErr = s.resolveConversationWorkspaceTargetWithPolicy(r, true)
+		target, saved, resolveErr = s.resolveConversationWorkspaceTargetWithPolicy(ctx, query, true)
 		if saved {
 			return nil, "stale_target"
 		}
@@ -173,15 +162,9 @@ func (s *Server) callWorkspaceExtension(r *http.Request, t webPluginRunnerTarget
 		return nil, "stale_target"
 	}
 	params.CWD, params.Profile, params.EnvironmentProfile = target.CWD, target.Profile, target.EnvironmentProfile
-	request, err := json.Marshal(params)
-	if err != nil {
-		return nil, "invalid_input"
-	}
-	if len(request) > maxWebPluginCallBytes {
-		return nil, "too_large"
-	}
+	// The peer bounds the encoded request, including its JSON-RPC envelope.
 	var reply protocol.WorkspaceExtensionCallResult
-	err = s.runnerRegistry.CallRunner(r.Context(), t.RunnerID, t.Generation, protocol.MethodWorkspaceExtensionCall, params, &reply)
+	err := s.runnerRegistry.CallRunner(ctx, t.RunnerID, t.Generation, protocol.MethodWorkspaceExtensionCall, params, &reply)
 	switch {
 	case errors.Is(err, runnerregistry.ErrRunnerCapabilityUnsupported):
 		return nil, "unsupported"
@@ -206,8 +189,6 @@ func (s *Server) callWorkspaceExtension(r *http.Request, t webPluginRunnerTarget
 		}
 	case len(reply.Result) == 0:
 		return nil, "failed"
-	case len(reply.Result) > maxWebPluginCallBytes:
-		return nil, "too_large"
 	}
 	payload, err := json.Marshal(reply)
 	if err != nil {

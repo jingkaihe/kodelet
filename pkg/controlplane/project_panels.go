@@ -181,9 +181,7 @@ func (s *Server) panelTemplates(r *http.Request, id string) (result runnerpayloa
 	if !query.Has("conversationId") && !query.Has("runnerId") {
 		query = url.Values{"runnerId": {project.RunnerID}, "cwd": {project.CWD}, "profile": {project.Profile}, "environmentProfile": {project.EnvironmentProfile}}
 	}
-	selection := r.Clone(r.Context())
-	selection.URL = &url.URL{RawQuery: query.Encode()}
-	target, targetErr := s.resolveRunnerDiscoveryTarget(selection, true)
+	target, targetErr := s.resolveRunnerDiscoveryTarget(r.Context(), query, true)
 	if targetErr != nil {
 		return result, projects.Invalidf("%s", targetErr.message)
 	}
