@@ -49,10 +49,10 @@ func (t *webPluginRunnerTarget) parse(data jsontext.Value) (url.Values, bool) {
 	case "draft":
 		var draft struct {
 			webPluginRunnerTarget
-			DraftID            string `json:"draftId"`
-			CWD                string `json:"cwd"`
-			Profile            string `json:"profile"`
-			EnvironmentProfile string `json:"environmentProfile"`
+			DraftID            string  `json:"draftId"`
+			CWD                string  `json:"cwd"`
+			Profile            string  `json:"profile"`
+			EnvironmentProfile *string `json:"environmentProfile"`
 		}
 		if json.Unmarshal(data, &draft, json.RejectUnknownMembers(true)) != nil || !validReceiptID(draft.DraftID) {
 			return nil, false
@@ -60,7 +60,9 @@ func (t *webPluginRunnerTarget) parse(data jsontext.Value) (url.Values, bool) {
 		q.Set("conversationId", draft.DraftID)
 		q.Set("cwd", draft.CWD)
 		q.Set("profile", draft.Profile)
-		q.Set("environmentProfile", draft.EnvironmentProfile)
+		if draft.EnvironmentProfile != nil {
+			q.Set("environmentProfile", *draft.EnvironmentProfile)
+		}
 	default:
 		return nil, false
 	}
@@ -157,7 +159,7 @@ func (s *Server) callWorkspaceExtension(r *http.Request, t webPluginRunnerTarget
 	} else {
 		params.DraftID = r.URL.Query().Get("conversationId")
 		var saved bool
-		target, saved, resolveErr = s.resolveConversationWorkspaceTarget(r)
+		target, saved, resolveErr = s.resolveConversationWorkspaceTargetWithPolicy(r, true)
 		if saved {
 			return nil, "stale_target"
 		}

@@ -205,6 +205,12 @@ func (s *Server) resolveWorkspaceRunnerTarget(r *http.Request) (*workspaceRunner
 // conversations must use their persisted workspace; drafts resolve on the runner.
 // The boolean distinguishes saved workspaces from unresolved draft paths.
 func (s *Server) resolveConversationWorkspaceTarget(r *http.Request) (*workspaceRunnerTarget, bool, *workspaceRunnerTargetError) {
+	return s.resolveConversationWorkspaceTargetWithPolicy(r, false)
+}
+
+// Runner RPC uses the environment profile to authorize an extension. Unlike
+// terminal and browser sessions, it must honor both parts of a draft reservation.
+func (s *Server) resolveConversationWorkspaceTargetWithPolicy(r *http.Request, pinDraftProfile bool) (*workspaceRunnerTarget, bool, *workspaceRunnerTargetError) {
 	conversationID := r.URL.Query().Get("conversationId")
 	if !validReceiptID(conversationID) {
 		return nil, false, &workspaceRunnerTargetError{status: http.StatusBadRequest, message: "a valid conversationId is required for workspace sessions"}
@@ -231,6 +237,12 @@ func (s *Server) resolveConversationWorkspaceTarget(r *http.Request) (*workspace
 			return nil, false, &workspaceRunnerTargetError{status: http.StatusBadRequest, message: "the runner differs from the conversation's reserved runner"}
 		}
 		query.Set("runnerId", affinity.RunnerID)
+		if pinDraftProfile {
+			if query.Has("environmentProfile") && chat.NormalizeEnvironmentProfile(query.Get("environmentProfile")) != affinity.EnvironmentProfile {
+				return nil, false, &workspaceRunnerTargetError{status: http.StatusBadRequest, message: "the runner profile differs from the conversation's reserved profile"}
+			}
+			query.Set("environmentProfile", affinity.EnvironmentProfile)
+		}
 	}
 	check.URL = &url.URL{RawQuery: query.Encode()}
 	target, targetErr := s.resolveWorkspaceRunnerTarget(check)

@@ -120,6 +120,52 @@ func TestWebPluginRunnerRPCTargetAndIdentity(t *testing.T) {
 	assert.Equal(t, "reserved", calls[2].DraftID)
 }
 
+func TestWebPluginRunnerRPCRespectsReservedDraftProfile(t *testing.T) {
+	f := newRunnerRPCFixture(t, true)
+	require.NoError(t, f.server.runnerRegistry.BindConversationWithEnvironmentProfile(t.Context(), "pinned", f.runnerID, "restricted"))
+	// Terminal and browser sessions keep their existing runner-only reservation check.
+	session := httptest.NewRequest(http.MethodPost, "/?conversationId=pinned&environmentProfile=other", nil)
+	target, saved, targetErr := f.server.resolveConversationWorkspaceTarget(session)
+	require.Nil(t, targetErr)
+	assert.False(t, saved)
+	assert.Equal(t, "other", target.EnvironmentProfile)
+
+	for _, tt := range []struct {
+		name, draft, selection, want string
+		conflict                     bool
+	}{
+		{"inherit reservation", "pinned", "", "restricted", false},
+		{"matching selection", "pinned", `,"environmentProfile":" restricted "`, "restricted", false},
+		{"different selection", "pinned", `,"environmentProfile":"other"`, "", true},
+		{"explicit default", "pinned", `,"environmentProfile":"default"`, "", true},
+		{"explicit blank", "pinned", `,"environmentProfile":""`, "", true},
+		{"reserved base", "reserved", `,"environmentProfile":" DEFAULT "`, "", false},
+		{"override reserved base", "reserved", `,"environmentProfile":"other"`, "", true},
+		{"unreserved", "draft-2", `,"environmentProfile":" other "`, "other", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var calls []protocol.WorkspaceExtensionCallParams
+			f.link.call = func(_ context.Context, _ string, params, result any) error {
+				calls = append(calls, params.(protocol.WorkspaceExtensionCallParams))
+				result.(*protocol.WorkspaceExtensionCallResult).Result = json.RawMessage("true")
+				return nil
+			}
+			body := strings.Replace(f.draft, `"draft-2"`, fmt.Sprintf("%q%s", tt.draft, tt.selection), 1)
+			if tt.conflict {
+				w := servePluginRequest(t, f.server, f.request(body), http.StatusConflict)
+				assert.Contains(t, w.Body.String(), "stale_target")
+				assert.Empty(t, calls)
+				return
+			}
+			servePluginRequest(t, f.server, f.request(body), http.StatusOK)
+			require.Len(t, calls, 1)
+			assert.Equal(t, tt.want, calls[0].EnvironmentProfile)
+			assert.Equal(t, tt.draft, calls[0].DraftID)
+			assert.Equal(t, "/remote/draft", calls[0].CWD)
+		})
+	}
+}
+
 func TestWebPluginRunnerRPCRejectsOverridesAndStaleBindings(t *testing.T) {
 	f := newRunnerRPCFixture(t, true)
 	f.link.call = func(context.Context, string, any, any) error {
