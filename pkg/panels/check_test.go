@@ -116,16 +116,19 @@ func TestCheckPanelStandaloneAtTheSameWidth(t *testing.T) {
 		Width: 320,
 		HTML: []byte(`<!doctype html>
 <main class="kodelet-panel">
+  <div class="panel-summary"><strong>3</strong> due today<progress value="2" max="5"></progress></div>
   <form class="panel-toolbar"><input><button class="panel-primary">Add</button></form>
 </main>`),
 		Script: `
 			const button = document.querySelector("button");
 			const style = getComputedStyle(button);
-			return [innerWidth, document.documentElement.scrollWidth, style.height, style.fontSize];
+			const value = getComputedStyle(document.querySelector("strong"));
+			return [innerWidth, document.documentElement.scrollWidth, style.height, style.fontSize,
+				value.fontSize, style.backgroundColor === value.color, await kodelet.linkedItem()];
 		`,
 	})
 	assert.Empty(t, report.Errors)
-	assert.JSONEq(t, `[320,320,"44px","14px"]`, string(report.Result))
+	assert.JSONEq(t, `[320,320,"44px","14px","18px",true,null]`, string(report.Result))
 }
 
 func TestCheckRunsAPanelInTheSandbox(t *testing.T) {

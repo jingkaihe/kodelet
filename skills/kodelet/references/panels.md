@@ -4,7 +4,9 @@ For one project's page, call `panel_get({})` first for the current HTML guide, e
 
 ## Fit the Web UI
 
-For either kind, start with the `kodelet-panel` example in the `panel_get` guide. Skip headings by default: Kodelet already shows the title in both views. Lead with the action or information the user needs. Use spacing, alignment and the theme accent to guide the eye. Keep the chat view compact, let long values wrap and use `html[data-kodelet-standalone]` for roomier layouts on the panel's own page.
+Start with the guide's `kodelet-panel` example. **Skip headings by default:** Kodelet already shows the title in both views. Keep chat compact. On a standalone page, make the main content easy to spot without a second title: a live `<div class="panel-summary"><strong>3</strong> due today</div>`, progress with a labelled `<progress>`, or the selected item and its next action. Only include a summary if it answers a real question. Recompute it from the watch callback. Use `panel-note` for secondary details, not the most important value.
+
+Align values for comparison. Keep short lists to a readable measure, but let a board or chart use the available width. For custom layout use `html[data-kodelet-standalone]` and theme variables. Make long labels wrap and stack content on a phone. Label controls and give the empty state an obvious next step.
 
 Compare the page to a sample chat with `panel_check({path, width: 360, dark: true, beside_chat: true})`, then try a wide light page. Check the type scale, spacing, contrast, focus and empty state, not just whether the page fits. The sample never reads a real chat.
 
