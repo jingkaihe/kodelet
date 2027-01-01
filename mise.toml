@@ -268,6 +268,47 @@ sdk/typescript/node_modules/.bin/esbuild "$jeeves/index.jsx" --bundle --format=e
 sdk/typescript/node_modules/.bin/esbuild "$jeeves/server.js" --bundle --platform=node --format=esm --target=node22 --alias:kodelet/service="$PWD/sdk/typescript/src/service.ts" --outfile="$jeeves/dist/server.mjs"
 '''
 
+[tasks.sdk-pack]
+description = "Pack the TypeScript SDK as the release will, into bin/sdk"
+run = '''
+set -eu
+rm -rf bin/sdk
+mkdir -p bin/sdk
+npm --prefix sdk/typescript run build
+cp -R sdk/typescript/package.json sdk/typescript/README.md sdk/typescript/dist bin/sdk/
+cd bin/sdk
+npm version "$VERSION" --no-git-tag-version --allow-same-version
+npm pack --json > pack.json
+'''
+
+[tasks.jeeves-bump]
+description = "Pin Jeeves to this checkout's SDK as the version in VERSION.txt, before npm has it"
+depends = ["sdk-pack"]
+dir = "docs/web-plugins/jeeves"
+run = '''
+set -eu
+npm install --package-lock-only --ignore-scripts --no-audit --no-fund "../../../bin/sdk/kodelet-$VERSION.tgz"
+# Replace the local file with the address that the release will have. Its hash is the same.
+perl -pi -e 's|("resolved": ")file:[^"]*|$1https://registry.npmjs.org/kodelet/-/kodelet-$ENV{VERSION}.tgz|; s|"file:[^"]*"|"$ENV{VERSION}"|' package.json package-lock.json
+'''
+
+[tasks.jeeves-check]
+description = "Check that Jeeves pins the SDK version in VERSION.txt"
+depends = ["sdk-pack"]
+run = '''
+set -eu
+hash=$(npm view "kodelet@$VERSION" dist.integrity 2>/dev/null || true)
+[ -n "$hash" ] || hash=$(grep -o 'sha512-[^"]*' bin/sdk/pack.json) # Not released yet
+cd docs/web-plugins/jeeves
+if ! grep -qF "\"kodelet\": \"$VERSION\"" package.json ||
+  ! grep -qF "\"kodelet\": \"$VERSION\"" package-lock.json ||
+  ! grep -qF "/kodelet-$VERSION.tgz" package-lock.json ||
+  ! grep -qF "$hash" package-lock.json; then
+  echo "Jeeves doesn't pin kodelet $VERSION. Run mise run jeeves-bump, after raising VERSION.txt if npm already has that version." >&2
+  exit 1
+fi
+'''
+
 [tasks.jeeves-test]
 description = "Test how Jeeves reads chats and saves choices"
 depends = ["jeeves-build"]

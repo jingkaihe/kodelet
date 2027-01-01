@@ -14,7 +14,7 @@ The single `kodelet-command-ui` companion serves `source` and `check` for both `
 
 The [panel authoring evals](evals/panels/README.md) cover project panels and extension templates. They share the trial runner in `evals/lib/` with the web plugin evals. After building, check the graders with `node --test evals/panels/grade.test.mjs` without model quota. Agent trials and visual judging use quota; extension submissions run as your OS user.
 
-Optional web plugin services require a separate daemon opt-in, and an administrator install with a bearer credential and `--trust`. Keep identity and service resolution on the daemon, and plugin state in the service, not the core database. Keep Node-only `kodelet/service` out of the browser graph. Run `mise run jeeves-test` to build and test the [Jeeves example](docs/web-plugins/jeeves/) (Node 22.13+).
+Optional web plugin services require a separate daemon opt-in, and an administrator install with a bearer credential and `--trust`. Keep identity and service resolution on the daemon, and plugin state in the service, not the core database. Keep Node-only `kodelet/service` out of the browser graph. Run `mise run jeeves-test` to build and test the [Jeeves example](docs/web-plugins/jeeves/) (Node 22.13+). After raising `VERSION.txt`, run `mise run jeeves-bump`; CI checks the pin.
 
 SDKs live in `sdk/typescript/` and `sdk/go/`. Keep their wire types aligned with `pkg/extensions` and `pkg/acp`.
 

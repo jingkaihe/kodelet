@@ -51,6 +51,9 @@ jobs:
       - name: Test TypeScript SDK
         run: mise run sdk-test
 
+      - name: Check the SDK version that Jeeves pins
+        run: mise run jeeves-check
+
       - name: Lint Go SDK
         run: mise run sdk-go-lint
 
