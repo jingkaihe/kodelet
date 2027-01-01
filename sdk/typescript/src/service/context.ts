@@ -39,18 +39,30 @@ const identity = z.object({
   projectId: identifier.optional(),
   plugin: z.string(),
 });
+const caller = identity.extend({ runner: z.unknown().optional() });
 
 export type ServiceContext = Readonly<z.output<typeof identity> & {
   dataDir: string;
   signal: AbortSignal;
+  /** Only for a bound workspace. Await each call before starting another. */
+  runner?: Readonly<{ call(method: string, input: unknown): Promise<unknown> }>;
 }>;
 
 const authenticated = new WeakSet<ServiceContext>();
 
-export function contextFor(value: unknown, env: ReturnType<typeof environment>): ServiceContext {
-  const parsed = identity.safeParse(value);
+export function contextFor(
+  value: unknown,
+  env: ReturnType<typeof environment>,
+  { signal, runner }: Pick<ServiceContext, "signal" | "runner">,
+): ServiceContext {
+  const parsed = caller.safeParse(value);
   if (!parsed.success || parsed.data.plugin !== env.plugin) throw forbidden();
-  const ctx = Object.freeze({ ...parsed.data, dataDir: env.dataDir, signal: AbortSignal.timeout(30_000) });
+  const ctx = Object.freeze({
+    ...parsed.data,
+    dataDir: env.dataDir,
+    signal,
+    runner: parsed.data.runner === true ? runner : undefined,
+  });
   authenticated.add(ctx);
   return ctx;
 }

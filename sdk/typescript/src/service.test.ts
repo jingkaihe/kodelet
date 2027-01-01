@@ -30,6 +30,40 @@ service.method("hello", z.object({ name: z.string().transform(async s => s.trim(
   return { name, userId, roles, projectId, plugin, dataDir, aborted: signal.aborted };
 });
 service.method("echo", z.unknown(), input => input);
+service.method("list", z.unknown(), (input, { runner }) => runner.call("files.list", input));
+service.method("run", z.array(z.unknown()), async (inputs, { runner }) => {
+  if (runner === undefined) return "unbound";
+  console.log("calling runner");
+  const results = [];
+  for (const input of inputs) {
+    results.push(await runner.call("files.list", input).catch(e => e.code));
+  }
+  return results;
+});
+service.method("overlap", z.unknown(), async (_, { runner }) => {
+  const first = runner.call("files.list", null);
+  const second = await runner.call("files.list", 2).catch(e => e.code);
+  return [await first, second];
+});
+service.method("bytes", z.number(), async (n, { runner }) => {
+  const input = "é".repeat(Math.floor(n / 2)) + "x".repeat(n % 2);
+  const invalid = await runner.call("files.list", 1n).catch(e => e.code);
+  const large = await runner.call("files.list", input + "!").catch(e => e.code);
+  return [invalid, large, Buffer.byteLength(await runner.call("files.list", input))];
+});
+let saved, background;
+service.method("save", z.boolean(), async (fail, { runner }) => {
+  saved = runner.call;
+  const first = fail ? Promise.resolve() : runner.call("files.list", "started");
+  background = first.then(() => runner.call("files.list", "late")).catch(e => e.code);
+  if (fail) throw forbidden();
+  return "saved";
+});
+service.method("reuse", z.unknown(), async (_, { runner }) => [
+  await background,
+  await saved("files.list", "old").catch(e => e.code),
+  await runner?.call("files.list", "new"),
+]);
 service.method("size", z.string(), s => Buffer.byteLength(s));
 service.method("generate", z.number(), n => "é".repeat(Math.floor(n / 2)) + "x".repeat(n % 2));
 service.method("conflict", z.string(), message => { throw conflict(message); });
@@ -56,6 +90,7 @@ try { await runService(service); } finally { db?.close(); }
 let directory: string;
 let dataDir: string;
 const context = { userId: "alice", roles: ["admin"], plugin: "demo", projectId: "one" };
+const bound = { ...context, runner: true };
 const limit = 1 << 20;
 
 before(async () => {
@@ -85,6 +120,14 @@ function call(id: string, method: string, input?: unknown, caller: unknown = con
   return JSON.stringify({ jsonrpc: "2.0", id, method, params: { input, context: caller } }) + "\n";
 }
 
+function runnerRequest(id: string, input: unknown) {
+  return { jsonrpc: "2.0", id, method: "rpc.runner.call", params: { method: "files.list", input } };
+}
+
+function result(id: string, result: unknown) {
+  return JSON.stringify({ jsonrpc: "2.0", id, result }) + "\n";
+}
+
 function start(args: string[] = [], env: NodeJS.ProcessEnv = {}) {
   const child = spawn(process.execPath, ["server.mjs", ...args], {
     cwd: directory,
@@ -107,7 +150,12 @@ async function exchange(input: string | Buffer, args?: string[]) {
     assert.ok(Buffer.byteLength(line) <= limit);
     const reply = JSON.parse(line);
     assert.equal(reply.jsonrpc, "2.0");
-    assert.notEqual("result" in reply, "error" in reply);
+    if ("method" in reply) {
+      assert.equal(reply.method, "rpc.runner.call");
+      assert.ok(!("result" in reply || "error" in reply));
+    } else {
+      assert.notEqual("result" in reply, "error" in reply);
+    }
     return reply;
   });
 }
@@ -137,6 +185,92 @@ test("bundled service serves a live pipe, serializes calls and keeps console out
   const [[code], stderr] = await done;
   assert.equal(code, 0, stderr);
   assert.match(stderr, /handling hello/);
+});
+
+test("only a literal runner grant enables live, correlated calls and handled runner errors", async (t) => {
+  const { child, done } = start();
+  t.after(() => { child.kill(); });
+  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+  const read = async () => JSON.parse((await lines.next()).value!);
+  for (const runner of [undefined, false, "true"]) {
+    child.stdin.write(call("a", "run", [{ runner: true }], { ...context, runner }));
+    assert.deepEqual(await read(), { jsonrpc: "2.0", id: "a", result: "unbound" });
+  }
+  child.stdin.write(call("b", "run", [{ path: "." }, null, 3], bound));
+  assert.deepEqual(await read(), runnerRequest("b:1", { path: "." }));
+  child.stdin.write(result("b:1", ["file"]));
+  assert.deepEqual(await read(), runnerRequest("b:2", null));
+  child.stdin.write('{"jsonrpc":"2.0","id":"b:2","error":{"code":-32000,"message":"forbidden"}}\n');
+  assert.deepEqual(await read(), runnerRequest("b:3", 3));
+  child.stdin.end(result("b:3", null));
+  assert.deepEqual(await read(), { jsonrpc: "2.0", id: "b", result: [["file"], "forbidden", null] });
+  assert.ok((await lines.next()).done);
+  const [[code], stderr] = await done;
+  assert.equal(code, 0, stderr);
+  assert.match(stderr, /calling runner/);
+});
+
+test("runner access ends at handler return or throw, even for unfinished calls and reused IDs", async () => {
+  const replies = await exchange(call("a", "save", false, bound) + result("a:1", true) +
+    call("a", "reuse", {}, bound) + result("a:1", false) +
+    call("b", "save", true, bound) + call("c", "reuse"));
+  assert.deepEqual(replies, [
+    runnerRequest("a:1", "started"),
+    { jsonrpc: "2.0", id: "a", result: "saved" },
+    runnerRequest("a:1", "new"),
+    { jsonrpc: "2.0", id: "a", result: ["stale_target", "stale_target", false] },
+    { jsonrpc: "2.0", id: "b", error: { code: -32003, message: "Forbidden" } },
+    { jsonrpc: "2.0", id: "c", result: ["stale_target", "stale_target", null] },
+  ]);
+});
+
+test("overlapping calls and the 33rd runner call never reach stdout", async () => {
+  const inputs = Array.from({ length: 32 }, (_, i) => i);
+  const replies = await exchange(call("a", "overlap", {}, bound) + result("a:1", 1) +
+    call("b", "run", [...inputs, 32], bound) + inputs.map(i => result(`b:${i + 1}`, i)).join(""));
+  assert.deepEqual(replies, [
+    runnerRequest("a:1", null),
+    { jsonrpc: "2.0", id: "a", result: [1, "busy"] },
+    ...inputs.map(i => runnerRequest(`b:${i + 1}`, i)),
+    { jsonrpc: "2.0", id: "b", result: [...inputs, "too_large"] },
+  ]);
+});
+
+test("runner frames count UTF-8 envelope bytes and local rejections do not skip IDs", async () => {
+  const room = limit - Buffer.byteLength(JSON.stringify(runnerRequest("a:1", "")));
+  const size = limit - Buffer.byteLength(result("a:1", "")) + 1;
+  const replies = await exchange(call("a", "bytes", room, bound) + result("a:1", "x".repeat(size)) +
+    call("b", "run", [0], bound) + result("b:1", "x".repeat(size + 1)) + call("c", "echo", true));
+  assert.equal(Buffer.byteLength(JSON.stringify(replies[0])), limit);
+  assert.equal(replies[0].id, "a:1");
+  assert.deepEqual(replies.slice(1), [
+    { jsonrpc: "2.0", id: "a", result: ["invalid_input", "too_large", size] },
+    runnerRequest("b:1", 0),
+    { jsonrpc: "2.0", id: "b", result: ["failed"] },
+    { jsonrpc: "2.0", id: "c", result: true },
+  ]);
+});
+
+test("malformed or mismatched runner replies close the exchange; uncaught errors stay private", async () => {
+  const bad = [
+    result("a:2", "wrong"),
+    '{"jsonrpc":"1.0","id":"a:1","result":true}\n',
+    '{"jsonrpc":"2.0","id":"a:1"}\n',
+    '{"jsonrpc":"2.0","id":"a:1","result":null,"error":{"code":-32000,"message":"busy"}}\n',
+    '{"jsonrpc":"2.0","id":"a:1","error":{"code":-32003,"message":"forbidden"}}\n',
+    '{"jsonrpc":"2.0","id":"a:1","error":{"code":-32000,"message":"private_details"}}\n',
+    "not JSON\n",
+  ];
+  const replies = await exchange(bad.map(frame => call("a", "run", [1, 2], bound) + frame).join("") +
+    call("b", "list", {}, bound) + '{"jsonrpc":"2.0","id":"b:1","error":{"code":-32000,"message":"forbidden"}}\n' +
+    call("c", "run", [0], bound) + result("c:1", true).trimEnd());
+  assert.deepEqual(replies, [
+    ...bad.flatMap(() => [runnerRequest("a:1", 1), { jsonrpc: "2.0", id: "a", result: ["failed", "stale_target"] }]),
+    runnerRequest("b:1", {}),
+    { jsonrpc: "2.0", id: "b", error: { code: -32603, message: "Internal error" } },
+    runnerRequest("c:1", 0),
+    { jsonrpc: "2.0", id: "c", result: ["failed"] },
+  ]);
 });
 
 test("framing rejects invalid UTF-8, malformed or incomplete messages and recovers at LF", async () => {

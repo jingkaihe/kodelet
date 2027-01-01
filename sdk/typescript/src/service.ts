@@ -11,7 +11,7 @@ export { sqlite, type KeyValueStore, type ServiceDatabase } from "./service/sqli
 
 const params = z.object({ input: z.unknown().optional(), context: z.unknown() });
 
-type Method = (input: unknown, ctx: ServiceContext) => Promise<unknown>;
+type Method = (input: unknown, ctx: ServiceContext, close: () => Promise<void>) => Promise<unknown>;
 
 class Service {
   readonly #methods = new Map<string, Method>();
@@ -24,24 +24,28 @@ class Service {
   ): void {
     if (!validRPCMethodName(name)) throw new Error("Invalid service method name");
     if (this.#methods.has(name)) throw new Error(`Duplicate service method: ${name}`);
-    this.#methods.set(name, async (input, ctx) => {
+    this.#methods.set(name, async (input, ctx, close) => {
       const parsed = await schema.safeParseAsync(input);
       if (!parsed.success) throw new ServiceError(-32602, "Invalid input");
       ctx.signal.throwIfAborted();
-      return handler(parsed.data, ctx);
+      try {
+        return await handler(parsed.data, ctx);
+      } finally {
+        await close();
+      }
     });
   }
 
   static async run(service: Service): Promise<void> {
     const env = environment();
-    await serve(async (name, value) => {
+    await serve(async (name, value, exchange) => {
       const parsed = params.safeParse(value);
       if (!parsed.success) throw new ServiceError(-32602, "Invalid params");
       const { input = {}, context } = parsed.data;
-      const ctx = contextFor(context, env);
+      const ctx = contextFor(context, env, exchange);
       const method = service.#methods.get(name);
       if (!method) throw new ServiceError(-32601, "Method not found");
-      const result = await method(input, ctx);
+      const result = await method(input, ctx, exchange.close);
       ctx.signal.throwIfAborted();
       return result;
     });
