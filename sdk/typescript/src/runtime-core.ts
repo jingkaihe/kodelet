@@ -71,6 +71,7 @@ export class ActiveRequest {
     this.cancelled = new Promise<never>((_, reject) => {
       this.rejectCancellation = reject;
     });
+    this.cancelled.catch(() => undefined); // Workspace calls don't wait for this.
   }
 
   get active(): boolean {
@@ -126,7 +127,10 @@ export class ExtensionRuntimeCore {
     } else if (method === "$/cancelRequest") {
       if (isRecord(params) && (typeof params.id === "number" || typeof params.id === "string")) {
         const request = this.activeRequests.get(params.id);
-        if (request) this.finishRequest(request, new Error("Extension request cancelled"));
+        const error = new Error("Extension request cancelled");
+        // The runner keeps a cancelled workspace call open until the handler stops and this replies.
+        if (this.workspaceRPC) request?.cancel(error);
+        else if (request) this.finishRequest(request, error);
       }
     } else {
       this.reverse?.handleNotification(method, params);
@@ -192,10 +196,11 @@ export class ExtensionRuntimeCore {
       this.send({ jsonrpc: "2.0", id, ...reply });
     };
     // Workspace calls share cancellation and framing but never bind a reverse host client.
+    const { signal } = request.controller;
     const execution = this.workspaceRPC
-      ? this.workspaceRPC(message.method, message.params, request.controller.signal)
-      : this.run(request, () => this.dispatch(message, request.controller.signal));
-    void Promise.race([execution, request.cancelled])
+      ? this.workspaceRPC(message.method, message.params, signal).finally(() => signal.throwIfAborted())
+      : Promise.race([this.run(request, () => this.dispatch(message, signal)), request.cancelled]);
+    void execution
       .then((result) => respond({ result: result ?? null }))
       .catch((error) => {
         const code = error instanceof HostRPCError ? error.code : -32000;

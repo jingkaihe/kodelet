@@ -2187,10 +2187,9 @@ function workspaceProcess(t: TestContext) {
             if (path === "invalid") return { secret: "unvalidated output" };
             if (path === "wait") {
               process.stderr.write("ready");
-              await new Promise(resolve => ctx.signal.addEventListener("abort", () => {
-                process.stderr.write("aborted");
-                resolve();
-              }));
+              await new Promise(resolve => ctx.signal.addEventListener("abort", resolve));
+              process.stderr.write("aborted");
+              await new Promise(resolve => process.stdin.once("data", resolve));
             }
             const { signal, ...context } = ctx;
             return { path, calls, context, frozen: Object.isFrozen(ctx.config) };
@@ -2247,9 +2246,13 @@ test("workspace stdio dispatch validates both schemas, forwards only runner cont
   const aborted = once(child.stderr, "data");
   client.notify("$/cancelRequest", { id: pending.id });
   assert.equal(String((await aborted)[0]), "aborted");
-  assert.equal(await echo("done"), "done");
-  const missing = Symbol();
-  assert.equal(await Promise.race([pending.response, missing]), missing);
+  let replied = false;
+  const cancelled = assert.rejects(pending.response, { code: -32000, message: "Extension request cancelled" })
+    .then(() => { replied = true; });
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(replied, false, "must wait for the handler to stop");
+  assert.equal(await echo("done"), "done"); // The handler stops when this arrives.
+  await cancelled;
   assert.deepEqual(client.hostRequests, []);
   const exited = once(child, "exit");
   child.stdin.end();
