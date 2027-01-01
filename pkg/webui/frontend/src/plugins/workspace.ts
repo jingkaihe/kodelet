@@ -85,7 +85,10 @@ export function useWebWorkspace({
   environmentProfile,
   principal,
 }: Selection) {
-  const plugins = useContext(WorkspacePluginsContext);
+  const registry = useContext(WorkspacePluginsContext);
+  // A runner listing can outlive authentication. Even UI-only panels get a
+  // workspace only after /auth/me confirms a signed-in principal.
+  const plugins = principal?.id && principal.id !== 'anonymous' ? registry : null;
   const runnerId = runner?.id;
   const generation = runner?.generation;
   const available =
@@ -117,7 +120,10 @@ export function useWebWorkspace({
   }, [available, runnerId, generation, id, kind, cwd, profile, environmentProfile]);
   const [current, setCurrent] = useState<WorkspaceScope | null>(null);
   useLayoutEffect(() => {
-    if (!plugins) return;
+    if (!plugins) {
+      setCurrent(null);
+      return;
+    }
     const controller = new AbortController();
     setCurrent({
       key: `workspace-${++nextSnapshot}`,
