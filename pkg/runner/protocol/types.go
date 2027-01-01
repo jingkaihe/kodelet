@@ -677,7 +677,9 @@ type WorkspaceExtensionCallParams struct {
 // WorkspaceExtensionCallResult contains either a JSON value (including null)
 // or a stable public error code, never extension diagnostics.
 type WorkspaceExtensionCallResult struct {
-	Result json.RawMessage `json:"result,omitempty"`
+	// Omit only a nil RawMessage. JSON v2's omitempty would also drop
+	// successful null, "", [] and {} values from the HTTP response.
+	Result json.RawMessage `json:"result,omitzero"`
 	Error  string          `json:"error,omitempty"`
 }
 

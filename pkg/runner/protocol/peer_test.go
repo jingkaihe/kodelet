@@ -3,6 +3,7 @@ package protocol
 import (
 	"context"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -86,6 +87,31 @@ func TestPeerSupportsSymmetricCallsAndNotifications(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("notification was not delivered")
 	}
+}
+
+func TestWorkspaceRPCPreservesEmptyValuesAcrossPeerAndJSONv2(t *testing.T) {
+	_, client := newTestPeerPair(t,
+		PeerConfig{Handler: RequestHandlerFunc(func(_ context.Context, _ string, raw json.RawMessage) (any, *RPCError) {
+			var params WorkspaceExtensionCallParams
+			if err := jsonv2.Unmarshal(raw, &params); err != nil {
+				return nil, &RPCError{Code: ErrorCodeInvalidParams, Message: "invalid params"}
+			}
+			return WorkspaceExtensionCallResult{Result: params.Input}, nil
+		})},
+		PeerConfig{},
+	)
+	for _, value := range []string{`null`, `""`, `[]`, `{}`, `false`, `0`} {
+		params := WorkspaceExtensionCallParams{Input: json.RawMessage(value)}
+		var reply WorkspaceExtensionCallResult
+		require.NoError(t, client.Call(t.Context(), MethodWorkspaceExtensionCall, params, &reply))
+		assert.Equal(t, value, string(reply.Result))
+		encoded, err := jsonv2.Marshal(reply)
+		require.NoError(t, err)
+		assert.JSONEq(t, `{"result":`+value+`}`, string(encoded), "result %s", value)
+	}
+	encoded, err := jsonv2.Marshal(WorkspaceExtensionCallResult{Error: "failed"})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"error":"failed"}`, string(encoded))
 }
 
 func TestWorkspaceRPCLimitsEntirePeerEnvelopes(t *testing.T) {

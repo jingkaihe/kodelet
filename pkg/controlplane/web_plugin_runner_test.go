@@ -186,6 +186,19 @@ func TestWebPluginRunnerRPCRejectsOlderRunner(t *testing.T) {
 	assert.Contains(t, w.Body.String(), "incompatible")
 }
 
+func TestWebPluginRunnerRPCPreservesEmptyResults(t *testing.T) {
+	f := newRunnerRPCFixture(t, true)
+	f.link.call = func(_ context.Context, _ string, params, result any) error {
+		result.(*protocol.WorkspaceExtensionCallResult).Result = params.(protocol.WorkspaceExtensionCallParams).Input
+		return nil
+	}
+	for _, value := range []string{`null`, `""`, `[]`, `{}`, `false`, `0`} {
+		body := strings.Replace(f.draft, `"input":null`, `"input":`+value, 1)
+		w := servePluginRequest(t, f.server, f.request(body), http.StatusOK)
+		assert.JSONEq(t, `{"result":`+value+`}`, w.Body.String(), "input %s", value)
+	}
+}
+
 func TestWebPluginRunnerRPCSafeReplies(t *testing.T) {
 	f := newRunnerRPCFixture(t, true)
 	for _, tt := range []struct {
@@ -197,6 +210,7 @@ func TestWebPluginRunnerRPCSafeReplies(t *testing.T) {
 		{"", "incompatible", "incompatible", 409},
 		{"", "unavailable", "unavailable", 503},
 		{"", "private: /runner/password", "failed", 502},
+		{"", "", "failed", 502},
 		{"invalid JSON", "", "failed", 502},
 		{`"` + strings.Repeat("x", maxWebPluginCallBytes-3) + `"`, "", "too_large", 413},
 	} {
