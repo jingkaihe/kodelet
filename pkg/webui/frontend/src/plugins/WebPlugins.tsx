@@ -11,6 +11,7 @@ import {
   type Replacements,
 } from './loader';
 import { PluginDictation } from './voice';
+import { type WorkspacePlugins, WorkspacePluginsContext } from './workspace';
 
 const Slots = createContext<Replacements>({});
 const NativeControls = createContext<React.ReactNode>(null);
@@ -26,9 +27,10 @@ function reportFailure({ name, digest }: PluginStatus, error: string) {
   void apiService.reportWebPluginError(name, digest, error).catch(() => {});
 }
 
-class PluginBoundary extends React.Component<{
+export class PluginBoundary extends React.Component<{
   plugin: string;
   children: React.ReactNode;
+  fallback?: React.ReactNode;
 }> {
   state = { failed: false };
 
@@ -47,7 +49,7 @@ class PluginBoundary extends React.Component<{
   }
 
   render() {
-    return this.state.failed ? <BuiltIn /> : this.props.children;
+    return this.state.failed ? (this.props.fallback ?? <BuiltIn />) : this.props.children;
   }
 }
 
@@ -90,6 +92,7 @@ export function WebPlugins({ children }: { children: React.ReactNode }) {
   // Latch safe mode before the router can change the query string.
   const [safeMode] = useState(isSafeMode);
   const [slots, setSlots] = useState<Replacements>({});
+  const [workspace, setWorkspace] = useState<WorkspacePlugins | null>(null);
   const [styles, setStyles] = useState<{ plugin: string; css: string }[]>([]);
   const [changed, setChanged] = useState(false);
   const [dismissed, setDismissed] = useState(false);
@@ -109,15 +112,37 @@ export function WebPlugins({ children }: { children: React.ReactNode }) {
       window.kodeletWebPlugins = result.statuses;
       setStyles(result.styles);
       setSlots(result.slots);
+      if (result.statuses.length) {
+        setWorkspace({
+          panels: result.panels,
+          versions: new Map(
+            result.statuses.filter(({ error }) => !error).map(({ name, digest }) => [name, digest])
+          ),
+          revision: result.revision,
+        });
+      }
       for (const status of result.statuses) if (status.error) reportFailure(status, status.error);
     });
     const check = async () => {
       if (checking || document.hidden) return;
       checking = true;
       try {
-        const revision = (await initial)?.revision;
+        const loaded = await initial;
         const latest = await apiService.getWebPlugins();
-        if (active) setChanged(pluginRevision(latest) !== revision);
+        if (!active || !loaded) return;
+        const revision = pluginRevision(latest);
+        setChanged(revision !== loaded.revision);
+        // Removing an installation retires live handles now, even before page reload.
+        setWorkspace((current) => {
+          if (!current || current.revision === revision) return current;
+          const versions = new Map(latest.map(({ name, digest }) => [name, digest]));
+          const panels = loaded.panels.filter(({ plugin }) =>
+            loaded.statuses.some(
+              ({ name, digest }) => name === plugin && versions.get(name) === digest
+            )
+          );
+          return { versions, panels, revision };
+        });
       } catch {
         // The daemon may be restarting. Keep the running page intact and retry later.
       } finally {
@@ -141,7 +166,9 @@ export function WebPlugins({ children }: { children: React.ReactNode }) {
           {css}
         </style>
       ))}
-      {children}
+      <WorkspacePluginsContext.Provider value={workspace}>
+        {children}
+      </WorkspacePluginsContext.Provider>
       <PluginDictation />
       {!dismissed && (changed || safeMode) ? (
         <output className="web-plugin-notice">

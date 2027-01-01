@@ -180,6 +180,7 @@ export interface InstalledWebPlugin {
   name: string;
   enabled: boolean;
   service?: { transport: 'stdio' | 'http' };
+  runnerRpc?: { extension: string; version: number; methods: string[] };
   /** The GitHub repository it came from; absent if it was installed from a folder. */
   source?: { repo: string; commit: string };
   /** Why it failed on someone's page, since it was installed or the server started. */

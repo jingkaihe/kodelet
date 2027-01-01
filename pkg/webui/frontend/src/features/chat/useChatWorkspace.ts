@@ -1,4 +1,5 @@
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
+import { useWebWorkspace } from '../../plugins/workspace';
 import apiService from '../../services/api';
 import type { BrowserTarget, Conversation, GitDiffResponse, WorkspaceTarget } from '../../types';
 import { isRunnerAvailable } from '../../utils';
@@ -129,10 +130,26 @@ export function useChatWorkspace(
       // Only the live runner listing carries the server's effective browser permission.
       runners.some((runner) => runner.id === currentRunnerID && runner.workspaceBrowser)
   );
+  const { scope: pluginWorkspace, pluginPanels } = useWebWorkspace({
+    runner: runners.find((runner) => runner.id === currentRunnerID),
+    id: sessionConversationId,
+    kind: conversationId
+      ? conversationMatchesRoute && !hasOptimisticRemoteConversation
+        ? 'saved'
+        : 'pending'
+      : contextSettings.loaded
+        ? 'draft'
+        : 'pending',
+    cwd: currentCWDLabel,
+    profile: currentProfileLabel,
+    environmentProfile: currentEnvironmentProfile,
+    principal: authPrincipal,
+  });
   const workspaceToolsAvailable =
     workspaceTerminalAvailable ||
     workspaceGitDiffAvailable ||
     workspaceBrowserAvailable ||
+    pluginPanels.length > 0 ||
     Boolean(currentProject);
 
   const toolInventoryTarget = isRemoteConversation
@@ -194,6 +211,8 @@ export function useChatWorkspace(
     turnOptions,
     currentProject,
     panels,
+    pluginWorkspace,
+    pluginPanels,
     isRemoteConversation,
     terminalAuthorized,
     runnerWorkspaceAvailable,
@@ -231,6 +250,7 @@ export function useWorkspacePanels(
     workspaceGitDiffAvailable,
     workspaceBrowserAvailable,
     panels,
+    pluginPanels,
     workspaceToolsAvailable,
     currentRunnerID,
     currentRunner,
@@ -250,6 +270,7 @@ export function useWorkspacePanels(
   if (workspaceTerminalAvailable) views.push('terminal');
   if (workspaceGitDiffAvailable) views.push('diff');
   if (workspaceBrowserAvailable) views.push('browser');
+  for (const panel of pluginPanels) views.push(panel.view);
   for (const panel of panels) views.push(`panel:${panel.id}`);
   const layout = useChatLayout(modalOpen, views);
 

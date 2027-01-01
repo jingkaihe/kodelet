@@ -30,6 +30,7 @@ import { useMicrophoneUse } from '../features/chat/useDictation';
 import { useWorkspaceSession } from '../features/chat/useWorkspaceSession';
 import { SidebarSlot, TabsSlot } from '../plugins/NavigationSlots';
 import { cancelPluginDictation } from '../plugins/voice';
+import { WorkspaceContext } from '../plugins/workspace';
 import { cn } from '../utils';
 
 const conversationTabStep = (event: KeyboardEvent): number => {
@@ -112,6 +113,8 @@ const ChatPage: React.FC = () => {
     currentRunnerID,
     currentEnvironmentProfile,
     panels,
+    pluginPanels,
+    pluginWorkspace,
     currentProject,
     terminalAuthorized,
     toolInventoryTarget,
@@ -304,7 +307,7 @@ const ChatPage: React.FC = () => {
     : sidebarVisible
       ? '[data-testid="sidebar-search-toggle"]'
       : '[data-testid="sidebar-collapsed-search"]';
-  return (
+  const content = (
     <div className="relative h-full bg-transparent">
       {uiRequestDialog ? (
         <UIInputDialog
@@ -619,6 +622,25 @@ const ChatPage: React.FC = () => {
             onSelectTerminal={handleSelectTerminalPanel}
             onSelectGitDiff={handleSelectGitDiffPanel}
             onSelectBrowser={() => setWorkspacePanelView('browser')}
+            pluginPanels={pluginPanels}
+            pluginKey={pluginWorkspace?.key}
+            onSelectPlugin={setWorkspacePanelView}
+            onInsertText={(text) => {
+              const editor = composerRef.current;
+              if (
+                !editor ||
+                editor.disabled ||
+                editor.readOnly ||
+                modalOpen ||
+                typeof text !== 'string'
+              )
+                return false;
+              editor.setRangeText(text, editor.selectionStart, editor.selectionEnd, 'end');
+              setDraft(editor.value);
+              if (workspaceOverlayOpen) setWorkspacePanelView(null);
+              requestComposerFocus();
+              return true;
+            }}
             panels={panels}
             project={currentProject}
             panelItem={panelItem}
@@ -633,6 +655,7 @@ const ChatPage: React.FC = () => {
       </div>
     </div>
   );
+  return <WorkspaceContext.Provider value={pluginWorkspace}>{content}</WorkspaceContext.Provider>;
 };
 
 export default ChatPage;

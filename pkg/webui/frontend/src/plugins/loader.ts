@@ -4,6 +4,7 @@ import apiService from '../services/api';
 import { compileTheme, type RegisteredTheme } from '../theme';
 import type { SlotName, SlotProps, WebPluginModule } from './api';
 import { pluginVoice } from './voice';
+import { type RegisteredPanel, registerPanel, usePluginWorkspace } from './workspace';
 
 export type { WebPluginManifest } from 'kodelet/web';
 
@@ -18,6 +19,7 @@ export interface PluginStatus {
   digest: string;
   slots: SlotName[];
   themes: string[];
+  panels: string[];
   error?: string;
 }
 
@@ -50,11 +52,13 @@ const importBundle = (url: string): Promise<WebPluginModule> => import(/* @vite-
 export async function loadPlugins(plugins: WebPluginManifest[], load = importBundle) {
   const slots: { [K in SlotName]?: unknown[] } = {};
   const themes: RegisteredTheme[] = [];
+  const panels: RegisteredPanel[] = [];
   const styles: { plugin: string; css: string }[] = [];
   const statuses: PluginStatus[] = [];
   for (const plugin of plugins) {
     const { name, apiVersion, digest } = plugin;
     const client = new Client(apiService);
+    let activating = true;
     try {
       if (
         apiVersion !== 1 ||
@@ -69,6 +73,7 @@ export async function loadPlugins(plugins: WebPluginManifest[], load = importBun
       }
       const pending: { [K in SlotName]?: unknown } = {};
       const pendingThemes: RegisteredTheme[] = [];
+      const pendingPanels: RegisteredPanel[] = [];
       await activate({
         apiVersion,
         client,
@@ -77,6 +82,13 @@ export async function loadPlugins(plugins: WebPluginManifest[], load = importBun
         defineExtension,
         z,
         React,
+        registerWorkspacePanel(panel) {
+          if (!activating) throw new Error('Register workspace panels during plugin activation');
+          registerPanel(plugin, pendingPanels, panel);
+        },
+        useWorkspace() {
+          return usePluginWorkspace(plugin);
+        },
         theme(definition) {
           const theme = compileTheme(definition);
           const id = theme.palette.id;
@@ -102,17 +114,28 @@ export async function loadPlugins(plugins: WebPluginManifest[], load = importBun
       const claimed = Object.keys(pending) as SlotName[];
       for (const key of claimed) slots[key] = [...(slots[key] ?? []), pending[key]];
       themes.push(...pendingThemes);
+      panels.push(...pendingPanels);
       if (css) styles.push({ plugin: name, css });
       statuses.push({
         name,
         digest,
         slots: claimed,
         themes: pendingThemes.map(({ palette }) => palette.id),
+        panels: pendingPanels.map(({ id }) => id),
       });
     } catch (error) {
       await client.close().catch((cause) => console.error('Failed to close plugin session', cause));
       console.error(`Could not load web plugin ${name}`, error);
-      statuses.push({ name, digest, slots: [], themes: [], error: describeError(error) });
+      statuses.push({
+        name,
+        digest,
+        slots: [],
+        themes: [],
+        panels: [],
+        error: describeError(error),
+      });
+    } finally {
+      activating = false;
     }
   }
   // The generic replace signature tied each component to its slot.
@@ -120,6 +143,7 @@ export async function loadPlugins(plugins: WebPluginManifest[], load = importBun
     revision: pluginRevision(plugins),
     slots: slots as Replacements,
     themes,
+    panels,
     styles,
     statuses,
   };

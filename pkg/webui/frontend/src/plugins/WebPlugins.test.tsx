@@ -137,6 +137,47 @@ describe('daemon web plugins', () => {
     expect(call).toHaveBeenCalledExactlyOnceWith('notes.list');
   });
 
+  it('registers panels in order, and rolls back the whole plugin on invalid or duplicate panels', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const panel = { id: 'files', title: 'Files', icon: 'folder', component: () => null } as const;
+    let late: () => void = () => {};
+    const invalid = [
+      panel,
+      { ...panel, id: 'Bad' },
+      { ...panel, id: 'empty', title: ' ' },
+      { ...panel, id: 'icon', icon: 'constructor' },
+      { ...panel, id: 'no-binding', requiresRunner: true },
+      { ...panel, id: 'component', component: 'div' },
+    ];
+    const plugins = [
+      { ...manifest, name: 'a' },
+      ...invalid.map((_, i) => ({ ...manifest, name: `bad-${i}` })),
+      { ...manifest, name: 'z' },
+    ];
+    const result = await realLoader(plugins, async (path) => ({
+      default: definePlugin(({ registerWorkspacePanel: register, replace }) => {
+        if (!register) throw new Error('Missing registration');
+        replace('sidebar', () => null);
+        register(panel);
+        if (path.includes('/bad-')) {
+          register(invalid[Number(path.split('/')[3].slice(4))] as typeof panel);
+        } else if (path.includes('/a/')) {
+          register({ ...panel, id: 'second' });
+          late = () => register({ ...panel, id: 'late' });
+        }
+      }),
+    }));
+    expect(result.panels.map(({ view }) => view)).toEqual([
+      'plugin:a:files',
+      'plugin:a:second',
+      'plugin:z:files',
+    ]);
+    expect(result.slots.sidebar?.map(({ plugin }) => plugin)).toEqual(['a', 'z']);
+    expect(result.statuses[0].panels).toEqual(['files', 'second']);
+    expect(result.statuses.filter(({ error }) => error)).toHaveLength(invalid.length);
+    expect(() => late()).toThrow('activation');
+  });
+
   it('loads once, shares React, and lets a wrapper keep native state while reading live props and acting', async () => {
     const activate = vi.fn(
       definePlugin(({ apiVersion, React: shared, replace }) => {

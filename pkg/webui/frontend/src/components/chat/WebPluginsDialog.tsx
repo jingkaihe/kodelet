@@ -4,9 +4,16 @@ import type { InstalledWebPlugin } from '../../types';
 import { useAction } from './ActionDialog';
 import { SettingsDialog } from './SettingsDialog';
 
-const describe = ({ service }: InstalledWebPlugin): string => {
-  if (!service) return 'Runs in the browser only';
-  return service.transport === 'http' ? 'Uses an external service' : 'Runs a service on the server';
+const describe = ({ service, runnerRpc }: InstalledWebPlugin): string => {
+  if (!service && !runnerRpc) return 'Runs in the browser only';
+  return [
+    service &&
+      (service.transport === 'http' ? 'Uses an external service' : 'Runs a service on the server'),
+    runnerRpc &&
+      `Calls ${runnerRpc.extension} v${runnerRpc.version} on runners: ${runnerRpc.methods.join(', ')}`,
+  ]
+    .filter(Boolean)
+    .join(' · ');
 };
 
 /** Lets an administrator turn the server's web plugins on and off for everyone. */

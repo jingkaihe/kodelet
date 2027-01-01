@@ -9,6 +9,8 @@ import {
 import { type CSSProperties, lazy, Suspense } from 'react';
 import type { useChatLayout, WorkspacePanelView } from '../../features/chat/useChatLayout';
 import type { useWorkspaceResize } from '../../features/chat/useWorkspaceResize';
+import { PluginPanelDock } from '../../plugins/PluginPanelDock';
+import { type PluginView, type RegisteredPanel, workspaceIcons } from '../../plugins/workspace';
 import type {
   BrowserTarget,
   GitDiffResponse,
@@ -55,6 +57,10 @@ interface ChatWorkspacePanelProps {
   gitDiff: GitDiffResponse | null;
   gitDiffError: string | null;
   gitDiffLoading: boolean;
+  pluginPanels: RegisteredPanel[];
+  pluginKey?: string;
+  onSelectPlugin: (view: PluginView) => void;
+  onInsertText: (text: string) => boolean;
   /** The panels of the chat's project, which work without its runner. */
   panels: ProjectPanel[];
   panelItem?: { panelId: string; item: string };
@@ -96,6 +102,10 @@ const ChatWorkspacePanel = ({
   gitDiff,
   gitDiffError,
   gitDiffLoading,
+  pluginPanels,
+  pluginKey,
+  onSelectPlugin,
+  onInsertText,
   panels,
   panelItem,
   project,
@@ -200,7 +210,15 @@ const ChatWorkspacePanel = ({
       {isResizingWorkspace && !workspaceOverlayLayout ? (
         <div aria-hidden="true" className="workspace-resize-shield" />
       ) : null}
-      {workspacePanelOpen ? (
+      {pluginPanels.map((plugin) => (
+        <PluginPanelDock
+          key={`${pluginKey}:${plugin.view}`}
+          panel={plugin}
+          visible={workspacePanelView === plugin.view}
+          insertText={onInsertText}
+        />
+      ))}
+      {workspacePanelOpen && !workspacePanelView?.startsWith('plugin:') ? (
         <div
           className={cn(
             'workspace-tools-dock',
@@ -255,6 +273,15 @@ const ChatWorkspacePanel = ({
         {workspacePanelOpen || !workspaceOverlayLayout ? (
           <>
             {toolViews.filter(({ available }) => available).map(viewButton)}
+            {pluginPanels.map(({ view, title, icon }) =>
+              viewButton({
+                view,
+                name: title,
+                title,
+                Icon: workspaceIcons[icon],
+                onClick: () => onSelectPlugin(view),
+              })
+            )}
             {project ? (
               <>
                 <hr className="my-1 w-5 shrink-0 border-0 border-t border-[var(--sidebar-stroke-strong)]" />

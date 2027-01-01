@@ -58,6 +58,8 @@ vi.mock('../components/workspace/BrowserPanel', () => ({
 
 const apiMocks = vi.hoisted(() => ({
   getWebPlugins: vi.fn(),
+  pluginRunner: vi.fn(),
+  reportWebPluginError: vi.fn(),
   getAuthPrincipal: vi.fn(),
   getServerStatus: vi.fn(),
   getConversations: vi.fn(),
@@ -108,6 +110,9 @@ const apiMocks = vi.hoisted(() => ({
 }));
 
 export const {
+  getWebPlugins: mockGetWebPlugins,
+  pluginRunner: mockPluginRunner,
+  reportWebPluginError: mockReportWebPluginError,
   getAuthPrincipal: mockGetAuthPrincipal,
   getServerStatus: mockGetServerStatus,
   getConversations: mockGetConversations,

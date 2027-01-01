@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { discardTerminalPopOuts } from '../../components/workspace/terminalPopOut';
+import { WorkspacePluginsContext } from '../../plugins/workspace';
 import apiService from '../../services/api';
 import type { AuthPrincipal, Runner, SessionSettings } from '../../types';
 import { showToast } from '../../utils';
@@ -10,6 +11,7 @@ import { NEW_CHAT_TAB_ID } from './useConversationTabs';
 /** Runner availability and draft leases belong to the window, not the selected tab. */
 export function useWorkspaceSession({ conversationId, openTabIdsRef }: ChatConversations) {
   const [authPrincipal, setAuthPrincipal] = useState<AuthPrincipal | null>(null);
+  const hasWebPlugins = !!useContext(WorkspacePluginsContext);
   const [draftConversationId, setDraftConversationId] = useState(generateConversationId);
   // Tab switches preserve the unsent draft, but a new or abandoned draft gets a new ID.
   const [selection, setSelection] = useState<{ id: string; settings: SessionSettings }>();
@@ -38,20 +40,36 @@ export function useWorkspaceSession({ conversationId, openTabIdsRef }: ChatConve
   useEffect(() => {
     void refreshRunners();
 
-    void apiService
-      .getAuthPrincipal()
-      .then(setAuthPrincipal)
-      .catch((error) => {
-        console.error('Failed to load authenticated principal', error);
-        setAuthPrincipal(null);
-      });
-
     const runnerRefresh = window.setInterval(() => {
       void refreshRunners();
     }, 5000);
 
     return () => window.clearInterval(runnerRefresh);
   }, [refreshRunners]);
+
+  useEffect(() => {
+    let request = 0;
+    const refresh = async () => {
+      const revision = ++request;
+      try {
+        const principal = await apiService.getAuthPrincipal();
+        if (revision === request) setAuthPrincipal(principal);
+      } catch (error) {
+        if (revision !== request) return;
+        console.error('Failed to load authenticated principal', error);
+        setAuthPrincipal(null);
+      }
+    };
+    void refresh();
+    // A sign-out or role change in another tab also retires plugin snapshots.
+    if (hasWebPlugins) window.addEventListener('focus', refresh);
+    const timer = hasWebPlugins ? window.setInterval(refresh, 30_000) : undefined;
+    return () => {
+      request++;
+      window.removeEventListener('focus', refresh);
+      window.clearInterval(timer);
+    };
+  }, [hasWebPlugins]);
 
   const discardDraftWorkspace = useCallback(() => {
     const workspace = draftWorkspaceRef.current;

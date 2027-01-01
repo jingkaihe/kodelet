@@ -1,4 +1,11 @@
-import type { Client, defineExtension, PluginService, SessionSettings, z } from 'kodelet/web';
+import type {
+  Client,
+  defineExtension,
+  PluginRunner,
+  PluginService,
+  SessionSettings,
+  z,
+} from 'kodelet/web';
 import type React from 'react';
 
 export interface SidebarConversation {
@@ -204,6 +211,60 @@ export interface PluginVoice {
   dictate: (options?: { signal?: AbortSignal }) => Promise<string | null>;
 }
 
+/** A snapshot, not a mutable pointer to the latest chat. Never persist its key. */
+export interface PluginWorkspace {
+  readonly key: string;
+  readonly runnerId: string;
+  readonly cwd: string;
+  /** Null until the first turn is saved. */
+  readonly conversationId: string | null;
+  /**
+   * Present only for a runnerRpc binding, a terminal user or admin and a compatible live runner.
+   * call(method, input, {signal}?) returns one unknown JSON value. Validate it before rendering.
+   * No retries. Error.code: invalid_input, forbidden, stale_target, unavailable, incompatible,
+   * busy, too_large, timeout, cancelled or failed. Display the message for recovery hints.
+   * Calls are aborted on a workspace change; an old handle cannot call the new workspace.
+   */
+  readonly runner?: PluginRunner;
+}
+
+export interface WorkspacePanelProps {
+  /** Pause work and cancel pending requests when false. */
+  visible: boolean;
+  /** Insert literal text at the selection on user action. Never sends. Returns false if stale. */
+  insertText: (text: string) => boolean;
+}
+
+export interface WorkspacePanel {
+  /** Unique in this plugin. Lowercase letter then up to 63 lowercase letters, digits or hyphens. */
+  id: string;
+  /** Short, accessible label (1–48 characters). */
+  title: string;
+  icon:
+    | 'folder'
+    | 'board'
+    | 'calendar'
+    | 'chart'
+    | 'checklist'
+    | 'code'
+    | 'database'
+    | 'diagram'
+    | 'document'
+    | 'flask'
+    | 'image'
+    | 'list'
+    | 'map'
+    | 'note'
+    | 'panel'
+    | 'table'
+    | 'timeline';
+  component: React.ComponentType<WorkspacePanelProps>;
+  /** Require a runnerRpc binding and hide the button when workspace.runner is unavailable. */
+  requiresRunner?: boolean;
+  /** Default false. Preserve local state while hidden, never across workspace changes. */
+  keepMounted?: boolean;
+}
+
 export interface WebPluginAPI {
   apiVersion: 1;
   /** Shares the host's authenticated browser transport, not its active conversation. */
@@ -216,6 +277,10 @@ export interface WebPluginAPI {
   z: typeof z;
   React: typeof React;
   theme: (definition: PluginTheme) => void;
+  /** Register during activation. Adds a workspace rail button, not a saved project panel. */
+  registerWorkspacePanel?: (panel: WorkspacePanel) => void;
+  /** React hook for panels and slot components. Null without a resolved runner target. */
+  useWorkspace?: () => PluginWorkspace | null;
   /** Plugins can share a slot. Each one's `BuiltIn` includes what the plugins before it added. */
   replace: <K extends SlotName>(name: K, component: React.ComponentType<SlotProps<K>>) => void;
 }

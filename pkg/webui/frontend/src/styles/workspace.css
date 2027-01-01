@@ -81,6 +81,11 @@
   padding: 0;
 }
 
+.workspace-tools-dock.is-plugin-panel[hidden] {
+  display: none;
+}
+
+.workspace-tools-dock.is-plugin-panel,
 .workspace-tools-dock.is-project-panel {
   border-right: 1px solid var(--sidebar-stroke-strong);
   padding: 0;
@@ -870,6 +875,7 @@
     padding-left: calc(0.72rem + env(safe-area-inset-left));
   }
 
+  .workspace-tools-dock.is-plugin-panel,
   .workspace-tools-dock.is-terminal {
     padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom) env(safe-area-inset-left);
   }

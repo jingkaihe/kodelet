@@ -1,5 +1,6 @@
 import type React from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { PluginView } from '../../plugins/workspace';
 import { trapTabFocus } from './useDialogFocus';
 
 const DEFAULT_SIDEBAR_WIDTH = 320;
@@ -11,7 +12,7 @@ const MOBILE_LAYOUT_MEDIA_QUERY = '(max-width: 1023px)';
 const WORKSPACE_OVERLAY_MEDIA_QUERY = '(max-width: 1180px)';
 
 /** A tool of the runner's workspace, or a panel of the chat's project. */
-export type WorkspacePanelView = 'diff' | 'terminal' | 'browser' | `panel:${string}`;
+export type WorkspacePanelView = 'diff' | 'terminal' | 'browser' | PluginView | `panel:${string}`;
 
 const clampSidebarWidth = (width: number): number =>
   Math.min(MAX_SIDEBAR_WIDTH, Math.max(MIN_SIDEBAR_WIDTH, width));
