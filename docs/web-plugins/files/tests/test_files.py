@@ -50,6 +50,9 @@ class Files(unittest.TestCase):
             "context": {"cwd": str(self.root), "plugin": "files", "runnerId": "runner"},
         }
 
+    def search(self, **args):
+        return {**self.call("search", "."), "input": args}
+
     def request(self, *calls, init=None):
         stream = init or initialize()
         for index, call in enumerate(calls, start=2):
@@ -75,12 +78,141 @@ class Files(unittest.TestCase):
         registration = self.request()[0]["result"]
         self.assertNotIn("tools", registration)
         self.assertEqual(
-            [m["name"] for m in registration["rpcMethods"]], ["files.list", "files.read"]
+            [m["name"] for m in registration["rpcMethods"]],
+            ["files.list", "files.read", "files.search"],
         )
         for method in registration["rpcMethods"]:
             self.assertEqual(method["version"], 1)
-            self.assertEqual(method["inputSchema"]["required"], ["path"])
+            self.assertFalse(method["inputSchema"]["additionalProperties"])
             self.assertEqual(method["outputSchema"]["type"], "object")
+
+    def test_search_matches_paths_and_globs_without_reading_files(self):
+        (self.root / "src/lib").mkdir(parents=True)
+        (self.root / "src/Release.ts").touch()
+        (self.root / "src/lib/release2.ts").touch()
+        (self.root / "release.js").touch()
+        (self.root / ".private").mkdir()
+        (self.root / ".private/release.ts").touch()
+        for name in ("node_modules", ".git"):
+            (self.root / name).mkdir()
+            (self.root / name / "release.ts").touch()
+        (self.root / "link.ts").symlink_to("release.js")
+        (self.root / "outside").symlink_to("..")
+        os.mkfifo(self.root / "pipe.ts")
+
+        def paths(name, **opts):
+            result = files.execute(self.search(name=name, **opts), files.threading.Event())
+            self.assertFalse(result["limited"])
+            return [m["path"] for m in result["matches"]]
+
+        with patch.object(files, "preview", side_effect=AssertionError):
+            self.assertEqual(
+                paths("lease"), ["release.js", "src/lib/release2.ts", "src/Release.ts"]
+            )
+            self.assertEqual(paths("SRC/rele"), ["src/Release.ts"])
+            self.assertEqual(paths("src/*.ts"), ["src/Release.ts"])
+            self.assertEqual(paths("src/**/*.ts"), ["src/lib/release2.ts", "src/Release.ts"])
+            self.assertEqual(paths("release?.ts"), ["src/lib/release2.ts"])
+            self.assertEqual(
+                paths("*.ts", hidden=True),
+                [".private/release.ts", "src/lib/release2.ts", "src/Release.ts"],
+            )
+
+    @unittest.skipUnless(files.ripgrep(), "content search requires ripgrep")
+    def test_content_search_uses_preview_bytes_and_reports_matching_lines(self):
+        (self.root / "src").mkdir()
+        (self.root / "src/app.ts").write_bytes(
+            "\ufeffstart\r\n  🍏 version: 12\r\nversion: 34  \n--help".encode()
+        )
+        (self.root / "a.txt").write_text("version: 56\nversion: .*", encoding="utf-8")
+        (self.root / "binary").write_bytes(b"version: 78\0")
+        (self.root / "huge").write_bytes(b"x" * files.TEXT_LIMIT + b"version: 99")
+        (self.root / ".dot").write_bytes(b"version: 11")
+        (self.root.parent / "private").write_bytes(b"version: 42")
+        (self.root / "link").symlink_to("../private")
+        (self.root / "outside").symlink_to("..")
+        os.mkfifo(self.root / "pipe")
+        _, literal, regex, filtered, flag, invalid = self.request(
+            self.search(content="VERSION: .*"),
+            self.search(content=r"version:\s+\d+\s*$", regex=True),
+            self.search(name="*.ts", content="version"),
+            self.search(content="--help"),
+            self.search(content="(", regex=True),
+        )
+        self.assertEqual(
+            literal["result"]["matches"], [{"path": "a.txt", "line": 2, "snippet": "version: .*"}]
+        )
+        expected = [
+            {"path": "src/app.ts", "line": 2, "snippet": "🍏 version: 12"},
+            {"path": "src/app.ts", "line": 3, "snippet": "version: 34"},
+        ]
+        self.assertEqual(
+            regex["result"]["matches"],
+            [{"path": "a.txt", "line": 1, "snippet": "version: 56"}, *expected],
+        )
+        self.assertEqual(filtered["result"], {"limited": False, "matches": expected})
+        self.assertEqual(flag["result"]["matches"][0]["line"], 4)
+        self.assertEqual(invalid["result"], {"error": "invalid_pattern"})
+
+    @unittest.skipUnless(files.ripgrep(), "content search requires ripgrep")
+    def test_batches_cannot_combine_files_and_bound_long_lines_and_hits(self):
+        (self.root / "a").write_bytes(b"prefix")
+        (self.root / "b").write_bytes(b"suffix")
+        (self.root / "c").write_bytes(b"A" * 120000 + b" needle " + b"B" * 1000)
+        (self.root / "d").write_bytes(b"hit\n" * 101)
+        _, separate, long_line, limited = self.request(
+            self.search(content="prefixsuffix"),
+            self.search(content="needle"),
+            self.search(content="hit"),
+        )
+        self.assertEqual(separate["result"]["matches"], [])
+        snippet = long_line["result"]["matches"][0]["snippet"]
+        self.assertIn("needle", snippet)
+        self.assertLessEqual(len(snippet), 200)
+        self.assertTrue(limited["result"]["limited"])
+        self.assertEqual(len(limited["result"]["matches"]), files.MATCH_LIMIT)
+        with patch.object(files, "BATCH_BYTES", 1):
+            query = self.search(content=r"^(prefix|suffix)$", regex=True)
+            result = files.execute(query, files.threading.Event())
+        self.assertEqual([m["snippet"] for m in result["matches"]], ["prefix", "suffix"])
+
+    def test_search_rejects_empty_unsafe_and_unbounded_queries(self):
+        invalid = [
+            {},
+            {"name": ""},
+            {"name": "a", "regex": True},
+            {"content": "a\nb"},
+            {"name": "a\0"},
+            {"name": 12},
+            {"content": "x" * 257},
+            {"content": ["x"]},
+            {"name": "*", "hidden": 1},
+            {"content": "x", "regex": "yes"},
+            {"name": "x", "path": "../"},
+            {"name": "x", "command": "ls"},
+        ]
+        replies = self.request(*(self.search(**args) for args in invalid))[1:]
+        self.assertTrue(all(reply["error"]["code"] == -32602 for reply in replies))
+        with patch.object(files, "ripgrep", return_value=None):
+            result = files.execute(self.search(content="x"), files.threading.Event())
+        self.assertEqual(result, {"error": "no_rg"})
+
+    def test_search_limits_and_cancellation_stop_the_walk(self):
+        for name in ("a", "b", "c"):
+            (self.root / name).touch()
+        cancel = files.threading.Event()
+        with patch.object(files, "SEARCH_ENTRIES", 2):
+            limited = files.execute(self.search(name="*"), cancel)
+        self.assertTrue(limited["limited"])
+        self.assertEqual(len(limited["matches"]), 2)
+        with patch.object(files, "MATCH_LIMIT", 1):
+            limited = files.execute(self.search(name="*"), cancel)
+        self.assertEqual(len(limited["matches"]), 1)
+        self.assertTrue(limited["limited"])
+        cancel.set()
+        with patch.object(files, "preview", side_effect=AssertionError):
+            result = files.execute(self.search(name="*"), cancel)
+        self.assertFalse(result["matches"])
 
     def test_pages_in_folder_first_order_and_hidden_toggle(self):
         (self.root / "Z").mkdir()

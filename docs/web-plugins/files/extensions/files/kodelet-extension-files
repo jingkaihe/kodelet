@@ -1,5 +1,5 @@
 #!/usr/bin/env -S python3 -IS
-"""Read-only companion for the Files workspace panel. Python 3.9+, standard library only."""
+"""Read-only companion for Files. Python 3.9+; content search uses Kodelet's ripgrep."""
 
 import codecs
 import errno
@@ -7,14 +7,24 @@ import json
 import os
 import re
 import stat
+import subprocess
 import sys
 import threading
-from contextlib import contextmanager
+import time
+from bisect import bisect_right
+from contextlib import closing, contextmanager
+from fnmatch import fnmatchcase
 
 FRAME_LIMIT = 1 << 20
 TEXT_LIMIT = 128 << 10
 SCAN_LIMIT = 20_000
 PAGE = 200
+MATCH_LIMIT = 100
+SEARCH_ENTRIES = 50_000
+SEARCH_BYTES = 64 << 20
+BATCH_BYTES = 2 << 20
+SEARCH_SECONDS = 3
+SKIP_DIRS = {".git", ".hg", ".svn", "__pycache__", "node_modules"}
 READ = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOCTTY
 DIRECTORY = READ | os.O_DIRECTORY
 # Require search, not read access to the ancestors of the requested folder.
@@ -52,6 +62,22 @@ PREVIEW = record(
     truncated={"type": "boolean"},
 )
 FAILURE = record(["error"], error={"enum": ["missing", "denied", "unsupported", "too_many"]})
+PATTERN = {"type": "string", "minLength": 1, "maxLength": 256}
+MATCH = record(
+    ["path", "line", "snippet"],
+    path=PATH,
+    line={"type": "integer", "minimum": 1, "maximum": TEXT_LIMIT},
+    snippet={"type": "string", "maxLength": 200},
+)
+RESULTS = record(
+    ["matches", "limited"],
+    matches={
+        "type": "array",
+        "maxItems": MATCH_LIMIT,
+        "items": {"oneOf": [record(["path"], path=PATH), MATCH]},
+    },
+    limited={"type": "boolean"},
+)
 METHODS = [
     {
         "name": "files.list",
@@ -64,6 +90,28 @@ METHODS = [
         "version": 1,
         "inputSchema": record(["path"], path=PATH),
         "outputSchema": {"type": "object", "oneOf": [PREVIEW, FAILURE]},
+    },
+    {
+        "name": "files.search",
+        "version": 1,
+        "inputSchema": {
+            **record(
+                [],
+                name=PATTERN,
+                content=PATTERN,
+                regex={"type": "boolean"},
+                hidden={"type": "boolean"},
+            ),
+            "anyOf": [{"required": ["name"]}, {"required": ["content"]}],
+        },
+        "outputSchema": {
+            "type": "object",
+            "oneOf": [
+                RESULTS,
+                FAILURE,
+                record(["error"], error={"enum": ["invalid_pattern", "no_rg"]}),
+            ],
+        },
     },
 ]
 
@@ -151,19 +199,231 @@ def preview(parent, name):
     return {"binary": False, "size": info.st_size, "text": text, "truncated": truncated}
 
 
+def matches_name(path, pattern):
+    if not pattern:
+        return True
+    path = path.casefold()
+    if not any(c in pattern for c in "*?["):
+        return pattern in path
+    if "/" not in pattern:
+        return fnmatchcase(os.path.basename(path), pattern)
+    # Track reachable path components, not every possible expansion of **.
+    parts = path.split("/")
+    positions = [0]
+    for glob in pattern.split("/"):
+        if not positions:
+            return False
+        if glob == "**":
+            positions = range(positions[0], len(parts) + 1)
+        else:
+            positions = [i + 1 for i in positions if i < len(parts) and fnmatchcase(parts[i], glob)]
+    return len(parts) in positions
+
+
+def ripgrep():
+    # Never resolve a workspace executable or allow a user config to add flags.
+    for path in (
+        "/usr/libexec/kodelet/rg",
+        os.path.expanduser("~/.kodelet/bin/rg"),
+        "/usr/bin/rg",
+        "/usr/local/bin/rg",
+        "/opt/homebrew/bin/rg",
+    ):
+        if os.path.isabs(path) and os.path.isfile(path) and os.access(path, os.X_OK):
+            return path
+    return None
+
+
+def grep(command, data, paths, starts, remaining):
+    # Feed only verified preview bytes to rg. It never opens a search path.
+    result = subprocess.run(
+        command + [f"--max-count={remaining + 1}", "-"],
+        input=data,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        check=False,
+        timeout=1,
+    )
+    if result.returncode not in (0, 1):
+        raise InvalidPattern
+    # --max-columns bounds stdout even for a single very long line. Use the
+    # reported byte offsets to cut a snippet near the first match ourselves.
+    for row in result.stdout.splitlines():
+        _, column, offset, _ = row.split(b":", 3)
+        start = int(offset)
+        i = bisect_right(starts, start) - 1
+        hit = start + int(column) - 1
+        left = max(start, hit - 48)
+        right = min(data.index(b"\n", start), hit + 144)
+        yield {
+            "path": paths[i],
+            "line": data.count(b"\n", starts[i], start) + 1,
+            "snippet": data[left:right].decode("utf-8", "ignore").strip(),
+        }
+
+
+class InvalidPattern(Exception):
+    pass
+
+
+class Scan:
+    """A single walk, with one shared budget even for skipped entries."""
+
+    def __init__(self, name, hidden, cancelled):
+        self.name = name.casefold()
+        self.hidden = hidden
+        self.cancelled = cancelled
+        self.deadline = time.monotonic() + SEARCH_SECONDS
+        self.entries = 0
+        self.limited = False
+
+    def files(self, fd, prefix="", depth=0):
+        with os.scandir(fd) as children:
+            for entry in children:
+                self.entries += 1
+                if (
+                    self.cancelled.is_set()
+                    or self.entries > SEARCH_ENTRIES
+                    or time.monotonic() >= self.deadline
+                ):
+                    self.limited = True
+                    return
+                if not self.hidden and entry.name.startswith("."):
+                    continue
+                path = prefix + entry.name
+                try:
+                    if len(path.encode()) > 4096:
+                        self.limited = True
+                        continue
+                    if entry.is_dir(follow_symlinks=False):
+                        if entry.name in SKIP_DIRS:
+                            continue
+                        if depth >= 48:
+                            self.limited = True
+                            continue
+                        child = os.open(entry.name, DIRECTORY, dir_fd=fd)
+                        try:
+                            yield from self.files(child, path + "/", depth + 1)
+                        finally:
+                            os.close(child)
+                    elif entry.is_file(follow_symlinks=False) and matches_name(path, self.name):
+                        yield fd, entry.name, path
+                except (OSError, UnicodeEncodeError):
+                    self.limited = True
+
+    def contents(self, candidates, command):
+        scanned = 0
+        paths, starts, data = [], [], bytearray()
+        remaining = MATCH_LIMIT
+        for fd, name, path in candidates:
+            try:
+                file = preview(fd, name)
+            except OSError:
+                self.limited = True
+                continue
+            scanned += min(file.get("size", 0), TEXT_LIMIT + 1)
+            if scanned > SEARCH_BYTES:
+                self.limited = True
+                break
+            if not file.get("text"):
+                continue
+            paths.append(path)
+            starts.append(len(data))
+            data.extend(file["text"].encode())
+            # Separate files even when the last line has no terminator.
+            if not data.endswith(b"\n"):
+                data.extend(b"\n")
+            if len(data) >= BATCH_BYTES or len(paths) >= 512:
+                for match in grep(command, data, paths, starts, remaining):
+                    yield match
+                    remaining -= 1
+                paths.clear()
+                starts.clear()
+                data.clear()
+        if not self.cancelled.is_set() and (data or not scanned):
+            yield from grep(command, data, paths, starts, remaining)
+
+
+def search(root, args, cancelled):
+    if not args.keys() <= {"name", "content", "hidden", "regex"}:
+        raise ValueError
+    for key in ("name", "content"):
+        if key in args:
+            value = args[key]
+            if (
+                not isinstance(value, str)
+                or not 1 <= len(value) <= 256
+                or any(c in value for c in "\0\r\n")
+            ):
+                raise ValueError
+    hidden = args.get("hidden", False)
+    regex = args.get("regex", False)
+    if not isinstance(hidden, bool) or not isinstance(regex, bool):
+        raise TypeError
+    name = args.get("name", "")
+    content = args.get("content", "")
+    if not content and (not name or regex):
+        raise ValueError
+    if content:
+        rg = ripgrep()
+        if not rg:
+            return {"error": "no_rg"}
+        command = [
+            rg,
+            "--no-config",
+            "--encoding=none",
+            "--crlf",
+            "--no-heading",
+            "--no-filename",
+            "--color=never",
+            "-inb",
+            "--column",
+            "--max-columns=1",
+            "--regex-size-limit=1M",
+        ]
+        if not regex:
+            command.append("--fixed-strings")
+        command.extend(["-e", content])
+
+    scan = Scan(name, hidden, cancelled)
+    matches = []
+    # Leave space for JSON escaping (up to six bytes per input byte) and envelopes.
+    budget = FRAME_LIMIT // 8
+    try:
+        with directory(root, []) as fd, closing(scan.files(fd)) as candidates:
+            if content:
+                results = scan.contents(candidates, command)
+            else:
+                results = ({"path": path} for _, _, path in candidates)
+            for match in results:
+                budget -= len(match["path"].encode()) + len(match.get("snippet", "").encode())
+                if budget < 0 or len(matches) == MATCH_LIMIT:
+                    scan.limited = True
+                    break
+                matches.append(match)
+    except subprocess.TimeoutExpired:
+        scan.limited = True
+    except InvalidPattern:
+        return {"error": "invalid_pattern"}
+    matches.sort(key=lambda match: (match["path"].casefold(), match["path"], match.get("line", 0)))
+    return {"matches": matches, "limited": scan.limited}
+
+
 def execute(params, cancelled):
     method = params["name"]
     root = params["context"]["cwd"]
     args = params["input"]
-    path = args["path"]
     if not isinstance(root, str) or not os.path.isabs(root):
         raise ValueError
+    if params["version"] != 1 or type(params["version"]) is not int or not isinstance(args, dict):
+        raise ValueError
+    if method == "files.search":
+        return search(root, args, cancelled)
+    path = args["path"]
     if not isinstance(path, str) or "\0" in path or len(path.encode()) > 4096:
         raise ValueError
     parts = [] if path == "." else path.split("/")
     if any(part in ("", ".", "..") for part in parts):
-        raise ValueError
-    if params["version"] != 1 or type(params["version"]) is not int:
         raise ValueError
 
     if method == "files.list" and args.keys() <= {"path", "hidden", "cursor"}:
@@ -259,7 +519,7 @@ def serve():
         if method == "extension.initialize":
             version = params.get("capabilities", {}).get("workspaceRpc", {}).get("version")
             enabled = version == 1 and params.get("extension", {}).get("host", "runner") == "runner"
-            result = {"name": "files", "version": "1.0.0"}
+            result = {"name": "files", "version": "1.1.0"}
             if enabled:
                 result["rpcMethods"] = METHODS
             respond(request, result=result)

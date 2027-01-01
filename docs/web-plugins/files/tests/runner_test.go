@@ -56,4 +56,14 @@ func TestInstalledFiles(t *testing.T) {
 
 	_, err = rpc.Call(ctx, "files.read", 1, json.RawMessage(`{"path":"../escape"}`))
 	require.ErrorIs(t, err, extensions.RPCInvalidInput)
+
+	raw, err = rpc.Call(ctx, "files.search", 1, json.RawMessage(`{"name":"*.TXT"}`))
+	require.NoError(t, err)
+	require.JSONEq(t, `{"matches":[{"path":"a.txt"}],"limited":false}`, string(raw))
+
+	_, err = rpc.Call(ctx, "files.search", 1, json.RawMessage(`{"name":"*","path":"/"}`))
+	require.ErrorIs(t, err, extensions.RPCInvalidInput)
+
+	_, err = rpc.Call(ctx, "files.search", 1, json.RawMessage(`{}`))
+	require.ErrorIs(t, err, extensions.RPCInvalidInput)
 }
