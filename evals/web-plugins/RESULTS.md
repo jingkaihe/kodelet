@@ -2,6 +2,19 @@
 
 Newest first. "Solved" means that every check passed.
 
+## 1 January 2027: workspace panels and runner companions
+
+Astra 6.3, medium effort, one trial per task with three in parallel. Each build had its own matching skill and `kodelet-command-web-plugin`. The runs were sequential, so don't infer a speed difference.
+
+| Build | Existing tasks | Shelf | Stamp | Checks passed | Median calls |
+| --- | --- | --- | --- | --- | --- |
+| `fc712fd6` before the API change | 11/11 | — | — | 198/198 | 8 |
+| `488d05bb` with the exported Files pair | 11/11 | 19/19 checks | 24/24 checks | 241/241 | 8 |
+
+Both new trials used `web-plugin source` and `check`. Shelf used a retained workspace panel without a backend. Stamp adapted the standalone Python example, registered only `stamp.read`, and exercised its companion with a fixture. The grader then changed the file, replaced it with a symlink and opened a saved chat in a different directory. Neither trial read this checkout. Both saved submissions also passed against `a4866fa1` after the reconnect fix.
+
+The first positive controls caught a grader issue: Chrome's raw Enter key event didn't click an already focused button. Sending the carriage return as well fixed the test. Negative controls rejected an empty plugin, a stale reader and a linked companion executable.
+
 ## 30 December 2026: one short guide
 
 The skill's guide repeated much of the [plugin guide](../../docs/web-plugins/README.md) and of the comments in `api.ts`. These are four versions of it, with Astra 6.3 at medium effort, twelve tasks and two trials each. Opus 5.6 tried the last one once.
