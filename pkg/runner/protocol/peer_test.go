@@ -88,6 +88,41 @@ func TestPeerSupportsSymmetricCallsAndNotifications(t *testing.T) {
 	}
 }
 
+func TestWorkspaceRPCLimitsEntirePeerEnvelopes(t *testing.T) {
+	large := json.RawMessage(`"` + strings.Repeat("x", WorkspaceRPCMaxBytes-32) + `"`)
+	var calls atomic.Int32
+	_, client := newTestPeerPair(t,
+		PeerConfig{Handler: RequestHandlerFunc(func(_ context.Context, method string, params json.RawMessage) (any, *RPCError) {
+			calls.Add(1)
+			if method == "echo" {
+				return params, nil
+			}
+			if string(params) == `"panic"` {
+				panic("sensitive text")
+			}
+			return WorkspaceExtensionCallResult{Result: large}, nil
+		})},
+		PeerConfig{},
+	)
+
+	var result WorkspaceExtensionCallResult
+	require.NoError(t, client.Call(t.Context(), MethodWorkspaceExtensionCall, large, &result))
+	assert.Equal(t, "too_large", result.Error)
+	assert.Zero(t, calls.Load(), "oversize request must not execute")
+
+	result = WorkspaceExtensionCallResult{}
+	require.NoError(t, client.Call(t.Context(), MethodWorkspaceExtensionCall, nil, &result))
+	assert.Equal(t, "too_large", result.Error)
+	assert.Empty(t, result.Result)
+	assert.EqualValues(t, 1, calls.Load())
+
+	require.NoError(t, client.Call(t.Context(), MethodWorkspaceExtensionCall, "panic", &result))
+	assert.Equal(t, "failed", result.Error)
+	var echoed json.RawMessage
+	require.NoError(t, client.Call(t.Context(), "echo", large, &echoed))
+	assert.Equal(t, len(large), len(echoed), "other methods retain their connection limits")
+}
+
 func TestPeerCallTrackedExposesInboundWireRequestID(t *testing.T) {
 	remoteID := make(chan string, 1)
 	_, clientPeer := newTestPeerPair(t,

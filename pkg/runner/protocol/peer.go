@@ -21,6 +21,10 @@ import (
 )
 
 const (
+	// WorkspaceRPCMaxBytes bounds each encoded workspace RPC message, including
+	// its JSON-RPC envelope, request ID and trace context.
+	WorkspaceRPCMaxBytes = 1 << 20
+
 	defaultControlQueueSize = 128
 	defaultUpdateQueueSize  = 64
 	defaultWriteWait        = 10 * time.Second
@@ -90,6 +94,7 @@ type outboundFrame struct {
 
 type callResult struct {
 	message Message
+	size    int
 	err     error
 }
 
@@ -306,6 +311,9 @@ func (p *Peer) call(ctx context.Context, method string, params any, result any, 
 	if err != nil {
 		return errors.Wrap(err, "failed to encode runner rpc request")
 	}
+	if method == MethodWorkspaceExtensionCall && len(payload) > WorkspaceRPCMaxBytes {
+		return workspaceCallTooLarge(result)
+	}
 	if err := p.validateOutboundFrame(websocket.TextMessage, payload); err != nil {
 		return err
 	}
@@ -337,6 +345,9 @@ func (p *Peer) call(ctx context.Context, method string, params any, result any, 
 			if response.err != nil {
 				return response.err
 			}
+			if method == MethodWorkspaceExtensionCall && response.size > WorkspaceRPCMaxBytes {
+				return workspaceCallTooLarge(result)
+			}
 			if response.message.Error != nil {
 				return response.message.Error
 			}
@@ -358,6 +369,15 @@ func (p *Peer) call(ctx context.Context, method string, params any, result any, 
 			return p.closedError()
 		}
 	}
+}
+
+// Report size failures like any other application-level failure, even when
+// the encoded request was rejected locally and never sent.
+func workspaceCallTooLarge(result any) error {
+	if result == nil {
+		return nil
+	}
+	return json.Unmarshal([]byte(`{"error":"too_large"}`), result)
 }
 
 // Notify sends a normal-priority notification.
@@ -608,18 +628,18 @@ func (p *Peer) readLoop() {
 			return
 		}
 		if message.Method == "" {
-			p.dispatchResponse(message)
+			p.dispatchResponse(message, len(payload))
 			continue
 		}
 		if message.ID == nil {
 			p.dispatchNotification(message)
 			continue
 		}
-		p.dispatchRequest(message)
+		p.dispatchRequest(message, len(payload))
 	}
 }
 
-func (p *Peer) dispatchResponse(message Message) {
+func (p *Peer) dispatchResponse(message Message, size int) {
 	id := *message.ID
 	p.pendingMu.Lock()
 	responseCh := p.pending[id]
@@ -628,7 +648,7 @@ func (p *Peer) dispatchResponse(message Message) {
 	if responseCh == nil {
 		return
 	}
-	responseCh <- callResult{message: message}
+	responseCh <- callResult{message: message, size: size}
 }
 
 func (p *Peer) dispatchNotification(message Message) {
@@ -666,7 +686,7 @@ func (p *Peer) dispatchNotification(message Message) {
 	}
 }
 
-func (p *Peer) dispatchRequest(message Message) {
+func (p *Peer) dispatchRequest(message Message, size int) {
 	id := *message.ID
 	// The connection owns cancellation, not trace parentage. Legacy or malformed
 	// carriers must not attach unrelated calls to the long-lived WebSocket span.
@@ -713,7 +733,13 @@ func (p *Peer) dispatchRequest(message Message) {
 		}
 		defer releaseSlot(slots)
 
-		result, rpcErr := p.handleRequestSafely(requestCtx, message.Method, message.Params)
+		var result any
+		var rpcErr *RPCError
+		if message.Method == MethodWorkspaceExtensionCall && size > WorkspaceRPCMaxBytes {
+			result = WorkspaceExtensionCallResult{Error: "too_large"}
+		} else {
+			result, rpcErr = p.handleRequestSafely(requestCtx, message.Method, message.Params)
+		}
 		if rpcErr != nil {
 			requestErr = rpcErr
 			p.sendErrorResponse(id, rpcErr)
@@ -726,6 +752,18 @@ func (p *Peer) dispatchRequest(message Message) {
 			return
 		}
 		payload, err := json.Marshal(Message{JSONRPC: JSONRPCVersion, ID: &id, Result: resultPayload})
+		if message.Method == MethodWorkspaceExtensionCall && len(payload) > WorkspaceRPCMaxBytes {
+			payload, err = json.Marshal(Message{
+				JSONRPC: JSONRPCVersion,
+				ID:      &id,
+				Result:  json.RawMessage(`{"error":"too_large"}`),
+			})
+			if len(payload) > WorkspaceRPCMaxBytes {
+				// An oversized ID cannot be echoed even in a refusal.
+				p.fail(errors.New("oversized workspace RPC request ID"))
+				return
+			}
+		}
 		if err != nil {
 			requestErr = err
 			p.sendErrorResponse(id, &RPCError{Code: ErrorCodeInternal, Message: err.Error()})
@@ -888,6 +926,11 @@ func releaseSlot(slots chan struct{}) {
 func (p *Peer) handleRequestSafely(ctx context.Context, method string, params json.RawMessage) (result any, rpcErr *RPCError) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
+			if method == MethodWorkspaceExtensionCall {
+				result = WorkspaceExtensionCallResult{Error: "failed"}
+				rpcErr = nil
+				return
+			}
 			result = nil
 			rpcErr = &RPCError{
 				Code:    ErrorCodeInternal,
