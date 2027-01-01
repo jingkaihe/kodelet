@@ -19,20 +19,17 @@ If templates lists one that fits what the user asked for, publish it with panel_
 Fit the Web UI (also for templates):
 
     <main class="kodelet-panel">
-      <header class="panel-toolbar">
-        <h1>Upcoming releases</h1>
-        <span class="panel-note">2 scheduled</span>
-      </header>
       <form class="panel-toolbar">
         <input aria-label="Release" placeholder="Release name" required>
         <button class="panel-primary">Schedule</button>
       </form>
+      <div class="panel-note">2 scheduled</div>
       <div class="panel-row">Web update <time class="panel-note">Friday</time></div>
     </main>
 
 - Opt in with kodelet-panel for compact controls beside chat, a roomier reading layout on its own page, and keyboard focus in both. Inside it, panel-toolbar wraps controls, panel-primary marks the main button, panel-row aligns content with a fine divider, and panel-note is muted metadata. Override as needed; html[data-kodelet-standalone] selects the full page even on a phone.
-- Design for the content, not the example. On the standalone page give the reader a clear heading, a focal point and breathing room between sections. Bring out useful information visually, e.g. a progress indicator, highlighted summary or selected item's name. Keep related values aligned. Use the theme accent to connect the main action and important state. Use sentence case.
-- Beside chat the host already shows the title. Keep the useful hierarchy but avoid repeating it or adding a second frame. Use the whole width on phones: reduce outer padding before shrinking text or controls.
+- Skip headings by default. Kodelet shows the panel title both beside chat and on its own page. Don't repeat it. Use a short section heading only when it helps distinguish groups of content.
+- Lead with something useful: the next action, progress, a key value or the selected item. Use alignment, spacing and the theme accent to make it easy to scan. Keep labels in sentence case. On phones, reduce outer padding before shrinking text or controls.
 - In custom CSS inherit the font and use var(--kodelet-background), --kodelet-surface, --kodelet-text, --kodelet-muted, --kodelet-accent, --kodelet-line and --kodelet-font. They follow the user's theme. No host stylesheets are available.
 
 Writing it:
