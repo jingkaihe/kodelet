@@ -2,6 +2,12 @@
 
 Newest first. "Solved" means that every check passed.
 
+## 1 January 2027: runner RPC through a plugin service
+
+Astra 6.3 at medium effort, one trial per task, using only the skill installed by each binary (`--skill ''`). The updated skill (`2097fb8c`) passed Release (service, 24/24) and Stamp (direct, 24/24). Both agents read the web plugin reference, used `source` and `check`, and stayed out of this checkout. Release called the workspace service once per refresh; the Node service issued two sequential `files.read` requests over stdio. The previous skill (`c0cbd548`) also passed Release (24/24) with the same exported guide, so this shows coverage, not a measured improvement.
+
+The positive control caught a flaw in the grader: appending `.off` to the staged executable still left it discoverable. Moving it outside the plugin tree fixed the check; we regraded the saved baseline with that fix. The grader rejected both a browser that read the files directly alongside a decoy service request and a service that read the daemon's disk.
+
 ## 1 January 2027: workspace panels and runner companions
 
 Astra 6.3, medium effort, one trial per task with three in parallel. Each build had its own matching skill and `kodelet-command-web-plugin`. The runs were sequential, so don't infer a speed difference.
