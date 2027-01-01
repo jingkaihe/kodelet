@@ -271,6 +271,14 @@ description = "Test how Jeeves reads chats and saves choices"
 depends = ["jeeves-build"]
 run = "node --test 'docs/web-plugins/jeeves/*.test.mjs'"
 
+[tasks.files-test]
+description = "Test the Files panel, runner companion and framed RPC integration (requires uv and Python 3.9+)"
+run = [
+  "uv run --offline --no-project -- python -B docs/web-plugins/files/tests/test_files.py",
+  "go test -race ./docs/web-plugins/files/tests",
+  "node --test docs/web-plugins/files/tests/panel.test.mjs",
+]
+
 [tasks.sdk-test]
 description = "Run TypeScript SDK typecheck and tests"
 run = [

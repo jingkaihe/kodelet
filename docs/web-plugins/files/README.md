@@ -36,10 +36,6 @@ The preview reads only regular files and shows at most 128 KiB of UTF-8 text, en
 
 ## Verify locally
 
-From this directory in a Kodelet checkout, run the focused tests. They use disposable workspaces, an isolated installation and an in-memory panel bundle, not a running server. The Node test uses the checkout's existing frontend dependencies.
+From this directory, test the pair on a temporary server with `kodelet web-plugin check web-plugins/files --extension extensions/files`. Review the executable first. Inspect the desktop and phone screenshots; for a complete interaction script see the [web plugin guide](../README.md#try-both-parts-together).
 
-```sh
-uv run --offline --no-project python -B tests/test_files.py
-go test -race ./tests
-node --test tests/panel.test.mjs
-```
+In a Kodelet checkout, `mise run files-test` runs the focused tests with uv, Python 3.9+, Go and the checkout's frontend dependencies. They use disposable workspaces, an isolated installation and an in-memory panel bundle, not a running server.

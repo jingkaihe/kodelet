@@ -8,7 +8,7 @@ Repositories share web plugins in `web-plugins/<name>/`; after approval, `plugin
 
 `kodelet web-plugin check` tries a plugin on a temporary server with a scripted model (`pkg/webplugins/trial`). The slot types, `plugins.css` classes and whatever else the guide says to rely on are a contract with installed plugins. The guide says only what the code can't: rules for a slot or an option go beside its type in `api.ts`. Before and after changing the guide, `check` or the plugin API, run the [web plugin evals](evals/web-plugins/README.md), which use model quota.
 
-Workspace panels are web plugin views, not project panel templates. A panel or slot can use an approved `runnerRpc` binding to call an exact global extension on the selected runner. Keep workspace RPC separate from agent tools, turns and daemon services; see the [design](docs/workspace-panels-and-runner-rpc-design.md) and the [Files example and tests](docs/web-plugins/files/README.md).
+Workspace panels are web plugin views, not project panel templates. A panel or slot can use an approved `runnerRpc` binding to call an exact global extension on the selected runner. Keep workspace RPC separate from agent tools, turns and daemon services; see the [design](docs/workspace-panels-and-runner-rpc-design.md). Run `mise run files-test` for the [Files example](docs/web-plugins/files/README.md).
 
 Optional web plugin services require a separate daemon opt-in, and an administrator install with a bearer credential and `--trust`. Keep identity and service resolution on the daemon, and plugin state in the service, not the core database. Keep Node-only `kodelet/service` out of the browser graph. Run `mise run jeeves-test` to build and test the [Jeeves example](docs/web-plugins/jeeves/) (Node 22.13+).
 
