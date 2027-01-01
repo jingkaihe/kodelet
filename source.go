@@ -15,6 +15,12 @@ import "embed"
 //go:embed sdk/typescript/src pkg/webui/frontend/src
 var Source embed.FS
 
+// PanelSource is the project panel guide and the exact styles, bridge and
+// template contract used by this version of Kodelet.
+//
+//go:embed pkg/tools/panel_guide.md pkg/panels/base.css pkg/panels/bridge.js pkg/panels/template.go
+var PanelSource embed.FS
+
 // Skill teaches agents to use this version of Kodelet. Runners install it. Name
 // each file of an example, since a checkout can also have its dependencies.
 //

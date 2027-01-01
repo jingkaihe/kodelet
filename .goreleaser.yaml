@@ -28,9 +28,9 @@ builds:
         -X github.com/jingkaihe/kodelet/pkg/version.Version={{ .Version }}
         -X github.com/jingkaihe/kodelet/pkg/version.GitCommit={{ .Commit }}
         -X github.com/jingkaihe/kodelet/pkg/version.BuildTime={{ .Date }}
-  - id: kodelet-command-web-plugin
-    main: ./cmd/kodelet-command-web-plugin
-    binary: kodelet-command-web-plugin
+  - id: kodelet-command-ui
+    main: ./cmd/kodelet-command-ui
+    binary: kodelet-command-ui
     goos: [linux, darwin]
     goarch: [amd64, arm64]
     env: [CGO_ENABLED=0]
@@ -125,7 +125,7 @@ notarize:
         timeout: 10m
     - enabled: '{{ isEnvSet "MACOS_SIGN_P12" }}'
       ids:
-        - kodelet-command-web-plugin
+        - kodelet-command-ui
         - kodelet-extension-mcp
         - kodelet-extension-schedule
         - kodelet-extension-memory
@@ -146,12 +146,12 @@ archives:
       {{- if eq .Arch "amd64" -}}amd64
       {{- else if eq .Arch "arm64" -}}arm64
       {{- else -}}{{ .Arch }}{{- end -}}
-  - id: web-plugin-raw-binaries
+  - id: ui-raw-binaries
     ids:
-      - kodelet-command-web-plugin
+      - kodelet-command-ui
     formats:
       - binary
-    name_template: kodelet-command-web-plugin-{{ .Os }}-{{ .Arch }}
+    name_template: kodelet-command-ui-{{ .Os }}-{{ .Arch }}
   - id: mcp-raw-binaries
     ids:
       - kodelet-extension-mcp
@@ -195,7 +195,7 @@ nfpms:
   - id: kodelet-linux
     ids:
       - kodelet
-      - kodelet-command-web-plugin
+      - kodelet-command-ui
       - kodelet-extension-mcp
       - kodelet-extension-schedule
       - kodelet-extension-memory

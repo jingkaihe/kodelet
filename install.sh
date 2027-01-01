@@ -232,11 +232,16 @@ install_binary() {
     if [ -z "$TEMP_DIR" ]; then
         TEMP_DIR="$(mktemp -d)"
     fi
-    for binary in kodelet kodelet-command-web-plugin kodelet-extension-mcp kodelet-extension-schedule kodelet-extension-memory kodelet-clipboard; do
+    for binary in kodelet kodelet-command-ui kodelet-extension-mcp kodelet-extension-schedule kodelet-extension-memory kodelet-clipboard; do
         status="$(download_release_asset "$binary-$OS-$ARCH" "$TEMP_DIR/$binary")" || fail "Failed to download $binary"
-        if [ "$status" = 404 ] && [ "$binary" = kodelet-command-web-plugin ]; then
-            warn "${VERSION_TAG} has no web plugin development tools; leaving any existing installation unchanged"
-            continue
+        if [ "$status" = 404 ] && [ "$binary" = kodelet-command-ui ]; then
+            # Older CLIs look for the companion under its original name.
+            binary=kodelet-command-web-plugin
+            status="$(download_release_asset "$binary-$OS-$ARCH" "$TEMP_DIR/$binary")" || fail "Failed to download $binary"
+            if [ "$status" = 404 ]; then
+                warn "${VERSION_TAG} has no UI companion; leaving any existing installation unchanged"
+                continue
+            fi
         fi
         if [ "$status" = 404 ] && [ "$binary" = kodelet-extension-schedule ]; then
             warn "${VERSION_TAG} has no schedule extension; leaving any existing installation unchanged"
@@ -276,7 +281,7 @@ install_binary() {
     warn "Unable to create symlink in /usr/local/bin"
     detect_shell_profile
 
-    if echo ":${PATH}:" | grep -q ":${INSTALL_DIR}/bin:"; then
+    if [[ ":${PATH}:" == *":${INSTALL_DIR}/bin:"* ]]; then
         info "${INSTALL_DIR}/bin is already in your PATH"
     else
         mkdir -p "$(dirname "$PROFILE_FILE")"

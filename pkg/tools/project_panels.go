@@ -5,7 +5,6 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
-	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,7 +16,6 @@ import (
 	"github.com/jingkaihe/kodelet/pkg/projects"
 	tooltypes "github.com/jingkaihe/kodelet/pkg/types/tools"
 	"github.com/pkg/errors"
-	"golang.org/x/sys/unix"
 )
 
 // Names of the tools offered to a project's own conversations, but not to
@@ -52,6 +50,7 @@ type PanelApplyInput struct {
 
 // PanelCheckInput tries a file before it is published.
 type PanelCheckInput struct {
+	Item       string   `json:"item,omitempty" jsonschema:"description=Item ID to open as if the user followed a deep link."`
 	Path       string   `json:"path" jsonschema:"description=The HTML file to try\\, relative to the workspace or absolute."`
 	Sites      []string `json:"sites,omitempty" jsonschema:"description=The HTTPS hosts that the panel loads from."`
 	Script     string   `json:"script,omitempty" jsonschema:"description=JavaScript to run in the panel once it has loaded\\, for example to click a button. It can await\\, and what it returns is reported."`
@@ -156,21 +155,7 @@ func readPanel(state tooltypes.State, path string) (html, compressed []byte, err
 	if err != nil {
 		return nil, nil, err
 	}
-	// Reject a pipe using its descriptor, without waiting for a writer.
-	file, err := os.OpenFile(path, os.O_RDONLY|unix.O_NONBLOCK, 0)
-	if err != nil {
-		return nil, nil, errors.Wrap(err, "failed to open the panel")
-	}
-	defer file.Close()
-	if info, err := file.Stat(); err != nil || !info.Mode().IsRegular() {
-		return nil, nil, errors.New("path must be an HTML file")
-	}
-	html, err = io.ReadAll(io.LimitReader(file, panels.MaxHTMLBytes+1))
-	if err != nil {
-		return nil, nil, errors.Wrap(err, "failed to read the panel")
-	}
-	compressed, err = panels.Compress(html)
-	return html, compressed, err
+	return panels.ReadFile(path)
 }
 
 func getPanel(ctx context.Context, state tooltypes.State, templates []panels.Template, input PanelGetInput) (json.RawMessage, []byte, error) {
@@ -292,7 +277,7 @@ func checkPanel(ctx context.Context, state tooltypes.State, chrome panels.Browse
 	defer cancel()
 	report, screenshot, err := panels.Check(ctx, chrome, panels.CheckOptions{
 		HTML: html, Sites: sites, Script: input.Script, Width: input.Width, Dark: input.Dark,
-		BesideChat: input.BesideChat,
+		BesideChat: input.BesideChat, Item: input.Item,
 		Scope: browser.Scope{
 			ConversationID: ToolContextFromContext(ctx).ConversationID,
 			CWD:            state.WorkingDirectory(),

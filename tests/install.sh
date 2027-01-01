@@ -7,6 +7,16 @@ trial=$(mktemp -d)
 trap 'rm -rf "$trial"' EXIT
 tag=v1.2.3
 
+asset_status() {
+    case "$scenario:$1" in
+        latest:kodelet-command-web-plugin-*) echo 404 ;;
+        prior:kodelet-command-ui-*) echo 404 ;;
+        legacy:kodelet-command-*|legacy:kodelet-extension-schedule-*|legacy:kodelet-extension-memory-*) echo 404 ;;
+        unavailable:kodelet-command-ui-*) echo 503 ;;
+        *) echo 200 ;;
+    esac
+}
+
 gh() {
     case "$1" in
         auth) [[ "$2" = status && "$scenario" != anonymous ]] ;;
@@ -22,9 +32,7 @@ gh() {
                 echo partial > "$9"
                 return 1
             fi
-            if [ "$scenario" = legacy ] && [[ "$7" == kodelet-command-web-plugin-* || "$7" == kodelet-extension-schedule-* || "$7" == kodelet-extension-memory-* ]]; then
-                return 1
-            fi
+            [ "$(asset_status "$7")" = 200 ] || return 1
             echo "gh:$7" > "$9"
             ;;
         *) return 1 ;;
@@ -41,13 +49,9 @@ curl() {
             ;;
         https://github.com/jingkaihe/kodelet/releases/download/"$tag"/*)
             [ "$4" = -o ] || return 1
-            if [ "$scenario" = legacy ] && [[ "${url##*/}" == kodelet-command-web-plugin-* || "${url##*/}" == kodelet-extension-schedule-* || "${url##*/}" == kodelet-extension-memory-* ]]; then
-                echo "Not Found" > "$5"
-                echo 404 # Older releases have fewer helpers.
-                return 0
-            fi
+            # Even an HTTP error can leave a body at the download path.
             echo "curl:${url##*/}" > "$5"
-            echo 200
+            asset_status "${url##*/}"
             ;;
         *) return 1 ;;
     esac
@@ -56,24 +60,54 @@ curl() {
 # Keep the installer's optional system symlinks in the temporary directory.
 ln() { command ln -sf "$2" "$HOME/${3##*/}"; }
 
-for scenario in latest retry anonymous legacy; do
+run_installer() (
+    export HOME="$home" TMPDIR="$home" KODELET_INSTALL_DIR="$home/prefix" KODELET_VERSION=latest
+    case "$scenario" in
+        retry|prior|legacy|unavailable) KODELET_VERSION="${tag#v}" ;;
+    esac
+    # shellcheck source=install.sh
+    source "$installer" --binary
+)
+
+for scenario in latest retry anonymous prior legacy; do
     home="$trial/$scenario"
-    mkdir -p "$home"
-    (
-        export HOME="$home" KODELET_INSTALL_DIR="$home/prefix" KODELET_VERSION=latest
-        if [[ "$scenario" = retry || "$scenario" = legacy ]]; then KODELET_VERSION="${tag#v}"; fi
-        source "$installer" --binary
-    )
-    for binary in kodelet kodelet-command-web-plugin kodelet-extension-mcp kodelet-extension-schedule kodelet-extension-memory kodelet-clipboard; do
+    mkdir -p "$home/prefix/bin"
+    echo keep > "$home/prefix/bin/kodelet-command-custom"
+    run_installer
+    [ "$(cat "$home/prefix/bin/kodelet-command-custom")" = keep ]
+    case "$scenario" in
+        prior) companion=kodelet-command-web-plugin ;;
+        legacy) companion="" ;;
+        *) companion=kodelet-command-ui ;;
+    esac
+    for binary in kodelet kodelet-command-ui kodelet-command-web-plugin kodelet-extension-mcp kodelet-extension-schedule kodelet-extension-memory kodelet-clipboard; do
         path="$home/prefix/bin/$binary"
-        if [ "$scenario" = legacy ] && [[ "$binary" = kodelet-command-web-plugin || "$binary" = kodelet-extension-schedule || "$binary" = kodelet-extension-memory ]]; then
-            [ ! -e "$path" ] # A missing optional asset is skipped, not installed.
+        if [[ "$binary" = kodelet-command-* && "$binary" != "$companion" ]] ||
+            [[ "$scenario" = legacy && ( "$binary" = kodelet-extension-schedule || "$binary" = kodelet-extension-memory ) ]]; then
+            if [[ -e "$path" || -L "$path" ]]; then
+                echo "$scenario: unexpectedly installed $binary" >&2
+                exit 1
+            fi
             continue
         fi
         transport=gh
         if [[ "$scenario" = anonymous || ( "$scenario" = retry && "$binary" = kodelet-clipboard ) ]]; then
             transport=curl
         fi
-        [[ -x "$path" && "$(cat "$path")" == "$transport:$binary-"* ]]
+        if [[ ! -x "$path" || "$(cat "$path")" != "$transport:$binary-"* ]]; then
+            echo "$scenario: expected executable $binary from $transport" >&2
+            exit 1
+        fi
     done
 done
+
+# A server error is not evidence that the release predates the rename.
+scenario=unavailable
+home="$trial/$scenario"
+mkdir -p "$home"
+if run_installer > "$home/log" 2>&1; then
+    echo "Expected the UI download to fail" >&2
+    exit 1
+fi
+grep -q 'Failed to download kodelet-command-ui (HTTP 503)' "$home/log"
+[ ! -e "$home/prefix/bin/kodelet" ]

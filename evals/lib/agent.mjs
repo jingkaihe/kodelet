@@ -56,9 +56,13 @@ export async function startAgents({ binary, skill, model, effort }) {
   mkdirSync(join(home, '.kodelet/skills'), { recursive: true });
   mkdirSync(join(root, 'bin'));
   copyFileSync(resolve(binary), join(root, 'bin/kodelet'));
-  const tool = 'kodelet-command-web-plugin';
-  const companion = join(dirname(resolve(binary)), tool);
-  if (existsSync(companion)) copyFileSync(companion, join(root, 'bin', tool));
+  // Pinned baselines may predate the combined UI companion.
+  for (const tool of ['kodelet-command-ui', 'kodelet-command-web-plugin']) {
+    const companion = join(dirname(resolve(binary)), tool);
+    if (!existsSync(companion)) continue;
+    copyFileSync(companion, join(root, 'bin', tool));
+    break;
+  }
   if (skill) {
     cpSync(resolve(skill), join(home, '.kodelet/skills/kodelet'), {
       recursive: true,

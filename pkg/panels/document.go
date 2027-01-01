@@ -11,6 +11,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"regexp"
 	"slices"
 	"strconv"
@@ -18,6 +19,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/pkg/errors"
+	"golang.org/x/sys/unix"
 )
 
 const (
@@ -53,6 +55,25 @@ func checkHTML(html []byte) error {
 		return errors.New("the panel is not UTF-8 text")
 	}
 	return nil
+}
+
+// ReadFile returns the original and compressed HTML within a panel's limits.
+func ReadFile(path string) (html, compressed []byte, err error) {
+	// Reject a pipe using its descriptor, without waiting for a writer.
+	file, err := os.OpenFile(path, os.O_RDONLY|unix.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, nil, errors.Wrap(err, "failed to open the panel")
+	}
+	defer file.Close()
+	if info, err := file.Stat(); err != nil || !info.Mode().IsRegular() {
+		return nil, nil, errors.New("path must be an HTML file")
+	}
+	html, err = io.ReadAll(io.LimitReader(file, MaxHTMLBytes+1))
+	if err != nil {
+		return nil, nil, errors.Wrap(err, "failed to read the panel")
+	}
+	compressed, err = Compress(html)
+	return html, compressed, err
 }
 
 // Compress checks a panel's HTML against the limits and returns it compressed.

@@ -84,7 +84,7 @@
 <script>
   // Stands in for Kodelet's page while a panel is tried. Changes are kept here
   // and reported, never saved.
-  const { document: address, sandbox, width, height, theme, besideChat } = JSON.parse(CHECK_OPTIONS);
+  const { document: address, sandbox, width, height, theme, besideChat, item } = JSON.parse(CHECK_OPTIONS);
   const report = { errors: [], blocked: [], changes: [], result: undefined };
   const collections = new Map();
   const add = (list, value) => {
@@ -189,7 +189,7 @@
       const channel = new MessageChannel();
       port = channel.port1;
       port.onmessage = receive;
-      frame.contentWindow.postMessage({ kodelet: "connect", theme, standalone: !besideChat }, "*", [channel.port2]);
+      frame.contentWindow.postMessage({ kodelet: "connect", theme, standalone: !besideChat, item: item || null }, "*", [channel.port2]);
     } else if (event.data?.kodelet === "checked") {
       checked(event.data);
     }

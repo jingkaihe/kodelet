@@ -39,8 +39,9 @@ COPY source.go ./
 COPY docs/web-plugins/ ./docs/web-plugins/
 COPY skills/kodelet/ ./skills/kodelet/
 
-# Build the application using mise
-RUN mise run build
+# Generate assets, then build just the CLI and its companion. The extension
+# modules normally built by mise are outside the Docker context.
+RUN mise run code-generation && mise run --skip-deps build
 
 # Build acceptance tests as binary
 COPY tests/ ./tests/
@@ -60,7 +61,7 @@ RUN apt-get update && apt-get install -y \
 
 # Copy kodelet binary and acceptance tests from builder
 COPY --from=builder /app/bin/kodelet /usr/local/bin/kodelet
-COPY --from=builder /app/bin/kodelet-command-web-plugin /usr/local/bin/kodelet-command-web-plugin
+COPY --from=builder /app/bin/kodelet-command-ui /usr/local/bin/kodelet-command-ui
 COPY --from=builder /app/acceptance-tests /usr/local/bin/acceptance-tests
 
 # Run acceptance tests

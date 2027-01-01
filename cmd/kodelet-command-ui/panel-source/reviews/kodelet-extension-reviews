@@ -1,0 +1,39 @@
+#!/usr/bin/env node
+const { readFileSync } = require("node:fs");
+const { join } = require("node:path");
+
+const template = {
+  name: "reviews",
+  title: "Reviews",
+  icon: "checklist",
+  html: readFileSync(join(__dirname, "panel.html"), "utf8"),
+  collections: [{
+    name: "reviews",
+    description: "Work awaiting approval or already approved.",
+    schema: {
+      type: "object",
+      properties: { title: { type: "string" }, status: { enum: ["pending", "approved"] } },
+      required: ["title", "status"],
+    },
+  }],
+  sidebar: { title: "Awaiting review", collection: "reviews", label: "title", where: { status: "pending" } },
+};
+
+// The runner frames JSON-RPC messages by byte count, not by line.
+let input = Buffer.alloc(0);
+process.stdin.on("data", (chunk) => {
+  input = Buffer.concat([input, chunk]);
+  for (;;) {
+    const header = input.indexOf("\r\n\r\n");
+    if (header < 0) return;
+    const size = Number(/Content-Length:\s*(\d+)/i.exec(input.toString("ascii", 0, header))[1]);
+    const start = header + 4;
+    if (input.length < start + size) return;
+    const { id, method } = JSON.parse(input.toString("utf8", start, start + size));
+    input = input.subarray(start + size);
+    if (id == null) continue;
+    const result = method === "extension.initialize" ? { name: "reviews", panelTemplates: [template] } : {};
+    const response = JSON.stringify({ jsonrpc: "2.0", id, result });
+    process.stdout.write("Content-Length: " + Buffer.byteLength(response) + "\r\n\r\n" + response);
+  }
+});

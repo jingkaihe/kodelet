@@ -130,7 +130,8 @@ func TestCheckPanelStandaloneAtTheSameWidth(t *testing.T) {
 
 func TestCheckRunsAPanelInTheSandbox(t *testing.T) {
 	chrome := realBrowser(t)
-	report := check(t, chrome, CheckOptions{HTML: []byte(boardPanel), Width: 1400, Script: `
+	report := check(t, chrome, CheckOptions{HTML: []byte(boardPanel), Width: 1400, Item: "pay", Script: `
+		if (await kodelet.linkedItem() !== "pay") throw new Error("missing linked item");
 		document.querySelector("li").click();
 		document.querySelector("input").value = "New </script> task";
 		document.querySelector("button").click();

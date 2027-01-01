@@ -1,0 +1,48 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+  .panel-row > span { flex: 1; }
+  .panel-row[data-linked] { border-inline-start: 3px solid var(--kodelet-accent); padding-inline-start: 10px; }
+</style>
+<main class="kodelet-panel">
+  <div class="panel-summary"><strong id="count">…</strong> awaiting review</div>
+  <div id="rows"></div>
+  <div id="message" class="panel-note" role="status"></div>
+</main>
+<script>
+  const rows = document.querySelector("#rows");
+  const message = document.querySelector("#message");
+  kodelet.linkedItem().then((id) => {
+    let first = true;
+    kodelet.items.watch("reviews", (items) => {
+      const pending = items.filter((item) => item.data.status === "pending");
+      document.querySelector("#count").textContent = pending.length;
+      rows.replaceChildren();
+      if (!pending.length) rows.textContent = "Nothing left to review.";
+      for (const item of pending) {
+        const row = document.createElement("div");
+        row.className = "panel-row";
+        const title = document.createElement("span");
+        title.textContent = item.data.title || item.id;
+        const button = document.createElement("button");
+        button.textContent = "Approve";
+        button.addEventListener("click", async () => {
+          message.textContent = "";
+          try {
+            await kodelet.items.update(item, { status: "approved" });
+          } catch {
+            message.textContent = "Approval failed. Please try again.";
+          }
+        });
+        row.append(title, button);
+        rows.append(row);
+        if (item.id === id) {
+          row.dataset.linked = "";
+          button.className = "panel-primary";
+          if (first) button.focus();
+        }
+      }
+      first = false;
+    });
+  });
+</script>

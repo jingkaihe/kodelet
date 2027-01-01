@@ -11,7 +11,6 @@ import (
 	"github.com/jingkaihe/kodelet/pkg/webplugins"
 	"github.com/pkg/errors"
 	"github.com/spf13/cobra"
-	"github.com/spf13/viper"
 )
 
 func init() {
@@ -76,17 +75,11 @@ A local service's data stays on the server for a later install of the same name.
 	}
 	uninstall.Flags().Bool("purge", false, "Also permanently delete the data its local service saved")
 	cmd.AddCommand(
-		externalCommand("source", "Write out the guide and source code for building Web UI plugins", execWebPluginTool),
-		externalCommand("check <dir>", "Try a Web UI plugin on a temporary server, with screenshots", execWebPluginTool),
+		externalCommand("source", "Write out the guide and source code for building Web UI plugins", execUITool),
+		externalCommand("check <dir>", "Try a Web UI plugin on a temporary server, with screenshots", execUITool),
 		install, list, enable, disable, uninstall,
 	)
 	return cmd
-}
-
-func execWebPluginTool(cmd *cobra.Command, args []string) error {
-	return execCommandPlugin("kodelet-command-web-plugin", append([]string{cmd.Name()}, args...),
-		"KODELET_BROWSER_EXECUTABLE="+viper.GetString("browser.executable"),
-	)
 }
 
 func runWebPluginCommand(cmd *cobra.Command, args []string) error {

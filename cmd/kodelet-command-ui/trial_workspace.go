@@ -65,6 +65,14 @@ func copyTrialExtension(home, id, dir string) error {
 	if !ok || !filepath.IsLocal(plugin) || filepath.Base(name) != name || !filepath.IsLocal(name) {
 		return errors.New("invalid runnerRpc extension")
 	}
+	if err := validateTrialExtension(dir); err != nil {
+		return err
+	}
+	dest := filepath.Join(home, ".kodelet", "plugins", plugin, "extensions", name)
+	return os.CopyFS(dest, os.DirFS(dir))
+}
+
+func validateTrialExtension(dir string) error {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return err
@@ -78,7 +86,7 @@ func copyTrialExtension(home, id, dir string) error {
 		if err != nil {
 			return err
 		}
-		if !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
+		if !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 || entry.Name() == "kodelet-extension-" {
 			return errors.Errorf("%s must be a regular executable in --extension", entry.Name())
 		}
 		count++
@@ -86,6 +94,5 @@ func copyTrialExtension(home, id, dir string) error {
 	if count != 1 {
 		return errors.New("--extension should contain one executable named kodelet-extension-<name>")
 	}
-	dest := filepath.Join(home, ".kodelet", "plugins", plugin, "extensions", name)
-	return os.CopyFS(dest, os.DirFS(dir))
+	return nil
 }

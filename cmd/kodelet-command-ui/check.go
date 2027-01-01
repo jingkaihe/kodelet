@@ -85,20 +85,13 @@ func runWebPluginCheck(cmd *cobra.Command, args []string) error {
 		}
 		options.Scripts = append(options.Scripts, trial.Script{Name: filepath.Base(file), Code: string(code)})
 	}
-	chrome := findChrome()
-	if chrome == "" {
-		return errors.New("Chrome was not found; install it, or set KODELET_BROWSER_EXECUTABLE to Chrome or Chromium")
-	}
-	if options.Dir, _ = cmd.Flags().GetString("out"); options.Dir == "" {
-		options.Dir, err = os.MkdirTemp("", "kodelet-"+plugin.Manifest.Name+"-")
-	} else {
-		err = os.MkdirAll(options.Dir, 0o700)
-	}
-	if err == nil {
-		options.Dir, err = filepath.Abs(options.Dir)
-	}
+	chrome, err := checkBrowser()
 	if err != nil {
-		return errors.Wrap(err, "failed to create the screenshot folder")
+		return err
+	}
+	options.Dir, err = screenshotDirectory(cmd, plugin.Manifest.Name)
+	if err != nil {
+		return err
 	}
 
 	// Ctrl+C doesn't reach the server and Chrome in their own process groups.
@@ -145,9 +138,25 @@ func runWebPluginCheck(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-func findChrome() string {
+func screenshotDirectory(cmd *cobra.Command, name string) (string, error) {
+	dir, err := cmd.Flags().GetString("out")
+	if err != nil {
+		return "", err
+	}
+	if dir == "" {
+		dir, err = os.MkdirTemp("", "kodelet-"+name+"-")
+	} else {
+		err = os.MkdirAll(dir, 0o700)
+	}
+	if err != nil {
+		return "", errors.Wrap(err, "failed to create the screenshot folder")
+	}
+	return filepath.Abs(dir)
+}
+
+func checkBrowser() (string, error) {
 	if path := os.Getenv("KODELET_BROWSER_EXECUTABLE"); path != "" {
-		return path
+		return path, nil
 	}
 	names := []string{"google-chrome", "google-chrome-stable", "chromium", "chromium-browser"}
 	if runtime.GOOS == "darwin" {
@@ -158,10 +167,10 @@ func findChrome() string {
 	}
 	for _, name := range names {
 		if path, err := exec.LookPath(name); err == nil {
-			return path
+			return path, nil
 		}
 	}
-	return ""
+	return "", errors.New("Chrome was not found; install it, or set KODELET_BROWSER_EXECUTABLE to Chrome or Chromium")
 }
 
 func printTrialReport(cmd *cobra.Command, name string, report trial.Report) {

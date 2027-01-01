@@ -16,7 +16,7 @@ Read only the reference relevant to the task. Prefer current repository docs/sou
 - [Skills](references/skills.md) — discovery, layout, configuration, and skill plugins.
 - [CLI command plugins](references/commands.md) — add a `kodelet <name>` command with an executable, test it locally and share it.
 - [Extensions](references/extensions.md) — authoring, discovery, runtime, configuration, and extension plugins.
-- [Project panels](references/panels.md) — publish an HTML page over one project's data or offer it in **Add a panel** as a reusable extension template.
+- [Project panels](references/panels.md) — publish one project's HTML page or offer a reusable runner extension template in **Add a panel**. Use `kodelet panel source` and `kodelet panel check` to build and try a template locally.
 - [Web plugins](references/web-plugins.md) — build themes, chat controls, workspace panels, bots and plugin services; call runner RPC directly or through a service; test in Chrome with screenshots.
 - [MCP](references/mcp.md) — native MCP extension installation, migration, server configuration, OAuth, and tool filtering.
 - [TypeScript SDK](references/sdk.md) — agent sessions, tools, commands, events, and TUI integration.

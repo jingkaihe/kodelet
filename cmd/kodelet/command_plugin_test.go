@@ -27,6 +27,7 @@ exit 23
 	install(home, "owner@tools", "deploy")
 	install(home, "owner@tools", "kodelet-command-build-app")
 	install(home, "owner@tools", "web-plugin")
+	install(home, "owner@tools", "panel")
 	install(workspace, "local", "local-only")
 	install(workspace, "local", "deploy")
 	run := func(code int, args ...string) string {
@@ -48,6 +49,7 @@ exit 23
 	assert.Contains(t, help, "build-app")
 	assert.NotContains(t, help, "local-only")
 	assert.Contains(t, run(0, "web-plugin", "--help"), "Install or update")
+	assert.Contains(t, run(0, "panel", "--help"), "kodelet panel check")
 	assert.Contains(t, run(0, "__complete", "dep"), "deploy")
 	assert.NoFileExists(t, filepath.Join(home, "calls"))
 	assert.Equal(t, "<push>\n<--model>\n<one two>\n<-->\n<--flag>\n", run(23, "deploy", "push", "--model", "one two", "--", "--flag"))

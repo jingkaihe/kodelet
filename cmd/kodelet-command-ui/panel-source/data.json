@@ -1,0 +1,7 @@
+{
+  "reviews": [
+    { "id": "copy", "data": { "title": "Check the release notes", "status": "pending" } },
+    { "id": "map", "data": { "title": "Update the site map", "status": "approved" } },
+    { "id": "proof", "data": { "title": "Proof the mobile layout", "status": "pending" } }
+  ]
+}

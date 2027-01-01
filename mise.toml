@@ -39,7 +39,8 @@ depends = ["code-generation", "mcp-build", "schedule-build", "memory-build"]
 run = [
   "mkdir -p bin",
   "echo 'Building kodelet binary...'",
-  "CGO_ENABLED=0 go build -trimpath -ldflags=\"-X '$VERSION_PKG.Version=$VERSION' -X '$VERSION_PKG.GitCommit=$GIT_COMMIT' -X '$VERSION_PKG.BuildTime=$BUILD_TIME'\" -o ./bin/ ./cmd/kodelet ./cmd/kodelet-command-web-plugin",
+  "CGO_ENABLED=0 go build -trimpath -ldflags=\"-X '$VERSION_PKG.Version=$VERSION' -X '$VERSION_PKG.GitCommit=$GIT_COMMIT' -X '$VERSION_PKG.BuildTime=$BUILD_TIME'\" -o ./bin/ ./cmd/kodelet ./cmd/kodelet-command-ui",
+  "rm -f ./bin/kodelet-command-web-plugin",
 ]
 
 [tasks.build-dev]
@@ -48,7 +49,8 @@ depends = ["codemode-generation", "mcp-build", "schedule-build", "memory-build"]
 run = [
   "mkdir -p bin",
   "echo 'Building kodelet binary (without frontend)...'",
-  "CGO_ENABLED=0 go build -trimpath -ldflags=\"-X '$VERSION_PKG.Version=$VERSION' -X '$VERSION_PKG.GitCommit=$GIT_COMMIT' -X '$VERSION_PKG.BuildTime=$BUILD_TIME'\" -o ./bin/ ./cmd/kodelet ./cmd/kodelet-command-web-plugin",
+  "CGO_ENABLED=0 go build -trimpath -ldflags=\"-X '$VERSION_PKG.Version=$VERSION' -X '$VERSION_PKG.GitCommit=$GIT_COMMIT' -X '$VERSION_PKG.BuildTime=$BUILD_TIME'\" -o ./bin/ ./cmd/kodelet ./cmd/kodelet-command-ui",
+  "rm -f ./bin/kodelet-command-web-plugin",
 ]
 
 [tasks.code-generation]
@@ -418,10 +420,11 @@ mkdir -p bin
 rm -f ./bin/kodelet-windows-amd64.exe
 for os in linux darwin; do
   for arch in amd64 arm64; do
-    for binary in kodelet kodelet-command-web-plugin; do
+    for binary in kodelet kodelet-command-ui; do
       echo "Building $binary for $os/$arch..."
       CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags="-X '$VERSION_PKG.Version=$VERSION' -X '$VERSION_PKG.GitCommit=$GIT_COMMIT' -X '$VERSION_PKG.BuildTime=$BUILD_TIME'" -o "./bin/$binary-$os-$arch" "./cmd/$binary"
     done
+    rm -f "./bin/kodelet-command-web-plugin-$os-$arch"
   done
 done
 ''']

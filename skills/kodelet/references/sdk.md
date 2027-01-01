@@ -293,7 +293,7 @@ ext.registerPanelTemplate({
 });
 ```
 
-The page is one HTML document that uses the global `kodelet`; ask an agent in a project for the panel guide, or call `panel_get`. A new panel usually starts without data, so make the page say what to do next. List every HTTPS host it loads from in `sites`. Collections that a project lacks are created with the panel, and ones it has keep their meaning, so show items that differ from your schema instead of hiding them.
+The page is one HTML document that uses the global `kodelet`. Read the [panel guide](panels.md) and run `kodelet panel source` for an example. Try your reviewed extension with `kodelet panel check --extension ./my-extension --template board`. A new panel usually starts without data, so make the page say what to do next. List every HTTPS host it loads from in `sites`. Collections that a project lacks are created with the panel, and ones it has keep their meaning, so show items that differ from your schema instead of hiding them.
 
 ### Background extension work
 

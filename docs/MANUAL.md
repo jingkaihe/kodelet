@@ -294,7 +294,7 @@ Use **Choose theme** in the sidebar. The browser remembers your choice, and the 
 
 Use a [web plugin](web-plugins/README.md) to wrap or replace chat controls for **everyone on the daemon**. Its JavaScript can read chats and act as each signed-in user. For a single project, use a [panel](#panels). For tool cards or command buttons, use a [runner extension](extension-design.md#tool-cards-and-composer-buttons).
 
-`kodelet web-plugin source` exports the guide and code for your version. Both `source` and `check` use a single companion executable, `kodelet-command-web-plugin`, next to `kodelet`. The standalone installer and Linux packages include it. If installing manually, download both binaries from the same release. Managing installed plugins doesn't need the companion.
+`kodelet web-plugin source` exports the guide and code for your version. Both `web-plugin` and [`panel`](#panels) use one companion executable, `kodelet-command-ui`, for `source` and `check`. The standalone installer and Linux packages include it. For a manual install, put it next to `kodelet` from the same release. Managing installed plugins doesn't need the companion.
 
 Create the two-file [draft meter example](web-plugins/README.md#start-from-this). `check` tries it on a temporary server, using Chrome, and saves screenshots. Installing it needs an administrator:
 
@@ -822,7 +822,21 @@ Panels appear as icons beside every chat in the project, and each can open on a 
 
 For HTML files and extension templates, the guide returned by `panel_get` shows how to opt into Kodelet's layout and controls with `<main class="kodelet-panel">`. To compare the result with a sample chat, ask the agent to use `panel_check` with `beside_chat: true`. The preview doesn't read your conversations.
 
-A template can list items under the project in the sidebar. Click an item to open the panel, even when the runner is offline.
+A template can list items under the project in the sidebar. Click an item to open the panel, even when the runner is offline. Use `item` in `panel_check` to try opening an HTML file at a specific item.
+
+To build a panel locally, run `kodelet panel source` and open the printed folder's README. It includes the guide, the sandbox's actual styles and bridge, a working template, sample items and a test script. Use `kodelet web-plugin source` instead for a workspace panel that follows the selected runner rather than a project.
+
+```sh
+cd "$(kodelet panel source)"
+kodelet panel check reviews/panel.html --width 360 --beside-chat --dark
+kodelet panel check reviews/panel.html --fixture data.json --width 920
+# Review the extension before running it. This example needs Node.js.
+kodelet panel check --extension ./reviews --template reviews --fixture data.json --item proof --script approve.js
+```
+
+`kodelet panel check` runs the same sandbox as `panel_check` in Chrome or Chromium without signing in, installing or publishing anything. It prints JSON including a screenshot path. Use `--out` to choose the screenshot folder. The script runs inside the panel as an async function body. Its return value, simulated changes, errors and blocked requests appear in the report; errors and blocks fail the check. By default no external hosts are allowed. Review a host before allowing it with `--site cdn.example.org` (repeatable).
+
+**Only pass trusted code to `--extension`: the launcher runs as you, not in the HTML sandbox.** Give a self-contained executable named `kodelet-extension-<name>` or a folder with one such launcher and its files. Kodelet discovers its templates, adds the selected one to a disposable project and reports the new collections and filtered sidebar. Specify `--template` when there are several choices. The fixture is a JSON object mapping collection names to arrays of items, for example `{"reviews":[{"id":"proof","data":{"title":"Proofread","status":"pending"}}]}`. A linked `--item` must appear in the sidebar when the template has one. Kodelet also checks the simulated changes against the temporary project's schemas and reports the updated sidebar. It discards the project afterwards.
 
 [Runner extensions](extension-design.md#tool-cards-and-composer-buttons) can show a saved card above **Tool output** or add a composer button. A button runs a command on the connected runner without sending your draft or attachments.
 

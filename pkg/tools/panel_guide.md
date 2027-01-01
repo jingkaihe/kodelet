@@ -42,4 +42,4 @@ Writing it:
 - These do not work: eval, alert, confirm, prompt, new windows, full screen, localStorage, cookies, and loading other files from Kodelet. A form's submit event works after preventDefault.
 - A panel cannot keep a secret. Fetch private data yourself and save it as items.
 
-Steps: write the file, try it with panel_check (width: 360, dark: true, beside_chat: true for a sample chat alongside it, then wide in light mode). Look at the screenshots, fix what is wrong, then publish it with panel_apply. In code mode, check and publish in separate scripts, because you see the screenshot only when a script ends.
+Steps: write the file, try it with panel_check (width: 360, dark: true, beside_chat: true for a sample chat alongside it, then wide in light mode). Use item for a deep link, and script to try an interaction. Look at the screenshots, fix what is wrong, then publish it with panel_apply. In code mode, check and publish in separate scripts, because you see the screenshot only when a script ends. For a reusable extension, run kodelet panel source for the example and kodelet panel check --extension on the trusted deliverable, not the user's project.

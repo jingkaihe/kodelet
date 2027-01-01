@@ -23,7 +23,12 @@ func writeTrialPlugin(t *testing.T, manifest, bundle string) string {
 
 func runWebPlugin(t *testing.T, args ...string) (string, error) {
 	t.Helper()
-	cmd := newWebPluginCommand()
+	return runUI(t, append([]string{"web-plugin"}, args...)...)
+}
+
+func runUI(t *testing.T, args ...string) (string, error) {
+	t.Helper()
+	cmd := newUICommand()
 	var out bytes.Buffer
 	cmd.SetOut(&out)
 	cmd.SetErr(&out)

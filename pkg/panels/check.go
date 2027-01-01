@@ -40,8 +40,10 @@ type CheckOptions struct {
 	Sites []string
 	// Script runs in the panel once it has loaded. Its value is reported.
 	Script string
-	Width  int
-	Dark   bool
+	// Item is the deep link's item ID, or empty for a normal open.
+	Item  string
+	Width int
+	Dark  bool
 	// BesideChat adds a static sample to the screenshot, outside the panel.
 	BesideChat bool
 	// Scope names who the check is for. It starts a browser of its own, not the
@@ -93,7 +95,7 @@ func Check(ctx context.Context, chrome Browser, options CheckOptions) (CheckRepo
 		previewWidth += sampleChatWidth
 	}
 	settings, err := json.Marshal(map[string]any{
-		"document": "document", "sandbox": sandbox, "width": options.Width,
+		"document": "document", "sandbox": sandbox, "width": options.Width, "item": options.Item,
 		"height": checkHeight, "theme": themes[options.Dark], "besideChat": options.BesideChat,
 	})
 	if err != nil {
