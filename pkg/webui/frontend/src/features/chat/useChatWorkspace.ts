@@ -6,7 +6,7 @@ import { isRunnerAvailable } from '../../utils';
 import { useProjectPanels } from '../panels/useProjectPanels';
 import { type ChatTarget, newChatTarget } from './conversationModel';
 import type { ChatConversations } from './useChatConversations';
-import { useChatLayout, type WorkspacePanelView } from './useChatLayout';
+import { useChatLayout, type WorkspacePanelView, type WorkspaceTool } from './useChatLayout';
 import type { useChatSettings } from './useChatSettings';
 import { useWorkspaceResize } from './useWorkspaceResize';
 import type { WorkspaceSession } from './useWorkspaceSession';
@@ -60,10 +60,8 @@ export function useChatWorkspace(
     ? reasoningEffortChoices[conversationId] || workspaceConversation?.reasoningEffort || ''
     : selectedReasoningEffort;
   const currentRunnerID = conversationId ? workspaceConversation?.runnerId || '' : selectedRunnerID;
-  const currentRunner = useMemo(
-    () => runners.find((runner) => runner.id === currentRunnerID) || workspaceConversation?.runner,
-    [currentRunnerID, runners, workspaceConversation?.runner]
-  );
+  const liveRunner = runners.find((runner) => runner.id === currentRunnerID);
+  const currentRunner = liveRunner ?? workspaceConversation?.runner;
   const draftTarget = {
     ...newChatTarget(contextSettings.selected, currentRunner),
     session: session.draftSession,
@@ -121,41 +119,30 @@ export function useChatWorkspace(
     currentCWDLabel === currentRunner?.workspace.path || Boolean(currentRunner?.workspaceCwd);
   const canUseWorkspace =
     isRemoteConversation && runnerWorkspaceAvailable && runnerDirectoryAvailable;
-  const workspaceTerminalAvailable =
-    canUseWorkspace && terminalAuthorized && !!currentRunner?.workspaceTerminal;
-  const workspaceGitDiffAvailable = canUseWorkspace && !!currentRunner?.workspaceGitDiff;
-  const workspaceBrowserAvailable = Boolean(
-    canUseWorkspace &&
-      terminalAuthorized &&
-      // Only the live runner listing carries the server's effective browser permission.
-      runners.some((runner) => runner.id === currentRunnerID && runner.workspaceBrowser)
-  );
+  // Only the live listing carries effective browser permission and runner RPC capability.
+  const tools: WorkspaceTool[] = [];
+  if (canUseWorkspace) {
+    if (terminalAuthorized && currentRunner?.workspaceTerminal) tools.push('terminal');
+    if (currentRunner?.workspaceGitDiff) tools.push('diff');
+    if (terminalAuthorized && liveRunner?.workspaceBrowser) tools.push('browser');
+  }
   // A first turn can stream for minutes. Its canonical directory confirms the
   // saved target before the optimistic chat summary is replaced at turn end.
-  const savedWorkspaceReady =
-    conversationMatchesRoute &&
-    (!hasOptimisticRemoteConversation || optimisticRemoteConversationRef.current?.confirmed);
-  const { scope: pluginWorkspace, pluginPanels } = useWebWorkspace({
-    runner: runners.find((runner) => runner.id === currentRunnerID),
+  const workspaceReady = conversationId
+    ? conversationMatchesRoute &&
+      (!hasOptimisticRemoteConversation || optimisticRemoteConversationRef.current?.confirmed)
+    : contextSettings.loaded;
+  const pluginWorkspace = useWebWorkspace(authPrincipal, {
+    runnerId: liveRunner?.id,
+    generation: liveRunner?.generation,
+    available: canUseWorkspace && !!liveRunner,
+    rpc: canUseWorkspace && terminalAuthorized && !!liveRunner?.workspaceRpc,
     id: sessionConversationId,
-    kind: conversationId
-      ? savedWorkspaceReady
-        ? 'saved'
-        : 'pending'
-      : contextSettings.loaded
-        ? 'draft'
-        : 'pending',
+    kind: workspaceReady ? (conversationId ? 'saved' : 'draft') : 'pending',
     cwd: currentCWDLabel,
     profile: currentProfileLabel,
     environmentProfile: currentEnvironmentProfile,
-    principal: authPrincipal,
   });
-  const workspaceToolsAvailable =
-    workspaceTerminalAvailable ||
-    workspaceGitDiffAvailable ||
-    workspaceBrowserAvailable ||
-    pluginPanels.length > 0 ||
-    Boolean(currentProject);
 
   const toolInventoryTarget = isRemoteConversation
     ? {
@@ -217,7 +204,7 @@ export function useChatWorkspace(
     currentProject,
     panels,
     pluginWorkspace,
-    pluginPanels,
+    tools,
     isRemoteConversation,
     terminalAuthorized,
     runnerWorkspaceAvailable,
@@ -226,10 +213,6 @@ export function useChatWorkspace(
     currentEnvironmentProfile,
     currentCWDLabel,
     hasOptimisticRemoteConversation,
-    workspaceTerminalAvailable,
-    workspaceGitDiffAvailable,
-    workspaceBrowserAvailable,
-    workspaceToolsAvailable,
     toolInventoryTarget,
     workspaceTarget,
     workspaceTargetKey,
@@ -251,12 +234,9 @@ export function useWorkspacePanels(
   const { conversationId, setProjectDialog } = index;
   const { draftConversationId, draftWorkspaceRef } = session;
   const {
-    workspaceTerminalAvailable,
-    workspaceGitDiffAvailable,
-    workspaceBrowserAvailable,
+    tools,
     panels,
-    pluginPanels,
-    workspaceToolsAvailable,
+    pluginWorkspace,
     currentRunnerID,
     currentRunner,
     workspaceTarget,
@@ -271,12 +251,10 @@ export function useWorkspacePanels(
   const gitDiffRequestRef = useRef(0);
   const workspaceTargetKeyRef = useRef('');
   workspaceTargetKeyRef.current = workspaceTargetKey;
-  const views: WorkspacePanelView[] = [];
-  if (workspaceTerminalAvailable) views.push('terminal');
-  if (workspaceGitDiffAvailable) views.push('diff');
-  if (workspaceBrowserAvailable) views.push('browser');
-  for (const panel of pluginPanels) views.push(panel.view);
+  const views: WorkspacePanelView[] = [...tools];
+  for (const panel of pluginWorkspace?.panels ?? []) views.push(panel.view);
   for (const panel of panels) views.push(`panel:${panel.id}`);
+  const workspaceToolsAvailable = views.length > 0 || !!currentProject;
   const layout = useChatLayout(modalOpen, views);
 
   const { workspacePanelView, setWorkspacePanelView, workspaceOverlayLayout, setSidebarVisible } =
@@ -295,8 +273,7 @@ export function useWorkspacePanels(
     if (
       !draftWorkspaceRef.current.submitted &&
       currentRunner?.workspaceSessionCleanup &&
-      ((workspacePanelView === 'terminal' && workspaceTerminalAvailable) ||
-        (workspacePanelView === 'browser' && workspaceBrowserAvailable))
+      (workspacePanelView === 'terminal' || workspacePanelView === 'browser')
     ) {
       draftWorkspaceRef.current.runnerIds.add(currentRunnerID);
     }
@@ -307,8 +284,6 @@ export function useWorkspacePanels(
     currentRunnerID,
     currentRunner?.workspaceSessionCleanup,
     workspacePanelView,
-    workspaceTerminalAvailable,
-    workspaceBrowserAvailable,
   ]);
 
   const fetchGitDiff = async () => {
@@ -332,9 +307,7 @@ export function useWorkspacePanels(
   };
 
   const onWorkspaceTargetChange = useEffectEvent(() => {
-    if (workspacePanelView === 'diff' && workspaceGitDiffAvailable) {
-      void fetchGitDiff();
-    }
+    if (workspacePanelView === 'diff') void fetchGitDiff();
   });
 
   // biome-ignore lint/correctness/useExhaustiveDependencies(workspaceTargetKey): A workspace change invalidates cached diff requests; opening or refreshing the panel is handled separately.
@@ -346,10 +319,15 @@ export function useWorkspacePanels(
     onWorkspaceTargetChange();
   }, [workspaceTargetKey]);
 
-  const handleSelectPanel = (id: string, item?: string) => {
+  const handleSelectView = (view: WorkspacePanelView) => {
     if (workspaceOverlayLayout) setSidebarVisible(false);
+    setWorkspacePanelView(view);
+    if (view === 'diff' && workspacePanelView !== 'diff') void fetchGitDiff();
+  };
+
+  const handleSelectPanel = (id: string, item?: string) => {
     setPanelItem(item ? { panelId: id, item } : undefined);
-    setWorkspacePanelView(`panel:${id}`);
+    handleSelectView(`panel:${id}`);
   };
 
   const handleAddPanel = () => {
@@ -363,31 +341,14 @@ export function useWorkspacePanels(
 
   const handleToggleWorkspacePanel = () => {
     if (workspacePanelView !== null) return setWorkspacePanelView(null);
+    if (views.length) return handleSelectView(views[0]);
     if (workspaceOverlayLayout) setSidebarVisible(false);
-    const first = views[0];
-    if (!first) return handleAddPanel();
-    setWorkspacePanelView(first);
-    if (first === 'diff') void fetchGitDiff();
-  };
-
-  const handleSelectGitDiffPanel = () => {
-    if (!workspaceGitDiffAvailable || workspacePanelView === 'diff') {
-      return;
-    }
-
-    setWorkspacePanelView('diff');
-    void fetchGitDiff();
-  };
-
-  const handleSelectTerminalPanel = () => {
-    if (workspaceTerminalAvailable) {
-      if (workspaceOverlayLayout) setSidebarVisible(false);
-      setWorkspacePanelView('terminal');
-    }
+    handleAddPanel();
   };
 
   return {
     layout,
+    workspaceToolsAvailable,
     workspaceResize,
     gitDiff,
     gitDiffLoading,
@@ -397,7 +358,6 @@ export function useWorkspacePanels(
     handleSelectPanel,
     handleAddPanel,
     handleToggleWorkspacePanel,
-    handleSelectGitDiffPanel,
-    handleSelectTerminalPanel,
+    handleSelectView,
   };
 }

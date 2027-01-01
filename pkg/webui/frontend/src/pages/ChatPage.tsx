@@ -113,19 +113,12 @@ const ChatPage: React.FC = () => {
     currentRunnerID,
     currentEnvironmentProfile,
     panels,
-    pluginPanels,
     pluginWorkspace,
     currentProject,
     terminalAuthorized,
     toolInventoryTarget,
     runnerWorkspaceAvailable,
-    workspaceTerminalAvailable,
-    workspaceBrowserAvailable,
-    workspaceGitDiffAvailable,
-    workspaceToolsAvailable,
-    terminalTarget,
-    browserTarget,
-    sessionTargetKey,
+    tools,
   } = current.workspace;
 
   const {
@@ -157,20 +150,8 @@ const ChatPage: React.FC = () => {
   useEffect(() => {
     if (higherPriorityDialogOpen) cancelPluginDictation();
   }, [higherPriorityDialogOpen]);
-  const {
-    layout,
-    workspaceResize,
-    gitDiff,
-    gitDiffLoading,
-    gitDiffError,
-    fetchGitDiff,
-    panelItem,
-    handleSelectPanel,
-    handleAddPanel,
-    handleToggleWorkspacePanel,
-    handleSelectGitDiffPanel,
-    handleSelectTerminalPanel,
-  } = useWorkspacePanels(index, session, current.workspace, modalOpen);
+  const workspacePanels = useWorkspacePanels(index, session, current.workspace, modalOpen);
+  const { layout, handleSelectPanel, handleSelectView, workspaceToolsAvailable } = workspacePanels;
   const {
     mobileLayout,
     sidebarVisible,
@@ -191,6 +172,11 @@ const ChatPage: React.FC = () => {
     composer,
     modalOpen || sidebarOverlayOpen || workspaceOverlayOpen
   );
+  const focusComposer = () => {
+    closeMobileSidebar();
+    if (workspaceOverlayOpen) setWorkspacePanelView(null);
+    requestComposerFocus();
+  };
   const {
     startNewChat,
     handleNewChat,
@@ -257,13 +243,13 @@ const ChatPage: React.FC = () => {
       !event.shiftKey &&
       (event.key === '`' || event.code === 'Backquote')
     ) {
-      if (!workspaceTerminalAvailable) return;
+      if (!tools.includes('terminal')) return;
       action = () => {
         if (workspacePanelView === 'terminal') {
           setWorkspacePanelView(null);
           requestComposerFocus();
         } else {
-          handleSelectTerminalPanel();
+          handleSelectView('terminal');
         }
       };
     } else {
@@ -280,11 +266,7 @@ const ChatPage: React.FC = () => {
       } else if (event.shiftKey && key === 'o') {
         action = handleNewChat;
       } else if (event.shiftKey && key === 'l') {
-        action = () => {
-          closeMobileSidebar();
-          if (workspaceOverlayOpen) setWorkspacePanelView(null);
-          requestComposerFocus();
-        };
+        action = focusComposer;
       } else if (!event.shiftKey && key === '/') {
         action = () => setInfoDialog('shortcuts');
       }
@@ -606,25 +588,8 @@ const ChatPage: React.FC = () => {
 
         {workspaceToolsAvailable ? (
           <ChatWorkspacePanel
-            layout={layout}
-            resize={workspaceResize}
-            terminalAvailable={workspaceTerminalAvailable}
-            gitDiffAvailable={workspaceGitDiffAvailable}
-            browserAvailable={workspaceBrowserAvailable}
-            workspaceTarget={terminalTarget}
-            workspaceTargetKey={sessionTargetKey}
-            browserTarget={browserTarget}
-            browserTargetKey={sessionTargetKey}
-            gitDiff={gitDiff}
-            gitDiffError={gitDiffError}
-            gitDiffLoading={gitDiffLoading}
-            onToggle={handleToggleWorkspacePanel}
-            onSelectTerminal={handleSelectTerminalPanel}
-            onSelectGitDiff={handleSelectGitDiffPanel}
-            onSelectBrowser={() => setWorkspacePanelView('browser')}
-            pluginPanels={pluginPanels}
-            pluginKey={pluginWorkspace?.key}
-            onSelectPlugin={setWorkspacePanelView}
+            workspace={current.workspace}
+            state={workspacePanels}
             onInsertText={(text) => {
               const editor = composerRef.current;
               if (
@@ -637,19 +602,10 @@ const ChatPage: React.FC = () => {
                 return false;
               editor.setRangeText(text, editor.selectionStart, editor.selectionEnd, 'end');
               setDraft(editor.value);
-              if (workspaceOverlayOpen) setWorkspacePanelView(null);
-              requestComposerFocus();
+              focusComposer();
               return true;
             }}
-            panels={panels}
-            project={currentProject}
-            panelItem={panelItem}
-            onSelectPanel={handleSelectPanel}
-            onAddPanel={handleAddPanel}
             onPanelSettings={(panelId) => setProjectDialog({ kind: 'panel', panelId })}
-            onRefreshGitDiff={() => {
-              void fetchGitDiff();
-            }}
           />
         ) : null}
       </div>

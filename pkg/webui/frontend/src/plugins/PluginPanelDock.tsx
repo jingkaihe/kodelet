@@ -1,4 +1,4 @@
-import { createRef, Suspense, useCallback, useLayoutEffect, useMemo, useState } from 'react';
+import { createRef, useCallback, useLayoutEffect, useMemo, useState } from 'react';
 import type { WorkspacePanelProps } from './api';
 import { PluginBoundary } from './WebPlugins';
 import type { RegisteredPanel } from './workspace';
@@ -38,16 +38,12 @@ export function PluginPanelDock({
     >
       <PluginBoundary
         plugin={panel.plugin}
-        runnerBound={panel.runnerBound}
+        loading={<output className="workspace-modal-placeholder">Loading {panel.title}…</output>}
         fallback={
           <output className="workspace-modal-placeholder">Could not display {panel.title}.</output>
         }
       >
-        <Suspense
-          fallback={<output className="workspace-modal-placeholder">Loading {panel.title}…</output>}
-        >
-          <Component visible={visible} insertText={insertIfCurrent} />
-        </Suspense>
+        <Component visible={visible} insertText={insertIfCurrent} />
       </PluginBoundary>
     </section>
   );

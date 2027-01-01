@@ -10,9 +10,15 @@ import {
   type PluginStatus,
   pluginRevision,
   type Replacements,
+  type WebPluginManifest,
 } from './loader';
 import { PluginDictation } from './voice';
-import { WorkspaceContext, type WorkspacePlugins, WorkspacePluginsContext } from './workspace';
+import {
+  WorkspaceContext,
+  type WorkspacePlugins,
+  WorkspacePluginsContext,
+  workspacePlugins,
+} from './workspace';
 
 const Slots = createContext<Replacements>({});
 const NativeControls = createContext<React.ReactNode>(null);
@@ -29,10 +35,10 @@ function reportFailure({ name, digest }: PluginStatus, error: string) {
 }
 
 export class PluginBoundary extends React.Component<{
-  plugin: string;
-  runnerBound: boolean;
+  plugin: WebPluginManifest;
   children: React.ReactNode;
   fallback?: React.ReactNode;
+  loading?: React.ReactNode;
 }> {
   state = { failed: false };
 
@@ -41,21 +47,21 @@ export class PluginBoundary extends React.Component<{
   }
 
   componentDidCatch(error: Error) {
-    const { plugin, runnerBound } = this.props;
+    const { name, runnerRpc } = this.props.plugin;
     // Render exceptions can include the runner's response. Never send them
     // to administrators or keep them in the page's plugin status.
-    const message = runnerBound
-      ? 'Runner-bound web plugin failed to render.'
-      : describeError(error);
-    console.error(`Web plugin ${plugin} failed to render`, runnerBound ? message : error);
-    const status = window.kodeletWebPlugins?.find(({ name }) => name === plugin);
+    const message = runnerRpc ? 'Runner-bound web plugin failed to render.' : describeError(error);
+    console.error(`Web plugin ${name} failed to render`, runnerRpc ? message : error);
+    const status = window.kodeletWebPlugins?.find((status) => status.name === name);
     if (!status) return;
     status.error ??= message;
     reportFailure(status, message);
   }
 
   render() {
-    return this.state.failed ? (this.props.fallback ?? <BuiltIn />) : this.props.children;
+    const { children, fallback = <BuiltIn />, loading = fallback } = this.props;
+    if (this.state.failed) return fallback;
+    return <React.Suspense fallback={loading}>{children}</React.Suspense>;
   }
 }
 
@@ -68,17 +74,14 @@ export function useHasWebSlot(name: SlotName) {
 // boundary and move its stable portal to wherever the wrapper renders BuiltIn.
 function RunnerSlot({
   plugin,
-  digest,
   controls,
   children,
 }: {
-  plugin: string;
-  digest: string;
+  plugin: WebPluginManifest;
   controls: React.ReactNode;
   children: React.ReactNode;
 }) {
   const scope = useContext(WorkspaceContext);
-  const installed = useContext(WorkspacePluginsContext)?.versions.get(plugin) === digest;
   const [root] = useState(() => {
     const element = document.createElement('div');
     element.style.display = 'contents';
@@ -108,7 +111,7 @@ function RunnerSlot({
   return (
     <>
       <NativeControls.Provider value={<div ref={attach} style={{ display: 'contents' }} />}>
-        {scope && installed ? (
+        {scope?.installed(plugin) ? (
           <React.Fragment key={scope.key}>{children}</React.Fragment>
         ) : (
           <BuiltIn />
@@ -128,16 +131,14 @@ export function WebSlot<K extends SlotName>({
   const replacements = useContext(Slots)[name] ?? [];
   let content = children;
   // To each plugin, the built-in control is whatever the plugins before it made of it.
-  for (const { component: Component, plugin, runnerDigest } of replacements) {
+  for (const { component: Component, plugin } of replacements) {
     const wrapper = (
-      <PluginBoundary plugin={plugin} runnerBound={!!runnerDigest}>
-        <React.Suspense fallback={<BuiltIn />}>
-          <Component BuiltIn={BuiltIn} data={data} actions={actions} />
-        </React.Suspense>
+      <PluginBoundary plugin={plugin}>
+        <Component BuiltIn={BuiltIn} data={data} actions={actions} />
       </PluginBoundary>
     );
-    content = runnerDigest ? (
-      <RunnerSlot plugin={plugin} digest={runnerDigest} controls={content}>
+    content = plugin.runnerRpc ? (
+      <RunnerSlot plugin={plugin} controls={content}>
         {wrapper}
       </RunnerSlot>
     ) : (
@@ -180,13 +181,8 @@ export function WebPlugins({ children }: { children: React.ReactNode }) {
       setStyles(result.styles);
       setSlots(result.slots);
       if (result.statuses.length) {
-        setWorkspace({
-          panels: result.panels,
-          versions: new Map(
-            result.statuses.filter(({ error }) => !error).map(({ name, digest }) => [name, digest])
-          ),
-          revision: result.revision,
-        });
+        const activated = result.statuses.filter(({ error }) => !error);
+        setWorkspace(workspacePlugins(result.revision, activated, result.panels));
       }
       for (const status of result.statuses) if (status.error) reportFailure(status, status.error);
     });
@@ -202,13 +198,7 @@ export function WebPlugins({ children }: { children: React.ReactNode }) {
         // Removing an installation retires live handles now, even before page reload.
         setWorkspace((current) => {
           if (!current || current.revision === revision) return current;
-          const versions = new Map(latest.map(({ name, digest }) => [name, digest]));
-          const panels = loaded.panels.filter(({ plugin }) =>
-            loaded.statuses.some(
-              ({ name, digest }) => name === plugin && versions.get(name) === digest
-            )
-          );
-          return { versions, panels, revision };
+          return workspacePlugins(revision, latest, loaded.panels);
         });
       } catch {
         // The daemon may be restarting. Keep the running page intact and retry later.

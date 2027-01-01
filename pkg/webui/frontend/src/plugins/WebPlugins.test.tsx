@@ -172,7 +172,7 @@ describe('daemon web plugins', () => {
       'plugin:a:second',
       'plugin:z:files',
     ]);
-    expect(result.slots.sidebar?.map(({ plugin }) => plugin)).toEqual(['a', 'z']);
+    expect(result.slots.sidebar?.map(({ plugin }) => plugin.name)).toEqual(['a', 'z']);
     expect(result.statuses[0].panels).toEqual(['files', 'second']);
     expect(result.statuses.filter(({ error }) => error)).toHaveLength(invalid.length);
     expect(() => late()).toThrow('activation');
@@ -237,7 +237,7 @@ describe('daemon web plugins', () => {
       load
     );
     expect(load).toHaveBeenCalledTimes(4);
-    expect(slots['composer.footer']?.map(({ plugin }) => plugin)).toEqual(['budget', 'other']);
+    expect(slots['composer.footer']?.map(({ plugin }) => plugin.name)).toEqual(['budget', 'other']);
     const failed = statuses.filter(({ error }) => error).map(({ name }) => name);
     expect(failed).toEqual(['unsupported', '../other', 'budget', 'broken', 'twice']);
   });

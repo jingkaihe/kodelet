@@ -11,8 +11,8 @@ const SIDEBAR_VISIBLE_STORAGE_KEY = 'kodelet.chat.sidebar.visible';
 const MOBILE_LAYOUT_MEDIA_QUERY = '(max-width: 1023px)';
 const WORKSPACE_OVERLAY_MEDIA_QUERY = '(max-width: 1180px)';
 
-/** A tool of the runner's workspace, or a panel of the chat's project. */
-export type WorkspacePanelView = 'diff' | 'terminal' | 'browser' | PluginView | `panel:${string}`;
+export type WorkspaceTool = 'diff' | 'terminal' | 'browser';
+export type WorkspacePanelView = WorkspaceTool | PluginView | `panel:${string}`;
 
 const clampSidebarWidth = (width: number): number =>
   Math.min(MAX_SIDEBAR_WIDTH, Math.max(MIN_SIDEBAR_WIDTH, width));

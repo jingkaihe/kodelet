@@ -11,8 +11,7 @@ export type { WebPluginManifest } from 'kodelet/web';
 /** The plugins that extend each slot, innermost first. */
 export type Replacements = {
   [K in SlotName]?: {
-    plugin: string;
-    runnerDigest?: string;
+    plugin: WebPluginManifest;
     component: React.ComponentType<SlotProps<K>>;
   }[];
 };
@@ -111,11 +110,7 @@ export async function loadPlugins(plugins: WebPluginManifest[], load = importBun
             throw new Error(`The replacement for ${key} must be a component`);
           }
           if (pending[key]) throw new Error(`Slot already replaced: ${key}`);
-          pending[key] = {
-            plugin: name,
-            component,
-            runnerDigest: plugin.runnerRpc ? digest : undefined,
-          };
+          pending[key] = { plugin, component };
         },
       });
       // A failed activation must not leave a half-installed plugin behind.
