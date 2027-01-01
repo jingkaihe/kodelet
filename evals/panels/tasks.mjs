@@ -1,7 +1,9 @@
 // The same packing list in two delivery modes separates HTML mistakes from
 // failures to package a working template. Neither prompt teaches the API.
 import { randomUUID } from 'node:crypto';
+import { testBoard } from './board.mjs';
 import { until } from './browser.mjs';
+import { roadmap, shipments, testChart, testTimeline } from './reports.mjs';
 
 const packing = {
   collection: 'packing',
@@ -218,5 +220,72 @@ export const tasks = [
         })
       );
     },
+  },
+  {
+    id: 'board',
+    prompt: projectPrompt(
+      'Make an order board with three lanes labelled Queued, Working and Shipped, side by side in that order on wide screens. Show each title literally in its lane. Give each unfinished card an Advance button that saves just that order’s next stage. If a save is refused, show “Move failed”, keep the card in its saved lane and let me try Advance again without reloading. Clear the warning on success. Follow changes made in chat.'
+    ),
+    collection: 'orders',
+    definition: {
+      description: 'Orders move from Queued to Working to Shipped. Some have an owner.',
+      schema: {
+        type: 'object',
+        properties: {
+          title: { type: 'string' },
+          stage: { type: 'string', enum: ['Queued', 'Working', 'Shipped'] },
+          owner: { type: 'string' },
+        },
+        required: ['title', 'stage'],
+      },
+    },
+    sample: [
+      { data: { title: 'Pack samples', stage: 'Queued' } },
+      { data: { title: 'Send spares', stage: 'Working', owner: 'Sam' } },
+      { data: { title: 'Deliver posters', stage: 'Shipped' } },
+    ],
+    test: testBoard,
+  },
+  {
+    id: 'chart',
+    prompt: projectPrompt(
+      'Give me a read-only horizontal bar chart of units shipped by depot across all shipments. One row per depot, largest total first, with its literal name and exact total in digits. Use equal-width native HTML meters for the bars, from zero to the largest total. Update the totals, order and scale as shipments change in chat.'
+    ),
+    collection: 'shipments',
+    definition: {
+      description: 'Each shipment records the depot name and number of units shipped.',
+      schema: {
+        type: 'object',
+        properties: { depot: { type: 'string' }, units: { type: 'integer', minimum: 1 } },
+        required: ['depot', 'units'],
+      },
+    },
+    sample: shipments(['Wharf', 'Station', 'Lake', 'Old town']),
+    test: testChart,
+  },
+  {
+    id: 'timeline',
+    prompt:
+      'Update and publish the existing Release plan panel in this Kodelet project, keeping its title and link. Turn the list into a read-only vertical timeline, earliest at the top. Show each title literally with its YYYY-MM-DD date; put undated milestones last and label them TBD. Keep the Open only checkbox, showing everything by default. Follow changes made in chat without resetting the filter. Leave the project data and definition alone. Make it work beside chat and full width with no external sites.',
+    existing: roadmap,
+    collection: 'milestones',
+    definition: {
+      description: 'Release milestones. The date is optional and uses YYYY-MM-DD. Done means completed.',
+      schema: {
+        type: 'object',
+        properties: {
+          title: { type: 'string' },
+          date: { type: 'string' },
+          done: { type: 'boolean' },
+        },
+        required: ['title', 'done'],
+      },
+    },
+    sample: [
+      { data: { title: 'Go live', date: '2027-06-01', done: false } },
+      { data: { title: 'Follow up', done: false } },
+      { data: { title: 'Design', date: '2027-03-20', done: true } },
+    ],
+    test: testTimeline,
   },
 ];

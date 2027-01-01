@@ -18,8 +18,20 @@ export async function createProject(daemon, name, cwd = daemon.workspace) {
       request('data/apply', post({ collection, items, definition })),
     items: async (collection) => (await request('data/' + collection)).items,
     add: (id) => request('panel-templates', post({ id })),
-    upload: (name, html) => request(`panels/${name}?title=${name}`, { method: 'PUT', body: html }),
+    upload: (name, html, title = name) =>
+      request(`panels/${name}?title=${encodeURIComponent(title)}`, { method: 'PUT', body: html }),
   };
+}
+
+// A collection holds 1,000 items, but a single apply accepts at most 200.
+export async function seed(project, collection, items, definition) {
+  const size = 200;
+  const { items: saved } = await project.apply(collection, items.slice(0, size), definition);
+  for (let i = size; i < items.length; i += size) {
+    const batch = await project.apply(collection, items.slice(i, i + size));
+    saved.push(...batch.items);
+  }
+  return saved;
 }
 
 // Archive the actual published version, not a draft left in the workspace. The HTTP
@@ -38,21 +50,29 @@ function publishedHTML(state, panel) {
 
 export async function prepare({ task, daemon, name, workspace }) {
   const project = await createProject(daemon, name, workspace);
-  const { collection, definition, sample } = task;
-  if (!task.extension) await project.apply(collection, sample, definition);
+  const { collection, definition, sample, existing } = task;
+  if (!task.extension) await seed(project, collection, sample, definition);
+  const original = existing && (await project.upload(existing.name, existing.html, existing.title));
   const before = await project.request('data');
   const items = task.extension ? [] : await project.items(collection);
   return {
     args: ['--project', project.id],
     async save(folder) {
       const { panels } = await project.request('panels');
-      const [panel] = panels;
+      const panel = panels.find((p) => p.id === original?.id) ?? panels[0];
       if (!task.extension && panel) {
         writeFileSync(join(folder, 'published.html'), publishedHTML(daemon.state, panel));
       }
       return {
         panels: panels.length,
         sites: panel?.sites ?? [],
+        ...(original && {
+          edited:
+            panel?.id === original.id &&
+            panel.version > original.version &&
+            panel.name === original.name &&
+            panel.title === original.title,
+        }),
         unchanged:
           isDeepStrictEqual(before, await project.request('data')) &&
           (task.extension || isDeepStrictEqual(items, await project.items(collection))),

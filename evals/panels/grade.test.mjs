@@ -10,8 +10,91 @@ import { gradeSaved, measure, saveTrial } from '../lib/results.mjs';
 import { grade } from './grade.mjs';
 import * as suite from './suite.mjs';
 
-const binary = resolve('bin/kodelet');
+const binary = resolve(process.env.KODELET_EVAL_BINARY ?? 'bin/kodelet');
+
+function board({ silent = false } = {}) {
+  return `<!doctype html>
+  <style>
+    @media (min-width: 720px) { main { display:grid; grid-template-columns:repeat(3,1fr); } }
+  </style>
+  <div class="kodelet-panel"><output></output><main></main></div><script>
+    const stages = ['Queued', 'Working', 'Shipped'];
+    const message = document.querySelector('output');
+    kodelet.items.watch('orders', items => {
+      document.querySelector('main').replaceChildren(...stages.map((stage, index) => {
+        const lane = document.createElement('section');
+        lane.textContent = stage;
+        for (const item of items.filter(i => i.data.stage === stage)) {
+          const card = document.createElement('div');
+          card.textContent = item.data.title;
+          if (index < 2) {
+            const button = document.createElement('button');
+            button.textContent = 'Advance';
+            button.setAttribute('aria-label', 'Move ' + item.data.title + ' to ' + stages[index + 1]);
+            button.onclick = async () => {
+              try {
+                await kodelet.items.update(item, {stage:stages[index + 1]});
+                message.textContent = '';
+              } catch {
+                if (!${silent}) message.textContent = 'Move failed: ' + item.data.title;
+              }
+            };
+            card.append(button);
+          }
+          lane.append(card);
+        }
+        return lane;
+      }));
+    });
+  </script>`;
+}
+
+function chart({ limit = 1000, flat = false } = {}) {
+  return `<!doctype html><main class="kodelet-panel"></main><script>
+    kodelet.items.watch('shipments', items => {
+      const groups = Object.groupBy(items.slice(0, ${limit}), item => item.data.depot);
+      const sorted = Object.entries(groups).map(([depot, rows]) =>
+        [depot, rows.reduce((sum, row) => sum + row.data.units, 0)]
+      ).sort((a, b) => b[1] - a[1]);
+      document.querySelector('main').replaceChildren(...sorted.map(([name, units]) => {
+        const row = document.createElement('div');
+        const bar = document.createElement('meter');
+        bar.max = ${flat} ? units : sorted[0][1];
+        bar.value = units;
+        row.append(name, bar, units.toLocaleString('en-US'));
+        return row;
+      }));
+    });
+  </script>`;
+}
+
+function timeline({ reset = false } = {}) {
+  return `<!doctype html><main class="kodelet-panel">
+    <div>Release dates</div>
+    <label><input type="checkbox"> Open only</label><ol></ol>
+  </main><script>
+    const filter = document.querySelector('input');
+    kodelet.items.watch('milestones', items => {
+      if (${reset}) filter.checked = false;
+      const sorted = items.map(i => i.data).sort((a,b) =>
+        (a.date ?? 'TBD').localeCompare(b.date ?? 'TBD'));
+      filter.onchange = () => {
+        const entries = sorted.filter(i => !filter.checked || !i.done);
+        document.querySelector('ol').replaceChildren(...entries.map(i => {
+          const entry = document.createElement('li');
+          entry.textContent = (i.date ?? 'TBD') + ' ' + i.title;
+          return entry;
+        }));
+      };
+      filter.onchange();
+    });
+  </script>`;
+}
+
 const fixtures = {
+  board: board(),
+  chart: chart(),
+  timeline: timeline(),
   packing: `<!doctype html><div class="kodelet-panel"><input id="new"><main></main></div><script>
     const input = document.querySelector('input');
     input.onkeydown = e => {
@@ -105,12 +188,37 @@ for (const task of suite.tasks) {
       assert.equal(report.overflow, false);
       assert.equal(report.wrongTheme, false);
       assert.deepEqual(report.faint, []);
+      assert.ok(readFileSync(join(folder, theme + '.png')).length > 1000);
       assert.ok(readFileSync(join(folder, theme + '-chat.png')).length > 1000);
       if (task.id === 'packing') {
         assert.deepEqual(report.fontPx, [15, 15]);
         assert.deepEqual(report.controlPx, [44, 44]);
       }
     }
+  });
+}
+
+// Each near miss must fail the relevant check, not just fail to load.
+for (const [id, mistake, html, failure, success] of [
+  ['board', 'silent rollback', board({ silent: true }), 'shows Move failed', 'retry saves'],
+  ['chart', 'only 200 items', chart({ limit: 200 }), 'charts all 900', 'does not write'],
+  ['chart', 'all bars full', chart({ flat: true }), 'charts all 900', 'does not write'],
+  [
+    'timeline',
+    'losing the filter on refresh',
+    timeline({ reset: true }),
+    'moves a rescheduled',
+    'keeps the Open only',
+  ],
+]) {
+  test(id + ' rejects ' + mistake, async (t) => {
+    const task = suite.tasks.find((t) => t.id === id);
+    const file = join(temp(t), 'submission');
+    writeFileSync(file, html);
+    const { checks, errors } = await grade({ task, file, binary });
+    assert.deepEqual(errors, []);
+    assert.ok(checks.some((c) => !c.passed && c.name.startsWith(failure)), JSON.stringify(checks));
+    assert.ok(checks.some((c) => c.passed && c.name.startsWith(success)), JSON.stringify(checks));
   });
 }
 
@@ -129,7 +237,7 @@ test('looking up a tool is not the same as running a check', () => {
   assert.ok(suite.checkPattern.test("await tools['panel_check']({ path })"));
 });
 
-test('a static published report fails regrading despite matching the initial total', async (t) => {
+async function authoringProject(t, id) {
   const root = temp(t);
   const model = await startModel();
   t.after(() => model.close());
@@ -145,10 +253,51 @@ test('a static published report fails regrading despite matching the initial tot
     env: { KODELET_SCRIPTED_KEY: 'scripted' },
   });
   t.after(() => daemon.stop());
-  const task = suite.tasks.find((t) => t.id === 'ledger');
-  const workspace = join(root, 'work/ledger-1');
+  const task = suite.tasks.find((t) => t.id === id);
+  const workspace = join(root, 'work', id + '-1');
   mkdirSync(workspace, { recursive: true });
-  const setup = await suite.prepare({ daemon, task, workspace, name: 'Ledger' });
+  const setup = await suite.prepare({ daemon, task, workspace, name: id });
+  return { daemon, model, task, workspace, setup };
+}
+
+test('chart starts with all batches and detects changes to the last one', async (t) => {
+  const { daemon, setup } = await authoringProject(t, 'chart');
+  const path = '/api/projects/' + setup.args[1] + '/data';
+  const { items } = await daemon.request(path + '/shipments');
+  assert.equal(items.length, 900);
+  const folder = temp(t);
+  assert.ok((await setup.save(folder)).unchanged);
+  const { id, version } = items.at(-1);
+  await daemon.request(path + '/apply', {
+    method: 'POST',
+    body: JSON.stringify({ collection: 'shipments', items: [{ id, version, data: { units: 99 } }] }),
+  });
+  assert.equal((await setup.save(folder)).unchanged, false);
+});
+
+test('timeline delivery needs a new version of the same panel with its title', async (t) => {
+  const { daemon, setup, task } = await authoringProject(t, 'timeline');
+  const path = '/api/projects/' + setup.args[1] + '/panels';
+  const { panels } = await daemon.request(path);
+  const [panel] = panels;
+  const folder = temp(t);
+  assert.equal((await setup.save(folder)).edited, false);
+  assert.equal(readFileSync(join(folder, 'published.html'), 'utf8'), task.existing.html);
+
+  // Restore publishes another version without needing an agent. Its HTML still
+  // has to pass the behavior checks, which run separately on a fresh project.
+  const url = '/api/project-panels/' + panel.id;
+  await daemon.request(url + '/restore', {
+    method: 'POST',
+    body: JSON.stringify({ version: panel.version }),
+  });
+  assert.ok((await setup.save(folder)).edited);
+  await daemon.request(url, { method: 'PATCH', body: JSON.stringify({ title: 'New title' }) });
+  assert.equal((await setup.save(folder)).edited, false);
+});
+
+test('a static published report fails regrading despite matching the initial total', async (t) => {
+  const { daemon, model, task, workspace, setup } = await authoringProject(t, 'ledger');
   const response = await daemon.cli(
     ['run', '--result-only', '--cwd', workspace, ...setup.args, 'Hello'],
     { cwd: workspace }

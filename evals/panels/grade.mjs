@@ -35,6 +35,8 @@ export async function grade({ task, file, binary, screenshots, delivery }) {
         'published exactly one self-contained panel',
         delivery.panels === 1 && !delivery.sites.length
       );
+    if (task.existing)
+      check('updated the original panel in place and kept its title', delivery.edited);
   }
   const stat = lstatSync(file, { throwIfNoEntry: false });
   if (!check('delivered a regular file', stat?.isFile())) return result;
@@ -98,7 +100,11 @@ export async function grade({ task, file, binary, screenshots, delivery }) {
       }
     } else {
       await project.apply(collection, [], definition);
-      panel = await project.upload(task.id, readFileSync(file));
+      panel = await project.upload(
+        task.existing?.name ?? task.id,
+        readFileSync(file),
+        task.existing?.title
+      );
     }
     let current;
     const open = async (options = {}) => {

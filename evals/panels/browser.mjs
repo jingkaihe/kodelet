@@ -73,8 +73,15 @@ async function captureChat({ daemon, browser, panel, screenshots }) {
 }
 
 export async function openPanel({ daemon, browser, panel, errors, screenshots, dark, item }) {
+  const saves = [];
   const page = await browser.openPage({
     onEvent(method, params) {
+      if (
+        method === 'Network.responseReceived' &&
+        params.response.url.endsWith(`/api/project-panels/${panel.id}/items/apply`)
+      ) {
+        saves.push(params.response.status);
+      }
       // The host reports exceptions and CSP violations, including ones before we attach.
       if (method !== 'Network.requestWillBeSent') return;
       const { url, postData } = params.request;
@@ -105,6 +112,7 @@ export async function openPanel({ daemon, browser, panel, errors, screenshots, d
   return {
     evaluate,
     page,
+    saves,
     text: () => evaluate('return document.body.innerText'),
     async capture(check) {
       const name = dark ? 'dark' : 'light';
