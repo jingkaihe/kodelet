@@ -15,6 +15,7 @@ import (
 	llmtypes "github.com/jingkaihe/kodelet/pkg/types/llm"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/unix"
 )
 
 const runnerRPCID = "acme@repo/files"
@@ -228,6 +229,51 @@ func TestWorkspaceRPCTrustedConfigAndPolicy(t *testing.T) {
 			assert.Equal(t, "forbidden", f.call(t, f.params).Error)
 		})
 	}
+}
+
+func TestWorkspaceRPCRejectsBlockingConfig(t *testing.T) {
+	for _, embedded := range []bool{false, true} {
+		t.Run(fmt.Sprintf("embedded=%v", embedded), func(t *testing.T) {
+			f := newRunnerRPCFixture(t, embedded)
+			unpackRunnerRPC(t, f.call(t, f.params))
+			host := f.onlyHost(t)
+			require.NoError(t, os.Remove(f.configPath))
+			fifo := filepath.Join(t.TempDir(), "pipe")
+			require.NoError(t, unix.Mkfifo(fifo, 0o600))
+			require.NoError(t, os.Symlink(fifo, f.configPath))
+			done := f.async(t.Context(), t, "list")
+			select {
+			case reply := <-done:
+				assert.Equal(t, "forbidden", reply.Error)
+				assert.Empty(t, reply.Result)
+			case <-time.After(time.Second):
+				// Unblock a regressed reader so fixture teardown can finish.
+				writer, err := os.OpenFile(fifo, os.O_RDWR|unix.O_NONBLOCK, 0)
+				require.NoError(t, err)
+				_, err = writer.WriteString("extensions: [")
+				require.NoError(t, err)
+				require.NoError(t, writer.Close())
+				t.Fatal("workspace RPC blocked opening the configuration FIFO")
+			}
+			assert.False(t, host.Alive())
+			require.NoError(t, f.service.AbortActiveRun(t.Context()))
+		})
+	}
+}
+
+func TestWorkspaceRPCConfigLimitAndRegularSymlink(t *testing.T) {
+	f := newRunnerRPCFixture(t, false)
+	target := filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.Rename(f.configPath, target))
+	require.NoError(t, os.Symlink(target, f.configPath))
+	unpackRunnerRPC(t, f.call(t, f.params))
+	config := "#" + strings.Repeat("x", maxWorkspaceConfigBytes-1)
+	require.NoError(t, os.WriteFile(f.configPath, []byte(config), 0o600))
+	unpackRunnerRPC(t, f.call(t, f.params))
+	require.NoError(t, os.WriteFile(f.configPath, []byte(config+"x"), 0o600))
+	assert.Equal(t, "forbidden", f.call(t, f.params).Error)
+	_, err := f.service.loadConfig(f.params.CWD, "", "")
+	require.ErrorContains(t, err, "exceeds 1 MiB")
 }
 
 func TestWorkspaceRPCConnectionAndTargetIsolation(t *testing.T) {

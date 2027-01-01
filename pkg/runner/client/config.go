@@ -1,7 +1,9 @@
 package client
 
 import (
+	"bytes"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,7 +14,44 @@ import (
 	llmtypes "github.com/jingkaihe/kodelet/pkg/types/llm"
 	"github.com/pkg/errors"
 	"github.com/spf13/viper"
+	"golang.org/x/sys/unix"
 )
+
+const maxWorkspaceConfigBytes = 1 << 20
+
+// Check the opened descriptor so a FIFO (including a symlink to one) cannot
+// block runner operations. Never parse a truncated policy if the file grows.
+func readWorkspaceConfig(cwd string) (*viper.Viper, error) {
+	workspace := viper.New()
+	path := filepath.Join(cwd, "kodelet-config.yaml")
+	file, err := os.OpenFile(path, os.O_RDONLY|unix.O_NONBLOCK, 0)
+	if errors.Is(err, os.ErrNotExist) {
+		return workspace, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, errors.New("workspace configuration must be a regular file")
+	}
+	data, err := io.ReadAll(io.LimitReader(file, maxWorkspaceConfigBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxWorkspaceConfigBytes {
+		return nil, errors.New("workspace configuration exceeds 1 MiB")
+	}
+	workspace.SetConfigType("yaml")
+	if err := workspace.ReadConfig(bytes.NewReader(data)); err != nil {
+		return nil, err
+	}
+	return workspace, nil
+}
 
 // NewWorkspaceConfigLoader pins runner defaults and resolves each execution's
 // environment settings from its own directory. It never loads model credentials,
@@ -46,9 +85,8 @@ func NewWorkspaceConfigLoader(defaults map[string]any, resources ResourceSetting
 		if err := v.MergeConfigMap(settings); err != nil {
 			return llmtypes.Config{}, errors.Wrap(err, "failed to load runner defaults")
 		}
-		workspace := viper.New()
-		workspace.SetConfigFile(filepath.Join(cwd, "kodelet-config.yaml"))
-		if err := workspace.ReadInConfig(); err != nil && !errors.Is(err, os.ErrNotExist) {
+		workspace, err := readWorkspaceConfig(cwd)
+		if err != nil {
 			return llmtypes.Config{}, errors.Wrap(err, "failed to load workspace environment settings")
 		}
 		workspaceSettings := environmentSettings(workspace.AllSettings())
