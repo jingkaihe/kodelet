@@ -59,7 +59,6 @@ type RuntimeOptions struct {
 // extensions do not need it directly.
 type Runtime struct {
 	ext        *Extension
-	stdio      bool
 	transport  Transport
 	local      LocalRequestFunc
 	logOutput  io.Writer
@@ -69,18 +68,19 @@ type Runtime struct {
 	// inbox runs UI callbacks in order, off the read loop.
 	inbox *queue.Worker
 
-	mu        sync.Mutex
-	closed    bool
-	closeDone chan struct{}
-	init      *InitializeParams
-	rpc       *workspaceRPC
-	active    map[string]*activeRequest
-	pending   map[int64]*pendingCall
-	nextID    int64
-	loggers   map[string]*slog.Logger
-	uiCaps    map[string]any
-	sequences map[string]int
-	surfaces  map[string]*Surface
+	mu           sync.Mutex
+	closed       bool
+	closeDone    chan struct{}
+	init         *InitializeParams
+	rpcAvailable bool // Only the first initialization on stdio can select RPC mode.
+	rpc          *workspaceRPC
+	active       map[string]*activeRequest
+	pending      map[int64]*pendingCall
+	nextID       int64
+	loggers      map[string]*slog.Logger
+	uiCaps       map[string]any
+	sequences    map[string]int
+	surfaces     map[string]*Surface
 
 	sessionEndOnce   sync.Once
 	sessionEndDone   chan struct{}
@@ -346,17 +346,18 @@ func (r *Runtime) dispatch(ctx context.Context, request *activeRequest, init *In
 		if err := decodeParams(msg.Params, &params); err != nil {
 			return nil, err
 		}
-		if !r.stdio {
-			delete(params.Capabilities, "workspaceRpc")
-		}
-		if capabilityVersion(params.Capabilities, "workspaceRpc", "version") == 1 {
+		r.mu.Lock()
+		if r.rpcAvailable && capabilityVersion(params.Capabilities, "workspaceRpc", "version") == 1 {
 			// Suppress agent lifecycle handlers even if RPC initialization fails.
 			rpc = &workspaceRPC{}
-			r.mu.Lock()
 			r.rpc = rpc
-			r.mu.Unlock()
+		}
+		r.rpcAvailable = false
+		r.mu.Unlock()
+		if rpc != nil {
 			return r.initializeWorkspaceRPC(ctx, params)
 		}
+		delete(params.Capabilities, "workspaceRpc")
 		initialized, err := r.ext.initialize(ctx, params)
 		if err != nil {
 			return nil, err

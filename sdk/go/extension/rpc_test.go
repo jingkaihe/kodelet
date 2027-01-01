@@ -127,6 +127,11 @@ func TestWorkspaceRPCRequiresDedicatedRunner(t *testing.T) {
 				require.Nil(t, response.Error)
 				assert.NotContains(t, string(response.Result), "rpcMethods")
 				assert.NotContains(t, string(response.Result), "files.list")
+				// Reinitialization cannot repurpose a running agent process.
+				w.send(rpcInitialize)
+				second := w.next()
+				require.Nil(t, second.Error)
+				assert.NotContains(t, string(second.Result), "rpcMethods")
 			}
 			w.send(rpcRequest)
 			require.NotNil(t, w.next().Error)

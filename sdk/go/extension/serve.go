@@ -20,7 +20,7 @@ func (e *Extension) Serve(ctx context.Context, in io.Reader, out io.Writer) erro
 	runtime := NewRuntime(e, TransportFunc(func(_ context.Context, message []byte) error {
 		return writer.Write(message)
 	}), nil)
-	runtime.stdio = true
+	runtime.rpcAvailable = true
 	reader := jsonrpc.NewFrameReader(in)
 	readErr := make(chan error, 1)
 	go func() {
