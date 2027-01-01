@@ -27,7 +27,7 @@ Fit the Web UI (also for templates):
       <label class="panel-row"><input type="checkbox">Review changes</label>
     </main>
 
-- Opt in with kodelet-panel for a centered reading width, 16px insets, compact headings, controls and keyboard focus. Inside it, panel-toolbar wraps controls, panel-primary marks the main button, panel-row aligns content with a fine divider, and panel-note is muted metadata. These defaults are easy to override.
+- Opt in with kodelet-panel for compact controls beside chat, a roomier reading layout on its own page, and keyboard focus in both. Inside it, panel-toolbar wraps controls, panel-primary marks the main button, panel-row aligns content with a fine divider, and panel-note is muted metadata. Override as needed; html[data-kodelet-standalone] selects the full page even on a phone.
 - The host already shows the title. Lead with the task: the next action, a useful count or a selected item's name. Align related values, use space and dividers rather than boxes within boxes, and reserve emphasis for what matters. Keep a clear hierarchy when narrow. Use sentence case.
 - In custom CSS inherit the font and use var(--kodelet-background), --kodelet-surface, --kodelet-text, --kodelet-muted, --kodelet-accent, --kodelet-line and --kodelet-font. They follow the user's theme. No host stylesheets are available.
 

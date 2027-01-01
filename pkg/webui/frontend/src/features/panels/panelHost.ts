@@ -45,6 +45,8 @@ export interface PanelHostOptions {
     'getPanelItems' | 'applyPanelItem' | 'deletePanelItem' | 'reportPanelError'
   >;
   theme: PanelTheme;
+  /** Full-page panels can use more space than panels alongside chat. */
+  standalone?: boolean;
   /** The item that the page's address names. */
   item?: string;
   ask: (question: PanelQuestion) => Promise<boolean>;
@@ -120,7 +122,7 @@ export class PanelHost {
   }
 
   private readonly connect = (event: MessageEvent) => {
-    const { frame, theme, item } = this.options;
+    const { frame, theme, item, standalone } = this.options;
     if (event.source !== frame.contentWindow || event.data?.kodelet !== 'ready') return;
     if (this.port) {
       this.replaced();
@@ -131,7 +133,9 @@ export class PanelHost {
     this.port.onmessage = ({ data }) => void this.receive(data);
     // The panel has an opaque origin, so no narrower target is possible. Only
     // this window receives the port.
-    frame.contentWindow?.postMessage({ kodelet: 'connect', theme, item }, '*', [channel.port2]);
+    frame.contentWindow?.postMessage({ kodelet: 'connect', theme, item, standalone }, '*', [
+      channel.port2,
+    ]);
     this.options.onReady();
   };
 

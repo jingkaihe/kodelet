@@ -111,6 +111,23 @@ func TestCheckPanelStylesBesideChat(t *testing.T) {
 	}
 }
 
+func TestCheckPanelStandaloneAtTheSameWidth(t *testing.T) {
+	report := check(t, realBrowser(t), CheckOptions{
+		Width: 320,
+		HTML: []byte(`<!doctype html>
+<main class="kodelet-panel">
+  <form class="panel-toolbar"><input><button class="panel-primary">Add</button></form>
+</main>`),
+		Script: `
+			const button = document.querySelector("button");
+			const style = getComputedStyle(button);
+			return [innerWidth, document.documentElement.scrollWidth, style.height, style.fontSize];
+		`,
+	})
+	assert.Empty(t, report.Errors)
+	assert.JSONEq(t, `[320,320,"44px","14px"]`, string(report.Result))
+}
+
 func TestCheckRunsAPanelInTheSandbox(t *testing.T) {
 	chrome := realBrowser(t)
 	report := check(t, chrome, CheckOptions{HTML: []byte(boardPanel), Width: 1400, Script: `

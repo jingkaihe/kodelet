@@ -121,6 +121,7 @@ describe('PanelHost with the real bridge', () => {
       frame,
       api,
       theme,
+      standalone: true,
       item: 'pay',
       ask,
       ...on,
@@ -139,6 +140,7 @@ describe('PanelHost with the real bridge', () => {
     expect(on.onReady).toHaveBeenCalledOnce();
     expect(await kodelet.linkedItem()).toBe('pay');
     const { style } = panelDocument.documentElement;
+    expect(panelDocument.documentElement.hasAttribute('data-kodelet-standalone')).toBe(true);
     expect(style.getPropertyValue('--kodelet-background')).toBe('#222');
     expect(seen).toHaveLength(1);
     expect(seen[0][0]).toEqual({ ...saved.get('pay'), collection: 'tasks' });

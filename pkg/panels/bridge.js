@@ -252,6 +252,7 @@
     port = event.ports[0];
     port.onmessage = receive;
     connected(event.data.item ?? null);
+    if (event.data.standalone) document.documentElement.setAttribute("data-kodelet-standalone", "");
     applyTheme(event.data.theme);
     for (const waiting of notes.splice(0)) port.postMessage(waiting);
     sendNext();

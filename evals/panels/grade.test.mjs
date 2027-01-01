@@ -107,8 +107,8 @@ for (const task of suite.tasks) {
       assert.deepEqual(report.faint, []);
       assert.ok(readFileSync(join(folder, theme + '-chat.png')).length > 1000);
       if (task.id === 'packing') {
-        assert.deepEqual(report.fontPx, [13, 13]);
-        assert.deepEqual(report.controlPx, [30, 30]);
+        assert.deepEqual(report.fontPx, [15, 15]);
+        assert.deepEqual(report.controlPx, [44, 44]);
       }
     }
   });

@@ -49,10 +49,11 @@ interface PanelFrameProps {
   projectId: string;
   panel: ProjectPanel;
   item?: string;
+  standalone?: boolean;
   onReload: () => void;
 }
 
-const PanelFrame = ({ projectId, panel, item, onReload }: PanelFrameProps) => {
+const PanelFrame = ({ projectId, panel, item, standalone, onReload }: PanelFrameProps) => {
   const frameRef = React.useRef<HTMLIFrameElement>(null);
   const hostRef = React.useRef<PanelHost | null>(null);
   const [ready, setReady] = React.useState(false);
@@ -70,6 +71,7 @@ const PanelFrame = ({ projectId, panel, item, onReload }: PanelFrameProps) => {
       panel,
       frame,
       item,
+      standalone,
       api: apiService,
       theme: readPanelTheme(),
       ask: (asked) =>
@@ -284,10 +286,11 @@ const ProjectPanelView = ({
           ) : null}
           <PanelFrame
             item={item}
-            key={`${shown.document}:${reloads}:${item ?? ''}`}
+            key={`${shown.document}:${reloads}:${item ?? ''}:${Boolean(standalone)}`}
             onReload={() => reload(panel)}
             panel={shown}
             projectId={project.id}
+            standalone={standalone}
           />
         </>
       )}

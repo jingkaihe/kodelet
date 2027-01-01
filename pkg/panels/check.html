@@ -35,28 +35,37 @@
     color: var(--muted);
     font-size: 12px;
   }
-  blockquote, footer {
-    padding: 12px;
-    margin: 20px 16px;
-    border: 1px solid var(--line);
-    background: var(--surface);
-    border-radius: 4px;
+  blockquote, p {
+    margin: 24px 32px;
+    font: 14px/1.75 var(--font);
+  }
+  blockquote {
+    padding: 12px 16px;
+    border-left: 2px solid var(--line);
+    background: color-mix(in srgb, var(--muted) 8%, transparent);
   }
   p {
-    margin: 0 16px;
-    font: 18px/1.5 Georgia, serif;
+    margin-top: 0;
+  }
+  aside small {
+    display: block;
+    margin-bottom: 10px;
   }
   footer {
-    margin-top: auto;
+    padding: 16px;
+    margin: auto 32px 20px;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    height: 96px;
     display: flex;
+    flex-direction: column;
     justify-content: space-between;
-    align-items: center;
     color: var(--muted);
   }
   footer span {
+    align-self: flex-end;
     padding: 6px 10px;
-    color: var(--background);
-    background: var(--text);
+    border: 1px solid var(--line);
     font-size: 12px;
     border-radius: 2px;
   }
@@ -65,9 +74,9 @@
   <template id="sample">
     <aside>
       <header>Project review <small>Sample chat</small></header>
-      <blockquote>What's left to review?</blockquote>
-      <p>Two items are still open. I've put the details in the panel so you can review them together.</p>
-      <footer>Send a message… <span>Send</span></footer>
+      <blockquote><small>› You</small>Where can I review the project data?</blockquote>
+      <p><small>· Kodelet</small>Open the panel beside this chat. It stays in sync with the project as you work.</p>
+      <footer>Ask Kodelet… <span>↑</span></footer>
     </aside>
     <section><header>Panel <small>Project</small></header></section>
   </template>
@@ -180,7 +189,7 @@
       const channel = new MessageChannel();
       port = channel.port1;
       port.onmessage = receive;
-      frame.contentWindow.postMessage({ kodelet: "connect", theme }, "*", [channel.port2]);
+      frame.contentWindow.postMessage({ kodelet: "connect", theme, standalone: !besideChat }, "*", [channel.port2]);
     } else if (event.data?.kodelet === "checked") {
       checked(event.data);
     }
