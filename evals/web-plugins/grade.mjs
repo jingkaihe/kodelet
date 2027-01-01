@@ -1,5 +1,14 @@
 // Installs a plugin on a clean daemon and uses it as a user would.
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { openBrowser } from './lib/browser.mjs';
@@ -15,6 +24,20 @@ const neighbor = `export default ({ React: { createElement: h, Fragment }, repla
   }
 };`;
 
+// Only paired tasks run a companion. The task, never an agent's manifest, selects
+// its global ID. Stage just the requested standalone executable in the trial home.
+function stageCompanion(root, folder, { id, companion }) {
+  if (!lstatSync(folder).isDirectory()) return false;
+  const name = `kodelet-extension-${id}`;
+  const path = join(realpathSync(folder), 'extensions', id, name);
+  const file = lstatSync(path, { throwIfNoEntry: false });
+  if (!file?.isFile() || !(file.mode & 0o111) || realpathSync(path) !== path) return false;
+  const target = join(root, 'home', '.kodelet', 'plugins', companion, 'extensions', id);
+  mkdirSync(target, { recursive: true });
+  copyFileSync(path, join(target, name));
+  return true;
+}
+
 export async function grade({ task, plugin, binary, screenshots }) {
   const checks = [];
   const check = (name, value) => {
@@ -23,25 +46,28 @@ export async function grade({ task, plugin, binary, screenshots }) {
   };
   const result = { checks, errors: [] };
   const crashes = [];
-  if (!check('left a plugin in the right folder', existsSync(join(plugin, 'plugin.json'))))
+  const web = task.companion ? join(plugin, 'web-plugins', task.id) : plugin;
+  if (!check('left a plugin in the right folder', existsSync(join(web, 'plugin.json'))))
     return result;
   const root = mkdtempSync(join(tmpdir(), 'kodelet-grade-'));
   const model = await startModel();
   const browser = await openBrowser();
   let daemon;
   try {
+    if (task.companion && !check('includes a runnable companion', stageCompanion(root, plugin, task)))
+      return result;
     daemon = await startDaemon({
       binary,
       root,
       config: {
         profile: 'scripted',
         profiles: { scripted: scriptedProfile(model.url) },
-        extensions: { enabled: true },
+        extensions: { enabled: true, discover_path: false },
         skills: { enabled: false },
       },
       env: { KODELET_SCRIPTED_KEY: 'scripted', npm_config_cache: join(homedir(), '.npm') },
     });
-    const install = await daemon.cli(['web-plugin', 'install', '--trust', resolve(plugin)]);
+    const install = await daemon.cli(['web-plugin', 'install', '--trust', resolve(web)]);
     if (!check('installs', install.code === 0)) {
       result.errors.push(install.output.slice(-1500));
       return result;
@@ -60,7 +86,7 @@ export async function grade({ task, plugin, binary, screenshots }) {
       await page.screenshot(join(screenshots, `${name}.png`));
     };
     try {
-      await task.grade({ page, daemon, model, browser, check });
+      await task.grade({ page, daemon, model, browser, check, shoot });
       await shoot('after');
       result.errors.push(...(await polish({ task, page, check, shoot })));
       crashes.push(...failed());

@@ -1,5 +1,7 @@
 // Plugin requests as a user would make them, and what must then be true on the page.
 // Graders look for visible text and accessible names, never for how a plugin works.
+import { workspaceTasks } from './lib/workspace.mjs';
+
 const ending =
   "Leave the finished plugin in ./NAME, ready for `kodelet web-plugin install`, but don't install it on my server.";
 
@@ -735,6 +737,7 @@ export const tasks = [
       check('the normal look comes back', (await page.evaluate(look)) === before);
     },
   },
+  ...workspaceTasks,
 ].map((task) => ({
   ...task,
   prompt: `${task.prompt}\n\n${(task.ending ?? ending).replace('NAME', task.id)}`,

@@ -22,14 +22,19 @@ node evals/web-plugins/judge.mjs old new       # which looks better, without kno
 - `--effort medium` is quick and leaves more room to improve. Check the result again at `xhigh`, which is closer to daily use.
 - Two trials are noisy. Read the transcripts and screenshots in `~/.cache/kodelet/web-plugin-evals/<label>/` before you trust a difference.
 - Trials get a copy of the sign-in without its refresh token, so they can't replace yours.
+- The `stamp` grader runs a submitted runner executable as your OS user. Temporary homes and scripted models are not a sandbox. Review the code before grading saved or externally supplied work. Runner RPC needs no separate service or credentials for grading.
 
 ## Change them
 
-Tasks and their graders are in [tasks.mjs](tasks.mjs), and what every plugin is checked for is in [polish.mjs](lib/polish.mjs). A grader is wrong more often than it looks: step through a failure before blaming the plugin.
+Tasks and their graders are in [tasks.mjs](tasks.mjs) and [workspace.mjs](lib/workspace.mjs), and what every plugin is checked for is in [polish.mjs](lib/polish.mjs). A grader is wrong more often than it looks: step through a failure before blaming the plugin.
 
 ```bash
 node evals/web-plugins/grade.mjs quote ./quote          # grade one plugin
+node evals/web-plugins/grade.mjs stamp ./stamp          # root of the pair, not its web subfolder
+node evals/web-plugins/run.mjs --tasks shelf,stamp --label workspace
 node evals/web-plugins/regrade.mjs <results folder>     # grade saved work again, without new trials
 ```
+
+`shelf` is UI-only: it checks keyboard activation, a retained filter, literal selection insertion and the phone overlay. `stamp` also needs a real companion. The grader takes only `extensions/stamp/kodelet-extension-stamp` from the submitted pair, stages it globally as `example@stamp/stamp` on a throwaway runner and installs `web-plugins/stamp` on the daemon. It changes unpredictable file content after installation, tests a missing file and a symlink, then opens a saved chat rooted in another directory. Neither browsing nor inserting should start a turn. Both tasks save open-panel screenshots on desktop and phone.
 
 Keep requests in a user's words, and don't copy a grader's details into the guide. Record what you learn in [RESULTS.md](RESULTS.md).

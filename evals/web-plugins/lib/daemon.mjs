@@ -136,14 +136,14 @@ export async function startDaemon({ binary, root, config, env = {} }) {
         });
       }),
     /** Sends one message and waits for the turn to end. */
-    async chat(message, conversationId) {
+    async chat(message, conversationId, cwd) {
       const id =
         conversationId ??
         `20260101T000000-${Math.random().toString(16).slice(2, 10).padEnd(16, '0')}`;
       await (
         await request('/api/chat', {
           method: 'POST',
-          body: JSON.stringify({ conversationId: id, message }),
+          body: JSON.stringify({ conversationId: id, message, cwd }),
         })
       ).text();
       for (let i = 0; i < 100; i++) {
