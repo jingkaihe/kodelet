@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jingkaihe/kodelet/pkg/osutil"
+	"github.com/jingkaihe/kodelet/pkg/pluginrpc"
 	"github.com/jingkaihe/kodelet/pkg/runner/protocol"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -104,6 +105,26 @@ func TestWorkspaceRPCSerializesAndRechecksAfterWaiting(t *testing.T) {
 		assert.Equal(t, "forbidden", awaitRunner(t, done).Error)
 	}
 	assert.Zero(t, f.users())
+}
+
+func TestWorkspaceRPCWorkersOverlapAndReuseProcesses(t *testing.T) {
+	f := newRunnerRPCFixture(t, false)
+	held := f.async(t.Context(), t, "hold")
+	f.waitMarker(t, "holding")
+	other := f.params
+	other.Worker = 1
+	second := unpackRunnerRPC(t, f.call(t, other))
+	assert.Equal(t, 1, second.Count)
+	assert.Equal(t, second.PID, unpackRunnerRPC(t, f.call(t, other)).PID)
+	require.NoError(t, os.WriteFile(filepath.Join(f.params.CWD, "release"), nil, 0o600))
+	first := unpackRunnerRPC(t, awaitRunner(t, held))
+	assert.NotEqual(t, first.PID, second.PID)
+	assert.Equal(t, first.Context, second.Context)
+	assert.Equal(t, first.PID, unpackRunnerRPC(t, f.call(t, f.params)).PID)
+	for _, worker := range []int{-1, pluginrpc.RunnerConcurrency} {
+		other.Worker = worker
+		assert.Equal(t, "invalid_input", f.call(t, other).Error)
+	}
 }
 
 func TestWorkspaceRPCSharesConcurrentStartup(t *testing.T) {

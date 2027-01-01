@@ -33,7 +33,9 @@ type workspaceRPCKey struct {
 	user, roles, plugin, digest, extension string
 	conversation, draft, cwd               string
 	profile, environment                   string
-	version                                int
+	// Each worker still serializes calls to one process. All workers count
+	// against the same global process budget and expire independently.
+	version, worker int
 }
 
 type workspaceRPCSlot struct {

@@ -126,6 +126,7 @@ type Runner struct {
 	WorkspaceCWD            bool               `json:"workspaceCwd"`
 	WorkspaceInventory      bool               `json:"workspaceInventory"`
 	WorkspaceRPC            bool               `json:"workspaceRpc,omitempty"`
+	WorkspaceRPCWorkers     bool               `json:"workspaceRpcWorkers,omitempty"`
 	RunCheckpoint           bool               `json:"runCheckpoint"`
 	SessionExtensions       bool               `json:"sessionExtensions"`
 	Reload                  bool               `json:"reload"`
@@ -646,6 +647,7 @@ func (r *Registry) register(params protocol.RegisterParams, link Link, principal
 	entry.WorkspaceCWD = params.Capabilities.WorkspaceCWD
 	entry.WorkspaceInventory = params.Capabilities.WorkspaceInventory
 	entry.WorkspaceRPC = params.Capabilities.WorkspaceRPC
+	entry.WorkspaceRPCWorkers = params.Capabilities.WorkspaceRPCWorkers
 	entry.RunCheckpoint = params.Capabilities.RunCheckpoint
 	entry.SessionExtensions = params.Capabilities.SessionExtensions
 	entry.Reload = params.Capabilities.Reload
@@ -788,6 +790,7 @@ func (r *Registry) recordIncompatibleLocked(params protocol.RegisterParams, iden
 	entry.WorkspaceCWD = params.Capabilities.WorkspaceCWD
 	entry.WorkspaceInventory = params.Capabilities.WorkspaceInventory
 	entry.WorkspaceRPC = params.Capabilities.WorkspaceRPC
+	entry.WorkspaceRPCWorkers = params.Capabilities.WorkspaceRPCWorkers
 	entry.RunCheckpoint = params.Capabilities.RunCheckpoint
 	entry.SessionExtensions = params.Capabilities.SessionExtensions
 	entry.Reload = params.Capabilities.Reload

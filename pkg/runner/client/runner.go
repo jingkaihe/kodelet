@@ -362,6 +362,7 @@ func (r *Runner) runConnection(ctx context.Context) (bool, error) {
 			WorkspaceCWD:            true,
 			WorkspaceInventory:      true,
 			WorkspaceRPC:            r.service.supportsWorkspaceRPC(),
+			WorkspaceRPCWorkers:     r.service.supportsWorkspaceRPC(),
 			RunCheckpoint:           true,
 			Projects:                true,
 		},

@@ -236,6 +236,7 @@ type RunnerCapabilities struct {
 	WorkspaceCWD            bool `json:"workspaceCwd,omitempty"`
 	WorkspaceInventory      bool `json:"workspaceInventory,omitempty"`
 	WorkspaceRPC            bool `json:"workspaceRpc,omitempty"`
+	WorkspaceRPCWorkers     bool `json:"workspaceRpcWorkers,omitempty"`
 	Projects                bool `json:"projects,omitempty"`
 }
 
@@ -659,6 +660,8 @@ type WorkspaceMessageHistoryResult struct {
 // supplies the binding and identity; the runner supplies its own ID. Exactly one
 // of ConversationID and DraftID identifies the workspace.
 type WorkspaceExtensionCallParams struct {
+	// Only the daemon assigns a worker. Direct and sequential calls use zero.
+	Worker             int             `json:"worker,omitempty"`
 	Plugin             string          `json:"plugin"`
 	Digest             string          `json:"digest"`
 	Extension          string          `json:"extension"`

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/jingkaihe/kodelet/pkg/extensions"
+	"github.com/jingkaihe/kodelet/pkg/pluginrpc"
 	"github.com/jingkaihe/kodelet/pkg/runner/protocol"
 	llmtypes "github.com/jingkaihe/kodelet/pkg/types/llm"
 	"github.com/pkg/errors"
@@ -29,6 +30,7 @@ func (s *Service) workspaceExtensionCall(ctx context.Context, raw json.RawMessag
 	var params protocol.WorkspaceExtensionCallParams
 	if err := jsonv2.Unmarshal(raw, &params, jsonv2.RejectUnknownMembers(true)); err != nil ||
 		(params.ConversationID == "") == (params.DraftID == "") ||
+		params.Worker < 0 || params.Worker >= pluginrpc.RunnerConcurrency ||
 		params.Plugin == "" || params.Digest == "" || params.Extension == "" ||
 		params.Method == "" || params.Version <= 0 || len(params.Input) == 0 {
 		return protocol.WorkspaceExtensionCallResult{Error: "invalid_input"}
@@ -56,7 +58,8 @@ func (s *Service) workspaceExtensionCall(ctx context.Context, raw json.RawMessag
 	}
 	roles, _ := json.Marshal(params.Roles)
 	slot, failure := pool.reserve(workspaceRPCKey{
-		user: params.UserID, roles: string(roles), plugin: params.Plugin, digest: params.Digest,
+		worker: params.Worker,
+		user:   params.UserID, roles: string(roles), plugin: params.Plugin, digest: params.Digest,
 		extension: params.Extension, version: params.Version,
 		conversation: params.ConversationID, draft: params.DraftID, cwd: cwd,
 		profile: params.Profile, environment: params.EnvironmentProfile,

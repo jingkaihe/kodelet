@@ -10,6 +10,10 @@ import (
 // MaxBytes includes the envelope at each transport boundary.
 const MaxBytes = 1 << 20
 
+// RunnerConcurrency bounds simultaneous calls from one service request, not
+// the number of calls it can make over its lifetime.
+const RunnerConcurrency = 4
+
 var (
 	methodName  = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.-]{0,127}$`)
 	extensionID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*@[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$`)

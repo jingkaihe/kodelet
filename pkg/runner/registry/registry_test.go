@@ -241,6 +241,7 @@ func TestCallRunnerRoutesWorkspaceMethodsAndFencesReconnects(t *testing.T) {
 	params.Capabilities.WorkspaceTerminal = true
 	params.Capabilities.WorkspaceSessionCleanup = true
 	params.Capabilities.WorkspaceRPC = true
+	params.Capabilities.WorkspaceRPCWorkers = true
 	registration, err := registry.Register(params, link)
 	require.NoError(t, err)
 	require.NoError(t, registry.Heartbeat(registration.RunnerID, registration.ConnectionID, registration.Generation, protocol.HeartbeatParams{
@@ -265,6 +266,7 @@ func TestCallRunnerRoutesWorkspaceMethodsAndFencesReconnects(t *testing.T) {
 	assert.True(t, runner.WorkspaceTerminal)
 	assert.True(t, runner.WorkspaceSessionCleanup)
 	assert.True(t, runner.WorkspaceRPC)
+	assert.True(t, runner.WorkspaceRPCWorkers)
 	require.NoError(t, registry.ValidateRunnerCall(registration.RunnerID, registration.Generation, protocol.MethodWorkspaceExtensionCall))
 	require.NoError(t, registry.ValidateRunnerCall(registration.RunnerID, registration.Generation, protocol.MethodWorkspaceSessionsDiscard))
 	require.NoError(t, registry.ValidateRunnerCall(registration.RunnerID, registration.Generation, protocol.MethodWorkspaceSessionsHeartbeat))
@@ -292,12 +294,14 @@ func TestCallRunnerRoutesWorkspaceMethodsAndFencesReconnects(t *testing.T) {
 	params.RunnerID = registration.RunnerID
 	params.Capabilities.WorkspaceSessionCleanup = false
 	params.Capabilities.WorkspaceRPC = false
+	params.Capabilities.WorkspaceRPCWorkers = false
 	replacementRegistration, err := registry.Register(params, replacement)
 	require.NoError(t, err)
 	runner, found = registry.Runner(replacementRegistration.RunnerID)
 	require.True(t, found)
 	assert.False(t, runner.WorkspaceSessionCleanup)
 	assert.False(t, runner.WorkspaceRPC)
+	assert.False(t, runner.WorkspaceRPCWorkers)
 	require.NoError(t, registry.Heartbeat(replacementRegistration.RunnerID, replacementRegistration.ConnectionID, replacementRegistration.Generation, protocol.HeartbeatParams{
 		RunnerID:   replacementRegistration.RunnerID,
 		Generation: replacementRegistration.Generation,
