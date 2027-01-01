@@ -2,7 +2,7 @@
 
 Can an agent publish a working panel in one project, or deliver the same feature as a reusable extension? Run this suite before and after changing panel instructions, tooling or the sandbox. For workspace panels beside Terminal and Browser, use the [web plugin suite](../web-plugins/README.md) instead.
 
-See [results](RESULTS.md) for the first comparison of the embedded skill with and without the panel reference.
+See [results](RESULTS.md) for the panel reference and Web UI fit comparisons.
 
 ## Check the graders locally
 
@@ -26,6 +26,8 @@ node evals/panels/run.mjs --label before --effort medium --trials 2
 node evals/panels/run.mjs --label after --effort medium --trials 2 --binary bin/kodelet --skill skills/kodelet
 node evals/panels/compare.mjs before after
 node evals/panels/judge.mjs before after
+node evals/panels/judge.mjs --fit before after
+node evals/panels/judge.mjs --fit after before
 node evals/panels/regrade.mjs ~/.cache/kodelet/panel-evals/before
 ```
 
@@ -38,3 +40,11 @@ An agent gets an empty working folder, an isolated project and the installed ski
 - **inbox** checks the project sidebar, filtered links, opening a specific ticket, resolving it and handling older items.
 
 The [graders](tasks.mjs) use a fresh daemon and Chrome, not source matching. The extension cases go through the real template list and add endpoints in both empty and existing projects. The grader interacts with the sandboxed frame, checks saved project data and captures a wide light view and a 360-pixel dark view. A trial is solved only if **all** checks pass. Inspect failures, screenshots and transcripts before interpreting score changes; use the blind visual comparison separately from functional success. Keep grader details out of the authoring guide.
+
+## Measure visual fit
+
+Use the same grader on both sides. When regrading, pass each run's matching binary as the second argument to `regrade.mjs`: the daemon supplies the sandbox styles. Regrading replaces the saved views and per-trial results. It does not change the original run summary.
+
+- **Standalone preference**: the default judge sees `light.png` and `dark.png` for each submission, as before.
+- **Native fit**: `--fit` shows the panel beside a scripted conversation in the real Web UI in both themes (`light-chat.png` and `dark-chat.png`). This is a normal open from the chat, so an inbox can show its landing state rather than the linked ticket. This is not the static sample chat used by the authoring tool. Reverse the labels on a second pass and report how often the same submission wins both times. Each pass uses quota. Only matching trials with both views on both sides are compared.
+- **Diagnostics**: `compare.mjs` counts standalone views with visible text outside 11–18px, buttons or single-line controls outside 28–44px high, low text contrast, a mismatched canvas theme or horizontal overflow. See `*-style.json` for the measured ranges. Contrast estimates use text nodes over solid backgrounds, including opacity, with a 4.5:1 threshold (3:1 for large type). They don't cover placeholders, images or gradients. The size bands are review cues for a compact UI, not requirements: a large total can be useful. Only overflow affects the functional score.

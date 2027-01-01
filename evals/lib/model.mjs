@@ -5,6 +5,9 @@ const words = (count) => Array.from({ length: count }, (_, i) => `word${i + 1}`)
 
 /** What the model says to a user message. Tool calls run for real on the trial daemon. */
 function answer(text) {
+  if (text.includes('Where can I review the project data?')) {
+    return { text: 'Open the panel beside this chat. It stays in sync with the project as you work.' };
+  }
   const count = text.match(/say (\d+) words/)?.[1];
   if (count) return { text: words(Number(count)), slow: text.includes('slowly') };
   if (text.includes('run the checks')) {

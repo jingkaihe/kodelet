@@ -1,6 +1,6 @@
 // No provider credentials: only the authored fixtures below run as extensions.
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
@@ -12,7 +12,7 @@ import * as suite from './suite.mjs';
 
 const binary = resolve('bin/kodelet');
 const fixtures = {
-  packing: `<input id="new"><main></main><script>
+  packing: `<!doctype html><div class="kodelet-panel"><input id="new"><main></main></div><script>
     const input = document.querySelector('input');
     input.onkeydown = e => {
       if (e.key === 'Enter') kodelet.items.create('packing', {title:input.value, packed:false});
@@ -36,7 +36,7 @@ const fixtures = {
         items.map(item => item.data.title).join(' ') + ' £' + (total/100).toFixed(2);
     });
   </script>`,
-  inbox: `<main></main><button>Resolve</button><script>
+  inbox: `<!doctype html><div class="kodelet-panel"><main></main><button class="panel-primary">Resolve</button></div><script>
     kodelet.linkedItem().then(id => kodelet.items.watch('tickets', items => {
       const item = items.find(i => i.id === id);
       if (!item) return;
@@ -99,6 +99,18 @@ for (const task of suite.tasks) {
       [],
       result.errors.join('\n')
     );
+    for (const theme of ['light', 'dark']) {
+      const report = JSON.parse(readFileSync(join(folder, theme + '-style.json')));
+      assert.equal(report.width, theme === 'light' ? 1280 : 360);
+      assert.equal(report.overflow, false);
+      assert.equal(report.wrongTheme, false);
+      assert.deepEqual(report.faint, []);
+      assert.ok(readFileSync(join(folder, theme + '-chat.png')).length > 1000);
+      if (task.id === 'packing') {
+        assert.deepEqual(report.fontPx, [13, 13]);
+        assert.deepEqual(report.controlPx, [30, 30]);
+      }
+    }
   });
 }
 
@@ -147,7 +159,7 @@ test('a static published report fails regrading despite matching the initial tot
   assert.equal(measured.checked, 0);
   assert.equal(measured.events.at(-1).content, 'A plain reply from the scripted model.');
   const html =
-    '<main style="min-width:640px">Ferry &lt;b&gt;return&lt;/b&gt; Refund Pending fare £11.82</main><script>throw Error("bad report")</script>';
+    '<main style="min-width:640px;font-size:32px;color:#999;background:#aaa">Ferry &lt;b&gt;return&lt;/b&gt; Refund Pending fare £11.82</main><script>throw Error("bad report")</script>';
   await daemon.request('/api/projects/' + setup.args[1] + '/panels/report?title=Report', {
     method: 'PUT',
     body: html,
@@ -165,6 +177,10 @@ test('a static published report fails regrading despite matching the initial tot
   assert.ok(result.failed.includes('no reported errors or sandbox violations'));
   assert.ok(result.failed.includes('fits the narrow page'));
   assert.ok(!result.failed.includes('fits the wide page'));
+  const report = JSON.parse(readFileSync(join(folder, 'dark-style.json')));
+  assert.equal(report.overflow, true);
+  assert.equal(report.faint.length, 1);
+  assert.deepEqual(report.fontPx, [32, 32]);
   assert.match(result.errors.join(' '), /bad report/);
   assert.ok(!result.failed.includes('includes refunds, missing amounts and literal titles'));
 });

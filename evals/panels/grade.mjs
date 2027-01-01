@@ -14,6 +14,15 @@ export async function grade({ task, file, binary, screenshots, delivery }) {
   const checks = [];
   const errors = [];
   const result = { checks, errors };
+  if (screenshots) {
+    mkdirSync(screenshots, { recursive: true });
+    // Don't judge stale views if a regrade fails before reaching capture.
+    for (const theme of ['light', 'dark']) {
+      for (const suffix of ['.png', '-chat.png', '-style.json']) {
+        rmSync(join(screenshots, theme + suffix), { force: true });
+      }
+    }
+  }
   const check = (name, value) => {
     checks.push({ name, passed: Boolean(value) });
     return Boolean(value);
@@ -30,7 +39,6 @@ export async function grade({ task, file, binary, screenshots, delivery }) {
   const stat = lstatSync(file, { throwIfNoEntry: false });
   if (!check('delivered a regular file', stat?.isFile())) return result;
   if (task.extension && !check('extension is executable', stat.mode & 0o111)) return result;
-  if (screenshots) mkdirSync(screenshots, { recursive: true });
 
   const root = mkdtempSync(join(tmpdir(), 'kodelet-panel-grade-'));
   let daemon, browser, model;
