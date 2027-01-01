@@ -32,10 +32,12 @@ export default function activate({ React, replace }) {
 | --- | --- |
 | Change colors, fonts, artwork or layout | `theme()`. Each browser chooses from the installed themes. |
 | Add to or change a chat control | `replace()`, around `BuiltIn`. Shows in every theme. |
+| Add a view beside Terminal and Browser | [`registerWorkspacePanel()`](#add-a-workspace-panel) |
+| Read or act on the selected runner from a panel or slot | [`useWorkspace()` and a runner companion](#call-a-runner-extension) |
 | Give a chat its own instructions or persona | `actions.setSession` in `composer.footer`, before the first message |
 | Ask the model something outside the user's chat | The injected [`client`](#use-the-browser-sdk-in-a-plugin) |
 | Keep data across devices | A [plugin service](#add-a-plugin-service) |
-| Add a page to one project | A project panel, not a web plugin |
+| Save a page with one project's items | A sandboxed project panel, not a web plugin |
 | Give the agent a tool, or show its result as a card | A runner extension, not a web plugin |
 
 ## Try a plugin before you install it
@@ -66,6 +68,7 @@ The UI is in `pkg/webui/frontend/src/`.
 | What each tool returns | `components/tool-renderers/` |
 | Sessions, `client.api` and stream events | `client.ts`, `transport.ts` and `types.ts` in `sdk/typescript/src/web/` |
 | Services and their storage | `service.ts` and `service/sqlite.ts` in `sdk/typescript/src/` |
+| A workspace panel with a real runner companion | [Files](files/README.md): [manifest](files/web-plugins/files/plugin.json), [panel](files/web-plugins/files/index.tsx), [client](files/web-plugins/files/client.ts) and [executable](files/extensions/files/kodelet-extension-files) |
 | A floating panel with its own chats, live tools and a service | [Jeeves](#try-jeeves-an-assistant-beside-your-chats), in `docs/web-plugins/jeeves/` |
 
 **Rely only on** `plugins/api.ts`, the `plugin-` classes, the `--kodelet-` and `--font-` variables, and these selectors: `.chat-sidebar-surface`, `.chat-main-panel`, `.chat-message-panel-user`, `.chat-message-panel-assistant`, `.chat-prose` (message text), `.composer-surface` (the message box) and `.composer-editor`. Everything else can change between versions.
@@ -74,7 +77,7 @@ The UI is in `pkg/webui/frontend/src/`.
 
 - **Look like the page.** Text without a class is 16px, and an `h2` 24px, which is too large. Start with the `plugin-` classes. Take other colors from the theme's variables, never fixed ones: `--kodelet-dark` is the text color, so it is light in a dark theme.
 - **Scope your styles.** Import a [`*.module.css`](#build-from-source) file. Without a build, `export const css = '…'` from `index.js` and start each class with the plugin's name. The page loads either one with the plugin, whichever theme is selected. Don't add style tags.
-- **Always render `BuiltIn`**, once. It includes what other plugins added to the slot.
+- **In a replacement slot, render `BuiltIn` once.** It includes what other plugins added to the slot. A workspace panel is a separate view, not a replacement.
 - **Keep state outside a slot's component** if it must survive moving between chats, since a slot can remount. Use a small store in `activate` with `React.useSyncExternalStore`.
 - **Float with care.** Render a floating panel beside `BuiltIn` with `position: fixed`, clear of the message box and its Send button, on a phone too.
 - **Ignore late answers.** A slow request must not change the chat that the user has moved to.
@@ -121,9 +124,78 @@ Put each plugin in its own `web-plugins/<name>/` folder. Commit its source with 
 
 ## When plugins load and fail
 
-Plugins activate in name order. Call `replace` and `theme` during activation, and don't make it wait for requests that can fail. An unknown slot, a taken theme name or an activation error discards all of that plugin's registrations. A rendering error brings back `BuiltIn`, but doesn't undo side effects. Handle errors in event handlers and requests yourself.
+Plugins activate in name order. Call `replace`, `theme` and `registerWorkspacePanel` during activation, and don't make it wait for requests that can fail. An unknown slot, a taken theme name or an activation error discards all of that plugin's registrations. A rendering error brings back `BuiltIn` in a slot or an error message in a panel, but doesn't undo side effects. Handle errors in event handlers and requests yourself.
 
 The page reports activation and rendering errors to the server. `kodelet web-plugin list` and the **Web plugins** dialog show them to administrators. If a plugin breaks the page, open `/?safe-mode=1` and run `kodelet web-plugin disable name`.
+
+## Add a workspace panel
+
+For a view in the workspace rail, let Kodelet handle its button, resizing and phone overlay. A UI-only panel needs no extension, service or extra manifest permissions. For example, use `{"name":"notes","apiVersion":1,"build":{"index":"index.jsx"}}` with this `index.jsx`:
+
+```jsx
+export default function activate({ React, registerWorkspacePanel }) {
+  function Notes({ insertText }) {
+    const [note, setNote] = React.useState('');
+    return <div className="plugin-panel">
+      <textarea aria-label="Note" className="plugin-input" value={note}
+        onChange={event => setNote(event.target.value)} />
+      <button type="button" className="plugin-button" disabled={!note}
+        onClick={() => insertText(note)}>Insert note</button>
+    </div>;
+  }
+  registerWorkspacePanel({ id: 'notes', title: 'Notes', icon: 'note',
+    component: Notes, keepMounted: true });
+}
+```
+
+See [`WorkspacePanel`, `WorkspacePanelProps` and `PluginWorkspace`](../../pkg/webui/frontend/src/plugins/api.ts) for lifecycle, icons and insertion. Keep the content scrollable inside its dock. To show just the current directory, call `const workspace = api.useWorkspace()` inside a component and display `workspace?.cwd`. That also works in a replacement slot, without RPC.
+
+## Call a runner extension
+
+The browser can't open a file on a remote runner. A plugin service lives elsewhere and a model tool would involve a turn. Instead, ship two parts:
+
+1. **Web plugin**, under `web-plugins/files/` in this example. Add an explicit binding to `plugin.json`:
+
+   ```json
+   {
+     "name": "files", "apiVersion": 1, "build": { "index": "index.tsx" },
+     "runnerRpc": { "extension": "kodelet@files/files", "version": 1, "methods": ["files.list", "files.read"] }
+   }
+   ```
+
+   Call from a panel with `requiresRunner: true` or from an existing slot. Inside the component use `const workspace = api.useWorkspace()`. If `workspace?.runner` exists, an event handler or effect can run:
+
+   ```js
+   const result = await workspace.runner.call('files.read', { path: 'README.md' }, { signal });
+   ```
+
+   Validate the returned value with `api.z` before displaying it as text. Cancel superseded requests with an `AbortController`, including on hide and unmount. Keep results local to the snapshot; don't put them in plugin globals. Offer an explicit retry, not an automatic one. No raw HTTP, session, tool call or chat message is needed.
+
+2. **Runner extension**, under `extensions/files/` with an executable `kodelet-extension-files`. Bindings use `owner@repo/name`, a positive integer contract version (not the package version) and exact method names. Register just those operations with `ext.registerRPC` in the Node SDK or `extension.RegisterRPC` in Go. These are always runner-side, never tools. See the [TypeScript declarations](../../sdk/typescript/src/types.ts) and [dispatcher](../../sdk/typescript/src/workspace-rpc.ts).
+
+   For a self-contained companion without SDK dependencies, adapt the [Files executable](files/extensions/files/kodelet-extension-files). Change the extension name, method declarations, schemas and handler together. Keep the framed stdio loop and capability check: only advertise `rpcMethods` on `extension.initialize` with `capabilities.workspaceRpc.version === 1`. Handle `extension.rpc.execute` with `{ name, version, input, context }` and return one JSON value, not a tool result. Use `context.cwd`, not the process's directory or a caller-supplied root.
+
+Treat calls as untrusted even if the UI doesn't offer the action. Any terminal user or administrator can call the approved methods directly. Bound the work and output (30 seconds, 1 MiB including envelopes), honor cancellation and restrict paths, symlinks and file types on the runner. Don't log payloads. For real use, [review and install both parts](files/README.md): the daemon needs authenticated web access and an administrator's bearer credential for installation; each runner needs the exact global plugin extension permitted by its existing policy. A local workspace copy or a program on `PATH` won't do.
+
+### Try both parts together
+
+Review the executable before passing `--extension`: it runs as you, **not in a sandbox**. This example uses the exported Files plugin and the sample workspace:
+
+```bash
+cd "$(kodelet web-plugin source)/docs/web-plugins/files"
+script=$(mktemp)
+cat > "$script" <<'EOF'
+const panel = await openPanel('files');
+await click('src');
+await click('main.ts');
+await until(() => panel.innerText.includes('Hello from the runner'));
+await click('Insert path');
+return document.querySelector('.composer-editor').value;
+EOF
+kodelet web-plugin check web-plugins/files --extension extensions/files --script "$script"
+```
+
+`openPanel` takes the registration ID. Use `--fixture ./sample` to copy your own small test directory instead. Also run without `--extension` to see how the panel handles a missing companion. Inspect the desktop and phone screenshots.
 
 ## Use the browser SDK in a plugin
 

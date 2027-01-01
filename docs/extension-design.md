@@ -571,6 +571,14 @@ Invalid configuration disables only the affected profile, with a diagnostic in s
 
 Daemon `profile:` and `profiles:` are optional, and the configured default may name an extension-only profile. New conversations prefer an explicit request selection, then the configured default, then the first visible, valid configured or registered profile alphabetically after target workspace extension discovery. Hidden profiles require explicit/default selection; an invalid selected/default name fails without fallback. No eligible profiles is a request error, not a startup requirement. Saved snapshots retain the resolved selection; adding or renaming profiles affects only automatic selection for new conversations.
 
+### Workspace RPC for web plugins
+
+Register human-facing workspace operations with [TypeScript `ext.registerRPC`](../sdk/typescript/README.md#runner-rpc-for-web-plugins) or [Go `extension.RegisterRPC`](../sdk/go/README.md#runner-rpc-for-web-plugins). They always run on the runner, in a dedicated stdio process, not on a daemon extension, in an inline session or as a model tool. They do not depend on a running chat. The [web plugin](web-plugins/README.md#call-a-runner-extension) supplies the UI and declares the exact installed extension ID, method names and contract version it needs.
+
+Only when `extension.initialize` advertises `capabilities.workspaceRpc.version: 1` should an extension return `rpcMethods`, an array of `{name, version, inputSchema, outputSchema}`. No RPC-specific startup belongs in ordinary discovery. The runner validates the method, version and schemas. `extension.rpc.execute` takes `{name, version, input, context}` and returns one JSON value. The context includes the canonical `cwd`, `runnerId`, optional saved `conversationId`, `userId`, `roles` and `plugin`; trusted configuration comes from initialization. Honor `$/cancelRequest` and finish the original request promptly. No reverse calls, agent events, interactive UI or background leases are available in this mode.
+
+See the [routing and lifetime design](workspace-panels-and-runner-rpc-design.md) and the [Files companion](web-plugins/files/extensions/files/kodelet-extension-files) for a standalone implementation. This is independent of project panel templates.
+
 ### Panel templates
 
 TypeScript `ext.registerPanelTemplate(...)` and Go `ext.RegisterPanelTemplate(...)` offer a [panel](projects-and-panels-design.md#3-panels) to projects. `extension.initialize` returns them as `panelTemplates`: a `name`, `title` and `html`, with an optional `description`, `icon`, `sites` and `collections` (each a `name`, a `description` and a JSON `schema`, so that agents know the exact fields). The host checks them as it checks any panel, and skips an invalid one with a warning.

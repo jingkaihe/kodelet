@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed, January 1, 2027. The APIs, configuration and wire messages below are a design, not shipped features.
+Implemented, January 1, 2027. For a runnable example, see [Files](web-plugins/files/README.md). For the authoring contract, start with the [web plugin guide](web-plugins/README.md#add-a-workspace-panel).
 
 ## Decision
 
