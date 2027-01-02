@@ -63,7 +63,8 @@ func TestBridgeTransports(t *testing.T) {
 			t.Setenv("HOME", t.TempDir())
 			t.Setenv("MCP_HEADER", "fixture-token")
 			t.Setenv("MCP_FIXTURE_VALUE", "inherited")
-			cwd := t.TempDir()
+			cwd, err := filepath.EvalSymlinks(t.TempDir())
+			require.NoError(t, err)
 			config := serverConfig{Type: kind, ToolWhiteList: []string{"echo"}}
 			if kind == "stdio" {
 				executable, err := os.Executable()
