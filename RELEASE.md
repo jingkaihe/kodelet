@@ -1,5 +1,11 @@
 # Kodelet
 
+## 0.11.1
+
+Cancelling a [runner call](docs/web-plugins/README.md#call-a-runner-extension) from a web plugin no longer waits 150 ms for the extension to respond. The TypeScript and Go SDKs now confirm the cancellation as soon as the handler stops. Update the SDK in your extension to get this.
+
+The [Files example](docs/web-plugins/files/README.md)'s runner companion now uses the TypeScript SDK, and needs Node.js 22+ and npm instead of Python. Existing Python installs keep working.
+
 ## 0.11.0
 
 [Web plugins](docs/MANUAL.md#trusted-web-plugins) can now add [workspace panels](docs/web-plugins/README.md#add-a-workspace-panel) beside Terminal and Browser. With an administrator's approval, they can also [call an extension](docs/web-plugins/README.md#call-a-runner-extension) on the selected runner, directly or through the plugin's service. Try the [Files example](docs/web-plugins/files/README.md) to browse, search, and preview a runner's working directory.
