@@ -141,6 +141,7 @@ func TestWorkspaceRPCCancelDuringInitialize(t *testing.T) {
 	require.Equal(t, jsonrpc.CodeInvalidParams, w.call(rpcRequest).Error.Code)
 	w.send(`{"jsonrpc":"2.0","method":"$/cancelRequest","params":{"id":1}}`)
 	receive(t, cancelled)
+	requireRPCCancelled(t, "1", w.next())
 	require.Equal(t, jsonrpc.CodeInvalidParams, w.call(rpcRequest).Error.Code)
 	require.Equal(t, jsonrpc.CodeMethodNotFound, w.call(rpcInitialize).Error.Code)
 }
@@ -190,10 +191,17 @@ func TestWorkspaceRPCValidationAndSafeErrors(t *testing.T) {
 	assert.Equal(t, "false", string(w.call(rpcRequest).Result))
 }
 
+func requireRPCCancelled(t *testing.T, id string, response jsonrpc.Message) {
+	t.Helper()
+	require.Equal(t, id, string(response.ID))
+	require.Equal(t, &jsonrpc.Error{Code: jsonrpc.CodeServerError, Message: "extension request cancelled"}, response.Error)
+}
+
 func TestWorkspaceRPCCancel(t *testing.T) {
 	ext := extension.New(extension.Metadata{})
 	started := make(chan struct{})
 	cancelled := make(chan error, 1)
+	finish := make(chan struct{})
 	extension.RegisterRPC(ext, extension.RPC[*rpcInput, *rpcInput]{
 		Name:    "files.list",
 		Version: 2,
@@ -202,8 +210,9 @@ func TestWorkspaceRPCCancel(t *testing.T) {
 				close(started)
 				<-ctx.Done()
 				cancelled <- ctx.Err()
+				<-finish
 			}
-			return in, nil
+			return in, nil // A late success must not be returned.
 		},
 	})
 	w := serveWire(t, ext)
@@ -213,8 +222,10 @@ func TestWorkspaceRPCCancel(t *testing.T) {
 	w.send(`{"jsonrpc":"2.0","method":"$/cancelRequest","params":{"id":2}}`)
 	require.ErrorIs(t, receive(t, cancelled), context.Canceled)
 	response := w.call(strings.NewReplacer(`"id":2`, `"id":3`, `{"path":"src"}`, "null").Replace(rpcRequest))
-	assert.Equal(t, "3", string(response.ID))
+	assert.Equal(t, "3", string(response.ID), "the cancelled handler is still running")
 	assert.Equal(t, "null", string(response.Result))
+	close(finish)
+	requireRPCCancelled(t, "2", w.next())
 }
 
 func TestWorkspaceRPCRegistration(t *testing.T) {

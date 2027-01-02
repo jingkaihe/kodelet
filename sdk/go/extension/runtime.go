@@ -272,7 +272,13 @@ func (r *Runtime) cancelRequest(params json.RawMessage) {
 	}
 	r.mu.Lock()
 	request := r.active[key]
-	if request != nil {
+	switch {
+	case request == nil:
+	case r.rpc != nil:
+		// The runner keeps a cancelled workspace call open until the handler
+		// stops and startRequest replies.
+		request.cancel(errRequestCancelled)
+	default:
 		r.finishLocked(request, errRequestCancelled)
 	}
 	r.mu.Unlock()
@@ -317,6 +323,9 @@ func (r *Runtime) startRequest(msg jsonrpc.Message) {
 		result, err := r.dispatch(request, init, rpc, msg)
 		r.mu.Lock()
 		respond := request.active
+		if cause := context.Cause(request.ctx); errors.Is(cause, errRequestCancelled) {
+			err = cause // Never return a late result.
+		}
 		if respond && err == nil && request.initialize != nil {
 			r.init, r.rpc = request.initialize, rpc
 		}
